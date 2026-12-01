@@ -1,0 +1,210 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "050b64edd3a84398b01a930e4bda1408",
+  "run_id": "f8c156f87fd99140",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_03_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f8c156f87fd99140_c0001_vsieggkd",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "050b64edd3a84398b01a930e4bda1408",
+      "attempt_uuid": "e4eeb06c33f34184a15937c127035d77",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_03_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "d1d133a5f4f0ad609e388eb7f2f5cbaa344c5401f13f3fa4c801bcef48ae7d38",
+      "known_usage": {
+        "input_tokens": 10709,
+        "cached_input_tokens": 0,
+        "output_tokens": 6265,
+        "scope1_v2_cost_units": 35769.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 35769.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d76c6b338318895d24d1eaa6b2fa5f27967b7e9176df789f4cf72f7a11ae2c11",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_03__00_Frozen__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4621d04682b99aac688bbb9ad556cb9e8f543e3786e8ce8dacae3f167c62a0a5",
+  "mode": "live",
+  "prompt_tokens": 10709,
+  "uncached_prompt_tokens": 10709,
+  "cached_tokens": 0,
+  "completion_tokens": 6265,
+  "total_tokens": 16974,
+  "proxy_v1_u_025c_1o": 16974,
+  "proxy_v2_u_010c_4o": 35769,
+  "scope1_v2_cost_units": 35769.0,
+  "wall_ms": 176814.84,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch for dom_2, with no donor theory or historical batches to preserve. The response follows a smooth trend in d_m as d_n varies in sign, and it flattens near the upper end of the sampled range. The lowest-d_m rows are consistent with a zero intercept, though d_m = 0 was not measured. The rational law is the two-parameter baseline; the alternatives test different curvature and tail behavior without adding a branch or a d_n term.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * d_m / (1 + k1 * d_m)**4",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single rational response accounts for the near-linear onset and the flattening at large d_m without using d_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite negative slope.",
+          "regime": "d_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response reaches a smooth minimum at d_m = 1/(3*k1), then recovers toward zero rather than settling at a nonzero plateau.",
+          "regime": "d_m extends beyond the observed flattening"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * d_m * exp(-k1 * d_m + k2 * d_m**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ],
+        "k2": [
+          0.01,
+          0.35
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "d_m",
+          "op": "<=",
+          "value": 2
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The log of the response magnitude per unit d_m is approximately quadratic in d_m, allowing the attenuation rate to change smoothly across the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero, and its magnitude divided by d_m tends to the magnitude of A.",
+          "regime": "d_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The log of the response magnitude divided by d_m has constant positive curvature.",
+          "regime": "Positive d_m within the guard, with d_n varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * d_m)) * exp(-k2 * d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating onset multiplied by a slower exponential decay produces a broad minimum without a nonzero asymptote.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately proportional to d_m, with no additive baseline.",
+          "regime": "d_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "After one smooth minimum, the magnitude decays exponentially, faster in the far tail than the rational candidate predicts.",
+          "regime": "d_m well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d1d133a5f4f0ad609e388eb7f2f5cbaa344c5401f13f3fa4c801bcef48ae7d38",
+  "started_at_utc": "2026-12-01T06:17:45.718771+00:00",
+  "ended_at_utc": "2026-12-01T06:20:30.081751+00:00"
+}

@@ -1,0 +1,174 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "13ea8018f2934931b86d9ac7c9693dc9",
+  "run_id": "b219025e2fc85a46",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_05_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "3073c5ef29bff8473d40c70f16b18a149941efaa4c0fae247ee5a71743ecd392",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b219025e2fc85a46_c0001_jb1tnx8c",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "13ea8018f2934931b86d9ac7c9693dc9",
+      "attempt_uuid": "c4b22d6ce099445d8afbd084d0e5706e",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_05_obs_07",
+      "base_theory_sha256": "3073c5ef29bff8473d40c70f16b18a149941efaa4c0fae247ee5a71743ecd392",
+      "request_sha256": "1ad744c258aeaa53538ba5f7ad14580128cdc32e5bf236e959ac1e0f08c7b207",
+      "known_usage": {
+        "input_tokens": 19284,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6871,
+        "scope1_v2_cost_units": 39280.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 39280.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9e9096ddaf73819c9f76c28209ba488f096ed6b54b835f73a23af98f0008a53b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_05__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "00e49303882a973f5aadacaa6c7847996155be9ce16be3086136eb0a793c30b5",
+  "mode": "live",
+  "prompt_tokens": 19284,
+  "uncached_prompt_tokens": 10964,
+  "cached_tokens": 8320,
+  "completion_tokens": 6871,
+  "total_tokens": 26155,
+  "proxy_v1_u_025c_1o": 19915,
+  "proxy_v2_u_010c_4o": 39280,
+  "scope1_v2_cost_units": 39280.0,
+  "wall_ms": 190273.26,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_6 rows favor attenuation by b_v, whereas the established two-input branches amplify the magnitude of a negative response as their second input increases. Reuse c_01 for the driver shape without transferring that coupling or changing the historical explanations. Retain an offset because the near-zero response at the smallest b_u is weak relative to the other rows even after accounting for attenuation. The rows vary both inputs, so fixed-b_u sweeps are needed to distinguish reciprocal from exponential attenuation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3073c5ef29bff8473d40c70f16b18a149941efaa4c0fae247ee5a71743ecd392",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * b_u) / (1 + k * b_v)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          2.5
+        ],
+        "k": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, b_v attenuates the magnitude of a scaled c_01 response through a reciprocal factor. The domain has its own baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline at every fixed b_v.",
+          "regime": "b_u approaches zero"
+        },
+        {
+          "expected_behavior": "The response moves toward the baseline, with progressively smaller changes for equal increments in b_v.",
+          "regime": "Fixed positive b_u as b_v increases"
+        },
+        {
+          "expected_behavior": "Changing b_v alters the depth of the response minimum but not its location in b_u.",
+          "regime": "Sweep b_u at several fixed b_v values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "3073c5ef29bff8473d40c70f16b18a149941efaa4c0fae247ee5a71743ecd392",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * b_u) * exp(-k * b_v)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          2.5
+        ],
+        "k": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation is an alternative to reciprocal attenuation that preserves the shared driver shape and domain baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in b_v reduce the distance from the baseline by the same fraction.",
+          "regime": "Fixed positive b_u and equally spaced b_v values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1ad744c258aeaa53538ba5f7ad14580128cdc32e5bf236e959ac1e0f08c7b207",
+  "started_at_utc": "2026-12-01T06:24:40.286073+00:00",
+  "ended_at_utc": "2026-12-01T06:27:38.155632+00:00"
+}

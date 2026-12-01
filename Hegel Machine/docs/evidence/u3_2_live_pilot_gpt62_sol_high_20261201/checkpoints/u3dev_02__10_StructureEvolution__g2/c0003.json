@@ -1,0 +1,248 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "40f1ef285f0d4b5d9eb7ba26f1cb71e6",
+  "run_id": "5fad8f8cb3712b2f",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_02_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "fbe93530bd08dca1452e5ab03a0e16222fc4d659dce72b8452f0c6ab29f8ad63",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5fad8f8cb3712b2f_c0003_penr9epf",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "40f1ef285f0d4b5d9eb7ba26f1cb71e6",
+      "attempt_uuid": "1c5cce32b4e7402d914d6368f70555bc",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_02_obs_06",
+      "base_theory_sha256": "fbe93530bd08dca1452e5ab03a0e16222fc4d659dce72b8452f0c6ab29f8ad63",
+      "request_sha256": "d6b017289a7d8b0a6dae155bcfdef6133819ddd0f515b44fc8f1f71297b58362",
+      "known_usage": {
+        "input_tokens": 19323,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5682,
+        "scope1_v2_cost_units": 34563.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 34563.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a097b95af50a11f71c0b15c02b8f89e798facf3939e39f989887404005611483",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_02__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d02fb8045398c327b1c533b16bcf5a2cafd37c165c971c6cbec123d5c01a6c86",
+  "mode": "live",
+  "prompt_tokens": 19323,
+  "uncached_prompt_tokens": 11003,
+  "cached_tokens": 8320,
+  "completion_tokens": 5682,
+  "total_tokens": 25005,
+  "proxy_v1_u_025c_1o": 18765,
+  "proxy_v2_u_010c_4o": 34563,
+  "scope1_v2_cost_units": 34563.0,
+  "wall_ms": 160108.71,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 response rises from near zero, but the extended batch declines smoothly as f_0 increases, with no evident dependence on f_1. This favors a single curve with a turnover over a guarded exception. A linear loss is the simplest correction over the measured range; multiplicative attenuation offers a distinct, bounded extrapolation. The other callers have only been tested over narrower ranges, so shared attenuation is plausible but requires joint verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "fbe93530bd08dca1452e5ab03a0e16222fc4d659dce72b8452f0c6ab29f8ad63",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(f_0) - B * f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Keep the established rise rate and add a linear loss that becomes apparent once the rise has nearly saturated.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero and initially rises; no fitted baseline is needed.",
+          "regime": "Small positive f_0"
+        },
+        {
+          "expected_behavior": "The response turns over smoothly and then declines at an approximately constant rate, independently of f_1.",
+          "regime": "Upper observed f_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "fbe93530bd08dca1452e5ab03a0e16222fc4d659dce72b8452f0c6ab29f8ad63",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(s * f_0) - B * f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow the rise rate to adjust separately from the linear loss, while leaving the shared concept unchanged for other domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One curve connects the historical rise to the current decline through a single smooth maximum.",
+          "regime": "Between the historical and current f_0 ranges"
+        },
+        {
+          "expected_behavior": "Once the rising term has saturated, the slope tends to the negative of the fitted loss coefficient.",
+          "regime": "Beyond the current f_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "fbe93530bd08dca1452e5ab03a0e16222fc4d659dce72b8452f0c6ab29f8ad63",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(s * f_0) * exp(-d * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "d"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          1.5
+        ],
+        "d": [
+          0.0,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Multiplicative attenuation produces a smooth turnover without requiring the response to become negative at large f_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near zero and resembles the established saturating rise while attenuation is weak.",
+          "regime": "Historical low f_0 range"
+        },
+        {
+          "expected_behavior": "After turnover, the response stays positive and its decline gradually slows, rather than continuing with a constant slope.",
+          "regime": "Large f_0 beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "fbe93530bd08dca1452e5ab03a0e16222fc4d659dce72b8452f0c6ab29f8ad63",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "relift_dom_0_13"
+      ],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether attenuation belongs to the shared concept itself. The existing callers may have observed only the early part of the same curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The revised concept accounts for the dom_0 turnover without pushing any existing caller outside its historical tolerance.",
+          "regime": "Joint verification across all existing callers"
+        },
+        {
+          "expected_behavior": "Turnovers occur at the same rescaled driver value across callers; a negative output scale turns a peak into a trough.",
+          "regime": "Other callers extended beyond their historical driver ranges"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0)) * exp(-p2 * __a0)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.1,
+            10.0
+          ],
+          "p1": [
+            0.2,
+            5.0
+          ],
+          "p2": [
+            0.0,
+            0.2
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d6b017289a7d8b0a6dae155bcfdef6133819ddd0f515b44fc8f1f71297b58362",
+  "started_at_utc": "2026-12-01T06:22:14.907573+00:00",
+  "ended_at_utc": "2026-12-01T06:24:42.471476+00:00"
+}

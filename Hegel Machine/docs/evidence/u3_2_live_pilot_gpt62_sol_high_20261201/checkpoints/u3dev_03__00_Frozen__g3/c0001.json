@@ -1,0 +1,258 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "13c92dcbbf6a4d2d811bf8daf22a5d09",
+  "run_id": "e2676dc36bc08b07",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_03_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e2676dc36bc08b07_c0001_i6ke2t7o",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "13c92dcbbf6a4d2d811bf8daf22a5d09",
+      "attempt_uuid": "53c4cbf9b4e54beb8fd1206a971f02ea",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_03_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "3a60feadff164d6cbc32c5e21546a0e3cd4f9243cc238d17291615f81f424502",
+      "known_usage": {
+        "input_tokens": 10296,
+        "cached_input_tokens": 8320,
+        "output_tokens": 9124,
+        "scope1_v2_cost_units": 39304.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 39304.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1a20f2795e960f92dfbed135114ae3902832be3133a7e5b1eea04ad32bcde09f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_03__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f39947bda5dd61fdb3d63ab5f625b8ce7cd390ac5f9830dcaad8c5c4363a644a",
+  "mode": "live",
+  "prompt_tokens": 10296,
+  "uncached_prompt_tokens": 1976,
+  "cached_tokens": 8320,
+  "completion_tokens": 9124,
+  "total_tokens": 19420,
+  "proxy_v1_u_025c_1o": 13180,
+  "proxy_v2_u_010c_4o": 39304,
+  "scope1_v2_cost_units": 39304.0,
+  "wall_ms": 236160.1,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "dom_6 has one batch and no donor node. The small response at low n_p and the lower response at the largest n_p than at some intermediate values motivate a smooth onset and turnover, not a regime boundary. Because both inputs vary across rows, the turnover and a zero baseline are hypotheses rather than established effects. Crossed measurements at fixed n_q would distinguish multiplicative attenuation from the additive alternative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k * n_p**2)) * exp(-b * n_q - d * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "b",
+        "d"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          14.0
+        ],
+        "b": [
+          0.01,
+          2.5
+        ],
+        "d": [
+          0.01,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic onset in n_p, followed by attenuation in both inputs, can explain the six observations with one smooth law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically.",
+          "regime": "n_p approaches zero at fixed n_q"
+        },
+        {
+          "expected_behavior": "The response rises to a single maximum and then declines when both attenuation coefficients are positive.",
+          "regime": "n_p increases at fixed n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * n_p**2 / (k + n_p**2) * exp(-b * n_q - d * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "b",
+        "d"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.001,
+          2.0
+        ],
+        "b": [
+          0.01,
+          2.5
+        ],
+        "d": [
+          0.01,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An algebraic saturation factor is an alternative to exponential activation; it retains the quadratic onset but approaches saturation more gradually.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After accounting for attenuation, doubling a sufficiently small n_p approximately quadruples the response.",
+          "regime": "n_p is small and n_q is fixed"
+        },
+        {
+          "expected_behavior": "After accounting for attenuation, the remaining gap to saturation falls as the inverse square of n_p.",
+          "regime": "n_p is large enough that the onset factor is nearly saturated"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * (1 - exp(-k * n_p**2)) * exp(-b * n_q - d * n_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "b",
+        "d"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          14.0
+        ],
+        "b": [
+          0.01,
+          2.5
+        ],
+        "d": [
+          0.01,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The attenuated onset may sit above a common background; the available observations do not directly establish a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both limits approach the same fitted background, independent of the fixed input.",
+          "regime": "n_p approaches zero at fixed n_q, or n_q grows at fixed n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * n_p + B * n_p**2 + C * n_q + D * n_q**2",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Separate quadratic responses provide a local alternative that does not assume multiplicative attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same change in n_q produces the same absolute response difference at every fixed n_p.",
+          "regime": "A crossed design within the observed feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3a60feadff164d6cbc32c5e21546a0e3cd4f9243cc238d17291615f81f424502",
+  "started_at_utc": "2026-12-01T06:28:06.891978+00:00",
+  "ended_at_utc": "2026-12-01T06:31:45.476788+00:00"
+}

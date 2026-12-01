@@ -1,0 +1,231 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "6564d50e02fd4771b3fca8b5de9539b3",
+  "run_id": "d805fe5b81db1d44",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "e6c3dac171b05c76c78b93ed4d62cc814e9e73d8052f345a667cc258b8434a8d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d805fe5b81db1d44_c0003_fdh95xmb",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6564d50e02fd4771b3fca8b5de9539b3",
+      "attempt_uuid": "dd5327e566a1444c93ae8b77d1b1f488",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_04_obs_06",
+      "base_theory_sha256": "e6c3dac171b05c76c78b93ed4d62cc814e9e73d8052f345a667cc258b8434a8d",
+      "request_sha256": "9028837fdd7a37e8c215f1f4a40cad030b5feb7b21dba9861fc73f1eba8cda1b",
+      "known_usage": {
+        "input_tokens": 19073,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7078,
+        "scope1_v2_cost_units": 39897.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 39897.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3a92fdd3b070de8955c1f10749c24a27bf40f0266a9c53d0416cd83df15b701c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_04__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4f554324300f50568cf1867623f8af4618cf639791d2e916f5380f6a45ab7f4e",
+  "mode": "live",
+  "prompt_tokens": 19073,
+  "uncached_prompt_tokens": 10753,
+  "cached_tokens": 8320,
+  "completion_tokens": 7078,
+  "total_tokens": 26151,
+  "proxy_v1_u_025c_1o": 19911,
+  "proxy_v2_u_010c_4o": 39897,
+  "scope1_v2_cost_units": 39897.0,
+  "wall_ms": 180592.26,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier observations in dom_0 show a slowing rise, including the three query points near v_a = 2.2. The extended batch starts near a maximum and declines smoothly to about 2.31 at v_a = 5.85, with no clear residual pattern in v_b. A single smooth law can therefore retain the established saturation curve as its rising component while adding a loss specific to dom_0. The near-zero trend favors centering; the offset candidate tests that assumption. The other domains have not been observed through the turnover, so these candidates leave their validated concept uses unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e6c3dac171b05c76c78b93ed4d62cc814e9e73d8052f345a667cc258b8434a8d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_20"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (c_01(k1 * v_a) - c_01(0)) - B * v_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the centered c_01 saturation curve and subtract a linear loss in v_a. The saturation term dominates at low input; the loss dominates once the saturation term flattens.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as v_a approaches zero and rises at low input. At matched v_a, changing v_b does not systematically change the response.",
+          "regime": "Near-zero and early-range inputs"
+        },
+        {
+          "expected_behavior": "The response turns smoothly near v_a of 2.7 and then declines. Beyond the observed range, its slope approaches a constant negative value.",
+          "regime": "Turnover and upper-range inputs"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e6c3dac171b05c76c78b93ed4d62cc814e9e73d8052f345a667cc258b8434a8d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_20"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (c_01(k1 * v_a) - c_01(0)) - B * v_a",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test the same saturation-minus-loss law with a free baseline. The lowest observed inputs favor a baseline near zero but do not directly measure it.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0; if that baseline is indistinguishable from zero, the centered law suffices.",
+          "regime": "Measurements at or below the smallest observed v_a"
+        },
+        {
+          "expected_behavior": "The baseline shifts the response without introducing a break or changing the slope at any fixed set of the other parameter values.",
+          "regime": "Across the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e6c3dac171b05c76c78b93ed4d62cc814e9e73d8052f345a667cc258b8434a8d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_20"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "(A - B * v_a) * (c_01(k1 * v_a) - c_01(0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether v_a lowers the gain of the saturation curve linearly, rather than subtracting a separate linear response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The loss relative to the constant-gain saturation curve begins at quadratic order in v_a, leaving its initial slope unchanged.",
+          "regime": "Near-zero v_a"
+        },
+        {
+          "expected_behavior": "The response divided by the fitted centered saturation curve decreases linearly with v_a.",
+          "regime": "Positive v_a across the early and extended ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e6c3dac171b05c76c78b93ed4d62cc814e9e73d8052f345a667cc258b8434a8d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_20"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (c_01(k1 * v_a) - c_01(0)) * exp(-k2 * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          1.5
+        ],
+        "k2": [
+          0.0,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether slow exponential attenuation produces the turnover while keeping the response positive at larger inputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near zero, rises through the earlier range, and passes through a single broad maximum.",
+          "regime": "From near-zero input through the observed turnover"
+        },
+        {
+          "expected_behavior": "After saturation, the response remains positive, its logarithm becomes approximately linear in v_a, and its absolute slope gradually weakens.",
+          "regime": "Well beyond the current upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9028837fdd7a37e8c215f1f4a40cad030b5feb7b21dba9861fc73f1eba8cda1b",
+  "started_at_utc": "2026-12-01T06:18:53.543510+00:00",
+  "ended_at_utc": "2026-12-01T06:21:39.326994+00:00"
+}

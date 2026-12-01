@@ -1,0 +1,261 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "53ba40b9c65f4e2ca6177c9bdc194c8c",
+  "run_id": "e963e9645ddb7fff",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "9a673839381e3c032cb3dd0b639377804c1e8c7d122635cc62e353994f708548",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e963e9645ddb7fff_c0001_9m2_1mxm",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "53ba40b9c65f4e2ca6177c9bdc194c8c",
+      "attempt_uuid": "b0a7109f8306445f966d716507a28943",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_00_obs_07",
+      "base_theory_sha256": "9a673839381e3c032cb3dd0b639377804c1e8c7d122635cc62e353994f708548",
+      "request_sha256": "29ceab3c8cb0eee28ff50841babaedba532eb41aa04cd3c50ce5471d7e975fae",
+      "known_usage": {
+        "input_tokens": 19798,
+        "cached_input_tokens": 0,
+        "output_tokens": 5640,
+        "scope1_v2_cost_units": 42358.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 42358.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4888482fbd24581081b2057e08b58fcc9055591a299e2fbae77e412d0750b8cf",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_00__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "30bc09a6c942f90a23fcc4faf5999547ff96f4fcc21d78708267d02058aaeef3",
+  "mode": "live",
+  "prompt_tokens": 19798,
+  "uncached_prompt_tokens": 19798,
+  "cached_tokens": 0,
+  "completion_tokens": 5640,
+  "total_tokens": 25438,
+  "proxy_v1_u_025c_1o": 25438,
+  "proxy_v2_u_010c_4o": 42358,
+  "scope1_v2_cost_units": 42358.0,
+  "wall_ms": 140022.64,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_6 rows suggest a negative response that saturates with h_0 and is attenuated by h_1. Dom_4 is the closest structural donor because its saturation amplitude already depends on a second feature, but transfer requires fitting the modifier independently rather than merely reversing the output sign. The reciprocal model with a baseline is consistent with the six rows; the zero-baseline candidate tests whether the offset is needed, since no row has h_0 = 0. Fixed-h_0 measurements would distinguish affine, reciprocal, and exponential modulation. None of these hypotheses requires revising c_01, c_02, or any historical domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9a673839381e3c032cb3dd0b639377804c1e8c7d122635cc62e353994f708548",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_21"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the two-input saturation law from dom_4 transfers to dom_6 when the baseline gain and modifier coefficient are fitted independently for the new domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive h_0, the response is affine in h_1. Dom_6 requires a positive slope: increasing h_1 makes the response less negative.",
+          "regime": "Vary h_1 while holding h_0 fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "9a673839381e3c032cb3dd0b639377804c1e8c7d122635cc62e353994f708548",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * h_0) / (1 + k * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "s": [
+          0.25,
+          4.0
+        ],
+        "k": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test the zero-baseline law in which h_1 attenuates the amplitude of the established saturating response by a reciprocal factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every fixed h_1.",
+          "regime": "Approach h_0 = 0 from above."
+        },
+        {
+          "expected_behavior": "Increasing h_1 makes the response less negative, with progressively smaller changes for equal increments in h_1.",
+          "regime": "Vary h_1 at fixed positive h_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "9a673839381e3c032cb3dd0b639377804c1e8c7d122635cc62e353994f708548",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * h_0) / (1 + k * h_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "s": [
+          0.25,
+          4.0
+        ],
+        "k": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation with a fitted baseline accounts for the observed suppression at high h_1 without requiring the response to vanish at zero drive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same fitted baseline at all h_1 levels.",
+          "regime": "Approach h_0 = 0 from above at several h_1 levels."
+        },
+        {
+          "expected_behavior": "The reciprocal magnitude of the response relative to baseline is affine in h_1.",
+          "regime": "Vary h_1 at fixed positive h_0 where the baseline-subtracted response is measurable."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "9a673839381e3c032cb3dd0b639377804c1e8c7d122635cc62e353994f708548",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * h_0) * exp(-k * h_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "s": [
+          0.25,
+          4.0
+        ],
+        "k": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation is an alternative to reciprocal attenuation that preserves the same saturation law in h_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in h_1 multiply the magnitude of the baseline-subtracted response by the same factor.",
+          "regime": "Sample evenly spaced h_1 values at fixed positive h_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "29ceab3c8cb0eee28ff50841babaedba532eb41aa04cd3c50ce5471d7e975fae",
+  "started_at_utc": "2026-12-01T06:22:42.000520+00:00",
+  "ended_at_utc": "2026-12-01T06:24:51.998200+00:00"
+}

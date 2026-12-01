@@ -1,0 +1,260 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d7ccbbe349a54c5bb1e5cee91c2d1c20",
+  "run_id": "74405dfa3e7f896f",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_03_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_74405dfa3e7f896f_c0001_sb2dwi9i",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d7ccbbe349a54c5bb1e5cee91c2d1c20",
+      "attempt_uuid": "91fbb8f47d04479ab0d9186f2c51d387",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_03_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "fc92e4fd4b666b836fc65f146142a0d26450336d62d13d7e12ce74ebd29a332f",
+      "known_usage": {
+        "input_tokens": 12593,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6312,
+        "scope1_v2_cost_units": 30353.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 30353.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ea1b9e9ee32cc3959937895d62834f84581007c6e89849d80e4dba8431cec816",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_03__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4621d04682b99aac688bbb9ad556cb9e8f543e3786e8ce8dacae3f167c62a0a5",
+  "mode": "live",
+  "prompt_tokens": 12593,
+  "uncached_prompt_tokens": 4273,
+  "cached_tokens": 8320,
+  "completion_tokens": 6312,
+  "total_tokens": 18905,
+  "proxy_v1_u_025c_1o": 12665,
+  "proxy_v2_u_010c_4o": 30353,
+  "scope1_v2_cost_units": 30353.0,
+  "wall_ms": 154215.8,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, log(abs(y)/d_m) decreases with a slope that becomes progressively less negative, as expected from a quadratic exponent. The historical previews are consistent with the same shape after rescaling, sign reversal in dom_2, and a baseline offset in dom_1. The four patches form one atomic candidate so the shared law is tested against all three batches together.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "After accounting for an offset and input and output scales, all three domains follow the same damped rise with one shared curvature parameter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the domain offset and dividing by the signed amplitude and scaled input, the log of the resulting ratio follows the same quadratic in all three domains.",
+          "regime": "Positive driver values within the observed ranges"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_damped_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 * exp(-__a0 + q * __a0**2)",
+        "parameter_names": [
+          "q"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "q": [
+            0.04,
+            0.16
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_damped_rise(s * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          1.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_u",
+          "op": "<=",
+          "value": 3
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "b_u drives a positive, flattening response with no detectable baseline offset; b_v is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero and is approximately proportional to b_u.",
+          "regime": "b_u approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response still increases, but more slowly than at small b_u.",
+          "regime": "Upper end of the observed b_u range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_damped_rise(s * c_1) + B",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          1.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "c_1",
+          "op": "<=",
+          "value": 3
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "c_1 drives the same positive response above a nonzero baseline; c_0 is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline independent of c_0.",
+          "regime": "c_1 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The slope is positive but smaller than at the low end of the observed range.",
+          "regime": "Upper end of the observed c_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_damped_rise(s * d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          1.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "d_m",
+          "op": "<=",
+          "value": 3
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "d_m drives a sign-reversed response that is nearly flat at the upper end of the data; d_n is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero from below with a finite negative slope.",
+          "regime": "d_m approaching zero from above"
+        },
+        {
+          "expected_behavior": "The local slope approaches zero, and varying d_n at fixed d_m does not shift the predicted response.",
+          "regime": "Upper end of the observed d_m range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fc92e4fd4b666b836fc65f146142a0d26450336d62d13d7e12ce74ebd29a332f",
+  "started_at_utc": "2026-12-01T06:17:55.565240+00:00",
+  "ended_at_utc": "2026-12-01T06:20:17.329169+00:00"
+}

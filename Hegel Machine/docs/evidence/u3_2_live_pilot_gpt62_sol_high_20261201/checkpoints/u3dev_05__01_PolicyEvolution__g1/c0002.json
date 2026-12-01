@@ -1,0 +1,225 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "7c722871284c42a3ad364785e4378b17",
+  "run_id": "ad3912be5b3cf959",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_05_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "a948dd9b6fd2d9e2f6a65682319be9993590bbf24d3393c89c800e51ba9a62b7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ad3912be5b3cf959_c0002_4pi546c5",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7c722871284c42a3ad364785e4378b17",
+      "attempt_uuid": "84df24e687b64e06b0947eaa9d1c2a1a",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_05_obs_03",
+      "base_theory_sha256": "a948dd9b6fd2d9e2f6a65682319be9993590bbf24d3393c89c800e51ba9a62b7",
+      "request_sha256": "426c93698115cc9aab9e15b82726cf06249874ab43a374390196357a8b891f84",
+      "known_usage": {
+        "input_tokens": 11587,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2906,
+        "scope1_v2_cost_units": 15723.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15723.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "167eb4390c5e380b2d6833534a7058832adc813a9712bca97827bbf41bec8fdd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_05__01_PolicyEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a8a598fdd1422b1ba85ec57c6d041427d6177764969c7c5b8a11afef7b70329",
+  "mode": "live",
+  "prompt_tokens": 11587,
+  "uncached_prompt_tokens": 3267,
+  "cached_tokens": 8320,
+  "completion_tokens": 2906,
+  "total_tokens": 14493,
+  "proxy_v1_u_025c_1o": 8253,
+  "proxy_v2_u_010c_4o": 15723,
+  "scope1_v2_cost_units": 15723.0,
+  "wall_ms": 73528.08,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor's affine match has a reported RMSE of 0.036488, below the dom_3 tolerance of 0.075, so direct unification is the simplest candidate. The atomic alternative tests a stronger claim: the same dimensionless tilt governs both domains after input and output rescaling. It preserves the offset because neither domain was measured at zero, and it distinguishes a true plateau from a turnover without treating either as established by the observed range.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a948dd9b6fd2d9e2f6a65682319be9993590bbf24d3393c89c800e51ba9a62b7",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_6"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the dom_2 exponential-plus-linear law for dom_3 after affine adaptation, with v_b corresponding to g_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_b, varying v_a does not systematically change the response.",
+          "regime": "Independent variation of v_a within the observed v_b range"
+        },
+        {
+          "expected_behavior": "Equal increases in v_b produce progressively smaller gains over the measured range.",
+          "regime": "Additional measurements between v_b = 0.12 and v_b = 1.15"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a948dd9b6fd2d9e2f6a65682319be9993590bbf24d3393c89c800e51ba9a62b7",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test the stronger hypothesis that both domains share the same linear tilt relative to the exponential decay after rescaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting each output offset and dividing by its signed amplitude, the curves coincide at matched rescaled inputs and have the same turning point in rescaled coordinates.",
+          "regime": "Measurements in both domains spanning overlapping rescaled inputs and extending through the predicted turning point"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_tilted_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "exp(-__a0) + p * __a0",
+        "parameter_names": [
+          "p"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p": [
+            0.001,
+            0.5
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_tilted_decay"
+    },
+    {
+      "base_theory_sha256": "a948dd9b6fd2d9e2f6a65682319be9993590bbf24d3393c89c800e51ba9a62b7",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_2_6"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_tilted_decay(k1 * g_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Express the validated dom_2 mechanism using the shared response shape while retaining a domain-specific input scale, amplitude, and offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The decline flattens, reaches a minimum, and then reverses to an increase rather than approaching a horizontal asymptote.",
+          "regime": "Extend g_a beyond the observed maximum through the predicted turning point"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_tilted_decay"
+    },
+    {
+      "base_theory_sha256": "a948dd9b6fd2d9e2f6a65682319be9993590bbf24d3393c89c800e51ba9a62b7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c0 + A * c_tilted_decay(k1 * v_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether a negative output amplitude and a domain-specific input scale and offset account for the rising, flattening response in dom_3 without changing the shared tilt.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a maximum and then declines; persistent monotonic saturation would reject the shared positive-tilt model.",
+          "regime": "Extend v_b beyond 1.15 through the predicted turning point"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_tilted_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "426c93698115cc9aab9e15b82726cf06249874ab43a374390196357a8b891f84",
+  "started_at_utc": "2026-12-01T06:20:09.435592+00:00",
+  "ended_at_utc": "2026-12-01T06:21:15.467099+00:00"
+}

@@ -1,0 +1,222 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "943a6cc914af4d3d8a7c4d236426b9c3",
+  "run_id": "815ddf273cf01324",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_00_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "36eba9612d713bae12b9fc2aa168259c7836f787ab08ff991ef55be62bfe73d9",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_815ddf273cf01324_c0002_meqqgfsx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "943a6cc914af4d3d8a7c4d236426b9c3",
+      "attempt_uuid": "f034c2ae966548bea928001838efbba4",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_00_obs_03",
+      "base_theory_sha256": "36eba9612d713bae12b9fc2aa168259c7836f787ab08ff991ef55be62bfe73d9",
+      "request_sha256": "caa497fe123e6725ced1029a6fffe83c1c5a06d916c7b8f74b62ae751ba78ac5",
+      "known_usage": {
+        "input_tokens": 11555,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2057,
+        "scope1_v2_cost_units": 12295.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12295.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f3201e6ee163cbf1a3039ed1cefb1113689563f7fb6c93d3ec33109ed46909a3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_00__01_PolicyEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "be07151b9047f9671842cb91057b43e8f665b3fb09314ea02de3cfe7fcaae1fd",
+  "mode": "live",
+  "prompt_tokens": 11555,
+  "uncached_prompt_tokens": 3235,
+  "cached_tokens": 8320,
+  "completion_tokens": 2057,
+  "total_tokens": 13612,
+  "proxy_v1_u_025c_1o": 7372,
+  "proxy_v2_u_010c_4o": 12295,
+  "scope1_v2_cost_units": 12295.0,
+  "wall_ms": 50077.19,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Test donor unification first: the reported affine-scale match on g_b has RMSE 0.01998, below the current tolerance of 0.075, and both domains show a declining slope magnitude as their drivers increase. The grouped alternative reuses the same shape while allowing separate rates, amplitudes, and baselines. Neither batch directly measures the response at zero, so the alternative retains a fitted offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "36eba9612d713bae12b9fc2aa168259c7836f787ab08ff991ef55be62bfe73d9",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_4"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_2 exponential shape from k_a to g_b. The opposite trend in dom_3 is compatible with a reversal of output scale, not a different response law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases with g_b, but the gain per unit increase gets smaller toward the upper end of the observed range.",
+          "regime": "Positive g_b at fixed g_a"
+        },
+        {
+          "expected_behavior": "The transferred law preserves the decreasing dom_2 response within its historical tolerance.",
+          "regime": "Previously observed k_a range in dom_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "36eba9612d713bae12b9fc2aa168259c7836f787ab08ff991ef55be62bfe73d9",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Define the exponential approach to a plateau once, with driver and response scales fitted by each calling domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removal of the fitted baseline and normalization by the signed amplitude, both responses approach the same unit plateau as their scaled drivers increase.",
+          "regime": "Nonnegative scaled drivers in dom_2 and dom_3"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_approach",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_shape"
+    },
+    {
+      "base_theory_sha256": "36eba9612d713bae12b9fc2aa168259c7836f787ab08ff991ef55be62bfe73d9",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_2_4"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "c0 - A * c_exp_approach(k1 * k_a)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Express the established dom_2 decrease using the reusable shape, retaining its fitted baseline, amplitude, and rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at the fitted baseline and decreases toward a finite lower plateau, with progressively smaller decreases per unit k_a.",
+          "regime": "Nonnegative k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_shape"
+    },
+    {
+      "base_theory_sha256": "36eba9612d713bae12b9fc2aa168259c7836f787ab08ff991ef55be62bfe73d9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c0 + A * c_exp_approach(k1 * g_b)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the same shape with positive output amplitude in dom_3, fitting the baseline rather than forcing the response through zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing g_b raises the response toward a finite upper plateau; varying g_a at fixed g_b does not change the predicted mean.",
+          "regime": "Nonnegative g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_shape"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "caa497fe123e6725ced1029a6fffe83c1c5a06d916c7b8f74b62ae751ba78ac5",
+  "started_at_utc": "2026-12-01T06:16:14.452005+00:00",
+  "ended_at_utc": "2026-12-01T06:17:02.004116+00:00"
+}

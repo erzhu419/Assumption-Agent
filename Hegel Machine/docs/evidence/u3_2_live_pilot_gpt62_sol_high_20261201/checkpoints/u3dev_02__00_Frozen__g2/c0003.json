@@ -1,0 +1,152 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "59bff8994b02429ebccc3e5044036999",
+  "run_id": "ea51ca5ff1d37a55",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_02_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "ae4b7d9a3f9498c86b94171cff892b60c617d26b7cc942799f0a51b1b9093648",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ea51ca5ff1d37a55_c0003_4w5_m2pk",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "59bff8994b02429ebccc3e5044036999",
+      "attempt_uuid": "2b1ecfc59e5843038b225ea16a342aea",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_02_obs_06",
+      "base_theory_sha256": "ae4b7d9a3f9498c86b94171cff892b60c617d26b7cc942799f0a51b1b9093648",
+      "request_sha256": "81df574d26603435b27bea4729ab9987ec246ba05817f21f57c4cb53c3432880",
+      "known_usage": {
+        "input_tokens": 13315,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3276,
+        "scope1_v2_cost_units": 18931.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18931.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5e1f5a780c7764733a070c083f25e6298f224fca1945a6f98a38eb9c96154ef2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_02__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d02fb8045398c327b1c533b16bcf5a2cafd37c165c971c6cbec123d5c01a6c86",
+  "mode": "live",
+  "prompt_tokens": 13315,
+  "uncached_prompt_tokens": 4995,
+  "cached_tokens": 8320,
+  "completion_tokens": 3276,
+  "total_tokens": 16591,
+  "proxy_v1_u_025c_1o": 10351,
+  "proxy_v2_u_010c_4o": 18931,
+  "scope1_v2_cost_units": 18931.0,
+  "wall_ms": 91687.21,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The reported donor match passes the current RMSE tolerance, but its mapped shape is a weak match: c_01 at the observed f_0 values is nearly saturated in its second input and predicts dependence on f_1, while dom_0 shows a sustained decline with f_0 and little evidence of an f_1 effect. Test a local affine law first and a smooth transition second if the shallower initial slope is reproducible. Both leave the validated dom_4 and dom_5 theories unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ae4b7d9a3f9498c86b94171cff892b60c617d26b7cc942799f0a51b1b9093648",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * f_0",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Over the observed range, dom_0 is approximately affine in f_0, with no clear independent effect of f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in f_0 produce approximately equal decreases in y.",
+          "regime": "Held-out observations within the sampled f_0 range"
+        },
+        {
+          "expected_behavior": "Changing f_1 does not systematically change y.",
+          "regime": "Matched f_0 with varied f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ae4b7d9a3f9498c86b94171cff892b60c617d26b7cc942799f0a51b1b9093648",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * log1p(exp(k1 * (f_0 - B)))",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "B"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "B": [
+          0.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shallower decline near the lower end of the sampled range may reflect a smooth transition into an approximately linear decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response levels off toward a finite baseline as f_0 decreases.",
+          "regime": "Positive f_0 below the observed range, on the low side of the fitted transition"
+        },
+        {
+          "expected_behavior": "The slope approaches a nonzero negative constant rather than flattening toward a high-input plateau.",
+          "regime": "f_0 well above the fitted transition"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "81df574d26603435b27bea4729ab9987ec246ba05817f21f57c4cb53c3432880",
+  "started_at_utc": "2026-12-01T06:23:07.886057+00:00",
+  "ended_at_utc": "2026-12-01T06:24:32.055552+00:00"
+}

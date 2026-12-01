@@ -1,0 +1,214 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a124dcd497d74478a7af2ab671d5f58f",
+  "run_id": "91ca903600adda53",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_04_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "5b4d9933906db21e03f54d720254f4ceff8d014db3b73ebab7e4e44411cfe6ec",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_91ca903600adda53_c0002_xoi37mi6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a124dcd497d74478a7af2ab671d5f58f",
+      "attempt_uuid": "9383fa669ca54ef7a797ed5e6a1be7a5",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_04_obs_01",
+      "base_theory_sha256": "5b4d9933906db21e03f54d720254f4ceff8d014db3b73ebab7e4e44411cfe6ec",
+      "request_sha256": "27d20c1ce5e388622225bb092e99f908ae761721c43a4f063058b1f400be4c3a",
+      "known_usage": {
+        "input_tokens": 12193,
+        "cached_input_tokens": 0,
+        "output_tokens": 2866,
+        "scope1_v2_cost_units": 23657.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23657.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "eb2f6ae44b2423dc8b7e1571d12a41f08c4981280175624e69b5020e6dab9613",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_04__11_UnifiedCoEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "88d2b885fcaba46b7b078974e8445c1a9d7dc84c3b4e1e79f78b779496207329",
+  "mode": "live",
+  "prompt_tokens": 12193,
+  "uncached_prompt_tokens": 12193,
+  "cached_tokens": 0,
+  "completion_tokens": 2866,
+  "total_tokens": 15059,
+  "proxy_v1_u_025c_1o": 15059,
+  "proxy_v2_u_010c_4o": 23657,
+  "scope1_v2_cost_units": 23657.0,
+  "wall_ms": 76600.69,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises with u_y and its slope decreases smoothly, matching the shape of the validated dom_0 law on v_a. An exponential rise calibrated to the middle and upper dom_1 rows would underpredict the lowest rows if forced through zero. Test donor reuse first, then test a shared shape with independently fitted baselines, amplitudes, and rates.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5b4d9933906db21e03f54d720254f4ceff8d014db3b73ebab7e4e44411cfe6ec",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing exponential saturation law transfers to dom_1, where u_y is the plausible driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed u_x, equal increases in u_y yield progressively smaller response increments.",
+          "regime": "Across the observed u_y range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "5b4d9933906db21e03f54d720254f4ceff8d014db3b73ebab7e4e44411cfe6ec",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor out the normalized exponential rise so both domains can share a shape without sharing fitted scales or baselines.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting each domain's baseline and rescaling its input and output, both curves start at zero and approach one, with the remaining gap decaying exponentially.",
+          "regime": "Nonnegative driver values in both domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exponential_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_rise"
+    },
+    {
+      "base_theory_sha256": "5b4d9933906db21e03f54d720254f4ceff8d014db3b73ebab7e4e44411cfe6ec",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * c_exponential_rise(k1 * v_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Express the validated dom_0 law through the shared concept without changing its functional form.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response depends on v_a but not v_b, and gains from further increases in v_a are small at the high end of the observed range.",
+          "regime": "Historical observations, including the high-v_a query"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_rise"
+    },
+    {
+      "base_theory_sha256": "5b4d9933906db21e03f54d720254f4ceff8d014db3b73ebab7e4e44411cfe6ec",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_exponential_rise(k1 * u_y)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the same normalized rise in dom_1 with its own rate, amplitude, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline as u_y approaches zero and flattens toward a finite plateau as u_y increases.",
+          "regime": "Near zero and above the observed u_y range"
+        },
+        {
+          "expected_behavior": "Varying u_x at fixed u_y produces no systematic change in response.",
+          "regime": "Matched u_y within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "27d20c1ce5e388622225bb092e99f908ae761721c43a4f063058b1f400be4c3a",
+  "started_at_utc": "2026-12-01T06:14:39.970502+00:00",
+  "ended_at_utc": "2026-12-01T06:15:49.159104+00:00"
+}

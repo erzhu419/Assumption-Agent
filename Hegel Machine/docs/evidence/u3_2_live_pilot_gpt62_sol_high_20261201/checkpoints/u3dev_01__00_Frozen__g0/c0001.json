@@ -1,0 +1,201 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "1c675d1db49944749ab29b583455d8f5",
+  "run_id": "35366090f7fa8aa0",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_35366090f7fa8aa0_c0001_crlz1pyo",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1c675d1db49944749ab29b583455d8f5",
+      "attempt_uuid": "39e86b0a617a430bbacd6bd3b57f5b44",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "83392d7b1ca0edbd6572192d883edefd0cff62cfaa464b2d5fc0127e13a90701",
+      "known_usage": {
+        "input_tokens": 10826,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3921,
+        "scope1_v2_cost_units": 19022.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19022.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "76eee57a8d99579ee40020182725e53347b0c9650fd6252f8e2a7c5c5aead1eb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_01__00_Frozen__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2ff0fbc3d6a450ad64126ff97796a6c5611218d719346b03e1ad2837332394cb",
+  "mode": "live",
+  "prompt_tokens": 10826,
+  "uncached_prompt_tokens": 2506,
+  "cached_tokens": 8320,
+  "completion_tokens": 3921,
+  "total_tokens": 14747,
+  "proxy_v1_u_025c_1o": 8507,
+  "proxy_v2_u_010c_4o": 19022,
+  "scope1_v2_cost_units": 19022.0,
+  "wall_ms": 122533.09,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "All 24 rows show a smooth, increasing response with diminishing slope as n_p rises. The scatter in n_q does not visibly disrupt that trend. The simplest candidate is a saturating exponential with zero baseline. Because neither zero nor the plateau was directly observed, the alternatives test an additive baseline and a driver-dependent approach rate separately.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential relaxation in n_p explains the rising response and its diminishing slope without using n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to zero with a finite positive slope.",
+          "regime": "n_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A from below, and each equal increment of n_p reduces the remaining gap by the same fraction.",
+          "regime": "n_p extended beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * n_p))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline tests whether the near-zero response is nonzero while retaining a constant fractional decay rate for the gap to saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements near zero approach the fitted baseline c0 rather than being constrained to zero.",
+          "regime": "0 <= n_p < 0.09"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A, with a constant fractional reduction in the remaining gap per unit n_p.",
+          "regime": "n_p extended beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p - k2 * n_p ** 2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The fractional decay rate of the gap to saturation may increase with n_p rather than stay constant.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to zero with initial slope A times k1.",
+          "regime": "n_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "If k2 is positive, each equal increment in n_p removes a larger fraction of the remaining gap to A than the preceding increment.",
+          "regime": "Upper observed range and extension above it"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "83392d7b1ca0edbd6572192d883edefd0cff62cfaa464b2d5fc0127e13a90701",
+  "started_at_utc": "2026-12-01T06:13:39.233735+00:00",
+  "ended_at_utc": "2026-12-01T06:15:31.786867+00:00"
+}

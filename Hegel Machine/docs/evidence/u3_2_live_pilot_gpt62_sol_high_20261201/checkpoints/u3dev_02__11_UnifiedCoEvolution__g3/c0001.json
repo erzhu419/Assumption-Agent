@@ -1,0 +1,181 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "2587e245291244a5b92d5be61fdcd863",
+  "run_id": "587bec3f364e6574",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "cf71ca46315eede9b9ec25ca3ea63003c1bcae4cca16168cccaec3d357f939fc",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_587bec3f364e6574_c0001_qun8944z",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2587e245291244a5b92d5be61fdcd863",
+      "attempt_uuid": "742f4ea896c64f40b765f96f63cc85f9",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_02_obs_07",
+      "base_theory_sha256": "cf71ca46315eede9b9ec25ca3ea63003c1bcae4cca16168cccaec3d357f939fc",
+      "request_sha256": "7147d5d8ea4ebcb949b6959a49f79e63e7919bc1cf855437769f2ab45dbaff91",
+      "known_usage": {
+        "input_tokens": 18935,
+        "cached_input_tokens": 0,
+        "output_tokens": 5288,
+        "scope1_v2_cost_units": 40087.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 40087.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cff1160ecf2e93e1d5611c6362143c77c33c2cf0cf8d534adc6e7c7e450c95a9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_02__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "870baab140ce619effb8c9eff12dc0596efbfa7fb1f2cd1b7a958c0a3db94cb9",
+  "mode": "live",
+  "prompt_tokens": 18935,
+  "uncached_prompt_tokens": 18935,
+  "cached_tokens": 0,
+  "completion_tokens": 5288,
+  "total_tokens": 24223,
+  "proxy_v1_u_025c_1o": 24223,
+  "proxy_v2_u_010c_4o": 40087,
+  "scope1_v2_cost_units": 40087.0,
+  "wall_ms": 135832.26,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The less negative responses at high m_1, despite larger m_0 in several comparisons, suggest that m_1 suppresses the magnitude of the driver response. Reciprocal attenuation with a baseline is consistent with the six points after rescaling the established c_01 curve. The zero-baseline candidate tests whether the offset is needed: the smallest m_0 is 0.15, so none of the observations directly fixes the intercept. Both candidates retain the verified saturation and turnover in c_01 and leave all earlier domains unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cf71ca46315eede9b9ec25ca3ea63003c1bcae4cca16168cccaec3d357f939fc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * m_0) / (1 + k2 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.25,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_6 reuses c_01 with a negative output gain and reciprocal attenuation by m_1. This is the zero-baseline hypothesis.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero at any fixed nonnegative m_1.",
+          "regime": "m_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The response becomes less negative, with progressively smaller changes per unit increase in m_1.",
+          "regime": "m_1 increases at fixed m_0 where c_01 is positive"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cf71ca46315eede9b9ec25ca3ea63003c1bcae4cca16168cccaec3d357f939fc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * m_0) / (1 + k2 * m_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.25,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation acts on the rescaled c_01 response, while an additive baseline remains independent of both inputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves measured at different m_1 values converge to the same fitted baseline, which need not be zero.",
+          "regime": "m_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The reciprocal of the response magnitude after baseline subtraction is affine in m_1.",
+          "regime": "m_1 is swept at fixed m_0 with a nonzero driver response"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7147d5d8ea4ebcb949b6959a49f79e63e7919bc1cf855437769f2ab45dbaff91",
+  "started_at_utc": "2026-12-01T06:24:23.082887+00:00",
+  "ended_at_utc": "2026-12-01T06:26:28.981281+00:00"
+}

@@ -1,0 +1,266 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "babf382283e745d8b14123f09017d292",
+  "run_id": "f9878e74c782e9a6",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_00_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "339fe41d8a174fae67cb59038347ec5d558ef143dc793d0a0b0115ca96108ca7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f9878e74c782e9a6_c0003_8taevlg6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "babf382283e745d8b14123f09017d292",
+      "attempt_uuid": "532458ac159840c09fdbcf1804e7f646",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_00_obs_06",
+      "base_theory_sha256": "339fe41d8a174fae67cb59038347ec5d558ef143dc793d0a0b0115ca96108ca7",
+      "request_sha256": "e1d18c1403e9378014c84c48384a0699af1954464287bac7b71bc6ab69a38a16",
+      "known_usage": {
+        "input_tokens": 19263,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4227,
+        "scope1_v2_cost_units": 28683.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28683.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "88fca3ce843b1162062888be64678cffa2b7a0e945a0cab25eb224412aa61b95",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_00__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2a750dfba30ac5741481c97faff5bf28d83c758355699dca2a0ffb5bd0fa465f",
+  "mode": "live",
+  "prompt_tokens": 19263,
+  "uncached_prompt_tokens": 10943,
+  "cached_tokens": 8320,
+  "completion_tokens": 4227,
+  "total_tokens": 23490,
+  "proxy_v1_u_025c_1o": 17250,
+  "proxy_v2_u_010c_4o": 28683,
+  "scope1_v2_cost_units": 28683.0,
+  "wall_ms": 121594.8,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_0 batch closely follows c_01. Over the newly sampled m_0 range, the deficit relative to c_01 rises almost linearly, from about 0.07 to 0.28, while m_1 varies without an evident residual pattern. This favors retaining the short-range response and adding a late loss rather than shifting the baseline or installing a guarded exception. The gap between batches leaves the onset shape unresolved. The shared revision tests transfer against every caller without treating the unverified wormholes as evidence.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "339fe41d8a174fae67cb59038347ec5d558ef143dc793d0a0b0115ca96108ca7",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_4"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(m_0) + B * (m_0 - t + abs(m_0 - t))",
+      "linear_parameters": [
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "t"
+      ],
+      "parameter_constraints": {
+        "B": [
+          -0.25,
+          0.0
+        ],
+        "t": [
+          0.8,
+          2.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Keep c_01 as the short-range response in dom_0 and add a continuous loss that grows linearly once m_0 passes a fitted onset. No separate regime guard is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Below the fitted onset, the response equals c_01(m_0) and approaches zero as m_0 approaches zero.",
+          "regime": "Low m_0"
+        },
+        {
+          "expected_behavior": "The deficit relative to c_01 grows linearly with m_0, with no systematic dependence on m_1.",
+          "regime": "Above the fitted onset"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "339fe41d8a174fae67cb59038347ec5d558ef143dc793d0a0b0115ca96108ca7",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_4"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(m_0) + B * log1p(exp(8 * (m_0 - t)))",
+      "linear_parameters": [
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "t"
+      ],
+      "parameter_constraints": {
+        "B": [
+          -0.25,
+          0.0
+        ],
+        "t": [
+          0.8,
+          2.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth onset can preserve the earlier saturation curve and explain the late decline without asserting an abrupt change in slope inside the unsampled interval.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The deficit relative to c_01 increases smoothly through the onset, with no kink.",
+          "regime": "Measurements near the fitted onset"
+        },
+        {
+          "expected_behavior": "Once c_01 is nearly saturated, the response approaches a constant negative slope.",
+          "regime": "Upper observed m_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "339fe41d8a174fae67cb59038347ec5d558ef143dc793d0a0b0115ca96108ca7",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_4"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(s * m_0) + B * m_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "B": [
+          -0.5,
+          0.0
+        ],
+        "s": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rescaled c_01 response opposed by a linear loss may explain both dom_0 batches without introducing an onset parameter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The loss is already present and proportional to m_0; the response rises from zero because the saturating component initially grows faster.",
+          "regime": "Low m_0"
+        },
+        {
+          "expected_behavior": "The slope decreases smoothly through zero to a negative value, with no distinct onset.",
+          "regime": "Between the historical and current driver ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "339fe41d8a174fae67cb59038347ec5d558ef143dc793d0a0b0115ca96108ca7",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_4"
+      ],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Revise c_01 in place to test whether the late loss is shared. The other callers have so far sampled lower effective inputs, where the revised law reduces to the original saturating form.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The shared correction vanishes and all historical callers remain within their existing tolerances.",
+          "regime": "Callers below the fitted onset in concept-input units"
+        },
+        {
+          "expected_behavior": "The response departs from its saturating curve at the same effective input as dom_0; a negative output scale reverses the direction of the departure.",
+          "regime": "A transferred caller observed above the fitted onset"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0)) - q0 * (__a0 - t + abs(__a0 - t))",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "q0",
+          "t"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.5,
+            8.0
+          ],
+          "p1": [
+            0.2,
+            5.0
+          ],
+          "q0": [
+            0.0,
+            0.25
+          ],
+          "t": [
+            0.8,
+            2.6
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e1d18c1403e9378014c84c48384a0699af1954464287bac7b71bc6ab69a38a16",
+  "started_at_utc": "2026-12-01T06:19:35.375843+00:00",
+  "ended_at_utc": "2026-12-01T06:21:27.023929+00:00"
+}

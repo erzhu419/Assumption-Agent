@@ -1,0 +1,201 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "5028c739d9144861b946550308439715",
+  "run_id": "ed845fc9d98764a9",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ed845fc9d98764a9_c0002_ae0dzhxu",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5028c739d9144861b946550308439715",
+      "attempt_uuid": "3e8220f04db74ec3aa9d09a43d68de6c",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_01_obs_01",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "10ac7c24abf0309d9df7112ac201a5eceb219a3ffca32819ef3f55606219afd3",
+      "known_usage": {
+        "input_tokens": 11918,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4983,
+        "scope1_v2_cost_units": 24362.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24362.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "22ab9a73acb21bb8971f5e25264fc2ba0bef9d7fec25241a23f00757c4a13eeb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_01__11_UnifiedCoEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9f117adfc02f6e80fe432607914a252427a5bab6b67a8cf28dd337e28b69e543",
+  "mode": "live",
+  "prompt_tokens": 11918,
+  "uncached_prompt_tokens": 3598,
+  "cached_tokens": 8320,
+  "completion_tokens": 4983,
+  "total_tokens": 16901,
+  "proxy_v1_u_025c_1o": 10661,
+  "proxy_v2_u_010c_4o": 24362,
+  "scope1_v2_cost_units": 24362.0,
+  "wall_ms": 126169.02,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The low-driver observations in both domains are consistent with a rise from zero, so no intercept is needed in the first test. The dom_1 increments shrink steadily, while the high-n_p intervention points in dom_0 decline slightly as n_p increases. A saturating exponential alone cannot predict that decline. Subtracting a linear term allows one smooth curve to cover both regimes. The atomic proposal tests whether separate input and output scales suffice while holding the curve shape shared across all three batches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may share a rise-and-turnover curve: a saturating rise opposed by a linear decline, with the same dimensionless decline coefficient after rescaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero with positive slope and has exactly one maximum for nonnegative input. The maximum occurs at the same scaled input in both domains.",
+          "regime": "Nonnegative scaled driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0) - r * __a0",
+        "parameter_names": [
+          "r"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "r": [
+            0.02,
+            0.25
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_turnover(k1 * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.4,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "q_n drives the response in dom_1. This batch samples the rising branch; the rise slows near the upper end without requiring an offset or a q_m term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains increasing, but equal increments of q_n produce smaller gains near the upper end than near the lower end. At fixed q_n, changing q_m does not change the predicted mean.",
+          "regime": "Observed q_n range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_turnover(k1 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.4,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same curve, rescaled on n_p, explains the early rise and the slightly declining response in the high-n_p intervention batch without an n_q term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing n_p from about 2.17 to 2.24 lowers the response slightly. At fixed n_p, changing n_q does not change the predicted mean.",
+          "regime": "High-n_p intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "10ac7c24abf0309d9df7112ac201a5eceb219a3ffca32819ef3f55606219afd3",
+  "started_at_utc": "2026-12-01T06:15:34.336175+00:00",
+  "ended_at_utc": "2026-12-01T06:17:30.560433+00:00"
+}

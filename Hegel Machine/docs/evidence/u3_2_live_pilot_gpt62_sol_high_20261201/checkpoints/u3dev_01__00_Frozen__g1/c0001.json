@@ -1,0 +1,249 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "62de390e26134363bb44c1a7986066b2",
+  "run_id": "abe221f6bd37976e",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_01_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_abe221f6bd37976e_c0001_jww0gkbs",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "62de390e26134363bb44c1a7986066b2",
+      "attempt_uuid": "0bb5ba1311d74275a59a2ed327f0a25f",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_01_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a8eda73c4d46f1152f393b3d2361ad555cec54310b7277f5095147d0770c859a",
+      "known_usage": {
+        "input_tokens": 10720,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6123,
+        "scope1_v2_cost_units": 27724.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27724.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e73abe3c7a3c5af747285582ece0bc5a2c413af026a754808dabecdeec3a110c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_01__00_Frozen__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d00550083460b421b956e51689399360a638554ae316d1fb89c0b36a0543964d",
+  "mode": "live",
+  "prompt_tokens": 10720,
+  "uncached_prompt_tokens": 2400,
+  "cached_tokens": 8320,
+  "completion_tokens": 6123,
+  "total_tokens": 16843,
+  "proxy_v1_u_025c_1o": 10603,
+  "proxy_v2_u_010c_4o": 27724,
+  "scope1_v2_cost_units": 27724.0,
+  "wall_ms": 149576.25,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "All 20 observations in dom_2 show a smooth decline that flattens as s_0 increases. The data do not show a sharp boundary or clear evidence of an s_1 effect. There are no earlier batches or donor nodes. The simplest candidate has a zero intercept; the alternatives test whether the data justify a free baseline or a different rate of approach to the plateau. Neither the intercept nor the far tail is directly observed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential approach to a negative plateau explains the observed decline using s_0 alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero, with a finite initial slope.",
+          "regime": "s_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to decline toward a finite plateau, with its remaining distance from that plateau shrinking at a constant fractional rate per unit increase in s_0.",
+          "regime": "s_0 extends beyond the observed upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * s_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline allows a nonzero response at s_0 = 0 without changing the exponential approach to saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline c0 rather than being forced to zero.",
+          "regime": "New measurements closer to s_0 = 0"
+        },
+        {
+          "expected_behavior": "Varying s_1 produces no systematic response shift at fixed s_0.",
+          "regime": "Matched s_0 and varied s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0 - k2 * s_0**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic term in the exponent tests whether the response closes the remaining gap to its plateau faster at larger s_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive k2, equal increments of s_0 remove a larger fraction of the remaining plateau gap at higher s_0, even as the absolute response change shrinks in the tail.",
+          "regime": "Upper observed range and extension beyond it"
+        },
+        {
+          "expected_behavior": "The response approaches zero and its initial slope is A * k1.",
+          "regime": "s_0 approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0)) / (1 + b1 * exp(-k1 * s_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "b1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "b1": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A normalized sigmoid can broaden the shoulder while retaining an exponential tail, unlike the quadratic-exponent model.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to zero and departs smoothly, with initial slope A * k1 / (1 + b1).",
+          "regime": "s_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The fractional rate of gap closure tends to the finite value k1 rather than continuing to increase.",
+          "regime": "s_0 well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a8eda73c4d46f1152f393b3d2361ad555cec54310b7277f5095147d0770c859a",
+  "started_at_utc": "2026-12-01T06:17:56.359969+00:00",
+  "ended_at_utc": "2026-12-01T06:20:13.484351+00:00"
+}

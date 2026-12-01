@@ -1,0 +1,271 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "ae62733dc40e4168bea2d03d70838c6b",
+  "run_id": "1f23accd1e3c6495",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_04_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1f23accd1e3c6495_c0001_324otw62",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ae62733dc40e4168bea2d03d70838c6b",
+      "attempt_uuid": "971a1897e30348739f97553c806bc6b2",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_04_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "44f1fbee95e9ad1e01ac1775295a12c7c9200f7dbb00a4570cd8057e90905390",
+      "known_usage": {
+        "input_tokens": 10304,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4836,
+        "scope1_v2_cost_units": 22160.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22160.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a91b6dcaad5d2213420889f57899cccfb4cb380eb45e875464db131348f7b39d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_04__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "54232cbc7c8997711d6ecb2d53790a18ef8d655cb97a13297d75339cb955fc0d",
+  "mode": "live",
+  "prompt_tokens": 10304,
+  "uncached_prompt_tokens": 1984,
+  "cached_tokens": 8320,
+  "completion_tokens": 4836,
+  "total_tokens": 15140,
+  "proxy_v1_u_025c_1o": 8900,
+  "proxy_v2_u_010c_4o": 22160,
+  "scope1_v2_cost_units": 22160.0,
+  "wall_ms": 121758.19,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Multiplying the six observed responses by 1 + f_1 gives a smooth, increasing sequence that levels off as f_0 increases. This favors a single separable saturation law over a split into regimes. There is no earlier batch or compatible donor, so the candidates specialize the new domain. The lowest observed f_0 is positive, leaving the zero-input baseline untested; measurements near zero and beyond the current maximum would distinguish the alternatives.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0)) / (1 + f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation in f_0 and reciprocal attenuation in f_1 explain the batch without an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero and rises toward a plateau.",
+          "regime": "Sweep f_0 at fixed f_1."
+        },
+        {
+          "expected_behavior": "Multiplying the response by 1 + f_1 recovers the same saturation curve for all f_1 values.",
+          "regime": "Repeat the f_0 sweep at several f_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0)) / (1 + k2 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ],
+        "k2": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same zero-origin saturation law may require an independently fitted attenuation scale for f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response ratio between two f_1 levels is constant across positive f_0 values, but need not equal the ratio predicted by unit-scale attenuation.",
+          "regime": "Measure responses at the same positive f_0 values and two distinct f_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * f_0)) / (1 + k2 * f_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ],
+        "k2": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common background level may persist even when the saturating contribution is suppressed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All f_1 levels converge to the same fitted background rather than necessarily to zero.",
+          "regime": "Take f_0 toward zero at several fixed f_1 levels."
+        },
+        {
+          "expected_behavior": "The response approaches the same background as in the near-zero f_0 measurements.",
+          "regime": "Increase f_1 at fixed positive f_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * f_0**p / ((h + f_0**p) * (1 + k2 * f_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "h",
+        "p",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "h": [
+          0.01,
+          20.0
+        ],
+        "p": [
+          0.25,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A Hill response is a competing zero-origin law that approaches its plateau algebraically instead of exponentially.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The remaining gap to the plateau decays as an inverse power of f_0 rather than exponentially.",
+          "regime": "Extend f_0 well above its observed maximum at fixed f_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "44f1fbee95e9ad1e01ac1775295a12c7c9200f7dbb00a4570cd8057e90905390",
+  "started_at_utc": "2026-12-01T06:24:24.640920+00:00",
+  "ended_at_utc": "2026-12-01T06:26:16.465237+00:00"
+}

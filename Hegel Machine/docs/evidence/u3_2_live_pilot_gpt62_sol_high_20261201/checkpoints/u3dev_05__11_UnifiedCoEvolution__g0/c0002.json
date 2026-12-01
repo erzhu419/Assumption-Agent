@@ -1,0 +1,224 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "2714f03ce56b4d07850a03549d4feac2",
+  "run_id": "cefec968b8a3ea16",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_05_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "24cce89325d998b4ef67664b566f70e6de59604d9da9eb9b58d5b556f5ec5469",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cefec968b8a3ea16_c0002_rydkm9d4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2714f03ce56b4d07850a03549d4feac2",
+      "attempt_uuid": "d0115bae033b4e19bd342de55f9d4c34",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_05_obs_01",
+      "base_theory_sha256": "24cce89325d998b4ef67664b566f70e6de59604d9da9eb9b58d5b556f5ec5469",
+      "request_sha256": "838563b0fd7955e4927a8a2bfeb894754a07d939cb3b08a3fd921f2debb144bf",
+      "known_usage": {
+        "input_tokens": 12313,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4468,
+        "scope1_v2_cost_units": 22697.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22697.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b039f9fea1a5161dc502beeac8188b0f54d378e1ccab51b6c2f9a16773f0a255",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_05__11_UnifiedCoEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "52a4f1a1b36028d1e845474eecec03e3dedc7f7f8f813e1e96c9ae29297874db",
+  "mode": "live",
+  "prompt_tokens": 12313,
+  "uncached_prompt_tokens": 3993,
+  "cached_tokens": 8320,
+  "completion_tokens": 4468,
+  "total_tokens": 16781,
+  "proxy_v1_u_025c_1o": 10541,
+  "proxy_v2_u_010c_4o": 22697,
+  "scope1_v2_cost_units": 22697.0,
+  "wall_ms": 126176.16,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_1 rises with k_b at a diminishing rate despite changes in k_a. Its response is higher than dom_0's at comparable driver values, so a common shape is more plausible than identical coefficients. Test direct transfer first, then jointly test one shared curve with domain-specific scales. The high-p_0 intervention constrains the descending branch; measurements beyond dom_1's current range can distinguish a shared turnover from simple saturation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "24cce89325d998b4ef67664b566f70e6de59604d9da9eb9b58d5b556f5ec5469",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the established exponential rise opposed by a linear term transfers to dom_1, with k_b as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law must reproduce the increasing but flattening response within tolerance without changing the validated dom_0 fit.",
+          "regime": "Observed k_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "24cce89325d998b4ef67664b566f70e6de59604d9da9eb9b58d5b556f5ec5469",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Define a shared response that starts at zero, rises with diminishing slope, and eventually turns down as the linear opposing term dominates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling the driver and response, both domains follow the same strictly concave curve, with the same peak in reference coordinates if the fitted linear term is negative.",
+          "regime": "Nonnegative driver values, including extensions beyond the observed rising branch"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_brake",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "Aref * (1 - exp(-kref * __a0)) + Bref * __a0",
+        "parameter_names": [
+          "Aref",
+          "Bref",
+          "kref"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "Aref": [
+            0.01,
+            12.0
+          ],
+          "Bref": [
+            -4.0,
+            0.0
+          ],
+          "kref": [
+            0.05,
+            8.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_brake"
+    },
+    {
+      "base_theory_sha256": "24cce89325d998b4ef67664b566f70e6de59604d9da9eb9b58d5b556f5ec5469",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_exp_brake(p_0)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use dom_0 as the reference for the shared law, preserving its original driver and response scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The model retains the rise at smaller p_0 and the decline across the three high-p_0 query points, without relying on p_1.",
+          "regime": "Both historical batches, including the p_0 intervention"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_brake"
+    },
+    {
+      "base_theory_sha256": "24cce89325d998b4ef67664b566f70e6de59604d9da9eb9b58d5b556f5ec5469",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "T * c_exp_brake(s * k_b)",
+      "linear_parameters": [
+        "T"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "T": [
+          0.01,
+          null
+        ],
+        "s": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Account for dom_1 with positive input and output scales on the shared law, without an offset or a k_a term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed k_b, varying k_a does not systematically change the response; the response approaches zero as k_b approaches zero.",
+          "regime": "Independent variation of k_a and measurements near k_b = 0"
+        },
+        {
+          "expected_behavior": "The curve turns down beyond the observed rising range. Its peak occurs at the dom_0 peak driver divided by the fitted input scale s.",
+          "regime": "Extended measurements above the current k_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_brake"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "838563b0fd7955e4927a8a2bfeb894754a07d939cb3b08a3fd921f2debb144bf",
+  "started_at_utc": "2026-12-01T06:15:09.474880+00:00",
+  "ended_at_utc": "2026-12-01T06:17:08.210809+00:00"
+}

@@ -1,0 +1,157 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "fe62914b331b4563b344b10517b6e1a0",
+  "run_id": "8b8832aecfec1cf3",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_02_obs_09",
+  "step_index": 9,
+  "domain": "dom_7",
+  "base_theory_sha256": "0295f7d630b18f519b2ad03c7c84329c71f208a2077dcf9d75e826a3696e304d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8b8832aecfec1cf3_c0003_vsonq5cg",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fe62914b331b4563b344b10517b6e1a0",
+      "attempt_uuid": "3803d6c50b8440a5bb0a1df554a3adc1",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_02_obs_09",
+      "base_theory_sha256": "0295f7d630b18f519b2ad03c7c84329c71f208a2077dcf9d75e826a3696e304d",
+      "request_sha256": "7a655b4634d0bab83b94caddf2fa67f03a27c4bc66919f5c8d78050816586b12",
+      "known_usage": {
+        "input_tokens": 12762,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1137,
+        "scope1_v2_cost_units": 9822.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9822.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4c5a360b6157fcc7233b4ccb71c68c5df40beaf9a8c7ee21aa2120f0fb963d16",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_02__01_PolicyEvolution__g3/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e3b8f3913c3358045e3772f044b09c2f6b6f45e6d1fa23493ae13d51027a83ff",
+  "mode": "live",
+  "prompt_tokens": 12762,
+  "uncached_prompt_tokens": 4442,
+  "cached_tokens": 8320,
+  "completion_tokens": 1137,
+  "total_tokens": 13899,
+  "proxy_v1_u_025c_1o": 7659,
+  "proxy_v2_u_010c_4o": 9822,
+  "scope1_v2_cost_units": 9822.0,
+  "wall_ms": 33157.26,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_7 batch is nearly linear through the origin with slope about 4.1. The extended batch shows an oscillation of amplitude about 2 and angular frequency about 2, consistent with that initial slope. Its nearly symmetric extrema and declining response beyond the second crest favor a zero-offset sinusoid over a regime split. There is no clear need for p_1 or evidence for transferring this law to dom_6.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0295f7d630b18f519b2ad03c7c84329c71f208a2077dcf9d75e826a3696e304d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_6"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          1.7,
+          2.4
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single sinusoid in p_0 explains both batches in dom_7. The earlier linear fit is its near-zero limit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A * k1.",
+          "regime": "p_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The response has downward and upward zero crossings near p_0 = 1.54 and 3.08, respectively, then falls after a second crest near 3.85.",
+          "regime": "Extended p_0 range"
+        },
+        {
+          "expected_behavior": "Changing p_1 does not systematically change the response.",
+          "regime": "Fixed p_0 with varying p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0295f7d630b18f519b2ad03c7c84329c71f208a2077dcf9d75e826a3696e304d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_6"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          1.7,
+          2.4
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same sinusoid allows a constant baseline if joint fitting reveals a systematic vertical offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline c0 around which the wide-range oscillation is centered.",
+          "regime": "p_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The two crests have the same height, and the intervening trough lies equally far below c0.",
+          "regime": "Wide-range extrema"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7a655b4634d0bab83b94caddf2fa67f03a27c4bc66919f5c8d78050816586b12",
+  "started_at_utc": "2026-12-01T06:27:07.544005+00:00",
+  "ended_at_utc": "2026-12-01T06:27:38.207736+00:00"
+}

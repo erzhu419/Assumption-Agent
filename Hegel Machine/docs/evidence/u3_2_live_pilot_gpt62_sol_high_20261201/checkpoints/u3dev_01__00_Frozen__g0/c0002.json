@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "e48fe5e371234b369d870a9e66e0ecd0",
+  "run_id": "35366090f7fa8aa0",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_35366090f7fa8aa0_c0002_2azx46hw",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e48fe5e371234b369d870a9e66e0ecd0",
+      "attempt_uuid": "af8f613b322e40feb68d3d5f8b98d41b",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_01_obs_01",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "10ac7c24abf0309d9df7112ac201a5eceb219a3ffca32819ef3f55606219afd3",
+      "known_usage": {
+        "input_tokens": 11920,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5922,
+        "scope1_v2_cost_units": 28120.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28120.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "22fe333022576b9cee6e855e1a3aa352091b2a817d0bddb2e48a81ccf1cb8c1c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_01__00_Frozen__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9f117adfc02f6e80fe432607914a252427a5bab6b67a8cf28dd337e28b69e543",
+  "mode": "live",
+  "prompt_tokens": 11920,
+  "uncached_prompt_tokens": 3600,
+  "cached_tokens": 8320,
+  "completion_tokens": 5922,
+  "total_tokens": 17842,
+  "proxy_v1_u_025c_1o": 11602,
+  "proxy_v2_u_010c_4o": 28120,
+  "scope1_v2_cost_units": 28120.0,
+  "wall_ms": 155784.63,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response divided by its driver is consistent with an inverse fourth power of an affine function of that driver in both domains. This gives a single smooth law that can account for the flattening in dom_1 and the decline across the high-input intervention in dom_0. The small-input observations support testing the zero-offset form first.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains are consistent with one response shape after rescaling the driver and output separately for each domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The two responses collapse onto the same curve, rising to a single maximum at normalized input 1/3 and then declining.",
+          "regime": "After applying the fitted input and output scales for each domain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0)**4",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_turnover(k1 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.03,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response in dom_0 depends on n_p; the same smooth law accounts for the rising historical observations and the decline in the high-input intervention.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases as n_p increases, without a separate intervention rule.",
+          "regime": "High-n_p interventions beyond the fitted peak"
+        },
+        {
+          "expected_behavior": "Changing n_q produces no systematic response shift.",
+          "regime": "Fixed n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_turnover(k1 * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.03,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The flattening in dom_1 is consistent with the rising side of the same turnover curve, driven by q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly, with no additive offset.",
+          "regime": "q_n approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks and then declines rather than approaching a positive plateau.",
+          "regime": "q_n extends beyond the observed range and past 1/(3*k1)"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "10ac7c24abf0309d9df7112ac201a5eceb219a3ffca32819ef3f55606219afd3",
+  "started_at_utc": "2026-12-01T06:15:32.883579+00:00",
+  "ended_at_utc": "2026-12-01T06:17:56.273709+00:00"
+}

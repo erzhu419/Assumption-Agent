@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "d38d2fffddcb4b198dab356d7f5346dc",
+  "run_id": "925e4321e0dfcd1c",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_03_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "6ba9e0bf542a465833026e62d15f990c3d32405c9697236e0531e86339cbed23",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_925e4321e0dfcd1c_c0002_astop2vg",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d38d2fffddcb4b198dab356d7f5346dc",
+      "attempt_uuid": "1cc38e266ec74495b3f7dd755ac762c9",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_03_obs_05",
+      "base_theory_sha256": "6ba9e0bf542a465833026e62d15f990c3d32405c9697236e0531e86339cbed23",
+      "request_sha256": "dc4e21875f023320eb7eeffc60b3995cae5096b888b383c6928f06de2883fdfc",
+      "known_usage": {
+        "input_tokens": 15091,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3795,
+        "scope1_v2_cost_units": 22783.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22783.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f0ac49f14fac161fb61e8511e9aa8498d156a3c14a323ae4f82c83a14ca124da",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_03__11_UnifiedCoEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c81d96ce3ad19b73d22028f661a82c0ef84d880f69a0d82706ff5dfba110fcdb",
+  "mode": "live",
+  "prompt_tokens": 15091,
+  "uncached_prompt_tokens": 6771,
+  "cached_tokens": 8320,
+  "completion_tokens": 3795,
+  "total_tokens": 18886,
+  "proxy_v1_u_025c_1o": 12646,
+  "proxy_v2_u_010c_4o": 22783,
+  "scope1_v2_cost_units": 22783.0,
+  "wall_ms": 99028.45,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 donor has the right qualitative shape, but the reported transfer RMSE of 0.107896 exceeds the dom_5 tolerance of 0.095. Test the simpler direct transfer first, then test whether the same kernel works with independently fitted scales and amplitudes. The dom_0 preview supports the kernel with a constant amplitude, giving the joint candidate a chance to resolve historical explanation debt without changing dom_4.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6ba9e0bf542a465833026e62d15f990c3d32405c9697236e0531e86339cbed23",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 response transfers directly to dom_5, with s_1 as the driver and s_2 as the amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law predicts the six dom_5 observations at or below the 0.095 RMSE tolerance while preserving the historical dom_4 fit.",
+          "regime": "Observed dom_5 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6ba9e0bf542a465833026e62d15f990c3d32405c9697236e0531e86339cbed23",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A normalized damped-rise kernel captures the shared response shape independently of domain-specific scales and amplitudes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response starts at zero, rises to a single peak at input 1/3, then decays with an inverse-cubic tail.",
+          "regime": "Nonnegative normalized input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_damped_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0/(1 + __a0)**4",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "damped_rise_reuse"
+    },
+    {
+      "base_theory_sha256": "6ba9e0bf542a465833026e62d15f990c3d32405c9697236e0531e86339cbed23",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B*s_2)*c_damped_rise(k1*s_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          0.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_5 uses the shared kernel with its own driver scale and an amplitude affine in s_2; neither an offset nor an s_0 term is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed s_2 the response approaches zero with s_1, and changing s_2 changes its amplitude but not the driver value at which its magnitude peaks.",
+          "regime": "Nonnegative s_1 with s_2 held fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "damped_rise_reuse"
+    },
+    {
+      "base_theory_sha256": "6ba9e0bf542a465833026e62d15f990c3d32405c9697236e0531e86339cbed23",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_damped_rise(k1*b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          0.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_0 uses the same kernel with a constant amplitude and its own driver scale; the preview does not require b_v or an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with b_u across the historical batch and fits it within the 0.06 RMSE tolerance without using b_v.",
+          "regime": "Historical dom_0 driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "damped_rise_reuse"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dc4e21875f023320eb7eeffc60b3995cae5096b888b383c6928f06de2883fdfc",
+  "started_at_utc": "2026-12-01T06:26:35.303290+00:00",
+  "ended_at_utc": "2026-12-01T06:28:06.830204+00:00"
+}

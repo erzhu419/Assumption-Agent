@@ -1,0 +1,149 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a534358461d046e7a5530881d39d2b4d",
+  "run_id": "f302174c54d7dcb2",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_05_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "7a5d617e7ed4c62bf468e6c79f80b17f64a5776f101cfb359053bb4a9df7c6a3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f302174c54d7dcb2_c0002_z11p_5ne",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a534358461d046e7a5530881d39d2b4d",
+      "attempt_uuid": "2c8403109b3344e190374ca1226106b7",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_05_obs_08",
+      "base_theory_sha256": "7a5d617e7ed4c62bf468e6c79f80b17f64a5776f101cfb359053bb4a9df7c6a3",
+      "request_sha256": "9ac4f233f5264b35a8a9073d6abf7a3f58cbb4036b14bb0e5b4a143c1cf9f0fd",
+      "known_usage": {
+        "input_tokens": 11398,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1794,
+        "scope1_v2_cost_units": 11086.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11086.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a747074fc3628a4ed3a2cc42bfcc381b629d12c420f28178948fef675fdfb337",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_05__00_Frozen__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cc81e5f1daaed9f575e16f6143ce8251fe56981acf1293837f965858c07eab72",
+  "mode": "live",
+  "prompt_tokens": 11398,
+  "uncached_prompt_tokens": 3078,
+  "cached_tokens": 8320,
+  "completion_tokens": 1794,
+  "total_tokens": 13192,
+  "proxy_v1_u_025c_1o": 6952,
+  "proxy_v2_u_010c_4o": 11086,
+  "scope1_v2_cost_units": 11086.0,
+  "wall_ms": 61918.36,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_7, all five y/c_0 ratios lie between 4.93 and 4.99 despite substantial variation in c_1. This supports proportionality over the observed range but does not establish a zero baseline, so an affine fit is the second candidate. The reported dom_6 donor match has RMSE 0.068155, above the 0.06 tolerance. Both candidates leave the validated dom_6 explanation unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7a5d617e7ed4c62bf468e6c79f80b17f64a5776f101cfb359053bb4a9df7c6a3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * c_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": -10
+        },
+        {
+          "field": "c_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Over the observed range, the response is proportional to c_0 and needs no c_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as c_0 tends to zero, and y/c_0 stays approximately constant through the upper end of the observed range.",
+          "regime": "Sweep c_0 from near zero through 0.089 at fixed c_1."
+        },
+        {
+          "expected_behavior": "The response does not change systematically.",
+          "regime": "Vary c_1 across its observed range at fixed c_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7a5d617e7ed4c62bf468e6c79f80b17f64a5776f101cfb359053bb4a9df7c6a3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * c_0 + B",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": -10
+        },
+        {
+          "field": "c_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response allows a nonzero baseline without introducing a c_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline; repeated measurements can distinguish it from zero if precision is sufficient.",
+          "regime": "Measure near c_0 = 0 at fixed c_1."
+        },
+        {
+          "expected_behavior": "Equal increments in c_0 give equal increments in the response.",
+          "regime": "Sweep c_0 within the observed range at fixed c_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9ac4f233f5264b35a8a9073d6abf7a3f58cbb4036b14bb0e5b4a143c1cf9f0fd",
+  "started_at_utc": "2026-12-01T06:31:10.593265+00:00",
+  "ended_at_utc": "2026-12-01T06:32:07.454866+00:00"
+}

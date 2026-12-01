@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "7602d5ce09ec4f65acc0ac205bacc9e2",
+  "run_id": "25080eee14dbf10d",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_05_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "cbdd6e906c2689eb6f4c23a82a11054aad939176f34a72f6ea84757ca36bc8a0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_25080eee14dbf10d_c0002_nqg1caxd",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7602d5ce09ec4f65acc0ac205bacc9e2",
+      "attempt_uuid": "8adf54e3b84143148f85c748eebc2df5",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_05_obs_03",
+      "base_theory_sha256": "cbdd6e906c2689eb6f4c23a82a11054aad939176f34a72f6ea84757ca36bc8a0",
+      "request_sha256": "a57e95af6ac7ba7cb80a709d55d49bc4b642aff1f86993bec0b80d1bbc8c0b43",
+      "known_usage": {
+        "input_tokens": 14570,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2404,
+        "scope1_v2_cost_units": 16698.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16698.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0e1a33d987fe1b053aa45728c1c556b692bf3e934d51509287fbe96c7786bdfd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_05__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a8a598fdd1422b1ba85ec57c6d041427d6177764969c7c5b8a11afef7b70329",
+  "mode": "live",
+  "prompt_tokens": 14570,
+  "uncached_prompt_tokens": 6250,
+  "cached_tokens": 8320,
+  "completion_tokens": 2404,
+  "total_tokens": 16974,
+  "proxy_v1_u_025c_1o": 10734,
+  "proxy_v2_u_010c_4o": 16698,
+  "scope1_v2_cost_units": 16698.0,
+  "wall_ms": 74648.05,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the five dom_3 rows, successive slopes in v_b decrease from about 3.89 to 0.61, consistent with the rising portion of c_01. The data favor allowing a nonzero baseline but do not clearly require rescaling the input. Test donor transfer first, then output calibration alone, then input and output calibration together. None of these candidates requires revising the three validated historical domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cbdd6e906c2689eb6f4c23a82a11054aad939176f34a72f6ea84757ca36bc8a0",
+      "operation": "Unify",
+      "target_node_ids": [
+        "lift_inst_dom_1_17"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the validated dom_1 node as a donor for dom_3. Both responses rise with diminishing slope along the second feature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Varying v_a at fixed v_b does not systematically change the response.",
+          "regime": "Repeated measurements at fixed v_b within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cbdd6e906c2689eb6f4c23a82a11054aad939176f34a72f6ea84757ca36bc8a0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with its input scale unchanged and fit only the output gain and baseline for dom_3.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline as v_b approaches zero.",
+          "regime": "Nonnegative v_b below the smallest observed value of 0.12"
+        },
+        {
+          "expected_behavior": "The response peaks near v_b = 1.43 and then declines; changing the gain or baseline does not move the peak.",
+          "regime": "An extension of the v_b sweep beyond 1.15"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cbdd6e906c2689eb6f4c23a82a11054aad939176f34a72f6ea84757ca36bc8a0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow dom_3 to fit its own input scale if output gain and baseline alone do not capture the curvature. Leave c_01 and its historical callers unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has one smooth maximum at approximately 1.43 divided by the fitted input scale s, followed by a decline.",
+          "regime": "An extension of the v_b sweep through the predicted maximum"
+        },
+        {
+          "expected_behavior": "The measured response approaches the fitted baseline c0.",
+          "regime": "Nonnegative v_b approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a57e95af6ac7ba7cb80a709d55d49bc4b642aff1f86993bec0b80d1bbc8c0b43",
+  "started_at_utc": "2026-12-01T06:19:00.726800+00:00",
+  "ended_at_utc": "2026-12-01T06:20:08.024374+00:00"
+}

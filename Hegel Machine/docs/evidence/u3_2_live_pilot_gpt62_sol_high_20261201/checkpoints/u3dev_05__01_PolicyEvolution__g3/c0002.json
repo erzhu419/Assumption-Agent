@@ -1,0 +1,200 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "4608e4a4f7a34d96b3f9a00cd92cf331",
+  "run_id": "c4dbcb9c22d17def",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_05_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "78d7355e30c3a22fccacef1537113a3ab40d2a39ff05cc6b55c50fc2ddda2e0c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c4dbcb9c22d17def_c0002_eeds315c",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4608e4a4f7a34d96b3f9a00cd92cf331",
+      "attempt_uuid": "8ec9f51744924b26892ef009721c4c39",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_05_obs_08",
+      "base_theory_sha256": "78d7355e30c3a22fccacef1537113a3ab40d2a39ff05cc6b55c50fc2ddda2e0c",
+      "request_sha256": "79294f199af7c62228e90383ff84c8956d6838dee250690d3359d154bb3873be",
+      "known_usage": {
+        "input_tokens": 11430,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2565,
+        "scope1_v2_cost_units": 14202.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14202.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "239fc51ee5601090ae0e956373de20b18cea73d035f6cb01b0f07d2515a286e8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_05__01_PolicyEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cc81e5f1daaed9f575e16f6143ce8251fe56981acf1293837f965858c07eab72",
+  "mode": "live",
+  "prompt_tokens": 11430,
+  "uncached_prompt_tokens": 3110,
+  "cached_tokens": 8320,
+  "completion_tokens": 2565,
+  "total_tokens": 13995,
+  "proxy_v1_u_025c_1o": 7755,
+  "proxy_v2_u_010c_4o": 14202,
+  "scope1_v2_cost_units": 14202.0,
+  "wall_ms": 67667.59,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the five dom_7 rows, y/c_0 stays between about 4.93 and 4.98 despite nonmonotonic variation in c_1. Start with a proportional law that leaves the verified dom_6 theory intact. The alternatives test a baseline, smooth saturation, and cross-domain reuse. The reported donor RMSE of 0.065784 exceeds the 0.06 tolerance, so the shared law should be treated as a hypothesis rather than an established explanation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "78d7355e30c3a22fccacef1537113a3ab40d2a39ff05cc6b55c50fc2ddda2e0c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * c_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to c_0 explains the new domain without an intercept or a c_1 term. The observed response-to-c_0 ratios are nearly constant.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as c_0 approaches zero from above.",
+          "regime": "Near the driver origin"
+        },
+        {
+          "expected_behavior": "Changing c_1 alone does not change the mean response.",
+          "regime": "Fixed c_0 with independently varied c_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "78d7355e30c3a22fccacef1537113a3ab40d2a39ff05cc6b55c50fc2ddda2e0c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * c_0 + C",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response tests whether the apparent proportionality hides a small baseline; the observations do not include c_0 = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to the fitted baseline C, and equal increments in c_0 produce equal response increments.",
+          "regime": "At and just above c_0 = 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "78d7355e30c3a22fccacef1537113a3ab40d2a39ff05cc6b55c50fc2ddda2e0c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * tanh(k1 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The narrow c_0 range could sample the near-linear portion of a smooth saturating response. The current rows do not establish saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response initially rises in proportion to c_0, then its slope decreases and the response approaches a plateau.",
+          "regime": "A c_0 sweep from near zero to well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "78d7355e30c3a22fccacef1537113a3ab40d2a39ff05cc6b55c50fc2ddda2e0c",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_6_5"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test reuse of the donor's additive exponential and sigmoid structure under the suggested role correspondence. The reported donor match exceeds the new domain's tolerance, so transfer is unverified.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Under the suggested mapping, the response separates into a sigmoid in c_0 and an exponential contribution from c_1. The shared fit must satisfy both domains' tolerances.",
+          "regime": "Independent sweeps of c_0 and c_1 and joint verification with dom_6"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "79294f199af7c62228e90383ff84c8956d6838dee250690d3359d154bb3873be",
+  "started_at_utc": "2026-12-01T06:31:18.507456+00:00",
+  "ended_at_utc": "2026-12-01T06:32:21.118283+00:00"
+}

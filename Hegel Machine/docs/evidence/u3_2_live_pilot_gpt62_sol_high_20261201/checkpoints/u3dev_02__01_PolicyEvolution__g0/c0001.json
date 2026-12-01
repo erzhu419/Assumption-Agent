@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "7b9f952eee154e8eacf3b12f6a4fe3da",
+  "run_id": "3c0812bbe4f27abf",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_02_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3c0812bbe4f27abf_c0001_q82m2bo0",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7b9f952eee154e8eacf3b12f6a4fe3da",
+      "attempt_uuid": "ea9d24cdb21740528e03fff2ead8d1f4",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "cf6972eb90cddbed72543886a1ae5bf7d3c6fa30a5e5180e53d2a1e4a4a83c6c",
+      "known_usage": {
+        "input_tokens": 10836,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3426,
+        "scope1_v2_cost_units": 17052.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17052.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "decf6fb8d7984d2d55a5bc075b3f6bb231adbb18af474b7b72547b5842ac9e13",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_02__01_PolicyEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e3275a92a02b4fef6ae96bce8ecabda6fc1425ffa8e986858a926921d59d4f19",
+  "mode": "live",
+  "prompt_tokens": 10836,
+  "uncached_prompt_tokens": 2516,
+  "cached_tokens": 8320,
+  "completion_tokens": 3426,
+  "total_tokens": 14262,
+  "proxy_v1_u_025c_1o": 8022,
+  "proxy_v2_u_010c_4o": 17052,
+  "scope1_v2_cost_units": 17052.0,
+  "wall_ms": 98509.55,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the first batch in dom_0, the response increases with f_0 but gains steadily diminish. Nearby f_0 values give similar responses despite large changes in f_1, so neither an f_1 term nor a regime split is warranted. A zero-baseline exponential is the simplest explanation; the offset variant tests the baseline without changing the saturation mechanism.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is consistent with a saturating exponential in f_0 alone. The zero-baseline form is the simplest candidate because the smallest observed inputs are consistent with a smooth rise from zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope.",
+          "regime": "f_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "Equal increments in f_0 produce progressively smaller gains as the response approaches A.",
+          "regime": "f_0 extends beyond its observed upper range"
+        },
+        {
+          "expected_behavior": "There is no systematic change in the response.",
+          "regime": "f_1 varies at fixed f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * f_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline is a testable alternative because no observation was taken at f_0 equal to zero; the same exponential law governs the rise above that baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than being forced to zero. Measurements at and near zero distinguish the models if the baseline exceeds measurement uncertainty.",
+          "regime": "f_0 is zero or below the observed minimum"
+        },
+        {
+          "expected_behavior": "The response levels off toward c0 + A.",
+          "regime": "f_0 extends beyond its observed upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "cf6972eb90cddbed72543886a1ae5bf7d3c6fa30a5e5180e53d2a1e4a4a83c6c",
+  "started_at_utc": "2026-12-01T06:13:39.223391+00:00",
+  "ended_at_utc": "2026-12-01T06:15:10.294880+00:00"
+}

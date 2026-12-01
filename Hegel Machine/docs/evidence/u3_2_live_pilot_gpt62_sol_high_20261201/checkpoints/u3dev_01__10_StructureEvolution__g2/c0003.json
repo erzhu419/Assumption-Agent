@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "a0b1e5a829ab4546828c99b785a65994",
+  "run_id": "81bbbcac29f7d092",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_01_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "7a46c29a1323bfa9ccab9950fde23d575836c823fbe8ee10be423f3eff6b3112",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_81bbbcac29f7d092_c0003_v3g2ap91",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a0b1e5a829ab4546828c99b785a65994",
+      "attempt_uuid": "6f2902a619b849ffbc25f884660a4f21",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_01_obs_06",
+      "base_theory_sha256": "7a46c29a1323bfa9ccab9950fde23d575836c823fbe8ee10be423f3eff6b3112",
+      "request_sha256": "66c7065a32e7499f3de68a4f2272a685779cb6cfaec53c8396412d83d5751b86",
+      "known_usage": {
+        "input_tokens": 16493,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5916,
+        "scope1_v2_cost_units": 32669.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32669.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "78cb3a8de8b9c3adcddd8b4019cd88b77be7d0b2c115be4f41e699135234b8ae",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_01__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d6d43ec665dd7aa035c505de3669875390a30d772b964d84b0e0049ba6b0eaa6",
+  "mode": "live",
+  "prompt_tokens": 16493,
+  "uncached_prompt_tokens": 8173,
+  "cached_tokens": 8320,
+  "completion_tokens": 5916,
+  "total_tokens": 22409,
+  "proxy_v1_u_025c_1o": 16169,
+  "proxy_v2_u_010c_4o": 32669,
+  "scope1_v2_cost_units": 32669.0,
+  "wall_ms": 149976.38,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_0 rises in its earlier batch and declines smoothly in the extended range. The validated c_01 activation at a fixed modulator is monotone, so direct donor transfer cannot explain that reversal. Subtracting its zero-driver value isolates the reusable activation; an exponential factor adds attenuation without changing the concept or its validated callers. Dom_1 through dom_3 are compatible with the early part of this form, but their short sweeps do not independently establish turnover, so zero attenuation remains admissible. The atomic group tests all four unresolved domains together.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7a46c29a1323bfa9ccab9950fde23d575836c823fbe8ee10be423f3eff6b3112",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (c_01(0, k1 * n_p) - c_01(0, 0)) * exp(-k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise followed by exponential attenuation explains both dom_0 batches without a regime boundary or an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as n_p approaches zero and rises through the earlier sampled range.",
+          "regime": "Near-zero n_p and the earlier batch"
+        },
+        {
+          "expected_behavior": "Once activation is nearly saturated, the response declines with an approximately constant slope on a log scale and does not systematically depend on n_q.",
+          "regime": "Upper n_p range, beyond the response maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "restore_damped_activation"
+    },
+    {
+      "base_theory_sha256": "7a46c29a1323bfa9ccab9950fde23d575836c823fbe8ee10be423f3eff6b3112",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (c_01(0, k1 * q_n) - c_01(0, 0)) * exp(-k2 * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 rise is consistent with the same activation and attenuation form, with domain-specific scales and no offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed q_n, varying q_m does not shift the mean response. If the fitted attenuation is positive, extending q_n far enough reveals a turnover.",
+          "regime": "Matched q_n measurements and a sweep beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "restore_damped_activation"
+    },
+    {
+      "base_theory_sha256": "7a46c29a1323bfa9ccab9950fde23d575836c823fbe8ee10be423f3eff6b3112",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (c_01(0, k1 * s_0) - c_01(0, 0)) * exp(-k2 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_2 follows the same form with reversed response sign and domain-specific scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero from below as s_0 approaches zero, with no systematic dependence on s_1 at fixed s_0.",
+          "regime": "Near-zero s_0 and matched-driver measurements"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "restore_damped_activation"
+    },
+    {
+      "base_theory_sha256": "7a46c29a1323bfa9ccab9950fde23d575836c823fbe8ee10be423f3eff6b3112",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c0 + A * (c_01(0, k1 * m_1) - c_01(0, 0)) * exp(-k2 * m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_3 can reuse the same activation with an additive baseline; five rows do not establish a positive attenuation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At m_1 equal to zero, the response equals the fitted baseline c0. Varying m_0 at fixed m_1 leaves the mean response unchanged.",
+          "regime": "Near-zero m_1 and matched-driver measurements"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "restore_damped_activation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "66c7065a32e7499f3de68a4f2272a685779cb6cfaec53c8396412d83d5751b86",
+  "started_at_utc": "2026-12-01T06:31:31.707440+00:00",
+  "ended_at_utc": "2026-12-01T06:33:49.118538+00:00"
+}

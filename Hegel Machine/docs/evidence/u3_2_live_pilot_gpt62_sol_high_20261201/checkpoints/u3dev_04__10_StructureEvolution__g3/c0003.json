@@ -1,0 +1,145 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "11a03aed82684e4b9b5520d410f3026e",
+  "run_id": "136b2e9b1e0b7c55",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_04_obs_09",
+  "step_index": 9,
+  "domain": "dom_7",
+  "base_theory_sha256": "432ed45c7299dd2703d03cf64ffce8b45890a4a6dd87a08fc878c085b6a59113",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_136b2e9b1e0b7c55_c0003_w8au9f9m",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "11a03aed82684e4b9b5520d410f3026e",
+      "attempt_uuid": "113b831eacad436db3e741538de4d876",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_04_obs_09",
+      "base_theory_sha256": "432ed45c7299dd2703d03cf64ffce8b45890a4a6dd87a08fc878c085b6a59113",
+      "request_sha256": "ae93ff5dbf39ea469af0430c9ecc07bf99593c0dc1071a948a407e7d17b99f64",
+      "known_usage": {
+        "input_tokens": 25021,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1183,
+        "scope1_v2_cost_units": 22265.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22265.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a9f806cfea9be53738c9d126be706653030f6e255b14415979a3d6c2a4ab294a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_04__10_StructureEvolution__g3/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "65387069d28defb8896dffc5d838c6d53ddc4410dda2c0c00ed95bbd5cd7a181",
+  "mode": "live",
+  "prompt_tokens": 25021,
+  "uncached_prompt_tokens": 16701,
+  "cached_tokens": 8320,
+  "completion_tokens": 1183,
+  "total_tokens": 26204,
+  "proxy_v1_u_025c_1o": 19964,
+  "proxy_v2_u_010c_4o": 22265,
+  "scope1_v2_cost_units": 22265.0,
+  "wall_ms": 38732.81,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_7 batch samples only the near-zero region, where a sinusoid is nearly linear. The wider batch shows repeated sign changes near r_u = 1.44, 2.88, and 4.32, along with alternating peaks and troughs of similar magnitude. Neither the established saturation law nor the proposed dom_0 saturation-plus-loss donor can reproduce repeated reversals under affine rescaling. A smooth dom_7 generalization can explain both batches without a regime boundary or changes to other domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "432ed45c7299dd2703d03cf64ffce8b45890a4a6dd87a08fc878c085b6a59113",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_49"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          1.8,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single sinusoid explains both the earlier near-origin linear response and the repeated reversals in the extended range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A * k, consistent with the earlier linear fit.",
+          "regime": "r_u approaches zero"
+        },
+        {
+          "expected_behavior": "Zero crossings are equally spaced and extrema alternate between equal positive and negative magnitudes. Varying r_w at fixed r_u does not change the response.",
+          "regime": "Across successive cycles"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "432ed45c7299dd2703d03cf64ffce8b45890a4a6dd87a08fc878c085b6a59113",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_49"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k * r_u) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          1.8,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline is the smallest extension if the two batches show a consistent vertical shift from the zero-offset sinusoid.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0, which should be close to zero given the earlier observations.",
+          "regime": "r_u approaches zero"
+        },
+        {
+          "expected_behavior": "Successive peaks and troughs have the same midpoint c0 and the same peak-to-trough span.",
+          "regime": "Across successive cycles"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ae93ff5dbf39ea469af0430c9ecc07bf99593c0dc1071a948a407e7d17b99f64",
+  "started_at_utc": "2026-12-01T06:25:03.729041+00:00",
+  "ended_at_utc": "2026-12-01T06:25:37.526840+00:00"
+}

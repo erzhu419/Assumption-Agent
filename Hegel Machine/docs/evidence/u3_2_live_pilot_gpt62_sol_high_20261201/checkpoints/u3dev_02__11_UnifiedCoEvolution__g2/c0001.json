@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "deb486e8d5214a74852a3f63b6b6405d",
+  "run_id": "3295924b185af9c8",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_02_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7c12a666e91d5dae481fc7544d3553e7a4e94ea921d7c60e944b346062ea1a39",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3295924b185af9c8_c0001_efyoom21",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "deb486e8d5214a74852a3f63b6b6405d",
+      "attempt_uuid": "196d302232c9433e9d09dea16fad51d9",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_02_obs_04",
+      "base_theory_sha256": "7c12a666e91d5dae481fc7544d3553e7a4e94ea921d7c60e944b346062ea1a39",
+      "request_sha256": "c3a7e6265725fc38c6fdb91bad287560b5804ecd920fe828cd451a941957cff6",
+      "known_usage": {
+        "input_tokens": 15104,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7255,
+        "scope1_v2_cost_units": 36636.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 36636.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "52795bf95d1fc7d864a3920e85e1e24fc362b3c4b1da9a39e7b4c256e1461660",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_02__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c14adb5f4c94248cbe886b8a744d73c20bb4d4d6d2da54d7a676f0c24316b374",
+  "mode": "live",
+  "prompt_tokens": 15104,
+  "uncached_prompt_tokens": 6784,
+  "cached_tokens": 8320,
+  "completion_tokens": 7255,
+  "total_tokens": 22359,
+  "proxy_v1_u_025c_1o": 16119,
+  "proxy_v2_u_010c_4o": 36636,
+  "scope1_v2_cost_units": 36636.0,
+  "wall_ms": 166336.42,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Keep c_01 and its two validated callers unchanged. The unresolved dom_2 and dom_3 previews show sign-reversed saturation, while dom_4 requires both inputs: the effect of q_n is small at low q_m and grows as q_m increases. The joint candidate tests whether domain-specific gains, input scales, and offsets can explain all three batches without revising the shared curve.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7c12a666e91d5dae481fc7544d3553e7a4e94ea921d7c60e944b346062ea1a39",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An input rescaling and a negative output gain transfer c_01 to dom_3. The five observed points do not require a separate offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as n_q approaches zero and becomes more negative with diminishing slope magnitude as n_q increases. Varying n_p at fixed n_q has no effect.",
+          "regime": "Nonnegative n_q, including tests below the smallest observed value"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7c12a666e91d5dae481fc7544d3553e7a4e94ea921d7c60e944b346062ea1a39",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_2 follows the same saturation curve with an input rescaling, a negative output gain, and a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases toward a plateau as w_p increases and approaches a positive baseline as w_p tends to zero. Varying w_q at fixed w_p has no effect.",
+          "regime": "Nonnegative w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7c12a666e91d5dae481fc7544d3553e7a4e94ea921d7c60e944b346062ea1a39",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * q_n) * c_01(k1 * q_m) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, q_m drives saturation and q_n changes the gain of that response, rather than adding an independent response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed q_m, the response is affine in q_n. Its slope increases with q_m and approaches a plateau.",
+          "regime": "Nonnegative q_m and q_n within its observed range"
+        },
+        {
+          "expected_behavior": "The response converges to the same fitted baseline for every fixed q_n.",
+          "regime": "q_m approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c3a7e6265725fc38c6fdb91bad287560b5804ecd920fe828cd451a941957cff6",
+  "started_at_utc": "2026-12-01T06:17:11.364590+00:00",
+  "ended_at_utc": "2026-12-01T06:19:45.321689+00:00"
+}

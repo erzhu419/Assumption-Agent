@@ -1,0 +1,197 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b0406ff64a6c460fa112c99476ed0c45",
+  "run_id": "d805fe5b81db1d44",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_04_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "304eb118416ce992001dce5ed56ef46b477945f38cb7354013fffe0ba4dc1a91",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d805fe5b81db1d44_c0001_3psntzyj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b0406ff64a6c460fa112c99476ed0c45",
+      "attempt_uuid": "386ed85fff87436fa19de2feb28bb447",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_04_obs_04",
+      "base_theory_sha256": "304eb118416ce992001dce5ed56ef46b477945f38cb7354013fffe0ba4dc1a91",
+      "request_sha256": "1bb815338b243345e0a5b1deccbb7f67909f0b559b5ba94950e73ca590e2ce38",
+      "known_usage": {
+        "input_tokens": 15398,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3587,
+        "scope1_v2_cost_units": 22258.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22258.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fead4c6f6a4c07eaf7d253f1a31a8c8be7ced4753c33c93f3b8d8c9d9bc02045",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_04__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "21dc144bbe2e5886d1fa9f11b85a4413abed67ce4dfb6565ede963d990cae423",
+  "mode": "live",
+  "prompt_tokens": 15398,
+  "uncached_prompt_tokens": 7078,
+  "cached_tokens": 8320,
+  "completion_tokens": 3587,
+  "total_tokens": 18985,
+  "proxy_v1_u_025c_1o": 12745,
+  "proxy_v2_u_010c_4o": 22258,
+  "scope1_v2_cost_units": 22258.0,
+  "wall_ms": 89629.13,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, dividing the response by a saturating function of c_0 makes it approximately affine in c_1 across the batch. A direct transfer of either single-driver donor would miss that amplitude modulation. The unresolved dom_2 and dom_3 observations also show diminishing slope and can test the same saturation shape with domain-specific adaptations. The three patches form one transaction that addresses both historical debts and the current batch without changing the validated concept or its existing callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "304eb118416ce992001dce5ed56ef46b477945f38cb7354013fffe0ba4dc1a91",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (c_01(k1 * h_0) - c_01(0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the established saturation curve with a domain-specific rate and negative gain. Centering the curve at zero avoids fitting an unsupported output offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as h_0 approaches zero, then decreases toward a finite plateau.",
+          "regime": "Small and large nonnegative h_0"
+        },
+        {
+          "expected_behavior": "Changing h_1 does not systematically change the response.",
+          "regime": "Fixed h_0, varying h_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_history"
+    },
+    {
+      "base_theory_sha256": "304eb118416ce992001dce5ed56ef46b477945f38cb7354013fffe0ba4dc1a91",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c0 + A * c_01(k1 * b_v)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the established saturation curve with a domain-specific rate, positive gain, and free baseline. The five observations support diminishing slope but do not pin the baseline at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in b_v produce progressively smaller positive changes in the response.",
+          "regime": "Increasing b_v at fixed b_u"
+        },
+        {
+          "expected_behavior": "Changing b_u does not systematically change the response.",
+          "regime": "Fixed b_v, varying b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_history"
+    },
+    {
+      "base_theory_sha256": "304eb118416ce992001dce5ed56ef46b477945f38cb7354013fffe0ba4dc1a91",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * c_1) * (c_01(k1 * c_0) - c_01(0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The centered saturation curve governs dependence on c_0, while c_1 changes its amplitude linearly rather than adding a separate response or changing the saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for every fixed c_1 in the observed range, and differences between c_1 levels vanish.",
+          "regime": "c_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "Increasing c_1 lowers the response linearly; the magnitude of this slope increases with c_0 and approaches a finite limit.",
+          "regime": "Varying c_1 at several fixed positive c_0 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_history"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1bb815338b243345e0a5b1deccbb7f67909f0b559b5ba94950e73ca590e2ce38",
+  "started_at_utc": "2026-12-01T06:16:57.829005+00:00",
+  "ended_at_utc": "2026-12-01T06:18:19.958786+00:00"
+}

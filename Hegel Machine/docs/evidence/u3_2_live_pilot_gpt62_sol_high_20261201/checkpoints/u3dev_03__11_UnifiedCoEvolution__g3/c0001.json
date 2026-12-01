@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b4ec9b4499c54ba7ba8e579256a329fc",
+  "run_id": "4a3a0b4c8b85c9b3",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_03_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "e5e0fe50b09ce68bf6129f469aa90c36363f4b4eec9081e95c31e80eb4cc8566",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4a3a0b4c8b85c9b3_c0001_6s9w1x9l",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b4ec9b4499c54ba7ba8e579256a329fc",
+      "attempt_uuid": "faa0718692b14aaeac6f141db3871571",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_03_obs_07",
+      "base_theory_sha256": "e5e0fe50b09ce68bf6129f469aa90c36363f4b4eec9081e95c31e80eb4cc8566",
+      "request_sha256": "a2451eea906cd5dcd5ab4ba960040c8e08d75032dc5b7d28845ae2c86c8455b9",
+      "known_usage": {
+        "input_tokens": 19284,
+        "cached_input_tokens": 0,
+        "output_tokens": 8971,
+        "scope1_v2_cost_units": 55168.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 55168.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4c541e5402db33decbf75615ea9539b9735ea316299c834398ec79bfbe504eff",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_03__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f39947bda5dd61fdb3d63ab5f625b8ce7cd390ac5f9830dcaad8c5c4363a644a",
+  "mode": "live",
+  "prompt_tokens": 19284,
+  "uncached_prompt_tokens": 19284,
+  "cached_tokens": 0,
+  "completion_tokens": 8971,
+  "total_tokens": 28255,
+  "proxy_v1_u_025c_1o": 28255,
+  "proxy_v2_u_010c_4o": 55168,
+  "scope1_v2_cost_units": 55168.0,
+  "wall_ms": 251538.24,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both transactions address the unexplained dom_6 batch and the open dom_0 historical miss without changing c_01 or its validated callers. The simpler transaction tests additive suppression in dom_6 and a single turnover law across both dom_0 batches. The second tests whether reciprocal attenuation in dom_6 and an affine gain in dom_0 can account for both domains using the established kernel. The six dom_6 rows vary both inputs together, so fixed-input sweeps would distinguish the two suppression laws.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e5e0fe50b09ce68bf6129f469aa90c36363f4b4eec9081e95c31e80eb4cc8566",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(0, k1 * n_p) + B * n_q + C",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.35,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rescaled c_01 slice captures the rise and turnover in n_p, while n_q contributes a separate linear suppression term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in n_q produce equal decreases in y at different fixed n_p values.",
+          "regime": "Vary n_q within the observed range at several fixed n_p values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "cubic_additive"
+    },
+    {
+      "base_theory_sha256": "e5e0fe50b09ce68bf6129f469aa90c36363f4b4eec9081e95c31e80eb4cc8566",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * b_u / (1 + k1 * b_u) ** 3",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One zero-intercept cubic-denominator law explains both the early rise and the extended decline without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as b_u approaches zero, then reaches a single smooth maximum at b_u = 1/(2*k1).",
+          "regime": "Near zero and across the gap between the two historical batches."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "cubic_additive"
+    },
+    {
+      "base_theory_sha256": "e5e0fe50b09ce68bf6129f469aa90c36363f4b4eec9081e95c31e80eb4cc8566",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "C + A * c_01(0, k1 * n_p) / (1 + k2 * n_q)",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.35,
+          2.0
+        ],
+        "k2": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation by n_q scales the c_01 response above a domain-specific baseline rather than subtracting a fixed amount.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing n_q reduces the height of the n_p response above C without moving its peak. The absolute suppression is largest near that peak.",
+          "regime": "Compare n_p sweeps at two or more fixed n_q values."
+        },
+        {
+          "expected_behavior": "Responses converge to the same baseline C for all fixed n_q values.",
+          "regime": "n_p approaches zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_kernel_attenuation"
+    },
+    {
+      "base_theory_sha256": "e5e0fe50b09ce68bf6129f469aa90c36363f4b4eec9081e95c31e80eb4cc8566",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "(A + B * b_u) * c_01(0, k1 * b_u)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.35,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine gain in b_u lets the existing c_01 kernel fit both historical batches while retaining a zero intercept. The cubic-denominator law is a special case when the gain cancels one denominator factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero, turns over smoothly, and declines at large b_u without a separate baseline or threshold.",
+          "regime": "Sweep b_u from near zero through the gap and beyond the largest observed value."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_kernel_attenuation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a2451eea906cd5dcd5ab4ba960040c8e08d75032dc5b7d28845ae2c86c8455b9",
+  "started_at_utc": "2026-12-01T06:31:06.873693+00:00",
+  "ended_at_utc": "2026-12-01T06:35:00.730248+00:00"
+}

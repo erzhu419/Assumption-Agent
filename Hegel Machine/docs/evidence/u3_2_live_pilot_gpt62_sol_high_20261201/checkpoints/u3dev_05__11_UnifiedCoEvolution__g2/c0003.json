@@ -1,0 +1,179 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "d73b8a21a23b4c6281c6ab4c5580221b",
+  "run_id": "a9972530a0120c24",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_05_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "5c8139d157e94f7765987245b797af9628a8983cb40d19dad83225b6d800944e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a9972530a0120c24_c0003_omdjmry2",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d73b8a21a23b4c6281c6ab4c5580221b",
+      "attempt_uuid": "1e27717d2e9240ed940893d44b005bed",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_05_obs_06",
+      "base_theory_sha256": "5c8139d157e94f7765987245b797af9628a8983cb40d19dad83225b6d800944e",
+      "request_sha256": "8b7324a13226120486d074fdb79cc2a233505cdacff5b8bf2abb8df11b6ad12d",
+      "known_usage": {
+        "input_tokens": 19072,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2730,
+        "scope1_v2_cost_units": 22504.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22504.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cf374d6f884dcb174c28ff25d0a6bffe2ef051958332a93d5250d080480ae5e0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_05__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1653127de4409b870387bf93991ac3aba12a5efbee9a8e6000c1718096691b6d",
+  "mode": "live",
+  "prompt_tokens": 19072,
+  "uncached_prompt_tokens": 10752,
+  "cached_tokens": 8320,
+  "completion_tokens": 2730,
+  "total_tokens": 21802,
+  "proxy_v1_u_025c_1o": 15562,
+  "proxy_v2_u_010c_4o": 22504,
+  "scope1_v2_cost_units": 22504.0,
+  "wall_ms": 79551.64,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In the extended dom_0 range, the decline slows in absolute terms while the log response is nearly linear. That favors exponential attenuation over the old linear decline. Multiplying the saturating rise by an exponential decay preserves the near-origin rise and gives a smooth turnover consistent with the historical query points. The other domains probe shorter driver ranges, so they are compatible with the revision in principle but must be re-verified before it is shared.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5c8139d157e94f7765987245b797af9628a8983cb40d19dad83225b6d800944e",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Revise c_01 by replacing the additive linear decline with multiplicative exponential decay. This retains the early rise while explaining the positive, flattening tail without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, rises to one smooth maximum, and then declines through the historical query points and the new batch.",
+          "regime": "dom_0 across the historical and extended driver ranges"
+        },
+        {
+          "expected_behavior": "On positive driver values beyond the new range, the response stays positive and approaches zero, with an approximately constant slope on a log-response plot.",
+          "regime": "dom_0 at large p_0"
+        },
+        {
+          "expected_behavior": "All direct callers and the indirect caller through c_02 remain within their historical tolerances under their existing domain mappings.",
+          "regime": "Historical observations in dom_1 through dom_5"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p2 * __a0)) * exp(p1 * __a0)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.0,
+            10.0
+          ],
+          "p1": [
+            -0.6,
+            -0.02
+          ],
+          "p2": [
+            0.5,
+            4.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "5c8139d157e94f7765987245b797af9628a8983cb40d19dad83225b6d800944e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) * exp(-k2 * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          4.0
+        ],
+        "k2": [
+          0.02,
+          0.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the shared revision fails any transfer check, fit the same smooth rise-and-decay law in dom_0 alone, leaving c_01 and its other callers unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One parameter set fits the original batch, the historical intervention query, and the extended-range batch within tolerance.",
+          "regime": "All dom_0 observations"
+        },
+        {
+          "expected_behavior": "Changing p_1 at fixed p_0 does not shift the mean response.",
+          "regime": "dom_0 at fixed p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8b7324a13226120486d074fdb79cc2a233505cdacff5b8bf2abb8df11b6ad12d",
+  "started_at_utc": "2026-12-01T06:23:13.006540+00:00",
+  "ended_at_utc": "2026-12-01T06:24:27.506461+00:00"
+}

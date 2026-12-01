@@ -1,0 +1,198 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6d9f33bb555042a2af19c7c61146563d",
+  "run_id": "7420b6760658faf0",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_01_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7420b6760658faf0_c0001_u1_qqbcz",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6d9f33bb555042a2af19c7c61146563d",
+      "attempt_uuid": "e5ad90d700f14b8ebe03430c352b83ca",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_01_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ba0162d54b9e23e96ef93bb18bcbe9c7041e847a23e6daeb56090528c076b310",
+      "known_usage": {
+        "input_tokens": 10294,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6608,
+        "scope1_v2_cost_units": 29238.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29238.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "418731fdaf22df2c5f631c61ae9ad6a6f73e51153ac5566f8f4a5d304678e1b8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_01__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1b235b7d635acfcb567639a38845a22a4f71d98db525b5d9472b776d25181150",
+  "mode": "live",
+  "prompt_tokens": 10294,
+  "uncached_prompt_tokens": 1974,
+  "cached_tokens": 8320,
+  "completion_tokens": 6608,
+  "total_tokens": 16902,
+  "proxy_v1_u_025c_1o": 10662,
+  "proxy_v2_u_010c_4o": 29238,
+  "scope1_v2_cost_units": 29238.0,
+  "wall_ms": 192052.56,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no prior batch or donor node for dom_6. The six rows are consistent with a decline that levels off as g_a increases and a positive contribution from g_b. Because neither driver was varied independently and the joint origin was not observed, keep a free baseline and test additive forms before adding an interaction. Fixed-g_b measurements near g_a = 0 would distinguish the two additive laws; matched g_b sweeps would test the interaction.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * tanh(k1 * g_a) + B * g_b",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating decline in g_a and an additive increase in g_b can explain the six observations with one smooth law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls approximately linearly near zero, then levels off as g_a increases.",
+          "regime": "Hold g_b fixed and sweep g_a from near zero past the observed upper end."
+        },
+        {
+          "expected_behavior": "The same increment in g_b produces the same response increase at both settings.",
+          "regime": "Vary g_b within its observed range at a low and a high g_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * exp(-k1 * g_a**2) + B * g_b",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The decline in g_a may instead start with zero slope and approach its plateau more rapidly at large g_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response change from g_a = 0 grows quadratically rather than linearly for small positive g_a.",
+          "regime": "Hold g_b fixed and sample several g_a values between zero and the smallest observed value."
+        },
+        {
+          "expected_behavior": "The response approaches c0 + B * g_b, with the remaining difference decaying exponentially in g_a squared.",
+          "regime": "Hold g_b fixed and extend g_a beyond its observed upper end."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + (A + C * g_b) * exp(-k1 * g_a**2) + B * g_b",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single interaction tests whether g_b changes the size of the decline in g_a without changing its decay rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the fitted interaction is nonzero, the g_b slopes differ at low and high g_a; the slope tends to B as g_a increases.",
+          "regime": "Run matched g_b sweeps at several fixed g_a values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ba0162d54b9e23e96ef93bb18bcbe9c7041e847a23e6daeb56090528c076b310",
+  "started_at_utc": "2026-12-01T06:24:42.430275+00:00",
+  "ended_at_utc": "2026-12-01T06:27:39.554656+00:00"
+}

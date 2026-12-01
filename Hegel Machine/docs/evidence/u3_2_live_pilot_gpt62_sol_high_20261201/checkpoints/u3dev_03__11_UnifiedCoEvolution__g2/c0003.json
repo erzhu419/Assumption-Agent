@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "5e459f4a886642d38e370cf50158afec",
+  "run_id": "925e4321e0dfcd1c",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_03_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "5a9cd91fe2b19ee4e582443ec556bf577eaa00a543cf629befa9062950cdb65d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_925e4321e0dfcd1c_c0003_n__7dyt3",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5e459f4a886642d38e370cf50158afec",
+      "attempt_uuid": "5a3ae28c33bc4893a3753b14dce4d338",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_03_obs_06",
+      "base_theory_sha256": "5a9cd91fe2b19ee4e582443ec556bf577eaa00a543cf629befa9062950cdb65d",
+      "request_sha256": "7b1d2cc059767dd2a00c499c487711ade3fda38341edcccdb4fb31e4122fe2cf",
+      "known_usage": {
+        "input_tokens": 16475,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7302,
+        "scope1_v2_cost_units": 38195.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 38195.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "215cbe4079a648837bc6de71a56e3923aa518fa015fe0d6501b3ef24a7110bd7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_03__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2426884245b3c767e8b5fa3c7b8922d2694695c7fb95fcd5931d4fa506540fa8",
+  "mode": "live",
+  "prompt_tokens": 16475,
+  "uncached_prompt_tokens": 8155,
+  "cached_tokens": 8320,
+  "completion_tokens": 7302,
+  "total_tokens": 23777,
+  "proxy_v1_u_025c_1o": 17537,
+  "proxy_v2_u_010c_4o": 38195,
+  "scope1_v2_cost_units": 38195.0,
+  "wall_ms": 187830.59,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 batch rises from near zero, while the new batch declines smoothly. A local line fits the new batch but misses the earlier rise. The established c_01 response can rise and turn over smoothly; fixing its first input at zero tests that response shape without importing the donors' strong dependence on a second feature. The atomic candidate tests four domain-specific adaptations against all unresolved batches while leaving the two validated callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5a9cd91fe2b19ee4e582443ec556bf577eaa00a543cf629befa9062950cdb65d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (c_01(0, k1 * b_u + k2) - c_01(0, k2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          2.0
+        ],
+        "k2": [
+          -0.4,
+          0.4
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted and rescaled slice of c_01 connects the historical rise and the current decline with one smooth law. Subtracting the value at zero driver preserves the near-origin trend without fitting a separate intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero, reaches a single smooth maximum between the rising historical preview and the new batch, then declines.",
+          "regime": "A sweep of b_u from zero through the gap between batches"
+        },
+        {
+          "expected_behavior": "Changing b_v at fixed b_u produces no systematic change in the response.",
+          "regime": "Matched b_u with independently varied b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response_recovery"
+    },
+    {
+      "base_theory_sha256": "5a9cd91fe2b19ee4e582443ec556bf577eaa00a543cf629befa9062950cdb65d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_01(0, k1 * c_1) + B",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rescaled slice of c_01 with a domain-specific output baseline explains the positive, flattening response to c_1 without requiring c_0 as a driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline at zero and rises with diminishing slope across the observed c_1 range.",
+          "regime": "A c_1 sweep from near zero through the historical range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response_recovery"
+    },
+    {
+      "base_theory_sha256": "5a9cd91fe2b19ee4e582443ec556bf577eaa00a543cf629befa9062950cdb65d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(0, k1 * d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rescaled zero-intercept slice of c_01 explains the negative response to d_m and its flattening near the upper end of the historical range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near zero, becomes more negative, and approaches a smooth minimum near the high end of the historical range.",
+          "regime": "A sweep of d_m from near zero to just beyond the historical range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response_recovery"
+    },
+    {
+      "base_theory_sha256": "5a9cd91fe2b19ee4e582443ec556bf577eaa00a543cf629befa9062950cdb65d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(0, k1 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five historical rows are consistent with the same zero-intercept slice of c_01, with f_1 as the driver and its own input and output scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response turns back toward zero beyond its smooth minimum rather than settling at a negative plateau.",
+          "regime": "New f_1 measurements beyond the historical upper edge"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response_recovery"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7b1d2cc059767dd2a00c499c487711ade3fda38341edcccdb4fb31e4122fe2cf",
+  "started_at_utc": "2026-12-01T06:28:07.783770+00:00",
+  "ended_at_utc": "2026-12-01T06:31:00.564084+00:00"
+}

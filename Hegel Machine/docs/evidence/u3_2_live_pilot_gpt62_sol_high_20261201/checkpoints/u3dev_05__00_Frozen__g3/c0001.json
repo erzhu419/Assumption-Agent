@@ -1,0 +1,231 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b5d27c9c1f844564adf14536c216b8f2",
+  "run_id": "f302174c54d7dcb2",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_05_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f302174c54d7dcb2_c0001_wyytltko",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b5d27c9c1f844564adf14536c216b8f2",
+      "attempt_uuid": "8707e16d248140ff9aa2f9cca5d90f1e",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_05_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "191a7e87e3f1113bda2bbaff4cf0185bf2e8358bd41721c8df97176e1ee4ea70",
+      "known_usage": {
+        "input_tokens": 10294,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5771,
+        "scope1_v2_cost_units": 25890.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25890.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ea0aaf63243d86ca82bed0eab3286f83a63367aa483dee3b3c421bdabdeada47",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_05__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "00e49303882a973f5aadacaa6c7847996155be9ce16be3086136eb0a793c30b5",
+  "mode": "live",
+  "prompt_tokens": 10294,
+  "uncached_prompt_tokens": 1974,
+  "cached_tokens": 8320,
+  "completion_tokens": 5771,
+  "total_tokens": 16065,
+  "proxy_v1_u_025c_1o": 9825,
+  "proxy_v2_u_010c_4o": 25890,
+  "scope1_v2_cost_units": 25890.0,
+  "wall_ms": 195741.0,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Only one batch is visible for dom_6, and there is no active donor or concept to reuse. The near equality of the responses at (1.1, 0.7) and (2.4, 0.5), compared with the much higher response at (0.15, 1.6), is compatible with a diminishing b_u contribution and a positive b_v contribution. Because both features vary together, the data do not establish saturation or additivity. The candidates start with a linear b_v effect, then test saturation with shared and independent rates. All retain an offset because neither the joint zero-input response nor the limiting baseline is observed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * exp(-k * b_u) + B * b_v",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential decline in b_u plus a linear increase in b_v may explain the observed range without introducing a saturation threshold.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed b_v, the response decreases toward a finite limit as b_u increases.",
+          "regime": "Sweep b_u from near zero to above 2.4 while holding b_v fixed."
+        },
+        {
+          "expected_behavior": "Equal increments in b_v produce equal response increases, even above the observed range.",
+          "regime": "Hold b_u fixed and compare equal increments in b_v within and above the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * exp(-k * b_u) + B / (1 + exp(-k * (b_v - m)))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "m"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          12.0
+        ],
+        "m": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The increase with b_v may saturate, with one rate parameter describing both the exponential decline in b_u and the logistic rise in b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response changes most rapidly near the fitted b_v midpoint; increments well above it yield progressively smaller gains.",
+          "regime": "Hold b_u fixed and sweep b_v through and beyond its observed range."
+        },
+        {
+          "expected_behavior": "The b_u e-folding distance and the reciprocal of the logistic steepness in b_v are equal in the recorded feature units.",
+          "regime": "Estimate both response scales from separate fixed-feature sweeps."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * exp(-k * b_u) + B / (1 + exp(-s * (b_v - m)))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s",
+        "m"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          12.0
+        ],
+        "s": [
+          0.05,
+          12.0
+        ],
+        "m": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The exponential decline and logistic rise may saturate on different feature scales while remaining additive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The two sweeps can have distinct characteristic scales, with the same b_v midpoint at every fixed b_u.",
+          "regime": "Sweep each feature independently at several fixed levels of the other."
+        },
+        {
+          "expected_behavior": "The response difference between two fixed b_v levels is independent of b_u; a systematic dependence would reject the additive law.",
+          "regime": "Measure the response at a crossed grid of b_u and b_v levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "191a7e87e3f1113bda2bbaff4cf0185bf2e8358bd41721c8df97176e1ee4ea70",
+  "started_at_utc": "2026-12-01T06:28:09.241974+00:00",
+  "ended_at_utc": "2026-12-01T06:31:09.959116+00:00"
+}

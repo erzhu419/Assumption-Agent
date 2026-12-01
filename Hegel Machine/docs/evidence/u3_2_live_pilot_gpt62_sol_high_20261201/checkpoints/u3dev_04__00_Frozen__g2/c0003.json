@@ -1,0 +1,234 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "1e7aa8e8457f4e8290dad09a811a1e90",
+  "run_id": "f249931b2c4a53cd",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "77c7e6a7ded5bc14a1dfc270e582f2c9ac779467058aa0bb2809813ace443d00",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f249931b2c4a53cd_c0003_to8ex9th",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1e7aa8e8457f4e8290dad09a811a1e90",
+      "attempt_uuid": "48d82577ff48468c93bea5577360acd6",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_04_obs_06",
+      "base_theory_sha256": "77c7e6a7ded5bc14a1dfc270e582f2c9ac779467058aa0bb2809813ace443d00",
+      "request_sha256": "6b5c5a24fbe1f35c9872f57c8d43ea493f3112b37b1b88fb10598c8eaf5bb81f",
+      "known_usage": {
+        "input_tokens": 13288,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5116,
+        "scope1_v2_cost_units": 26264.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26264.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1b767d5978122d28a1cf695581db4926412e3cfd22dc602d9dc071445947b5e8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_04__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4f554324300f50568cf1867623f8af4618cf639791d2e916f5380f6a45ab7f4e",
+  "mode": "live",
+  "prompt_tokens": 13288,
+  "uncached_prompt_tokens": 4968,
+  "cached_tokens": 8320,
+  "completion_tokens": 5116,
+  "total_tokens": 18404,
+  "proxy_v1_u_025c_1o": 12164,
+  "proxy_v2_u_010c_4o": 26264,
+  "scope1_v2_cost_units": 26264.0,
+  "wall_ms": 132433.6,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The reported donor match clears tolerance, but its role assignment is qualitatively weak: at fixed v_b, the donor's gate flattens as v_a increases, whereas the observed decline steepens over much of the range and shows little visible dependence on v_b. The candidates test a local linear trend first, then curvature and a different use of the established concept in which v_a drives both roles. None changes the validated historical callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "77c7e6a7ded5bc14a1dfc270e582f2c9ac779467058aa0bb2809813ace443d00",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * v_a",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine decline in v_a is the simplest local explanation for dom_0; v_b is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in v_a produce equal decreases in mean y.",
+          "regime": "Replicated measurements across the observed v_a range"
+        },
+        {
+          "expected_behavior": "Changing v_b does not systematically change mean y.",
+          "regime": "Fixed v_a with varied v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "77c7e6a7ded5bc14a1dfc270e582f2c9ac779467058aa0bb2809813ace443d00",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * v_a + B * v_a ** 2",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic is a parsimonious local test of whether the decline steepens with v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in v_a produce larger decreases toward the upper end of the observed range than toward the lower end.",
+          "regime": "Matched v_a increments within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "77c7e6a7ded5bc14a1dfc270e582f2c9ac779467058aa0bb2809813ace443d00",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(s * v_a, k * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          -1.0,
+          0.0
+        ],
+        "k": [
+          0.03,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established concept can produce a declining large-driver response if v_a drives both the falling amplitude and the saturating gate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Mean y approaches zero as v_a approaches zero, independently of v_b.",
+          "regime": "Nonnegative v_a near zero, below the observed range"
+        },
+        {
+          "expected_behavior": "The local slope approaches a constant once the gate saturates.",
+          "regime": "v_a above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "77c7e6a7ded5bc14a1dfc270e582f2c9ac779467058aa0bb2809813ace443d00",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * c_01(s * v_a, k * v_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          -1.0,
+          0.0
+        ],
+        "k": [
+          0.03,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a separate baseline because the observed driver range does not identify the response at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Mean y approaches the fitted baseline c0 rather than being forced to zero.",
+          "regime": "Nonnegative v_a near zero"
+        },
+        {
+          "expected_behavior": "The decline becomes approximately affine rather than continuing to steepen as predicted by a concave quadratic.",
+          "regime": "v_a above the observed range, with the gate saturated"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6b5c5a24fbe1f35c9872f57c8d43ea493f3112b37b1b88fb10598c8eaf5bb81f",
+  "started_at_utc": "2026-12-01T06:22:21.652202+00:00",
+  "ended_at_utc": "2026-12-01T06:24:24.048223+00:00"
+}

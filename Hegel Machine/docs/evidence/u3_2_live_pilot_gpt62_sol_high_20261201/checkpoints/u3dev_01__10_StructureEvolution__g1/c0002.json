@@ -1,0 +1,220 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "4fcb3ede97794336b4db335cfa637ebc",
+  "run_id": "36e76fbbc1eeb659",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_01_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "343e5185eb13c778ad81292452f51183d196ddd4251a0cd0b92f124073cef539",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_36e76fbbc1eeb659_c0002_rl_yqx38",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4fcb3ede97794336b4db335cfa637ebc",
+      "attempt_uuid": "b5d56366eb3c43a8a3bbc0c17ad15adb",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_01_obs_03",
+      "base_theory_sha256": "343e5185eb13c778ad81292452f51183d196ddd4251a0cd0b92f124073cef539",
+      "request_sha256": "c0fd7a5f6de905897e1439466ff5fb9d08cfa17f65964426cd7d49842dec9380",
+      "known_usage": {
+        "input_tokens": 13304,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5821,
+        "scope1_v2_cost_units": 29100.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29100.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "245ba5f430d54fb0c9231703ee532fc91102f0a054dd2035cab642fdd15ea825",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_01__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "120a65af54eb1c59a606b7be70c76812cd6fda7416da2839b9f618c980e776ce",
+  "mode": "live",
+  "prompt_tokens": 13304,
+  "uncached_prompt_tokens": 4984,
+  "cached_tokens": 8320,
+  "completion_tokens": 5821,
+  "total_tokens": 19125,
+  "proxy_v1_u_025c_1o": 12885,
+  "proxy_v2_u_010c_4o": 29100,
+  "scope1_v2_cost_units": 29100.0,
+  "wall_ms": 145915.74,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The five dom_3 observations support reusing the dom_2 quadratic structure through driver remapping: the reported match RMSE is 0.021905 against a tolerance of 0.075. The two unresolved historical batches instead show positive responses with steadily declining slopes and low-end values compatible with a zero intercept. A single exponential saturation shape with separate input and output scales tests that shared pattern without requiring the domains to have the same slope or plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "343e5185eb13c778ad81292452f51183d196ddd4251a0cd0b92f124073cef539",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_2_2"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the validated dom_2 quadratic structure in dom_3 by mapping the donor driver s_0 to m_1. The reported cross-domain fit is below the current tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The remapped law reproduces the negative response and its flattening with an RMSE below 0.075, without using m_0.",
+          "regime": "dom_3, m_1 from 0.12 to 1.15"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "unify_and_resolve_history"
+    },
+    {
+      "base_theory_sha256": "343e5185eb13c778ad81292452f51183d196ddd4251a0cd0b92f124073cef539",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A normalized exponential approach to a plateau is a reusable candidate for the two unresolved positive-response domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly near zero and tends monotonically toward one. With domain-specific input and output scales, this shape should fit both historical batches within their respective tolerances.",
+          "regime": "Nonnegative normalized driver in dom_0 and dom_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_plateau",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "unify_and_resolve_history"
+    },
+    {
+      "base_theory_sha256": "343e5185eb13c778ad81292452f51183d196ddd4251a0cd0b92f124073cef539",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_plateau(k * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Explain the previously unresolved dom_0 batch with the shared saturation shape, scaled on n_p alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with diminishing slope and fits the historical batch within tolerance 0.06, without using n_q.",
+          "regime": "dom_0, observed n_p range"
+        },
+        {
+          "expected_behavior": "The response approaches zero without a fitted intercept.",
+          "regime": "dom_0, n_p approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "unify_and_resolve_history"
+    },
+    {
+      "base_theory_sha256": "343e5185eb13c778ad81292452f51183d196ddd4251a0cd0b92f124073cef539",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exp_plateau(k * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Explain the previously unresolved dom_1 batch with the same saturation shape but independently fitted scales on q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with diminishing slope and fits the historical batch within tolerance 0.07, without using q_m.",
+          "regime": "dom_1, observed q_n range"
+        },
+        {
+          "expected_behavior": "The response approaches zero without a fitted intercept.",
+          "regime": "dom_1, q_n approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "unify_and_resolve_history"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c0fd7a5f6de905897e1439466ff5fb9d08cfa17f65964426cd7d49842dec9380",
+  "started_at_utc": "2026-12-01T06:23:35.927214+00:00",
+  "ended_at_utc": "2026-12-01T06:25:49.348977+00:00"
+}

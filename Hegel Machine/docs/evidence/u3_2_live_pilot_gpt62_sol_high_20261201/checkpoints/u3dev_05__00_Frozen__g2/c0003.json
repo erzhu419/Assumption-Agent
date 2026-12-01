@@ -1,0 +1,242 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "cfa766b27cab41c4b9c60369c53f139b",
+  "run_id": "bfd1ed30c66638c4",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_05_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "191c014379a956d1e2e44bc9b5f98505dec8f2011589a659b8cca8c7a1b2fdba",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bfd1ed30c66638c4_c0003_v2p225r0",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cfa766b27cab41c4b9c60369c53f139b",
+      "attempt_uuid": "f4900b67ebb44b31a7f0af30cedf7e49",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_05_obs_06",
+      "base_theory_sha256": "191c014379a956d1e2e44bc9b5f98505dec8f2011589a659b8cca8c7a1b2fdba",
+      "request_sha256": "afea963c75fa283b29ef0eeac9408c3d6d25f954b486748b0f9cb33790775966",
+      "known_usage": {
+        "input_tokens": 13204,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4920,
+        "scope1_v2_cost_units": 25396.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25396.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9a57917ec624b2429a14bc25a1b12ec281a67cff201e1e595ee66133c7a628f3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_05__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1653127de4409b870387bf93991ac3aba12a5efbee9a8e6000c1718096691b6d",
+  "mode": "live",
+  "prompt_tokens": 13204,
+  "uncached_prompt_tokens": 4884,
+  "cached_tokens": 8320,
+  "completion_tokens": 4920,
+  "total_tokens": 18124,
+  "proxy_v1_u_025c_1o": 11884,
+  "proxy_v2_u_010c_4o": 25396,
+  "scope1_v2_cost_units": 25396.0,
+  "wall_ms": 135557.36,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In the new domain, the response declines smoothly with p_0 despite fluctuations in p_1. Direct donor unification would import a substantial load dependence not supported by these rows. Fixing the load input instead makes the sign-reversed descending limb of the validated concept a one-parameter hypothesis. Exponential decay, a free baseline, and an affine adaptation of the concept test competing explanations for the curvature. All candidates leave the historical callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "191c014379a956d1e2e44bc9b5f98505dec8f2011589a659b8cca8c7a1b2fdba",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "-A * c_01(0, p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the descending limb of c_01 with its load input held fixed and its output sign reversed. The observed decline does not require p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a maximum below the observed p_0 range, then decreases throughout that range.",
+          "regime": "Extend the p_0 sweep below its observed minimum."
+        },
+        {
+          "expected_behavior": "There is no systematic change in the response.",
+          "regime": "Vary p_1 at fixed p_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "191c014379a956d1e2e44bc9b5f98505dec8f2011589a659b8cca8c7a1b2fdba",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * exp(-k1 * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential decay provides a two-parameter alternative without assuming the turnover implied by c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in p_0 multiply the response by the same factor, and the response approaches zero at large p_0.",
+          "regime": "Extend the p_0 sweep on both sides of the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "191c014379a956d1e2e44bc9b5f98505dec8f2011589a659b8cca8c7a1b2fdba",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * exp(-k1 * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a nonzero baseline to test whether the fractional decay rate is constant only after baseline subtraction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline, and equal increments multiply the excess above that baseline by the same factor.",
+          "regime": "Sweep p_0 above the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "191c014379a956d1e2e44bc9b5f98505dec8f2011589a659b8cca8c7a1b2fdba",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "-A * c_01(0, k1 * p_0 + k2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.5,
+          1.5
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether a domain-specific change of driver scale and origin improves transfer without revising c_01 or its historical callers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decays toward zero with a power-law tail rather than an exponential tail or a nonzero plateau.",
+          "regime": "Measure at p_0 well above the observed maximum."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "afea963c75fa283b29ef0eeac9408c3d6d25f954b486748b0f9cb33790775966",
+  "started_at_utc": "2026-12-01T06:26:05.791931+00:00",
+  "ended_at_utc": "2026-12-01T06:28:08.861638+00:00"
+}

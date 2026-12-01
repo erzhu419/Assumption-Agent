@@ -1,0 +1,265 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b6e289b6cb1f4963a59c09e8d5d8e6ab",
+  "run_id": "b96644d7a89faea9",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b96644d7a89faea9_c0001_7oxqwe2i",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b6e289b6cb1f4963a59c09e8d5d8e6ab",
+      "attempt_uuid": "386f93dac0c349b7abb671cb0b298e85",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_05_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5cbd96b34b288580f36a144c9c2831f20fff2f8bb6ec4b54b5d57a3859b1849c",
+      "known_usage": {
+        "input_tokens": 10718,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6984,
+        "scope1_v2_cost_units": 31166.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31166.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "750354a872ac8895d570678a647bbfd4f4bfb5e9d6995f7b8b62520c331e001a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_05__00_Frozen__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "afb766771103127f562cf969dfdbf648f6f5e31e5ec394312fd190f269838f17",
+  "mode": "live",
+  "prompt_tokens": 10718,
+  "uncached_prompt_tokens": 2398,
+  "cached_tokens": 8320,
+  "completion_tokens": 6984,
+  "total_tokens": 17702,
+  "proxy_v1_u_025c_1o": 11462,
+  "proxy_v2_u_010c_4o": 31166,
+  "scope1_v2_cost_units": 31166.0,
+  "wall_ms": 186815.41,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The only public batch shows a smooth decline that flattens as g_a increases, despite sign changes in g_b. There is no donor node or evidence of a sharp boundary. The simplest candidate is a single exponential with a free offset: neither the response at g_a = 0 nor the limiting level is observed directly. The alternatives test whether the flattening reflects a turnover, a shifted transition, or a changing relaxation rate.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * exp(-k1 * g_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential relaxation accounts for the steep initial decline and the flattening at larger g_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to decrease toward c0. Equal increments in g_a multiply the remaining distance to c0 by a constant factor.",
+          "regime": "Positive g_a extending beyond the observed range"
+        },
+        {
+          "expected_behavior": "The predicted response does not change.",
+          "regime": "Vary g_b at fixed g_a within the observed feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * exp(-k1 * g_a) + B * g_a",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The flattening may reflect a decaying component opposed by a weak positive trend rather than a true plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the fitted B is positive, the decline gives way to a minimum and then a rise whose slope tends to B.",
+          "regime": "Extend the g_a sweep well beyond the observed upper end"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 - A * tanh(k1 * g_a + b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "b"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "b": [
+          -2.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observed decline may be the descending flank of a shifted saturating transition.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope magnitude peaks at g_a = -b / k1 if that point lies in the guarded range. Otherwise the observed range is on the flattening flank.",
+          "regime": "Sample toward g_a = 0 and through any fitted transition center"
+        },
+        {
+          "expected_behavior": "The response approaches c0 - A without turning upward.",
+          "regime": "Extend the g_a sweep above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * exp(-k1 * g_a - k2 * g_a ** 2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic term in the exponent allows the fractional approach to a single plateau to accelerate with g_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If k2 is positive, equal increments in g_a remove a larger fraction of the remaining distance to c0 at higher g_a, without a late upturn.",
+          "regime": "Compare equal g_a increments in the middle and upper parts of an extended sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5cbd96b34b288580f36a144c9c2831f20fff2f8bb6ec4b54b5d57a3859b1849c",
+  "started_at_utc": "2026-12-01T06:17:56.741596+00:00",
+  "ended_at_utc": "2026-12-01T06:20:48.637431+00:00"
+}

@@ -1,0 +1,246 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6177d3811b5d4bee932ec03bea7d5b26",
+  "run_id": "81573caa34f6b60e",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_01_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_81573caa34f6b60e_c0001_t5heh6iw",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6177d3811b5d4bee932ec03bea7d5b26",
+      "attempt_uuid": "47b5f4d0110e4bcfa93c95b8c14519ee",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_01_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "0506c49333971d63b6d7a379b09663861536ee9d76c959b721be003f9377943a",
+      "known_usage": {
+        "input_tokens": 16159,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7332,
+        "scope1_v2_cost_units": 37999.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 37999.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7419569fe93338ba9d985ae5a528d34051a84bff206221be8eaf335dabe868a8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_01__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1b235b7d635acfcb567639a38845a22a4f71d98db525b5d9472b776d25181150",
+  "mode": "live",
+  "prompt_tokens": 16159,
+  "uncached_prompt_tokens": 7839,
+  "cached_tokens": 8320,
+  "completion_tokens": 7332,
+  "total_tokens": 23491,
+  "proxy_v1_u_025c_1o": 17251,
+  "proxy_v2_u_010c_4o": 37999,
+  "scope1_v2_cost_units": 37999.0,
+  "wall_ms": 185984.38,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_6 rows suggest a response that levels off as g_a increases, with larger g_b weakening the negative response. The simplest candidate predicts zero response at g_a = 0; the grouped candidate allows a baseline because no such row was observed. Dom_0 supplies evidence for attenuation: its early batch rises, while its later batch declines at an approximately constant fractional rate. The grouped test fits both dom_0 batches with one smooth law and reuses its rising factor in dom_6. It leaves the other historical domains unresolved rather than assuming they share the same attenuation or input coupling.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A + B * g_b) * (1 - exp(-k1 * g_a))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, g_a drives a saturating response while g_b changes its amplitude rather than adding an independent baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_b, the response approaches zero approximately linearly as g_a approaches zero.",
+          "regime": "Small positive g_a"
+        },
+        {
+          "expected_behavior": "At fixed g_b, the response approaches a plateau. Within the observed g_b range, increasing g_b makes that plateau less negative.",
+          "regime": "Large g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable growth-and-attenuation kernel separates an initial saturating rise from an optional decline at larger inputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With zero attenuation, the kernel rises to a plateau. If attenuation instead increases in proportion to the rise input, the kernel has one interior maximum and then declines toward zero.",
+          "regime": "Increasing nonnegative rise input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_growth_attenuation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "growth_attenuation_transfer"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_growth_attenuation(k1 * n_p, k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One smooth rise-and-decay law can explain both dom_0 batches without a regime switch or a contribution from n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The rising and falling branches join at one smooth maximum, independent of n_q.",
+          "regime": "The interval between the early rise and the later declining batch"
+        },
+        {
+          "expected_behavior": "Once the rising factor is nearly saturated, equal increments of n_p produce approximately equal fractional decreases in the response.",
+          "regime": "Large n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "growth_attenuation_transfer"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A + B * g_b) * c_growth_attenuation(k1 * g_a, 0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_6 can reuse the same kernel in its zero-attenuation limit. A fitted offset tests whether all g_b levels share a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response curves at different g_b values converge to the same fitted baseline as g_a approaches zero.",
+          "regime": "Small positive g_a with g_b varied independently"
+        },
+        {
+          "expected_behavior": "The response approaches a g_b-dependent plateau with no late reversal.",
+          "regime": "Large g_a at fixed g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "growth_attenuation_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0506c49333971d63b6d7a379b09663861536ee9d76c959b721be003f9377943a",
+  "started_at_utc": "2026-12-01T06:33:53.911434+00:00",
+  "ended_at_utc": "2026-12-01T06:36:44.809708+00:00"
+}

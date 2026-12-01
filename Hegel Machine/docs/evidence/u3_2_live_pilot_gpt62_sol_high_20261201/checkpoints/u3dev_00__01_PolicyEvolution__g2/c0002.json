@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "26dbbdfb081f477d968e4864ac63c452",
+  "run_id": "702b9132e347fa5b",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_00_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "dda54f5a43dbc702f3d117cda4df208522529021ebfacb5c5557fc0d2ef510c5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_702b9132e347fa5b_c0002_b29sky7i",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "26dbbdfb081f477d968e4864ac63c452",
+      "attempt_uuid": "1fe3396628ce4b52bacfaf45da336eb4",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_00_obs_05",
+      "base_theory_sha256": "dda54f5a43dbc702f3d117cda4df208522529021ebfacb5c5557fc0d2ef510c5",
+      "request_sha256": "b14146dc287897f256309f5528d227514d9824b40e3e66f6eaa96f09655f83ef",
+      "known_usage": {
+        "input_tokens": 11599,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3694,
+        "scope1_v2_cost_units": 18887.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18887.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7da1ce3b0baeb72101b8e04effd676e81e5dad5b5f40a173c01a2a4be940e9dc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_00__01_PolicyEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e893de03848e01e2b17d8d142d196e0cebb6ae09b792366570bf3ffc12f2f961",
+  "mode": "live",
+  "prompt_tokens": 11599,
+  "uncached_prompt_tokens": 3279,
+  "cached_tokens": 8320,
+  "completion_tokens": 3694,
+  "total_tokens": 15293,
+  "proxy_v1_u_025c_1o": 9053,
+  "proxy_v2_u_010c_4o": 18887,
+  "scope1_v2_cost_units": 18887.0,
+  "wall_ms": 92724.0,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Evaluated at c_1 and c_2, the dom_4 mechanism gives a response profile close to the six dom_5 observations after affine output rescaling. Test donor reuse first. The atomic alternative explicitly tests whether both domains can share the saturation rate and relative gain without violating the 24 historical observations. Retain domain-specific offsets because the lowest-driver observations do not justify forcing the response through zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "dda54f5a43dbc702f3d117cda4df208522529021ebfacb5c5557fc0d2ef510c5",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 law is a plausible donor: c_1 plays the role of v_a and c_2 plays the role of v_b. The six new observations are consistent with an affine rescaling of the donor response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to c_2 is positive and increases toward a plateau as c_1 increases.",
+          "regime": "Hold c_0 fixed and vary c_2 at several positive c_1 levels."
+        },
+        {
+          "expected_behavior": "Changing c_0 does not change the predicted response.",
+          "regime": "Hold c_1 and c_2 fixed and vary c_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "dda54f5a43dbc702f3d117cda4df208522529021ebfacb5c5557fc0d2ef510c5",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains share a saturation rate and a relative gain from the second input. Each domain can have its own output scale and offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting each domain's offset and dividing by its output scale, the responses coincide at matched inputs.",
+          "regime": "Compare the two domains over their overlapping driver and modifier ranges."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exponential_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + g * __a1) * (1 - exp(-k1 * __a0))",
+        "parameter_names": [
+          "g",
+          "k1"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "g": [
+            0.05,
+            5.0
+          ],
+          "k1": [
+            0.05,
+            8.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_gain"
+    },
+    {
+      "base_theory_sha256": "dda54f5a43dbc702f3d117cda4df208522529021ebfacb5c5557fc0d2ef510c5",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * c_exponential_gain(v_a, v_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Express the established dom_4 law using the shared operator while retaining a domain-specific scale and offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the same offset at every fixed v_b.",
+          "regime": "Approach v_a = 0 from above."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_gain"
+    },
+    {
+      "base_theory_sha256": "dda54f5a43dbc702f3d117cda4df208522529021ebfacb5c5557fc0d2ef510c5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + A * c_exponential_gain(c_1, c_2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the same operator in dom_5 with c_1 as the driver, c_2 as the gain modifier, and no term for c_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises toward a plateau. Its height is affine in c_2, but its rate of approach is independent of c_2.",
+          "regime": "Extend c_1 beyond its observed upper range at several fixed nonnegative c_2 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_gain"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b14146dc287897f256309f5528d227514d9824b40e3e66f6eaa96f09655f83ef",
+  "started_at_utc": "2026-12-01T06:20:19.570479+00:00",
+  "ended_at_utc": "2026-12-01T06:21:44.836195+00:00"
+}

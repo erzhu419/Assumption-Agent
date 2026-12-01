@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "08ff3ef7ea404d22b80ac04ed5aa5459",
+  "run_id": "1022041078ce045d",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_04_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "078d3421df81a28faa0c6f8ef99e57662eec564ba4d7a4979a9f3f15c6d791fc",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1022041078ce045d_c0002_5f7yxft4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "08ff3ef7ea404d22b80ac04ed5aa5459",
+      "attempt_uuid": "55568856c30e47728bed4c195b43f27b",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_04_obs_03",
+      "base_theory_sha256": "078d3421df81a28faa0c6f8ef99e57662eec564ba4d7a4979a9f3f15c6d791fc",
+      "request_sha256": "889b99a4a37c834b4f4fb08427ea3eb543b1a15437bb6cbb62d09ec2c74d8c17",
+      "known_usage": {
+        "input_tokens": 11535,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2893,
+        "scope1_v2_cost_units": 15619.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15619.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "423e86d8ab122a5c0f669f2a2beadc706b32e49453332b9cdfa5aaf7ec82a7c2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_04__00_Frozen__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "eba885e8232f5a0af65904b0b9a17f3db60b42273f5a5dfdec3130b4b0efa17b",
+  "mode": "live",
+  "prompt_tokens": 11535,
+  "uncached_prompt_tokens": 3215,
+  "cached_tokens": 8320,
+  "completion_tokens": 2893,
+  "total_tokens": 14428,
+  "proxy_v1_u_025c_1o": 8188,
+  "proxy_v2_u_010c_4o": 15619,
+  "scope1_v2_cost_units": 15619.0,
+  "wall_ms": 73368.44,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The successive slopes in dom_3 decrease roughly geometrically over nearly equal b_v intervals, consistent with exponential saturation. Direct transfer is the simplest test, but its reported RMSE of 0.079191 exceeds the 0.075 tolerance. A dom_3 baseline is a targeted alternative: the steep initial rise extrapolates below zero, while the later rows flatten. The shared-kernel candidate tests that baseline without changing the validated dom_2 functional form.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "078d3421df81a28faa0c6f8ef99e57662eec564ba4d7a4979a9f3f15c6d791fc",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_5"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test direct transfer of the dom_2 saturation law to dom_3. The donor diagnostic is close to, but above, the current tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After adapting the donor to b_v, the response rises with diminishing increments and the fit meets the 0.075 tolerance without a new baseline term.",
+          "regime": "Observed b_v range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "078d3421df81a28faa0c6f8ef99e57662eec564ba4d7a4979a9f3f15c6d791fc",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains can use the same normalized exponential saturation kernel, with differences in sign, rate, and baseline handled by the callers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "In both domains, subtracting the baseline and dividing by the signed amplitude gives 1 - exp(-z) at the same scaled driver value z.",
+          "regime": "Matched scaled driver values"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_saturation"
+    },
+    {
+      "base_theory_sha256": "078d3421df81a28faa0c6f8ef99e57662eec564ba4d7a4979a9f3f15c6d791fc",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_2_5"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_exp_saturation(k1 * h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Re-express the validated dom_2 law through the shared kernel without adding a baseline or changing its functional form.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as h_0 approaches zero from above, then decreases and flattens as h_0 increases.",
+          "regime": "Nonnegative h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_saturation"
+    },
+    {
+      "base_theory_sha256": "078d3421df81a28faa0c6f8ef99e57662eec564ba4d7a4979a9f3f15c6d791fc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_exp_saturation(k1 * b_v) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation kernel explains dom_3 if its baseline is fitted locally rather than forced through zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with diminishing slope, and the fitted curve meets the 0.075 tolerance.",
+          "regime": "Observed b_v range"
+        },
+        {
+          "expected_behavior": "The response extrapolates to a negative baseline at zero and approaches a finite plateau at large b_v.",
+          "regime": "Near zero and above the observed b_v range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "889b99a4a37c834b4f4fb08427ea3eb543b1a15437bb6cbb62d09ec2c74d8c17",
+  "started_at_utc": "2026-12-01T06:18:07.410872+00:00",
+  "ended_at_utc": "2026-12-01T06:19:13.299845+00:00"
+}

@@ -1,0 +1,274 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "cd26695df1ee4e55a346591102bbd23c",
+  "run_id": "dfe5ad1050161808",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_01_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_dfe5ad1050161808_c0001_0xdnrq__",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cd26695df1ee4e55a346591102bbd23c",
+      "attempt_uuid": "57c178f25b314512ac54f1cdaa7dcb62",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_01_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a8eda73c4d46f1152f393b3d2361ad555cec54310b7277f5095147d0770c859a",
+      "known_usage": {
+        "input_tokens": 10718,
+        "cached_input_tokens": 8320,
+        "output_tokens": 8011,
+        "scope1_v2_cost_units": 35274.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 35274.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d808f568524edd44778d51c6a536066a7ae5d609c4bfc1290db4c03e2c2a11dc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_01__01_PolicyEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d00550083460b421b956e51689399360a638554ae316d1fb89c0b36a0543964d",
+  "mode": "live",
+  "prompt_tokens": 10718,
+  "uncached_prompt_tokens": 2398,
+  "cached_tokens": 8320,
+  "completion_tokens": 8011,
+  "total_tokens": 18729,
+  "proxy_v1_u_025c_1o": 12489,
+  "proxy_v2_u_010c_4o": 35274,
+  "scope1_v2_cost_units": 35274.0,
+  "wall_ms": 268107.29,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The only public batch shows a smooth decrease that flattens as s_0 increases, even as s_1 changes sign. Start with a single exponential because the low-end trend is compatible with a zero baseline. The alternatives test whether the approach to the plateau needs a changing rate, and whether freeing the baseline improves the fit. There are no historical batches or donor nodes to reuse.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (exp(-k1 * s_0) - 1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "s_0",
+          "op": "<=",
+          "value": 4
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response approaches a negative plateau at a constant fractional rate as s_0 increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as s_0 approaches zero.",
+          "regime": "Near the origin"
+        },
+        {
+          "expected_behavior": "Equal increments in s_0 reduce the remaining gap to the plateau by the same fraction.",
+          "regime": "Upper observed range and modest extrapolation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (exp(-k1 * s_0 - k2 * s_0 ** 2) - 1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "s_0",
+          "op": "<=",
+          "value": 4
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The fractional rate of approach to the plateau increases with s_0, while the absolute slope flattens.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If k2 is positive, a fixed increment in s_0 removes a larger fraction of the remaining gap at higher s_0.",
+          "regime": "Matched increments at low and high s_0"
+        },
+        {
+          "expected_behavior": "The response starts at zero and decreases toward a finite plateau without overshooting it.",
+          "regime": "Across the guarded range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (tanh(k1) - tanh(k1 + k2 * s_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          2.0
+        ],
+        "k2": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "s_0",
+          "op": "<=",
+          "value": 4
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observations trace the flattening side of a shifted sigmoid, with the output anchored to zero at the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases and flattens throughout the nonnegative driver range.",
+          "regime": "Across the guarded range"
+        },
+        {
+          "expected_behavior": "The fractional rate of approach to the plateau levels off rather than continuing to increase linearly.",
+          "regime": "Above the observed driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (exp(-k1 * s_0 - k2 * s_0 ** 2) - 1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "s_0",
+          "op": "<=",
+          "value": 4
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free baseline tests whether the apparent zero-origin behavior is an artifact of extrapolation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements near zero approach c0 rather than being forced through zero.",
+          "regime": "Below the smallest observed s_0"
+        },
+        {
+          "expected_behavior": "The response flattens toward c0 minus A; varying s_1 alone does not change the response.",
+          "regime": "Large s_0 or controlled variation of s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a8eda73c4d46f1152f393b3d2361ad555cec54310b7277f5095147d0770c859a",
+  "started_at_utc": "2026-12-01T06:17:49.898963+00:00",
+  "ended_at_utc": "2026-12-01T06:21:58.096087+00:00"
+}

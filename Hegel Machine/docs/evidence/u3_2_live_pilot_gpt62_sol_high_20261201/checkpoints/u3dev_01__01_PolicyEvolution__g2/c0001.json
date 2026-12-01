@@ -1,0 +1,218 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "a76425d7c3264e8f805fd70a79028821",
+  "run_id": "4ae1b12aa3995d21",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_01_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4ae1b12aa3995d21_c0001_sxqsgzn2",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a76425d7c3264e8f805fd70a79028821",
+      "attempt_uuid": "54ec177ebbd44fbca2dc40b9e7465973",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_01_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "62e43ed3e4c0d2f77d9c22a5d1a26aef023f613cad760c983c9bcede20451a1e",
+      "known_usage": {
+        "input_tokens": 10833,
+        "cached_input_tokens": 8320,
+        "output_tokens": 9718,
+        "scope1_v2_cost_units": 42217.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 42217.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a3aa98801378f869c51f07db5e401ee60de27b930f03f06015cfa817649e3614",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_01__01_PolicyEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4ef5ac4c769aee1113bdf2d292f2f129948f9630800595b7cc5753382da60cd7",
+  "mode": "live",
+  "prompt_tokens": 10833,
+  "uncached_prompt_tokens": 2513,
+  "cached_tokens": 8320,
+  "completion_tokens": 9718,
+  "total_tokens": 20551,
+  "proxy_v1_u_025c_1o": 14311,
+  "proxy_v2_u_010c_4o": 42217,
+  "scope1_v2_cost_units": 42217.0,
+  "wall_ms": 230758.93,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In the sole observed domain, the response declines as p_0 increases, and larger p_1 values are associated with a stronger decline, especially at larger p_0. A shared exponential saturation is the simplest candidate. The two extensions test distinct explanations for departures from it: a direct p_1 effect near zero or separate saturation rates. The data do not include p_0 = 0, so the intercept is fitted rather than fixed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * p_1) * (1 - exp(-k1 * p_0))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 3
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth saturation in p_0 accounts for both the baseline decline and the growing effect of p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different p_1 values converge to the same intercept.",
+          "regime": "p_0 approaches zero"
+        },
+        {
+          "expected_behavior": "At fixed p_0 the response is affine in p_1, and the baseline and p_1 slope approach their plateaus at the same rate.",
+          "regime": "p_0 increases beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + C * p_1 + (A + B * p_1) * (1 - exp(-k1 * p_0))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 3
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline and p_1 effect share a saturation rate, but p_1 may also have a direct effect before saturation begins.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response retains a nonzero slope in p_1 if the direct-effect coefficient is nonzero.",
+          "regime": "p_0 approaches zero while p_1 varies"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * p_0)) + B * p_1 * (1 - exp(-k2 * p_0))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 3
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline and the sensitivity to p_1 saturate on distinct p_0 scales, without a direct p_1 effect at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The p_1 slope tends to zero, leaving a common intercept.",
+          "regime": "p_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The p_1 slope and the intercept shift, each normalized by its own plateau change, trace different curves.",
+          "regime": "p_1 sweeps at several fixed p_0 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "62e43ed3e4c0d2f77d9c22a5d1a26aef023f613cad760c983c9bcede20451a1e",
+  "started_at_utc": "2026-12-01T06:22:37.782097+00:00",
+  "ended_at_utc": "2026-12-01T06:26:08.569560+00:00"
+}

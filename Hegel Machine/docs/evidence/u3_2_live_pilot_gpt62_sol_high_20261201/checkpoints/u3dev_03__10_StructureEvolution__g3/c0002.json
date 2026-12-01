@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "23038e78917144e5aa6c1c09dab72976",
+  "run_id": "2461822e26a5ebd3",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_03_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2461822e26a5ebd3_c0002_6jhreben",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "23038e78917144e5aa6c1c09dab72976",
+      "attempt_uuid": "55824613ded64181987d27bd83a613e8",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_03_obs_08",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "386c068c4353fa52c7484c22a50be292713b9656c1f9d1e0c87bdf8c96017af7",
+      "known_usage": {
+        "input_tokens": 16685,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6856,
+        "scope1_v2_cost_units": 36621.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 36621.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "815d052ea1ea053564b041419f6e27ca75f0c1ad294aac8511a4236b1bb1d636",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_03__10_StructureEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0c1bc8938356476aed1b150aff51f1e47ce47b32b412b2de5ff5ab79283cec06",
+  "mode": "live",
+  "prompt_tokens": 16685,
+  "uncached_prompt_tokens": 8365,
+  "cached_tokens": 8320,
+  "completion_tokens": 6856,
+  "total_tokens": 23541,
+  "proxy_v1_u_025c_1o": 17301,
+  "proxy_v2_u_010c_4o": 36621,
+  "scope1_v2_cost_units": 36621.0,
+  "wall_ms": 206370.01,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The five dom_7 responses are nearly proportional to q_m despite variation in q_n, so the one-parameter baseline comes first. In dom_0, the ratio b_u/y is approximately cubic across the rising and declining batches, motivating a single smooth law rather than separate regimes. The grouped candidate tests whether dom_7 is the low-input limit of that law; its narrow range does not establish transfer. The other historical domains remain unresolved in this portfolio.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * q_m",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to q_m explains the current batch without an offset or a q_n term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero, and the response per unit q_m remains approximately constant over the observed low-input range.",
+          "regime": "Replicates near zero and within the observed q_m range"
+        },
+        {
+          "expected_behavior": "Changing q_n at fixed q_m produces no systematic change in the response.",
+          "regime": "Independent variation of q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth response with a cubic denominator can account for both the initial rise and the later decline in dom_0. Its low-input limit is proportional.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately proportionally from zero, reaches one smooth maximum, then declines toward zero.",
+          "regime": "A sweep from small to large positive input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rational_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + k1 * __a0 + k2 * __a0 ** 2 + k3 * __a0 ** 3)",
+        "parameter_names": [
+          "k1",
+          "k2",
+          "k3"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.0,
+            4.0
+          ],
+          "k2": [
+            0.0,
+            2.0
+          ],
+          "k3": [
+            0.001,
+            0.3
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "turnover_transfer"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rational_turnover(b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use dom_0 as the reference input scale and fit both historical batches with the same curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements between the rising and declining batches trace a smooth turnover without a jump or systematic dependence on b_v.",
+          "regime": "Intermediate b_u values between the two historical batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "turnover_transfer"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * c_rational_turnover(s * q_m) / s",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_7 is the narrow, approximately proportional part of the dom_0 response after rescaling the input and output.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response per unit q_m decreases as q_m rises. At sufficiently high q_m the response peaks and declines, unlike the proportional baseline.",
+          "regime": "A wider sweep of positive q_m with q_n controlled"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "turnover_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "386c068c4353fa52c7484c22a50be292713b9656c1f9d1e0c87bdf8c96017af7",
+  "started_at_utc": "2026-12-01T06:38:36.772461+00:00",
+  "ended_at_utc": "2026-12-01T06:41:48.111753+00:00"
+}

@@ -1,0 +1,163 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "a4814b37ac394cbeaa3906be7f2febe2",
+  "run_id": "702b9132e347fa5b",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_00_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "e48f07917f23b1b2f1b9121954c3c633196ea2fe72967e53453868cc89112873",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_702b9132e347fa5b_c0003_k4mqi5go",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a4814b37ac394cbeaa3906be7f2febe2",
+      "attempt_uuid": "524772487588436eb3c26af33b20f3df",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_00_obs_06",
+      "base_theory_sha256": "e48f07917f23b1b2f1b9121954c3c633196ea2fe72967e53453868cc89112873",
+      "request_sha256": "0ff518c6409b9f543d144a1592ba47ac311f2567a7cfd6664db149152d691a16",
+      "known_usage": {
+        "input_tokens": 13323,
+        "cached_input_tokens": 0,
+        "output_tokens": 2512,
+        "scope1_v2_cost_units": 23371.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23371.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1d638ef108db1d937f500fbada4611f047b38e7e0f791df949351531745add1a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_00__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2a750dfba30ac5741481c97faff5bf28d83c758355699dca2a0ffb5bd0fa465f",
+  "mode": "live",
+  "prompt_tokens": 13323,
+  "uncached_prompt_tokens": 13323,
+  "cached_tokens": 0,
+  "completion_tokens": 2512,
+  "total_tokens": 15835,
+  "proxy_v1_u_025c_1o": 15835,
+  "proxy_v2_u_010c_4o": 23371,
+  "scope1_v2_cost_units": 23371.0,
+  "wall_ms": 65914.91,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 donor has a reported affine-match RMSE of 0.033655, below the dom_0 tolerance of 0.06, so transfer is worth testing first. That match does not establish a shared mechanism: dom_0 declines almost monotonically with m_0 even as m_1 changes sign repeatedly. The local affine and quadratic alternatives test whether m_0 alone explains the batch more economically without changing either historical caller of c_01.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e48f07917f23b1b2f1b9121954c3c633196ea2fe72967e53453868cc89112873",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing dom_4 mechanism transfers to dom_0 through the host's affine adaptation without revising c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The adapted donor meets the 0.06 tolerance on dom_0 while the existing dom_4 and dom_5 explanations remain within their historical tolerances.",
+          "regime": "Current dom_0 batch and historical batches"
+        },
+        {
+          "expected_behavior": "Varying m_1 at fixed m_0 produces the response predicted by the adapted donor. A flat response where the donor predicts a measurable change would count against transfer.",
+          "regime": "Future measurements that vary m_1 independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e48f07917f23b1b2f1b9121954c3c633196ea2fe72967e53453868cc89112873",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * m_0",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If donor transfer is rejected or scores worse, use a local affine decline in m_0. Retain an intercept because there are no observations near zero to justify forcing the response through the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases at a constant rate as m_0 rises, with no systematic residual dependence on m_1.",
+          "regime": "Observed m_0 and m_1 ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e48f07917f23b1b2f1b9121954c3c633196ea2fe72967e53453868cc89112873",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * m_0 + B * m_0**2",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Add one curvature term to test whether the decline is systematically shallower at low m_0 than at high m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted slope is more negative near the upper end than near the lower end, and the quadratic reduces systematic residual curvature relative to the affine law.",
+          "regime": "Observed m_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0ff518c6409b9f543d144a1592ba47ac311f2567a7cfd6664db149152d691a16",
+  "started_at_utc": "2026-12-01T06:21:45.696264+00:00",
+  "ended_at_utc": "2026-12-01T06:22:46.614645+00:00"
+}

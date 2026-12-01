@@ -1,0 +1,214 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "b2b8a5b1928142fda97e88bc176eb82c",
+  "run_id": "6303376db515e6f4",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_04_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "c672240a037757ecf6a6164503ae6422d74176bf3f7e115d0da06343d93f0b45",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6303376db515e6f4_c0002_pv7o73rb",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b2b8a5b1928142fda97e88bc176eb82c",
+      "attempt_uuid": "ef121629c1434fb29b687e164ba5378f",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_04_obs_01",
+      "base_theory_sha256": "c672240a037757ecf6a6164503ae6422d74176bf3f7e115d0da06343d93f0b45",
+      "request_sha256": "2a7cc376d08488749d2b6de2d9f064d0509274614f54caed8eb935afc8b7138e",
+      "known_usage": {
+        "input_tokens": 12200,
+        "cached_input_tokens": 0,
+        "output_tokens": 2609,
+        "scope1_v2_cost_units": 22636.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22636.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0a3cab269f3af2020160e680753cb2630116395c717a167fe3a6aceec8818f81",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_04__00_Frozen__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "88d2b885fcaba46b7b078974e8445c1a9d7dc84c3b4e1e79f78b779496207329",
+  "mode": "live",
+  "prompt_tokens": 12200,
+  "uncached_prompt_tokens": 12200,
+  "cached_tokens": 0,
+  "completion_tokens": 2609,
+  "total_tokens": 14809,
+  "proxy_v1_u_025c_1o": 14809,
+  "proxy_v2_u_010c_4o": 22636,
+  "scope1_v2_cost_units": 22636.0,
+  "wall_ms": 72964.24,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1, the response rises with u_y while its slope falls smoothly; u_x varies in sign throughout that trend. The shape is consistent with the offset exponential already used for dom_0, but the driver column and calibration differ. Try donor transfer first. The atomic alternative shares only the normalized shape, lets each domain fit its own calibration, and preserves the existing dom_0 functional form on both historical batches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c672240a037757ecf6a6164503ae6422d74176bf3f7e115d0da06343d93f0b45",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the donor's offset exponential form to dom_1 if the host can align its driver with u_y and accommodate the different calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred model meets the dom_1 tolerance and predicts a rising, flattening response along u_y, without a systematic residual trend along u_x.",
+          "regime": "Observed dom_1 driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c672240a037757ecf6a6164503ae6422d74176bf3f7e115d0da06343d93f0b45",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may share the same normalized exponential approach to a plateau without sharing baselines, amplitudes, or rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the local baseline and scaling by the local amplitude, both responses follow the same curve when plotted against their rate-scaled drivers.",
+          "regime": "Both domains over their observed nonnegative driver ranges"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exponential_approach",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_approach"
+    },
+    {
+      "base_theory_sha256": "c672240a037757ecf6a6164503ae6422d74176bf3f7e115d0da06343d93f0b45",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_exponential_approach(k1 * u_y)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use u_y as the dom_1 driver, with a locally fitted baseline, amplitude, and rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline rather than vanishing.",
+          "regime": "u_y approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to rise at a diminishing rate, approaching a finite plateau.",
+          "regime": "u_y above the observed range, if the law continues to hold"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_approach"
+    },
+    {
+      "base_theory_sha256": "c672240a037757ecf6a6164503ae6422d74176bf3f7e115d0da06343d93f0b45",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * c_exponential_approach(k1 * v_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Express the existing dom_0 law through the shared operator while retaining its independent calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The refactored law meets both historical tolerances and retains the shallow positive slope at the high-v_a query points.",
+          "regime": "Historical dom_0 batch and high-v_a active query"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_approach"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2a7cc376d08488749d2b6de2d9f064d0509274614f54caed8eb935afc8b7138e",
+  "started_at_utc": "2026-12-01T06:15:20.925074+00:00",
+  "ended_at_utc": "2026-12-01T06:16:28.974169+00:00"
+}

@@ -1,0 +1,269 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "42ae28dbaa9c460e96289003b0fb9dc6",
+  "run_id": "eb710e4b5932ace7",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "154fc68f5f92e17a6236900e500052ef51bb4b2ff998cae9e10d1d2b68f3ce6c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_eb710e4b5932ace7_c0003_2cf1nr1c",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "42ae28dbaa9c460e96289003b0fb9dc6",
+      "attempt_uuid": "0e8d03d680944ebea5f6c43a4dde439d",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_04_obs_06",
+      "base_theory_sha256": "154fc68f5f92e17a6236900e500052ef51bb4b2ff998cae9e10d1d2b68f3ce6c",
+      "request_sha256": "5a2feccb4f6cba84a9774543866f9fd26a4e32df17839366e2e571f3fc5f31d8",
+      "known_usage": {
+        "input_tokens": 19036,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6484,
+        "scope1_v2_cost_units": 37484.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 37484.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3efabd7574e609d0820ea009591ceb2fc268453e5007ef32d593a37ec1ef262a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_04__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4f554324300f50568cf1867623f8af4618cf639791d2e916f5380f6a45ab7f4e",
+  "mode": "live",
+  "prompt_tokens": 19036,
+  "uncached_prompt_tokens": 10716,
+  "cached_tokens": 8320,
+  "completion_tokens": 6484,
+  "total_tokens": 25520,
+  "proxy_v1_u_025c_1o": 19280,
+  "proxy_v2_u_010c_4o": 37484,
+  "scope1_v2_cost_units": 37484.0,
+  "wall_ms": 187180.01,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Earlier dom_0 observations rise through the historical query range, while the new range starts near y = 2.55 and declines to 2.31 as v_a increases and v_b fluctuates. This supports one smooth turnover rather than a sharp regime boundary or a change in output scale alone. The near-origin observations favor a centered response, with a free baseline as a check. The other domains do not reach comparable adapted inputs, so a shared concept revision remains plausible but must pass joint historical verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "154fc68f5f92e17a6236900e500052ef51bb4b2ff998cae9e10d1d2b68f3ce6c",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_20"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (c_01(s * v_a) - c_01(0)) * exp(-d * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "d"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          1.3
+        ],
+        "d": [
+          0.0,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_0 retains the established saturation response, but attenuation in v_a produces a smooth peak and decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a positive initial slope.",
+          "regime": "v_a approaches zero"
+        },
+        {
+          "expected_behavior": "One smooth maximum connects the historical rise to the new decline, with no systematic dependence on v_b at fixed v_a.",
+          "regime": "v_a from the historical query range through the new observations"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "154fc68f5f92e17a6236900e500052ef51bb4b2ff998cae9e10d1d2b68f3ce6c",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_20"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (c_01(s * v_a) - c_01(0)) * exp(-d * v_a) + D",
+      "linear_parameters": [
+        "A",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "d"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          1.3
+        ],
+        "d": [
+          0.0,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free baseline tests whether the same smooth turnover can explain both ranges without imposing a zero response at the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a baseline D; if that baseline is indistinguishable from zero, the centered model should suffice.",
+          "regime": "Measurements closer to zero than the historical minimum v_a"
+        },
+        {
+          "expected_behavior": "The response declines smoothly after the maximum and approaches D rather than continuing downward at a constant rate.",
+          "regime": "v_a beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "154fc68f5f92e17a6236900e500052ef51bb4b2ff998cae9e10d1d2b68f3ce6c",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_20"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (c_01(s * v_a) - c_01(0)) - B * v_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          1.3
+        ],
+        "B": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating drive opposed by a linear loss is an alternative explanation for the nearly linear decline at the high end of the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response initially rises from zero because the saturation term has a larger initial slope than the loss term.",
+          "regime": "Small positive v_a"
+        },
+        {
+          "expected_behavior": "Once the drive is nearly saturated, successive equal increments in v_a produce approximately equal decreases in y.",
+          "regime": "High v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "154fc68f5f92e17a6236900e500052ef51bb4b2ff998cae9e10d1d2b68f3ce6c",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "relift_dom_0_20"
+      ],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The turnover may belong to c_01 itself: other callers may appear monotone because they have only been observed below the peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The revised concept explains the dom_0 rise and decline without pushing any existing direct or indirect caller outside its historical tolerance.",
+          "regime": "Joint re-verification of c_01 and its dependent callers, including c_02"
+        },
+        {
+          "expected_behavior": "At fixed modifiers, callers should show an extremum at the same adapted input, with a maximum or minimum according to the sign of their output scale.",
+          "regime": "Other domains extended through the predicted turnover in concept-input coordinates"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p2 * __a0)) * exp(-p3 * __a0) + p1",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2",
+          "p3"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            5.0,
+            20.0
+          ],
+          "p1": [
+            -1.0,
+            1.0
+          ],
+          "p2": [
+            0.6,
+            2.2
+          ],
+          "p3": [
+            0.0,
+            0.2
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5a2feccb4f6cba84a9774543866f9fd26a4e32df17839366e2e571f3fc5f31d8",
+  "started_at_utc": "2026-12-01T06:19:45.325734+00:00",
+  "ended_at_utc": "2026-12-01T06:22:37.528670+00:00"
+}

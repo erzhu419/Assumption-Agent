@@ -1,0 +1,182 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "96895bd5b8e74f26a0c1bce907ab8c29",
+  "run_id": "3cca0e1276f9e395",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_01_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "4d7256f2a39141fcce4eb74c50f7b7993294464986e849ad0a3450ac00a909a0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3cca0e1276f9e395_c0003_6q6czhwa",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "96895bd5b8e74f26a0c1bce907ab8c29",
+      "attempt_uuid": "bc03186f9f5c4c67a83911babe02c28c",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_01_obs_06",
+      "base_theory_sha256": "4d7256f2a39141fcce4eb74c50f7b7993294464986e849ad0a3450ac00a909a0",
+      "request_sha256": "e591bdcf62c42b432f77539cf2a9a79087be5af0b828b16d55cf5f091a0b26c8",
+      "known_usage": {
+        "input_tokens": 13235,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2208,
+        "scope1_v2_cost_units": 14579.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14579.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5a7c5a61b983ecf3c4fc08478fb92cad10b746dd3450570c35854d63c37e819e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_01__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d6d43ec665dd7aa035c505de3669875390a30d772b964d84b0e0049ba6b0eaa6",
+  "mode": "live",
+  "prompt_tokens": 13235,
+  "uncached_prompt_tokens": 4915,
+  "cached_tokens": 8320,
+  "completion_tokens": 2208,
+  "total_tokens": 15443,
+  "proxy_v1_u_025c_1o": 9203,
+  "proxy_v2_u_010c_4o": 14579,
+  "scope1_v2_cost_units": 14579.0,
+  "wall_ms": 59249.14,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In the new domain, y falls more slowly at the upper end of the n_p range, and 1/y is nearly linear in n_p squared. Changes in n_q do not show the strong gated effect present in the validated donor domains, so direct transfer is not supported. These candidates leave both historical explanations intact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4d7256f2a39141fcce4eb74c50f7b7993294464986e849ad0a3450ac00a909a0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * n_p",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A straight line in n_p is a baseline for the observed interval; it does not require an n_q effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in n_p produce equal decreases in y, regardless of n_q.",
+          "regime": "Across the observed n_p interval"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4d7256f2a39141fcce4eb74c50f7b7993294464986e849ad0a3450ac00a909a0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A / (1 + k * n_p**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic denominator explains the diminishing slope at the high end of the observed range without an additive offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal of y is affine in n_p squared, with no systematic dependence on n_q.",
+          "regime": "Within the measured range"
+        },
+        {
+          "expected_behavior": "The response approaches A with zero slope near zero and decays toward zero as the inverse square of n_p at large n_p.",
+          "regime": "Below and above the measured n_p range, for a positive fitted k"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4d7256f2a39141fcce4eb74c50f7b7993294464986e849ad0a3450ac00a909a0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A / (1 + k * n_p**2)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same curved response may approach a nonzero baseline, which the present interval does not establish.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response levels off at c0, with the excess above c0 decaying as the inverse square of n_p.",
+          "regime": "At n_p well above the measured range, for a positive fitted k"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e591bdcf62c42b432f77539cf2a9a79087be5af0b828b16d55cf5f091a0b26c8",
+  "started_at_utc": "2026-12-01T06:23:47.977802+00:00",
+  "ended_at_utc": "2026-12-01T06:24:42.189100+00:00"
+}

@@ -1,0 +1,118 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "3d2743179fb646e3aecc110036d78967",
+  "run_id": "c7c5b5ef07fa5213",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_02_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c7c5b5ef07fa5213_c0001_copdeh2g",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3d2743179fb646e3aecc110036d78967",
+      "attempt_uuid": "9ea4c98a70534333b5b75298bc76e9a8",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_02_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "8d5645919723ecef281e89c6fae32b4e9b524806c9ba729d5be20e648f363551",
+      "known_usage": {
+        "input_tokens": 10717,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1960,
+        "scope1_v2_cost_units": 11069.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11069.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d389f70f8a932800cbfb80d09e787a8263451b8e40cd3c2b12842f668591f529",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_02__01_PolicyEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "80c6b02566312b703d408bde5ac881a7b6db463e2402e363a5a76ca3ad13c671",
+  "mode": "live",
+  "prompt_tokens": 10717,
+  "uncached_prompt_tokens": 2397,
+  "cached_tokens": 8320,
+  "completion_tokens": 1960,
+  "total_tokens": 12677,
+  "proxy_v1_u_025c_1o": 6437,
+  "proxy_v2_u_010c_4o": 11069,
+  "scope1_v2_cost_units": 11069.0,
+  "wall_ms": 64213.44,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across four roughly equal w_p intervals, the response drops by about 0.95, 0.67, 0.46, and 0.33. The nearly constant ratio supports a single exponential over the full observed range. The offset lets the low-w_p level and the lower asymptote differ from zero. There is no earlier batch or donor node to reconcile.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * exp(-k * w_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response decreases exponentially with w_p toward a fitted lower asymptote. The observed batch does not require a w_q term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in w_p produce progressively smaller drops, with a constant ratio between successive drop magnitudes.",
+          "regime": "Equal-width intervals in nonnegative w_p"
+        },
+        {
+          "expected_behavior": "The response continues to fall but flattens toward c0.",
+          "regime": "w_p above the observed maximum of 1.17"
+        },
+        {
+          "expected_behavior": "Changing w_q does not systematically shift the response.",
+          "regime": "Fixed w_p with varied w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8d5645919723ecef281e89c6fae32b4e9b524806c9ba729d5be20e648f363551",
+  "started_at_utc": "2026-12-01T06:15:53.183863+00:00",
+  "ended_at_utc": "2026-12-01T06:16:52.454209+00:00"
+}

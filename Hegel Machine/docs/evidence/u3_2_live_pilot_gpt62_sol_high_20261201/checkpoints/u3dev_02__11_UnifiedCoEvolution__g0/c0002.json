@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "e93930427c4e49a5b413e8424d04c663",
+  "run_id": "c8b7d26d53c75bbe",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_02_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "953341f2f6e416686af633d42c74109e6c1c54f5bb17a0362ee435fbb9234627",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c8b7d26d53c75bbe_c0002_53jgpzll",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e93930427c4e49a5b413e8424d04c663",
+      "attempt_uuid": "0bd395cc38bb4b6f98bedb76497101af",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_02_obs_01",
+      "base_theory_sha256": "953341f2f6e416686af633d42c74109e6c1c54f5bb17a0362ee435fbb9234627",
+      "request_sha256": "e8db7916dbca9da634deaf90ad7407cbc975f2397b7808c80fdc4279a3fa0c5d",
+      "known_usage": {
+        "input_tokens": 11964,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1931,
+        "scope1_v2_cost_units": 12200.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12200.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dab8e6a0bee6ef597b16a76c0d06d922c36d407dac912e3b02a22976d6f03227",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_02__11_UnifiedCoEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "97e8c4519267831ce05cfeb7bec5f89246c0130ee13e4141ecd11b0ec0463fdc",
+  "mode": "live",
+  "prompt_tokens": 11964,
+  "uncached_prompt_tokens": 3644,
+  "cached_tokens": 8320,
+  "completion_tokens": 1931,
+  "total_tokens": 13895,
+  "proxy_v1_u_025c_1o": 7655,
+  "proxy_v2_u_010c_4o": 12200,
+  "scope1_v2_cost_units": 12200.0,
+  "wall_ms": 50862.11,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor match on r_w has a reported RMSE of 0.061265 against a tolerance of 0.07, so direct transfer is the simplest candidate. The dom_1 response rises smoothly with declining slope, and its low-driver points suggest a positive baseline. The atomic alternative tests that baseline without changing the validated zero-baseline law in dom_0 or introducing a second saturation mechanism.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "953341f2f6e416686af633d42c74109e6c1c54f5bb17a0362ee435fbb9234627",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_4"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the dom_0 exponential saturation law for dom_1 by mapping its driver to r_w and letting the host fit the domain adaptation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases with r_w at a declining rate, and residuals from the transferred law show no systematic dependence on r_u.",
+          "regime": "Across the observed dom_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "953341f2f6e416686af633d42c74109e6c1c54f5bb17a0362ee435fbb9234627",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Define a reusable unit-scale exponential approach to a plateau, leaving rate, amplitude, and any baseline to the calling domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After baseline subtraction and amplitude and rate normalization, both domains follow the same curve, with the log of the remaining plateau fraction decreasing linearly with normalized driver.",
+          "regime": "Both domains below their fitted plateaus"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_saturation"
+    },
+    {
+      "base_theory_sha256": "953341f2f6e416686af633d42c74109e6c1c54f5bb17a0362ee435fbb9234627",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_4"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_saturation(k1 * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Express the already validated dom_0 law through the shared operator without adding an offset or an f_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The refit preserves the historical fit, and the response tends to zero as f_0 tends to zero.",
+          "regime": "The historical dom_0 range and its extension toward zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_saturation"
+    },
+    {
+      "base_theory_sha256": "953341f2f6e416686af633d42c74109e6c1c54f5bb17a0362ee435fbb9234627",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exp_saturation(k1 * r_w) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the same saturation operator in dom_1 with a locally fitted baseline and no r_u term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements approach a positive baseline rather than zero as r_w approaches zero.",
+          "regime": "Nonnegative r_w below the current observed range"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A smoothly from below.",
+          "regime": "r_w above the current observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e8db7916dbca9da634deaf90ad7407cbc975f2397b7808c80fdc4279a3fa0c5d",
+  "started_at_utc": "2026-12-01T06:15:03.952954+00:00",
+  "ended_at_utc": "2026-12-01T06:15:49.776028+00:00"
+}

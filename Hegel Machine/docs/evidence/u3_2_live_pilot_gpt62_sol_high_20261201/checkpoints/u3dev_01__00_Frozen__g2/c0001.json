@@ -1,0 +1,252 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "2a0dac936040452ead59ddd55e327c3e",
+  "run_id": "3cca0e1276f9e395",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_01_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3cca0e1276f9e395_c0001_iuckyq64",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2a0dac936040452ead59ddd55e327c3e",
+      "attempt_uuid": "b1af2f21e242412689588691d795b03e",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_01_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "62e43ed3e4c0d2f77d9c22a5d1a26aef023f613cad760c983c9bcede20451a1e",
+      "known_usage": {
+        "input_tokens": 10829,
+        "cached_input_tokens": 0,
+        "output_tokens": 6732,
+        "scope1_v2_cost_units": 37757.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 37757.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "da28a79e0dc1d944c0e6958601af82982d1a6da94bfbccc136573a5b4e334dd8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_01__00_Frozen__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4ef5ac4c769aee1113bdf2d292f2f129948f9630800595b7cc5753382da60cd7",
+  "mode": "live",
+  "prompt_tokens": 10829,
+  "uncached_prompt_tokens": 10829,
+  "cached_tokens": 0,
+  "completion_tokens": 6732,
+  "total_tokens": 17561,
+  "proxy_v1_u_025c_1o": 17561,
+  "proxy_v2_u_010c_4o": 37757,
+  "scope1_v2_cost_units": 37757.0,
+  "wall_ms": 183888.73,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "dom_4 has one public batch and no active donor. The response suggests a negative baseline that flattens as p_0 increases, while the negative p_1 effect strengthens with p_0. The two simplest candidates differ in how that interaction saturates. The last two test distinct explanations for deviations at small p_0: a common offset or a p_1 effect that persists at the origin.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * log1p(k1 * p_0) + B * p_1 * tanh(k2 * p_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          20.0
+        ],
+        "k2": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A logarithmic baseline and a saturating interaction explain why increasing p_1 has a larger negative effect at larger p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1, the response approaches zero as p_0 approaches zero.",
+          "regime": "Near p_0 = 0"
+        },
+        {
+          "expected_behavior": "The slope with respect to p_1 is negative and approaches a finite limit as p_0 increases.",
+          "regime": "Matched p_1 sweeps at increasing p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * log1p(k1 * p_0) + B * p_1 * (1 - exp(-k2 * p_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          20.0
+        ],
+        "k2": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to saturation is an alternative to the tanh interaction and gives a different curvature near the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For equally spaced p_0 values, successive changes in the p_1 slope shrink by a constant factor.",
+          "regime": "Matched p_1 sweeps on an equally spaced p_0 grid"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * log1p(k1 * p_0) + B * p_1 * tanh(k2 * p_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          20.0
+        ],
+        "k2": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant offset allows a nonzero baseline without changing how p_0 modulates the p_1 effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different p_1 values converge to the same fitted intercept, which need not be zero.",
+          "regime": "Near p_0 = 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * log1p(k1 * p_0) + p_1 * (C + B * tanh(k2 * p_0))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          20.0
+        ],
+        "k2": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The smallest-p_0 rows may reflect a direct p_1 effect in addition to the saturating interaction, rather than a constant baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At p_0 = 0, the response is proportional to p_1, not shifted by a common intercept.",
+          "regime": "A p_1 sweep at p_0 = 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "62e43ed3e4c0d2f77d9c22a5d1a26aef023f613cad760c983c9bcede20451a1e",
+  "started_at_utc": "2026-12-01T06:20:38.077826+00:00",
+  "ended_at_utc": "2026-12-01T06:23:27.045720+00:00"
+}

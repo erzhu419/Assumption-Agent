@@ -1,0 +1,163 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "e7104d97851942c2b226fe9586cf6cc6",
+  "run_id": "815ddf273cf01324",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_00_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_815ddf273cf01324_c0001_4rce7yy6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e7104d97851942c2b226fe9586cf6cc6",
+      "attempt_uuid": "86db2bbfb876457faaed8ab69ae081c0",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_00_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "aafa77ef818a7c8c4720352eff6093ea7f584fce51706980454427c4ae275f14",
+      "known_usage": {
+        "input_tokens": 10713,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2564,
+        "scope1_v2_cost_units": 13481.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13481.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "afdb12c3f9c33a3c6dc1b9bd95686564f285595fac9a9e52e5eb44ca42cbd918",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_00__01_PolicyEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e37fd7f751224cc557ac4e2bc98fad46100f6409b0327375f771e1fcd2ef85f0",
+  "mode": "live",
+  "prompt_tokens": 10713,
+  "uncached_prompt_tokens": 2393,
+  "cached_tokens": 8320,
+  "completion_tokens": 2564,
+  "total_tokens": 13277,
+  "proxy_v1_u_025c_1o": 7037,
+  "proxy_v2_u_010c_4o": 13481,
+  "scope1_v2_cost_units": 13481.0,
+  "wall_ms": 66880.03,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In the only observed batch for dom_2, the response falls steeply at small k_a and flattens smoothly as k_a increases. The smallest k_a measurements favor fitting an intercept rather than forcing the curve through zero. The single-rate exponential is the simpler explanation; the shape exponent tests for systematic departures from it. Neither candidate uses k_b because the batch shows no clear secondary trend with it.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 - A * (1 - exp(-k1 * k_a))",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single-rate exponential explains the decrease across dom_2, with a fitted response at zero and a finite lower plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As k_a increases, the response decreases and its slope approaches zero. Equal increments in k_a reduce the remaining gap to the plateau by the same fraction.",
+          "regime": "Larger nonnegative k_a"
+        },
+        {
+          "expected_behavior": "Changing k_b at fixed k_a does not systematically shift the response.",
+          "regime": "Matched k_a with independently varied k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 - A * (1 - exp(-k1 * (k_a ** p)))",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "p": [
+          0.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shape exponent tests whether the rate of approach to the plateau varies with k_a while retaining the single-rate law as the case p = 1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in k_a close a progressively larger fraction of the remaining gap if p is above one, and a progressively smaller fraction if p is below one.",
+          "regime": "Repeated measurements over equally spaced positive k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "aafa77ef818a7c8c4720352eff6093ea7f584fce51706980454427c4ae275f14",
+  "started_at_utc": "2026-12-01T06:15:11.682658+00:00",
+  "ended_at_utc": "2026-12-01T06:16:13.647544+00:00"
+}

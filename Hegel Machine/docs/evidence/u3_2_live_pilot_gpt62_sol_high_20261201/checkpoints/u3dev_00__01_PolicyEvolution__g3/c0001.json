@@ -1,0 +1,268 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b396fb1a548c4d639839f730c4ff41ed",
+  "run_id": "620e807a0fc724c2",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_620e807a0fc724c2_c0001_8tzykws7",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b396fb1a548c4d639839f730c4ff41ed",
+      "attempt_uuid": "e7bf741d73b944a096ab17d2fd39267d",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_00_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "47ccebef9292396faf1ee3ca71e99c160f7d24d754404a31de2bfb1ed6aa6f4f",
+      "known_usage": {
+        "input_tokens": 10302,
+        "cached_input_tokens": 8320,
+        "output_tokens": 9116,
+        "scope1_v2_cost_units": 39278.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 39278.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8f537c47492e34750a302701c476f797ca694f189b08d93aca41a42180e7d618",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_00__01_PolicyEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "30bc09a6c942f90a23fcc4faf5999547ff96f4fcc21d78708267d02058aaeef3",
+  "mode": "live",
+  "prompt_tokens": 10302,
+  "uncached_prompt_tokens": 1982,
+  "cached_tokens": 8320,
+  "completion_tokens": 9116,
+  "total_tokens": 19418,
+  "proxy_v1_u_025c_1o": 13178,
+  "proxy_v2_u_010c_4o": 39278,
+  "scope1_v2_cost_units": 39278.0,
+  "wall_ms": 258977.96,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six rows are consistent with h_0 increasing the magnitude of a negative response toward a plateau and h_1 weakening it. Neither zero input nor the plateau is directly observed: the smallest h_0 is paired with substantial h_1, and the largest h_0 is paired with low h_1. The candidates therefore test a zero-baseline law first, then distinguish attenuation shape, additive versus multiplicative effects, and a possible nonzero baseline. There is no earlier batch or donor node to justify a shared law or a regime boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * h_0 / (k1 + h_0) * exp(-k2 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The negative response grows toward saturation with h_0, while h_1 exponentially attenuates its magnitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly in h_0 at fixed h_1.",
+          "regime": "Near h_0 = 0"
+        },
+        {
+          "expected_behavior": "A fixed increase in h_1 multiplies the response magnitude by the same factor at every positive h_0.",
+          "regime": "Matched h_1 increments at several h_0 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * h_0 / ((k1 + h_0) * (1 + k2 * h_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The h_0 response saturates, but h_1 attenuates it through a reciprocal rather than exponential law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive h_0, the reciprocal of the response magnitude is affine in h_1.",
+          "regime": "A sweep of h_1 at fixed h_0"
+        },
+        {
+          "expected_behavior": "The magnitude falls inversely with h_1 at sufficiently large h_1, more slowly than under exponential attenuation.",
+          "regime": "h_1 above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * exp(-k1 * h_0) + B * h_1",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "As an alternative to multiplicative attenuation, h_1 adds a shift independent of h_0, whose contribution relaxes exponentially toward a plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same change in h_1 produces the same absolute change in y at every h_0, not the same fractional change.",
+          "regime": "Matched h_1 increments at several h_0 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * h_0 / (k1 + h_0) * exp(-k2 * h_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating, exponentially attenuated response may sit on a constant baseline that the observed batch does not isolate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As h_0 approaches zero, measurements at different h_1 levels converge to the same fitted baseline c0, which need not be zero.",
+          "regime": "Near h_0 = 0 at multiple h_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "47ccebef9292396faf1ee3ca71e99c160f7d24d754404a31de2bfb1ed6aa6f4f",
+  "started_at_utc": "2026-12-01T06:22:47.444858+00:00",
+  "ended_at_utc": "2026-12-01T06:26:46.487692+00:00"
+}

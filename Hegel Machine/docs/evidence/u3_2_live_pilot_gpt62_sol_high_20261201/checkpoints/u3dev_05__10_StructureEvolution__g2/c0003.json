@@ -1,0 +1,175 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "a6ae5b9d13164ce7bc97cb65967e1c56",
+  "run_id": "eec57f1a1bc04f78",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_05_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "0d3f73fd7d5916e6f19d84ab52faa007068f7df26947d811abdb19dd81b3fbf5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_eec57f1a1bc04f78_c0003_4_2ygtlc",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a6ae5b9d13164ce7bc97cb65967e1c56",
+      "attempt_uuid": "fd6cf36d7f204746814f6f99eee74ded",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_05_obs_06",
+      "base_theory_sha256": "0d3f73fd7d5916e6f19d84ab52faa007068f7df26947d811abdb19dd81b3fbf5",
+      "request_sha256": "873cf1eae0cb0d4082dc022d7d05e5065b2fdd4ff84406936eee622cb3f9b58e",
+      "known_usage": {
+        "input_tokens": 19007,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3169,
+        "scope1_v2_cost_units": 24195.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24195.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2d01aa6e26fc828cb6c47bd3d0589e44282272d370aea2977d4ee00a5190d8c9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_05__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1653127de4409b870387bf93991ac3aba12a5efbee9a8e6000c1718096691b6d",
+  "mode": "live",
+  "prompt_tokens": 19007,
+  "uncached_prompt_tokens": 10687,
+  "cached_tokens": 8320,
+  "completion_tokens": 3169,
+  "total_tokens": 22176,
+  "proxy_v1_u_025c_1o": 15936,
+  "proxy_v2_u_010c_4o": 24195,
+  "scope1_v2_cost_units": 24195.0,
+  "wall_ms": 86963.89,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The original dom_0 measurements rise from near zero, the active-query points are already descending, and the new tail has a nearly constant fractional decay rate rather than a constant absolute slope. A saturating rise multiplied by exponential decay accounts for all three regimes without a sharp boundary, offset, or p_1 term. Test the shared concept revision first because the other callers have only been observed over narrow driver ranges; retain the domain-local alternative if joint verification fails.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0d3f73fd7d5916e6f19d84ab52faa007068f7df26947d811abdb19dd81b3fbf5",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Revise c_01 in place: a saturating rise multiplied by a slower exponential decay explains the extended dom_0 range while preserving the existing concept signature and caller mappings.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, rises to one maximum, and then approaches zero from above. Its log slope approaches a negative constant rather than the response crossing zero as the old linear tail would.",
+          "regime": "Nonnegative dom_0 driver, including values beyond the current range"
+        },
+        {
+          "expected_behavior": "The revised curve remains within historical tolerances under the existing caller mappings, including c_02's modulation by its second input.",
+          "regime": "Previously observed ranges of direct and indirect callers of c_01"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p2 * __a0)) * exp(p1 * __a0)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.1,
+            10.0
+          ],
+          "p1": [
+            -0.75,
+            -0.02
+          ],
+          "p2": [
+            0.4,
+            4.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0d3f73fd7d5916e6f19d84ab52faa007068f7df26947d811abdb19dd81b3fbf5",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * p_0)) * exp(-h * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.4,
+          4.0
+        ],
+        "h": [
+          0.02,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If changing the shared concept breaks a historical caller, use the same smooth rise-and-decay law only in dom_0 and leave the other domains unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One parameter set fits the original rise, the three active-query values, and the extended declining tail without a baseline offset or a regime boundary.",
+          "regime": "All observed dom_0 batches"
+        },
+        {
+          "expected_behavior": "At fixed p_0, changing p_1 does not change the predicted response.",
+          "regime": "Matched p_0 values with independently varied p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "873cf1eae0cb0d4082dc022d7d05e5065b2fdd4ff84406936eee622cb3f9b58e",
+  "started_at_utc": "2026-12-01T06:24:38.569638+00:00",
+  "ended_at_utc": "2026-12-01T06:26:00.598529+00:00"
+}

@@ -1,0 +1,242 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "132d058773d64bf7bd46775cab3d64b6",
+  "run_id": "5164131d9b99e9d1",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_00_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "7807f19fd3270d4a88d3882b8edf595488275275ac9abd06e364dab74995eb2a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5164131d9b99e9d1_c0003_q0b_oklp",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "132d058773d64bf7bd46775cab3d64b6",
+      "attempt_uuid": "2bd692be304e48399f05d395cee5530f",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_00_obs_06",
+      "base_theory_sha256": "7807f19fd3270d4a88d3882b8edf595488275275ac9abd06e364dab74995eb2a",
+      "request_sha256": "a495333d8febb2ef0c357dd575eefce8fa88725d67ecb3f765518118c2448aa3",
+      "known_usage": {
+        "input_tokens": 12868,
+        "cached_input_tokens": 8320,
+        "output_tokens": 9708,
+        "scope1_v2_cost_units": 44212.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 44212.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9d95c1fc6018b045364d470fcb13d2a061f743241a26a607eca9cd18ce85f0a2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_00__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2a750dfba30ac5741481c97faff5bf28d83c758355699dca2a0ffb5bd0fa465f",
+  "mode": "live",
+  "prompt_tokens": 12868,
+  "uncached_prompt_tokens": 4548,
+  "cached_tokens": 8320,
+  "completion_tokens": 9708,
+  "total_tokens": 22576,
+  "proxy_v1_u_025c_1o": 16336,
+  "proxy_v2_u_010c_4o": 44212,
+  "scope1_v2_cost_units": 44212.0,
+  "wall_ms": 259698.87,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current dom_0 batch shows a shallow decline with m_0, and the reported linear-fit error is well below tolerance. The dom_5 donor's three-input polynomial structure is not a compelling match. Both candidates leave the validated dom_5 theory unchanged and jointly address the two unresolved dom_4 batches. In dom_4, the intervention rows show large response changes as v_b varies while v_a stays in a narrow band, so the proposed laws retain v_b. The first candidate tests saturation alone; the second adds a smooth local correction without positing a sharp regime boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7807f19fd3270d4a88d3882b8edf595488275275ac9abd06e364dab74995eb2a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * m_0",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Over the observed range in dom_0, an affine response to m_0 is sufficient without using m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases by approximately the same amount for equal increments of m_0; varying m_1 at fixed m_0 does not systematically shift the response.",
+          "regime": "Replicates within the observed m_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "affine_and_saturation"
+    },
+    {
+      "base_theory_sha256": "7807f19fd3270d4a88d3882b8edf595488275275ac9abd06e364dab74995eb2a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * tanh(k1 * v_a) + B * v_b * tanh(k2 * v_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, v_a controls both a saturating baseline and a saturating sensitivity to v_b. The same law applies to the observational and intervention batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both the baseline response and the slope with respect to v_b approach zero.",
+          "regime": "v_a approaches zero with v_b held fixed"
+        },
+        {
+          "expected_behavior": "At fixed v_a, the response is approximately affine in v_b; the slope becomes nearly independent of v_a as v_a increases further.",
+          "regime": "Controlled v_b sweep near or above the upper observed v_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "affine_and_saturation"
+    },
+    {
+      "base_theory_sha256": "7807f19fd3270d4a88d3882b8edf595488275275ac9abd06e364dab74995eb2a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * m_0",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the same affine dom_0 law so the alternative tests only whether dom_4 needs more structure.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Residuals from the affine law show no reproducible dependence on m_1.",
+          "regime": "Replicates within the observed m_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "affine_and_adjusted_saturation"
+    },
+    {
+      "base_theory_sha256": "7807f19fd3270d4a88d3882b8edf595488275275ac9abd06e364dab74995eb2a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * tanh(k1 * v_a) + B * v_b * tanh(k2 * v_a) + D * (1 + v_b) * exp(-k3 * (v_a - s)**2)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.1,
+          4.0
+        ],
+        "k3": [
+          3.0,
+          80.0
+        ],
+        "s": [
+          0.1,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If two saturating terms leave systematic residuals, allow an offset and one smooth correction confined to the low-to-intermediate v_a range, without changing the large-v_a response form.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Relative to the offset-plus-saturation baseline, the correction varies smoothly with v_a and is affine in v_b at fixed v_a.",
+          "regime": "Repeated v_b sweeps at low and intermediate v_a"
+        },
+        {
+          "expected_behavior": "The localized correction fades, leaving an approximately affine response to v_b that changes little with further increases in v_a.",
+          "regime": "Large v_a, including the intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "affine_and_adjusted_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a495333d8febb2ef0c357dd575eefce8fa88725d67ecb3f765518118c2448aa3",
+  "started_at_utc": "2026-12-01T06:25:04.907419+00:00",
+  "ended_at_utc": "2026-12-01T06:29:04.665318+00:00"
+}

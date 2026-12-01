@@ -1,0 +1,222 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "3dc88a013fc34e7592a58c392ac66e1a",
+  "run_id": "d14b61a3667c74ca",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_00_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "b957eb0f689d32cbfc43dee8b1fd70a4987c949b9cd55995e4741d29341db124",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d14b61a3667c74ca_c0002_rsmexayb",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3dc88a013fc34e7592a58c392ac66e1a",
+      "attempt_uuid": "1a25f8ec3e6b493981b2aadb744729bd",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_00_obs_05",
+      "base_theory_sha256": "b957eb0f689d32cbfc43dee8b1fd70a4987c949b9cd55995e4741d29341db124",
+      "request_sha256": "e6480f7e06840716782439f9cd35577c5a8700559f855a33d5bd4074c4758cdf",
+      "known_usage": {
+        "input_tokens": 17105,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4373,
+        "scope1_v2_cost_units": 27109.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27109.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "345d821dbc710ff7e287a886843d32cbb4bd9e73fe225e6e2f93f3dc586e92c8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_00__11_UnifiedCoEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e893de03848e01e2b17d8d142d196e0cebb6ae09b792366570bf3ffc12f2f961",
+  "mode": "live",
+  "prompt_tokens": 17105,
+  "uncached_prompt_tokens": 8785,
+  "cached_tokens": 8320,
+  "completion_tokens": 4373,
+  "total_tokens": 21478,
+  "proxy_v1_u_025c_1o": 15238,
+  "proxy_v2_u_010c_4o": 27109,
+  "scope1_v2_cost_units": 27109.0,
+  "wall_ms": 109040.07,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_4 is the closest donor: after accounting for a baseline and the c_01 saturation in c_1, the effective gain in dom_5 is nearly affine in c_2. The six rows do not establish a role for c_0. Test direct transfer first. The atomic alternative makes the shared interaction explicit, preserves the dom_4 functional form, and leaves c_01 and its other callers unchanged. It does not rely on the unverified links that map unary drivers to v_b.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b957eb0f689d32cbfc43dee8b1fd70a4987c949b9cd55995e4741d29341db124",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_21"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_4 mechanism by aligning v_a with c_1 and v_b with c_2. The six dom_5 rows are consistent with a saturating driver whose gain increases with the second input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed c_2, the response rises with c_1 but its slope decreases. At fixed c_1, the response is approximately affine in c_2.",
+          "regime": "Independent sweeps of c_1 and c_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b957eb0f689d32cbfc43dee8b1fd70a4987c949b9cd55995e4741d29341db124",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine gain on the established c_01 response is a reusable two-input mechanism. The unit intercept normalizes the gain; each caller owns its input and output calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing the modulator changes the saturation height but not the normalized shape of the driver response.",
+          "regime": "Driver curves measured at different fixed modulator levels"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_modulated_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + __a1) * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_saturation_transfer"
+    },
+    {
+      "base_theory_sha256": "b957eb0f689d32cbfc43dee8b1fd70a4987c949b9cd55995e4741d29341db124",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_4_21"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * c_modulated_sat(s * v_a, t * v_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "t"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          4.0
+        ],
+        "t": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Express the existing dom_4 law as a call to the shared mechanism while retaining its domain-owned rate, gain, modulation strength, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline at every v_b as v_a approaches zero. At large v_a, the limiting response is affine in v_b.",
+          "regime": "Small and large v_a at several fixed v_b values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_saturation_transfer"
+    },
+    {
+      "base_theory_sha256": "b957eb0f689d32cbfc43dee8b1fd70a4987c949b9cd55995e4741d29341db124",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + A * c_modulated_sat(c_1, t * c_2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "t"
+      ],
+      "parameter_constraints": {
+        "t": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the same gain-modulated saturation in dom_5 at the established c_01 input scale, with a separate baseline, output gain, and modulation strength.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to a common baseline as c_1 approaches zero. The slope with respect to c_2 increases from zero and levels off as c_1 increases.",
+          "regime": "Sweep c_1 from near zero through saturation at several fixed c_2 values"
+        },
+        {
+          "expected_behavior": "Changing c_0 does not systematically shift the response.",
+          "regime": "Vary c_0 while holding c_1 and c_2 fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_saturation_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e6480f7e06840716782439f9cd35577c5a8700559f855a33d5bd4074c4758cdf",
+  "started_at_utc": "2026-12-01T06:19:18.457955+00:00",
+  "ended_at_utc": "2026-12-01T06:21:00.057942+00:00"
+}

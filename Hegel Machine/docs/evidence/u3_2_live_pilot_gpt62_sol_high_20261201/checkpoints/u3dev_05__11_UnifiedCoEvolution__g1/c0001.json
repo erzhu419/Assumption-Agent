@@ -1,0 +1,226 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "9dfb3016f4e9440da389f551be905633",
+  "run_id": "45f432b3acf15c8a",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "e98b8c30a2bdd58269c0fbe5ec8eb9b4962bbcac659c34c06d387b17f70ed902",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_45f432b3acf15c8a_c0001_u14br64o",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9dfb3016f4e9440da389f551be905633",
+      "attempt_uuid": "a088dbdbc7144fb7ada3b0393bd3bf04",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_05_obs_02",
+      "base_theory_sha256": "e98b8c30a2bdd58269c0fbe5ec8eb9b4962bbcac659c34c06d387b17f70ed902",
+      "request_sha256": "79a9407c67180fddf03933666601206979dacd10031f841737af3fff8aca1170",
+      "known_usage": {
+        "input_tokens": 13839,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4224,
+        "scope1_v2_cost_units": 23247.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23247.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "472e5dec11aef8b0509594278fdc06eed6699ad2ab7bea9954e9eb89d81f0cb2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_05__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "afb766771103127f562cf969dfdbf648f6f5e31e5ec394312fd190f269838f17",
+  "mode": "live",
+  "prompt_tokens": 13839,
+  "uncached_prompt_tokens": 5519,
+  "cached_tokens": 8320,
+  "completion_tokens": 4224,
+  "total_tokens": 18063,
+  "proxy_v1_u_025c_1o": 11823,
+  "proxy_v2_u_010c_4o": 23247,
+  "scope1_v2_cost_units": 23247.0,
+  "wall_ms": 125662.3,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response follows g_a: it drops steeply at low drive and flattens smoothly as g_a rises, even as g_b varies in sign. This is consistent with a sign-reversed, recalibrated c_01 over a driver range similar to dom_1's. The low-drive trend suggests a nonzero baseline, so an origin-preserving transfer should not be assumed. Test donor reuse first, then add domain-specific calibration without disturbing the validated historical callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e98b8c30a2bdd58269c0fbe5ec8eb9b4962bbcac659c34c06d387b17f70ed902",
+      "operation": "Unify",
+      "target_node_ids": [
+        "lift_inst_dom_1_17"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the validated dom_1 donor transfers to dom_2 by mapping its driver to g_a and allowing an affine calibration that reverses the output sign.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After calibration, the donor reproduces both the steep initial decrease and the flattening at the upper end of the batch without a g_b term.",
+          "regime": "Observed g_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e98b8c30a2bdd58269c0fbe5ec8eb9b4962bbcac659c34c06d387b17f70ed902",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * g_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Keep c_01 unchanged and fit a domain-specific input scale, signed output gain, and output offset. The offset lets the response approach a nonzero value at zero drive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline rather than being forced through zero.",
+          "regime": "g_a approaching zero from above"
+        },
+        {
+          "expected_behavior": "The decrease continues to slow; at fixed g_a, changes in g_b do not shift the predicted response.",
+          "regime": "Upper observed g_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e98b8c30a2bdd58269c0fbe5ec8eb9b4962bbcac659c34c06d387b17f70ed902",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * g_a + h) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "h"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ],
+        "h": [
+          -0.5,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow the input origin to shift as well. This adjusts the balance between the exponential and linear contributions without changing c_01 for either historical caller.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If a scale and output offset leave systematic curvature residuals, the input shift reduces them without introducing dependence on g_b.",
+          "regime": "Across the observed driver range"
+        },
+        {
+          "expected_behavior": "If the law extends beyond the observed range, the response eventually turns upward rather than approaching a horizontal asymptote.",
+          "regime": "Beyond the observed flattening"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e98b8c30a2bdd58269c0fbe5ec8eb9b4962bbcac659c34c06d387b17f70ed902",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * g_a)) + B * g_a",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use a standalone exponential-plus-linear law as a benchmark for whether the dom_2 data require breaking the constraints of the simpler transfer.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted exponential amplitude is negative and the linear coefficient is positive, so the response decreases steeply at first and then flattens as the exponential contribution decays.",
+          "regime": "Low through high observed g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "79a9407c67180fddf03933666601206979dacd10031f841737af3fff8aca1170",
+  "started_at_utc": "2026-12-01T06:17:09.591289+00:00",
+  "ended_at_utc": "2026-12-01T06:19:07.702509+00:00"
+}

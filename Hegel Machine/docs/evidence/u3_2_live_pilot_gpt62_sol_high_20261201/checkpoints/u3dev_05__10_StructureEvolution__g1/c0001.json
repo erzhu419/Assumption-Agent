@@ -1,0 +1,181 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "e90f8fcf0d6b4a6b8298ae8dc24c2ae4",
+  "run_id": "25080eee14dbf10d",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "078033a632313956fc977f705bb44258db69c7a20ec94ea5068f3b8fe1b4403d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_25080eee14dbf10d_c0001_97gdt4bh",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e90f8fcf0d6b4a6b8298ae8dc24c2ae4",
+      "attempt_uuid": "3c969f07f60e4a48a5f862e3d85497f8",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_05_obs_02",
+      "base_theory_sha256": "078033a632313956fc977f705bb44258db69c7a20ec94ea5068f3b8fe1b4403d",
+      "request_sha256": "d1cd49ed06d08940853c3ef0f99c5709921a94568e40b0c089206669e8621953",
+      "known_usage": {
+        "input_tokens": 13772,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3554,
+        "scope1_v2_cost_units": 20500.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20500.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "029aaf82b215c5241e26c76d861638137079e79b5b7a2c8f6bab3c098709095e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_05__10_StructureEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "afb766771103127f562cf969dfdbf648f6f5e31e5ec394312fd190f269838f17",
+  "mode": "live",
+  "prompt_tokens": 13772,
+  "uncached_prompt_tokens": 5452,
+  "cached_tokens": 8320,
+  "completion_tokens": 3554,
+  "total_tokens": 17326,
+  "proxy_v1_u_025c_1o": 11086,
+  "proxy_v2_u_010c_4o": 20500,
+  "scope1_v2_cost_units": 20500.0,
+  "wall_ms": 103240.71,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2 the response declines steeply with g_a and then flattens despite large changes in g_b. Reversing the output sign of c_01 gives this shape, but the low-g_a observations also indicate a nonzero baseline. Test donor transfer first, then fit explicit domain-owned scales and offset without changing the validated historical callers. The independent law tests whether the data require relaxing the shared shape.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "078033a632313956fc977f705bb44258db69c7a20ec94ea5068f3b8fe1b4403d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "lift_inst_dom_1_17"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the validated dom_1 donor can transfer to dom_2 with a sign-reversing output scale and a baseline shift. Direct identity transfer is incompatible with the observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After affine alignment, the donor accounts for the steep initial decline and subsequent flattening without using g_b or changing either historical fit.",
+          "regime": "Observed dom_2 driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "078033a632313956fc977f705bb44258db69c7a20ec94ea5068f3b8fe1b4403d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * g_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 unchanged, fitting only a dom_2 input scale, signed output gain, and output offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curve approaches a finite negative baseline rather than zero.",
+          "regime": "g_a approaching zero from above"
+        },
+        {
+          "expected_behavior": "The decline flattens and reaches a smooth minimum before reversing at larger g_a.",
+          "regime": "Beyond the upper end of the observed g_a range"
+        },
+        {
+          "expected_behavior": "Changing g_b does not change the fitted response.",
+          "regime": "Fixed g_a with varying g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "078033a632313956fc977f705bb44258db69c7a20ec94ea5068f3b8fe1b4403d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * g_a)) + B * g_a",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_2 needs an independent ratio of the exponential amplitude to the linear trend, rather than the ratio imposed by rescaling c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If rescaling c_01 is insufficient, freeing the linear trend removes systematic residuals across g_a, especially near the upper end.",
+          "regime": "Across the observed dom_2 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d1cd49ed06d08940853c3ef0f99c5709921a94568e40b0c089206669e8621953",
+  "started_at_utc": "2026-12-01T06:17:23.408477+00:00",
+  "ended_at_utc": "2026-12-01T06:18:59.098152+00:00"
+}

@@ -1,0 +1,235 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "7c264c9f75834878b24574afdf423728",
+  "run_id": "8b8832aecfec1cf3",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8b8832aecfec1cf3_c0001_zmroor8_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7c264c9f75834878b24574afdf423728",
+      "attempt_uuid": "6955c01196ed4ef9b88c63578d97833b",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_02_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ab87e7e0088aec723102c79fc843af62692d6786b3550c525a1d91c1adbf9b5b",
+      "known_usage": {
+        "input_tokens": 10302,
+        "cached_input_tokens": 8320,
+        "output_tokens": 9116,
+        "scope1_v2_cost_units": 39278.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 39278.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b778c1facfa7735d92a8a759b57e52ec8b2c032aa8e6c1f238d59562f8c85a09",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_02__01_PolicyEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "870baab140ce619effb8c9eff12dc0596efbfa7fb1f2cd1b7a958c0a3db94cb9",
+  "mode": "live",
+  "prompt_tokens": 10302,
+  "uncached_prompt_tokens": 1982,
+  "cached_tokens": 8320,
+  "completion_tokens": 9116,
+  "total_tokens": 19418,
+  "proxy_v1_u_025c_1o": 13178,
+  "proxy_v2_u_010c_4o": 39278,
+  "scope1_v2_cost_units": 39278.0,
+  "wall_ms": 272311.86,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "dom_6 has one six-row batch and no active donor. The responses suggest a steep decline with m_0 at the low end and a positive effect of m_1. Because neither feature was varied independently, the batch does not cleanly distinguish a constant m_1 effect, saturation in m_1, or an effect that strengthens with m_0. The candidates test those possibilities in that order. All retain a free baseline because no row measures the response near both inputs being zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * exp(-k1 * m_0) + B * m_1",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response decreases toward an asymptote as m_0 increases, while m_1 shifts the response by a constant amount per unit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases most steeply at low m_0 and flattens toward the high end of the observed range.",
+          "regime": "Sweep m_0 at fixed m_1."
+        },
+        {
+          "expected_behavior": "Equal increments in m_1 produce equal response increments, regardless of m_0.",
+          "regime": "Sweep m_1 at two fixed levels of m_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * exp(-k1 * m_0) + B * tanh(k2 * m_1)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two drivers act additively, but the positive response to m_1 saturates rather than remaining linear.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "An equal increment in m_1 has a smaller effect at high m_1 than at low m_1.",
+          "regime": "Sweep positive m_1 at fixed m_0."
+        },
+        {
+          "expected_behavior": "The same m_1 change produces the same response change at low and high m_0.",
+          "regime": "Repeat a fixed m_1 increment at two levels of m_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * exp(-k1 * m_0) + B * m_1 + C * m_0 * m_1",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "C": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The positive effect of m_1 strengthens with m_0 instead of saturating with m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The high-minus-low m_1 response difference increases as m_0 increases.",
+          "regime": "Cross two levels of m_1 with several levels of m_0 in the observed range."
+        },
+        {
+          "expected_behavior": "The response is linear in m_1 within each sweep, with a steeper slope at higher m_0.",
+          "regime": "Sweep m_1 at fixed low and high m_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ab87e7e0088aec723102c79fc843af62692d6786b3550c525a1d91c1adbf9b5b",
+  "started_at_utc": "2026-12-01T06:22:24.868795+00:00",
+  "ended_at_utc": "2026-12-01T06:26:37.209194+00:00"
+}

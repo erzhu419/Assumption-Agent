@@ -1,0 +1,203 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d00f1a364c594ce188b3cdcd74441263",
+  "run_id": "68cedb6a0ccd7326",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_04_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_68cedb6a0ccd7326_c0001_goukq3sy",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d00f1a364c594ce188b3cdcd74441263",
+      "attempt_uuid": "6b2aa42ee6a44e1ea8a7990994ac8689",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_04_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "4be595e7df032c8d94283358528f3376dd8cf15e2ec9ea969f3e6441b66a18a1",
+      "known_usage": {
+        "input_tokens": 10832,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6983,
+        "scope1_v2_cost_units": 31276.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31276.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "98e1898f066b9321cff01e8639c269424adf8a47c4a9860b3c00ecbc5cc29dcc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_04__01_PolicyEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "21dc144bbe2e5886d1fa9f11b85a4413abed67ce4dfb6565ede963d990cae423",
+  "mode": "live",
+  "prompt_tokens": 10832,
+  "uncached_prompt_tokens": 2512,
+  "cached_tokens": 8320,
+  "completion_tokens": 6983,
+  "total_tokens": 17815,
+  "proxy_v1_u_025c_1o": 11575,
+  "proxy_v2_u_010c_4o": 31276,
+  "scope1_v2_cost_units": 31276.0,
+  "wall_ms": 201000.89,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The 24 rows of dom_4 constitute the full public history. Nearby c_0 values with different c_1 values support an approximately affine amplitude modifier, while the smallest c_0 values are consistent with a response that vanishes at zero without an offset. The observed range shows a smooth bend but no turnover, so the candidates distinguish a peak followed by decay from a monotone plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "-(A + B*c_1)*c_0/(1 + k1*c_0)**2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A squared-denominator response captures the bend in c_0 with one shape parameter; c_1 changes the amplitude without shifting the bend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curves approach zero with slopes that depend linearly on c_1.",
+          "regime": "c_0 approaches zero at fixed c_1"
+        },
+        {
+          "expected_behavior": "The response magnitude peaks at c_0 = 1/k1 and then decays approximately as 1/c_0.",
+          "regime": "c_0 extends beyond the observed range at fixed c_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "-(A + B*c_1)*(1 - exp(-k1*c_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation tests whether the apparent bend is the approach to a plateau rather than the onset of a turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response magnitude approaches a nonzero plateau without turning over.",
+          "regime": "Large c_0 at fixed observed c_1"
+        },
+        {
+          "expected_behavior": "The response remains linear in c_1, and its slope approaches -B as c_0 increases.",
+          "regime": "c_1 sweeps at increasing fixed values of c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "-(A + B*c_1)*c_0/(1 + k1*c_0 + k2*c_0**2)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free quadratic denominator tests whether the initial bend and the eventual turnover need separate shape parameters.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response -y/(A + B*c_1) has the same peak location, c_0 = 1/sqrt(k2), for every c_1.",
+          "regime": "A c_0 sweep through the predicted turnover at several fixed c_1 values"
+        },
+        {
+          "expected_behavior": "After amplitude normalization, c_0 divided by the normalized response is quadratic in c_0; the fit can test the squared-denominator restriction k2 = k1**2/4.",
+          "regime": "Positive c_0 sampled across the bend"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4be595e7df032c8d94283358528f3376dd8cf15e2ec9ea969f3e6441b66a18a1",
+  "started_at_utc": "2026-12-01T06:20:03.942704+00:00",
+  "ended_at_utc": "2026-12-01T06:23:07.500504+00:00"
+}

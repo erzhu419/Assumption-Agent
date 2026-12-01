@@ -1,0 +1,200 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "8bbea7b74bc04a79bcff2c10baf034be",
+  "run_id": "ad3912be5b3cf959",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ad3912be5b3cf959_c0001_hbxit34q",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8bbea7b74bc04a79bcff2c10baf034be",
+      "attempt_uuid": "1bb152886fbe42f9bb26af5fb1a4ad89",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_05_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5cbd96b34b288580f36a144c9c2831f20fff2f8bb6ec4b54b5d57a3859b1849c",
+      "known_usage": {
+        "input_tokens": 10712,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7320,
+        "scope1_v2_cost_units": 32504.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32504.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "68c8c7471ff6e3a0622670530b4a62da006233fb13d42a3f46ab3fafef699932",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_05__01_PolicyEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "afb766771103127f562cf969dfdbf648f6f5e31e5ec394312fd190f269838f17",
+  "mode": "live",
+  "prompt_tokens": 10712,
+  "uncached_prompt_tokens": 2392,
+  "cached_tokens": 8320,
+  "completion_tokens": 7320,
+  "total_tokens": 18032,
+  "proxy_v1_u_025c_1o": 11792,
+  "proxy_v2_u_010c_4o": 32504,
+  "scope1_v2_cost_units": 32504.0,
+  "wall_ms": 193264.0,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The sole observed batch shows a steep, smooth decline in g_a that nearly flattens at the upper end, with no clear evidence that g_b is needed. The low-end trend favors a free intercept over a forced zero response. The candidates test whether a constant decay rate suffices and whether the flattening is better explained by a shallow minimum or a finite plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * exp(-k1 * g_a)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential in g_a gives a parsimonious baseline: a steep initial decline that slows toward a constant.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues declining toward a finite plateau without reversing.",
+          "regime": "g_a above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * exp(-k1 * g_a) + B * g_a",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "B": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A weak positive linear trend offsets exponential decay, accounting for the near-flat response at the upper end without requiring a true plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a shallow minimum and then rises, rather than continuing to decline toward a constant.",
+          "regime": "g_a extended modestly beyond the observed upper endpoint"
+        },
+        {
+          "expected_behavior": "Changing g_b alone does not systematically change the response.",
+          "regime": "Repeated measurements at fixed g_a while varying g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * exp(-k1 * g_a - k2 * g_a ** 2)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic term in the exponent allows the gap to a true plateau to close faster at higher g_a, without a linear trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues declining without a rebound, and its gap to the plateau shrinks by a larger fraction per equal increment in g_a.",
+          "regime": "Equal increments in g_a near and above the observed upper endpoint"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5cbd96b34b288580f36a144c9c2831f20fff2f8bb6ec4b54b5d57a3859b1849c",
+  "started_at_utc": "2026-12-01T06:17:10.238424+00:00",
+  "ended_at_utc": "2026-12-01T06:20:08.618557+00:00"
+}

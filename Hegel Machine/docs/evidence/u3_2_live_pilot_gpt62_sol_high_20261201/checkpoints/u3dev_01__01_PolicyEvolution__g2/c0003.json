@@ -1,0 +1,205 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "c5e289777a674b9392125abc6129eee9",
+  "run_id": "4ae1b12aa3995d21",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_01_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "d94e5b4841d20f7488ca9f27661501b869c5b73d8d38d18706ce66515d241f36",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4ae1b12aa3995d21_c0003_tq3xj5hr",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c5e289777a674b9392125abc6129eee9",
+      "attempt_uuid": "f84dc76197544f2ca9e27ac4d6ebf844",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_01_obs_06",
+      "base_theory_sha256": "d94e5b4841d20f7488ca9f27661501b869c5b73d8d38d18706ce66515d241f36",
+      "request_sha256": "c50436afbb2d55cb2afd226552c5c44b09737df3636707c9a1d57e4906b298e8",
+      "known_usage": {
+        "input_tokens": 13244,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4010,
+        "scope1_v2_cost_units": 21796.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21796.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f127f2ac1d22ff2cfa032532fd8d890e2e4651c748a01ab2041ca5e566f5eac6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_01__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d6d43ec665dd7aa035c505de3669875390a30d772b964d84b0e0049ba6b0eaa6",
+  "mode": "live",
+  "prompt_tokens": 13244,
+  "uncached_prompt_tokens": 4924,
+  "cached_tokens": 8320,
+  "completion_tokens": 4010,
+  "total_tokens": 17254,
+  "proxy_v1_u_025c_1o": 11014,
+  "proxy_v2_u_010c_4o": 21796,
+  "scope1_v2_cost_units": 21796.0,
+  "wall_ms": 110643.0,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response declines monotonically with n_p while n_q varies in both directions without a clear corresponding signal. The reported linear-fit RMSE of 0.017741 is below the 0.06 tolerance, so the affine law is the first candidate. The decline flattens toward the upper end, motivating exponential alternatives. The response is still positive at the largest observed n_p, and there are no near-zero rows, so the data do not establish the baseline. The validated donor models have a second input that modulates the response amplitude; matching the decline alone does not justify transferring that interaction to dom_0. All candidates leave the earlier domains unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d94e5b4841d20f7488ca9f27661501b869c5b73d8d38d18706ce66515d241f36",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * n_p",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single affine dependence on n_p may explain dom_0 within tolerance without using n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in n_p produce equal decreases in y throughout the observed interval, within tolerance.",
+          "regime": "Evenly spaced n_p values between 2.71 and 5.98"
+        },
+        {
+          "expected_behavior": "Varying n_q alone produces no systematic change in y.",
+          "regime": "Fixed n_p with n_q varied across its observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d94e5b4841d20f7488ca9f27661501b869c5b73d8d38d18706ce66515d241f36",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * exp(-k * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-baseline exponential decay explains the flattening with one fitted rate and no n_q dependence.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in n_p multiply y by the same factor, so the absolute drop shrinks as n_p increases.",
+          "regime": "Evenly spaced n_p values"
+        },
+        {
+          "expected_behavior": "The response approaches the finite fitted amplitude A as n_p approaches zero.",
+          "regime": "n_p below the observed range and approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d94e5b4841d20f7488ca9f27661501b869c5b73d8d38d18706ce66515d241f36",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * exp(-k * n_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fitted baseline separates the decay rate from the response level and tests whether the zero-baseline model is too restrictive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in n_p multiply y minus the fitted baseline by a constant factor, even if the ratios of raw y are not constant.",
+          "regime": "Evenly spaced n_p values across and just beyond the observed range"
+        },
+        {
+          "expected_behavior": "The response approaches A plus c0, rather than A alone.",
+          "regime": "n_p approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c50436afbb2d55cb2afd226552c5c44b09737df3636707c9a1d57e4906b298e8",
+  "started_at_utc": "2026-12-01T06:26:30.530946+00:00",
+  "ended_at_utc": "2026-12-01T06:28:11.177922+00:00"
+}

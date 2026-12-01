@@ -1,0 +1,256 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6e7c91816e9c413b85aab512fcba0452",
+  "run_id": "993c631063c29173",
+  "arm": "FullHegel",
+  "evidence_id": "u3dev_04_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "f4787c78c7dd4a2124bb36c7dabd2421f27af8544382ca9fa98e6d2205365d1d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_993c631063c29173_c0001_b2kuw40s",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6e7c91816e9c413b85aab512fcba0452",
+      "attempt_uuid": "e3b79fef6952459db5420f1e285aafce",
+      "attempt_index": 1,
+      "evidence_id": "u3dev_04_obs_07",
+      "base_theory_sha256": "f4787c78c7dd4a2124bb36c7dabd2421f27af8544382ca9fa98e6d2205365d1d",
+      "request_sha256": "8210e72061f07f5b1d60c5f5b1ae6da8695db61685f9b7501a4b299ffbc152f7",
+      "known_usage": {
+        "input_tokens": 20122,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5775,
+        "scope1_v2_cost_units": 35734.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 35734.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "365fe19c9b1c93321ffa45a492ffcb009bff3bd70ac8720ad841c260c7a0a912",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_2_live_pilot_gpt62_sol_high_20261201/raw_events/u3dev_04__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "54232cbc7c8997711d6ecb2d53790a18ef8d655cb97a13297d75339cb955fc0d",
+  "mode": "live",
+  "prompt_tokens": 20122,
+  "uncached_prompt_tokens": 11802,
+  "cached_tokens": 8320,
+  "completion_tokens": 5775,
+  "total_tokens": 25897,
+  "proxy_v1_u_025c_1o": 19657,
+  "proxy_v2_u_010c_4o": 35734,
+  "scope1_v2_cost_units": 35734.0,
+  "wall_ms": 163892.5,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_6 observations are consistent with saturation in f_0 and a gain that decreases with f_1. This resembles the established separation of driver and gain in dom_4, but the direction of modulation differs and the rows do not independently sweep either feature. First test donor transfer; then compare reciprocal and exponential suppression using the established c_01 curve. The centered forms are more parsimonious, but the smallest observed f_0 is 0.15, so a free baseline remains worth testing. No historical revision or unverified wormhole is assumed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f4787c78c7dd4a2124bb36c7dabd2421f27af8544382ca9fa98e6d2205365d1d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_29"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the centered saturation and gain modulation in dom_4 transfer to dom_6 after adapting the output sign and the orientation of the modulator. That transfer is not yet verified.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_1, the response rises from near zero and levels off as f_0 increases. At fixed positive f_0, increasing f_1 lowers the response.",
+          "regime": "Independent sweeps of f_0 and f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f4787c78c7dd4a2124bb36c7dabd2421f27af8544382ca9fa98e6d2205365d1d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (c_01(k1 * f_0) - c_01(0)) / (1 + k2 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.25,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the established saturation curve and test whether f_1 suppresses its gain through a reciprocal factor without changing the saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero at every fixed f_1.",
+          "regime": "f_0 approaching zero"
+        },
+        {
+          "expected_behavior": "The reciprocal of the response increases linearly with f_1.",
+          "regime": "Positive f_0 held fixed while f_1 varies"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f4787c78c7dd4a2124bb36c7dabd2421f27af8544382ca9fa98e6d2205365d1d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (c_01(k1 * f_0) - c_01(0)) * exp(-k2 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.25,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test exponential rather than reciprocal attenuation of the established saturation curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of f_1 multiply the response by the same factor.",
+          "regime": "Positive f_0 held fixed while f_1 varies"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f4787c78c7dd4a2124bb36c7dabd2421f27af8544382ca9fa98e6d2205365d1d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * (c_01(k1 * f_0) - c_01(0)) / (1 + k2 * f_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.25,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a common output baseline because the six observations do not include f_0 equal to zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses converge to a common baseline independent of f_1. After subtracting that baseline, the reciprocal response at fixed positive f_0 is linear in f_1.",
+          "regime": "f_0 near zero and independent sweeps of f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8210e72061f07f5b1d60c5f5b1ae6da8695db61685f9b7501a4b299ffbc152f7",
+  "started_at_utc": "2026-12-01T06:21:51.019470+00:00",
+  "ended_at_utc": "2026-12-01T06:24:22.397690+00:00"
+}
