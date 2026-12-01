@@ -1144,7 +1144,8 @@ def _build_u3_generation_instructions(max_patches: int, *, allow_concept_inventi
         "     variable that is not in that domain's `feature_names`.\n"
         "   - `compound_group_id`: `null` for an ordinary independent candidate. Give several patches the same non-empty id\n"
         "     to have them compiled together as ONE candidate (for example, one patch defines a new concept and another\n"
-        "     calls it). Different groups and ungrouped patches compete independently.\n"
+        "     calls it). Keep every member of a group within the `max_patches` limit; if any member is invalid or truncated,\n"
+        "     that entire group is rejected atomically while other intact groups and ungrouped patches compete independently.\n"
     )
     if allow_concept_invention:
         txt += (
@@ -1368,10 +1369,14 @@ def _normalize_raw_patch_dict(raw: dict[str, Any], base_theory_sha256: str, defa
     # accepted when the host `TheoryPatch` contract supports atomic groups (fail-closed otherwise).
     if "compound_group_id" in payload:
         group_id = payload.pop("compound_group_id")
-        if group_id not in (None, ""):
+        if group_id is not None and not isinstance(group_id, str):
+            raise TypeError(f"compound_group_id must be string or null, got {type(group_id).__name__}")
+        if isinstance(group_id, str) and group_id != "":
+            if not group_id.strip():
+                raise ValueError("compound_group_id cannot be whitespace-only")
             if "compound_group_id" not in {f.name for f in fields(TheoryPatch)}:
                 raise ValueError("compound_group_id requires a host TheoryPatch contract with atomic patch groups")
-            payload["compound_group_id"] = str(group_id)
+            payload["compound_group_id"] = group_id
     if not payload.get("domain"):
         payload["domain"] = default_domain
 
@@ -1417,6 +1422,106 @@ def _normalize_raw_patch_dict(raw: dict[str, Any], base_theory_sha256: str, defa
         payload["concept_spec"] = cs_norm
 
     return TheoryPatch.from_dict(payload)
+
+
+def normalize_raw_patch_portfolio(
+    raw_patches_list: list[Any],
+    *,
+    max_patches: int,
+    base_theory_sha256: str,
+    default_domain: str,
+) -> tuple[list[TheoryPatch], list[dict[str, Any]]]:
+    """Normalize a raw patch portfolio with strict pre-truncation `compound_group_id` atomicity (`P1-01`).
+
+    1. Scans the FULL `raw_patches_list` BEFORE `[:max_patches]` truncation to register complete group membership.
+    2. If any member of a non-empty `compound_group_id` sits at `index >= max_patches`, fails normalization, or an
+       unparseable non-dict item prevents clean group exclusion, the ENTIRE `compound_group_id` is rejected atomically.
+    3. Valid independent singletons (`compound_group_id` unset/`None`/`""`) and intact groups continue competing.
+    """
+    cap = max(0, int(max_patches))
+    declared_group_indices: dict[str, list[int]] = {}
+    tainted_groups: dict[str, str] = {}
+    has_unparseable_ambiguous_item = False
+    rejections: list[dict[str, Any]] = []
+
+    def _raw_group_key(item: Any) -> tuple[str | None, str | None]:
+        if isinstance(item, TheoryPatch):
+            gid = getattr(item, "compound_group_id", None)
+            return (str(gid) if gid not in (None, "") else None), None
+        if isinstance(item, dict):
+            if "compound_group_id" not in item or item["compound_group_id"] in (None, ""):
+                return None, None
+            raw_gid = item["compound_group_id"]
+            if not isinstance(raw_gid, str):
+                return None, f"compound_group_id must be string or null, got {type(raw_gid).__name__}"
+            if not raw_gid.strip():
+                return raw_gid, "compound_group_id cannot be whitespace-only"
+            return raw_gid, None
+        return None, f"Unsupported patch item type: {type(item)!r}"
+
+    for idx, item in enumerate(raw_patches_list):
+        gid, gid_err = _raw_group_key(item)
+        if not isinstance(item, (dict, TheoryPatch)):
+            has_unparseable_ambiguous_item = True
+        elif isinstance(item, dict) and gid_err is not None and gid is None:
+            has_unparseable_ambiguous_item = True
+        if gid is not None:
+            declared_group_indices.setdefault(gid, []).append(idx)
+            if gid_err is not None and gid not in tainted_groups:
+                tainted_groups[gid] = f"compound_group_invalid_id(group={gid!r}, index={idx}): {gid_err}"
+            if idx >= cap and gid not in tainted_groups:
+                tainted_groups[gid] = (
+                    f"compound_group_truncated_past_max_patches(group={gid!r}, member_index={idx}, "
+                    f"max_patches={cap}, total_members={len(declared_group_indices[gid])})"
+                )
+
+    if has_unparseable_ambiguous_item:
+        for gid in declared_group_indices:
+            tainted_groups.setdefault(
+                gid,
+                f"compound_group_ambiguous_due_to_unparseable_item(group={gid!r})",
+            )
+
+    staged: list[tuple[int, str | None, TheoryPatch]] = []
+    for idx, item in enumerate(raw_patches_list[:cap]):
+        gid, _ = _raw_group_key(item)
+        try:
+            if isinstance(item, TheoryPatch):
+                patch_obj = item
+            elif isinstance(item, dict):
+                patch_obj = _normalize_raw_patch_dict(item, base_theory_sha256, default_domain)
+            else:
+                raise TypeError(f"Unsupported patch item type: {type(item)!r}")
+            eff_gid = getattr(patch_obj, "compound_group_id", None) or gid
+            staged.append((idx, str(eff_gid) if eff_gid not in (None, "") else None, patch_obj))
+        except (KeyError, TypeError, ValueError) as exc:
+            reason = str(exc)
+            if gid is not None and gid not in tainted_groups:
+                tainted_groups[gid] = f"compound_group_member_invalid(group={gid!r}, member_index={idx}): {reason}"
+            rejections.append(
+                {
+                    "index": idx,
+                    "compound_group_id": gid,
+                    "stage": "proposer_schema_parse",
+                    "reason": reason,
+                }
+            )
+
+    valid_patches: list[TheoryPatch] = []
+    for idx, gid, patch_obj in staged:
+        if gid is not None and gid in tainted_groups:
+            rejections.append(
+                {
+                    "index": idx,
+                    "compound_group_id": gid,
+                    "stage": "proposer_compound_group_atomic_reject",
+                    "reason": tainted_groups[gid],
+                }
+            )
+            continue
+        valid_patches.append(patch_obj)
+
+    return valid_patches, rejections
 
 
 class IsolatedGPTTheoryProposer:
@@ -1747,23 +1852,22 @@ class IsolatedGPTTheoryProposer:
                 raise call_error
 
             raw_count = len(raw_patches_list)
-            for item in raw_patches_list[: self.max_patches]:
-                try:
-                    if isinstance(item, TheoryPatch):
-                        patch_obj = item
-                    elif isinstance(item, dict):
-                        patch_obj = _normalize_raw_patch_dict(item, base_sha, obs.domain)
-                    else:
-                        raise TypeError(f"Unsupported patch item type: {type(item)!r}")
-                    valid_patches.append(patch_obj)
-                except (KeyError, TypeError, ValueError) as exc:
-                    rejected_count += 1
-                    _record_receipt(
-                        "rejected_candidate_work",
-                        evidence_id=obs.evidence_id,
-                        stage="proposer_schema_parse",
-                        reason=str(exc),
-                    )
+            parsed_valid, group_rejections = normalize_raw_patch_portfolio(
+                raw_patches_list,
+                max_patches=self.max_patches,
+                base_theory_sha256=base_sha,
+                default_domain=obs.domain,
+            )
+            valid_patches.extend(parsed_valid)
+            for rej in group_rejections:
+                rejected_count += 1
+                _record_receipt(
+                    "rejected_candidate_work",
+                    evidence_id=obs.evidence_id,
+                    stage=rej["stage"],
+                    reason=rej["reason"],
+                    compound_group_id=rej["compound_group_id"],
+                )
 
         except AssertionError:
             raise

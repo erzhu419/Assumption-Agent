@@ -1,33 +1,36 @@
 #!/usr/bin/env python3
-"""Stage U3 Runner — Multi-Generation Recursive Co-Evolution `S_0 -> S_1 -> ... -> S_G` (`run_u3_recursive_coevolution.py`).
+"""Stage U3 / U3.2.1 Runner — Multi-Generation Recursive Co-Evolution `S_0 -> S_1 -> ... -> S_G` (`run_u3_recursive_coevolution.py`).
 
-One protocol, three modes (`--mode zero_token | mock_32cli | live_32cli`), statistical unit = independent lineage.
+One protocol, four modes (`--mode zero_token | mock_32cli | live_32cli | sensitivity_u32`), statistical unit = independent lineage.
 
-* Lineages (strictly disjoint seed + ID namespaces): `u3z_00..03` (zero-token, G=3), `u3dev_00..05` (live pilot, G=4),
-  `u3conf_00..47` (live confirmation, G=4). Each lineage is ONE continuous stationary multi-domain world: a latent
-  base law `C_1` (whose large-driver structure only becomes visible late), domain input/output transforms `eta_d`,
-  higher-order compositions `C_2(C_1)` and a variant, and a false-commonality trap domain.
-* Strict 3-way split per lineage: (1) explore stream (generations `0..G-1`, public observations + budgeted active-query
-  oracle), (2) one fresh independent promotion tranche per generation (used ONLY by `G_utility`), (3) sealed terminal
-  holdout panel (evaluated post hoc on frozen checkpoints `S_0..S_G`, write-isolated clones, zero writeback).
-* Locked 2x2 factorial arms (identical `S_0`, isolated mutable state per arm per lineage):
-  `00_Frozen`, `10_StructureEvolution`, `01_PolicyEvolution`, `11_UnifiedCoEvolution`. `H` and `pi` are promoted by
-  SEPARATE gates and committed as ONE atomic `(H_{g+1}, pi_{g+1})` checkpoint; a rejected `H` candidate is replaced by
-  `retain_with_new_evidence(...)` on the incumbent (observed evidence and refutations are never rolled back).
-* Primary estimand: lineage mean interaction `I = Y11 - Y10 - Y01 + Y00` at `S_G` on terminal holdout utility
-  `Y = 1 - mean_j min(10, RMSE_j / eps_j) / 10` (abstention / non-executable = 10).
-* Counterfactuals: One-Shot Batch, Cross-Gen Concept Withdrawal (mechanical freeze + fair-budget re-discovery),
-  `G5-B` (updated pi changes executed actions / queries), `G5-C` (sealed holdout label mutation leaves every
-  proposal, query, debt record, pi update and promotion byte-identical).
+* Lineages (strictly disjoint seed + ID namespaces): `u3z_00..03` (zero-token, G=3), `u3dev_00..11` (live pilot pool, G=4,
+  with `u3dev_00..05` bit-identical to sealed U3.2 and `u3dev_06..11` disjoint via `--lineage-indices 6,7,8,9,10,11`),
+  `u3conf_00..47` (live confirmation, G=4).
+* Strict 4-way split per lineage (`P1-03` / `P1-05`):
+  (1) explore stream (generations `0..G-1`, public observations + hierarchical active-query oracle),
+  (2) `promotion[g]` (`promotion_H[g]`: frozen-knowledge promotion tranche per generation, no oracle/proposer),
+  (3) `promotion_pi[g]` (disjoint decision-calibration tranche per generation WITH active-query oracle + bounded host
+      structural search on write-isolated clones so `01` & `11` observe real query/allocation utility + cost differences),
+  (4) sealed terminal holdout panel (evaluated post hoc on frozen checkpoints `S_0..S_G`, write-isolated clones, zero writeback).
+* State continuity & isolation (`P0-01`, `P0-03`, `P1-03`, `P1-06`):
+  - `panel_utility` and `decision_calibration_utility` evaluate on `theory.clone(purpose="isolated_evaluation")` + isolated
+    policy copies and assert `full_checkpoint_digest()` invariance before/after every evaluation call (`P0-03`);
+  - `collect_public_evidence_delta` retains ALL scheduled + active-query observations + failed query ledger costs across
+    ALL 4 arms (`00/01` keep frozen initial structure + full accumulated evidence; `10/11` compare `H` promotion on the
+    identical observed prefix and retain `incumbent_with_facts` on rejection; `P0-01`);
+  - Full restorable `(H_g, pi_g)` generation checkpoints (`S_0..S_G`) are atomically persisted & chained per stream (`P1-03`);
+  - `panel_utility` classifies scientific abstention, local stale-edge containment, and unexpected engine contract errors
+    separately (`P1-06` — never masking internal exceptions as `abstained=True`).
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 import fcntl
 import hashlib
@@ -55,25 +58,36 @@ for _p in (_REPO_ROOT / "src", _REPO_ROOT / "scripts"):
 from hegel_machine.cognition import cost_policy  # noqa: E402
 from hegel_machine.cognition import m11_theory_state as _ts_mod  # noqa: E402
 from hegel_machine.cognition import m12_revision_policy as _pol_mod  # noqa: E402
-from hegel_machine.cognition.checkpoint_storage import read_json_checkpoint, write_json_checkpoint  # noqa: E402
+from hegel_machine.cognition.checkpoint_storage import (  # noqa: E402
+    read_json_checkpoint,
+    write_json_checkpoint,
+)
 from hegel_machine.cognition.experiment_runtime import run_process_trials  # noqa: E402
-from hegel_machine.cognition.parallel_prediction import shutdown_prediction_workers  # noqa: E402
 from hegel_machine.cognition.m11_benchmark_worlds import _SAFE_FEATURE_POOLS, _make_probe  # noqa: E402
-from hegel_machine.cognition.m11_contracts import EvaluationProbe, WorldObservation  # noqa: E402
+from hegel_machine.cognition.m11_contracts import (  # noqa: E402
+    EXECUTION_ERROR,
+    EXTRAPOLATED_UNVERIFIED,
+    NONFINITE,
+    OUT_OF_SCOPE,
+    UNEXPLAINED,
+    VALID_IN_SCOPE,
+    EvaluationProbe,
+    TheoryPatch,
+    WorldObservation,
+)
 from hegel_machine.cognition.m11_dialectical_engine import DialecticalRevisionEngine  # noqa: E402
 from hegel_machine.cognition.m11_live_llm_bridge import (  # noqa: E402
     InfraExecutionPausedError,
     IsolatedGPTTheoryProposer,
     compute_prompt_schema_digest,
+    normalize_raw_patch_portfolio,
 )
-from hegel_machine.cognition.m11_revision_blanket import ContradictionEngine, DynamicRevisionBlanket  # noqa: E402
 from hegel_machine.cognition.m11_theory_state import GlobalTheoryState  # noqa: E402
 from hegel_machine.cognition.m12_revision_policy import (  # noqa: E402
     LearnedRevisionPolicy,
     PolicyGuidedRevisionEngine,
-    U3_POLICY_FEATURE_NAMES,
-    extract_policy_state_features,
 )
+from hegel_machine.cognition.parallel_prediction import shutdown_prediction_workers  # noqa: E402
 
 import run_u2_4_retrospective_dialectics as r24  # noqa: E402
 import run_u2_wormhole_concept_validation as u2r  # noqa: E402
@@ -99,23 +113,34 @@ U3_ARM_FLAGS: dict[str, dict[str, bool]] = {
 }
 U3_SUITES: dict[str, dict[str, Any]] = {
     "zero_token": {"prefix": "u3z", "n_lineages": 4, "generations": 3, "base_seed": 20300100},
-    "dev_pilot": {"prefix": "u3dev", "n_lineages": 6, "generations": 4, "base_seed": 20305100},
+    "dev_pilot": {"prefix": "u3dev", "n_lineages": 12, "generations": 4, "base_seed": 20305100},
     "confirmation": {"prefix": "u3conf", "n_lineages": 48, "generations": 4, "base_seed": 20309100},
 }
-DEFAULT_U3_ZERO_TOKEN_DIR: Path = (_REPO_ROOT / "docs" / "evidence" / "u3_0_and_u3_1_zero_token_20261201").resolve()
+DEFAULT_U3_ZERO_TOKEN_DIR: Path = (
+    _REPO_ROOT / "docs" / "evidence" / "u3_2_1_zero_token_closure_and_sensitivity_20261201"
+).resolve()
+SEALED_U3_2_PILOT_DIR: Path = (
+    _REPO_ROOT / "docs" / "evidence" / "u3_2_live_pilot_gpt62_sol_high_20261201"
+).resolve()
 DEFAULT_U3_MOCK_DIR: Path = Path("/tmp/u3_mock_32cli").resolve()
 PARAMETER_GAUGE_VERSION: str = "u3_ref_gauge_v1"
 U3_TIMEOUT_SECONDS: float = 600.0
 U3_BUDGET_VECTOR: dict[str, Any] = {
     "max_active_queries_per_step": 1,
+    "max_active_queries_per_generation": 2,
+    "max_active_queries_per_lineage": 6,
     "active_query_points_per_call": 3,
     "max_logical_calls_per_generation_stream": u2r.U2_MAX_LOGICAL_CALLS_PER_EPISODE,
+    "max_retries_per_call": u2r.U2_MAX_RETRIES,
+    "soft_scope1_v2_cap_per_generation_stream": u2r.U2_SCOPE1_V2_CAP_PER_EPISODE,
     "scope1_v2_cap_per_generation_stream": u2r.U2_SCOPE1_V2_CAP_PER_EPISODE,
     "max_patches": u2r.U2_MAX_PATCHES,
+    "promotion_pi_max_active_queries": 1,
 }
 PROMOTION_DELTA: float = 0.01
 PROMOTION_EPS: float = 1e-9
 CALIBRATION_STEP_BASE: int = 9000
+PI_CALIBRATION_RNG_OFFSET: int = 1_000_003
 U3_CANARY_FORBIDDEN_STRINGS: tuple[str, ...] = (
     *r24.U24_CANARY_FORBIDDEN_STRINGS,
     "u3fam_",
@@ -124,6 +149,10 @@ U3_CANARY_FORBIDDEN_STRINGS: tuple[str, ...] = (
     "false_commonality_trap",
 )
 SEALED_EVIDENCE_PREFIXES: tuple[str, ...] = ("u1_", "u2_")
+SEALED_EVIDENCE_EXACT_DIRS: tuple[str, ...] = (
+    "u3_0_and_u3_1_zero_token_20261201",
+    "u3_2_live_pilot_gpt62_sol_high_20261201",
+)
 CORE_SOURCE_FILES: tuple[str, ...] = (
     "src/hegel_machine/cognition/m11_contracts.py",
     "src/hegel_machine/cognition/m11_theory_state.py",
@@ -137,11 +166,27 @@ CORE_SOURCE_FILES: tuple[str, ...] = (
 
 
 class U3TrackANotReadyError(RuntimeError):
-    """Fail-closed: the Track A U3 core contract (G1-G5) is missing a required interface."""
+    """Fail-closed: the Track A U3 core contract (G1-G6) is missing a required interface."""
 
 
 class U3ProtocolError(RuntimeError):
-    """Scientific protocol violation (sealed write, resume mismatch, holdout leakage, ...)."""
+    """Scientific protocol violation (sealed write, resume mismatch, holdout leakage, clone writeback, ...)."""
+
+
+def resolve_budget_vector(protocol_or_override: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Return a full normalized `budget_vector` dict (merging any explicit overrides onto `U3_BUDGET_VECTOR`)."""
+    merged = dict(U3_BUDGET_VECTOR)
+    if isinstance(protocol_or_override, dict):
+        src = protocol_or_override.get("budget_vector") if "budget_vector" in protocol_or_override else protocol_or_override
+        if isinstance(src, dict):
+            for k in U3_BUDGET_VECTOR:
+                if k in src and src[k] is not None:
+                    merged[k] = src[k]
+            if "soft_scope1_v2_cap_per_generation_stream" not in src and "scope1_v2_cap_per_generation_stream" in src:
+                merged["soft_scope1_v2_cap_per_generation_stream"] = src["scope1_v2_cap_per_generation_stream"]
+            elif "scope1_v2_cap_per_generation_stream" not in src and "soft_scope1_v2_cap_per_generation_stream" in src:
+                merged["scope1_v2_cap_per_generation_stream"] = src["soft_scope1_v2_cap_per_generation_stream"]
+    return merged
 
 
 # ============================================================================
@@ -150,29 +195,41 @@ class U3ProtocolError(RuntimeError):
 
 
 class TrackA:
-    """Resolves the Track A U3 core interfaces. Every call fails closed with an explicit reason."""
+    """Resolves the Track A U3.2.1 core interfaces. Every call fails closed with an explicit reason."""
 
     REQUIRED_STATE_METHODS: tuple[str, ...] = (
         "retain_with_new_evidence",
+        "collect_public_evidence_delta",
+        "full_checkpoint_digest",
         "fixed_denominator_epistemic_progress",
         "clone_without_concepts",
         "export_generation_checkpoint",
+        "restore_generation_checkpoint",
     )
     REQUIRED_POLICY_FUNCS: tuple[str, ...] = ("update_policy_from_generation_trajectories",)
+    REQUIRED_ENGINE_KWARGS: tuple[str, ...] = (
+        *r24.U24_TRACK_A_ENGINE_KWARGS,
+        "max_active_queries_per_step",
+        "max_active_queries_per_generation",
+        "max_active_queries_per_lineage",
+    )
 
     @classmethod
     def status(cls) -> dict[str, Any]:
         missing = [m for m in cls.REQUIRED_STATE_METHODS if not callable(getattr(GlobalTheoryState, m, None))]
         missing += [f for f in cls.REQUIRED_POLICY_FUNCS if not callable(getattr(_pol_mod, f, None))]
         params = inspect.signature(DialecticalRevisionEngine.__init__).parameters
-        missing += [k for k in r24.U24_TRACK_A_ENGINE_KWARGS if k not in params]
+        missing += [k for k in cls.REQUIRED_ENGINE_KWARGS if k not in params]
+        clone_params = inspect.signature(GlobalTheoryState.clone).parameters
+        if "purpose" not in clone_params:
+            missing.append("GlobalTheoryState.clone(purpose=...)")
         return {"ready": not missing, "missing": missing}
 
     @classmethod
     def require(cls) -> None:
         st = cls.status()
         if not st["ready"]:
-            raise U3TrackANotReadyError(f"Track A U3 contract not ready: missing {st['missing']}")
+            raise U3TrackANotReadyError(f"Track A U3.2.1 contract not ready: missing {st['missing']}")
 
     # ---- state ------------------------------------------------------------------------------------------
     @staticmethod
@@ -191,14 +248,75 @@ class TrackA:
         return th
 
     @staticmethod
-    def retain_with_new_evidence(th: GlobalTheoryState, observations: list[WorldObservation], cost_records: list[dict[str, Any]]) -> GlobalTheoryState:
-        out = th.retain_with_new_evidence(list(observations), cost_records=tuple(cost_records))
+    def clone_policy(policy: LearnedRevisionPolicy) -> LearnedRevisionPolicy:
+        return LearnedRevisionPolicy.from_dict(policy.to_dict())
+
+    @staticmethod
+    def full_checkpoint_digest(th: GlobalTheoryState, policy: LearnedRevisionPolicy | None = None) -> str:
+        return str(th.full_checkpoint_digest(policy))
+
+    @staticmethod
+    def collect_public_evidence_delta(before_th: GlobalTheoryState, after_th: GlobalTheoryState) -> dict[str, Any]:
+        fn = getattr(_ts_mod, "collect_public_evidence_delta", None)
+        if callable(fn):
+            return dict(fn(before_th, after_th))
+        return dict(before_th.collect_public_evidence_delta(after_th))
+
+    @staticmethod
+    def retain_with_new_evidence(
+        th: GlobalTheoryState,
+        observations: list[WorldObservation] | tuple[WorldObservation, ...] = (),
+        cost_records: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+        *,
+        failed_receipts: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+        actual_delta: dict[str, Any] | None = None,
+    ) -> GlobalTheoryState:
+        out = th.retain_with_new_evidence(
+            list(observations),
+            failed_receipts=tuple(failed_receipts),
+            cost_records=tuple(cost_records),
+            actual_delta=actual_delta,
+        )
         return out if isinstance(out, GlobalTheoryState) else th
+
+    @staticmethod
+    def retain_evidence_on_frozen_structure(
+        frozen_template: GlobalTheoryState,
+        source_with_evidence: GlobalTheoryState,
+        *,
+        failed_receipts: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+        cost_records: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+        actual_delta: dict[str, Any] | None = None,
+    ) -> GlobalTheoryState:
+        fn = getattr(_ts_mod, "retain_evidence_on_frozen_structure", None)
+        if callable(fn):
+            return fn(
+                frozen_template,
+                source_with_evidence,
+                failed_receipts=tuple(failed_receipts),
+                cost_records=tuple(cost_records),
+                actual_delta=actual_delta,
+            )
+        out = frozen_template.clone(purpose="isolated_branch")
+        delta = actual_delta if actual_delta is not None else TrackA.collect_public_evidence_delta(out, source_with_evidence)
+        return TrackA.retain_with_new_evidence(
+            out,
+            cost_records=cost_records,
+            failed_receipts=failed_receipts,
+            actual_delta=delta,
+        )
 
     @staticmethod
     def epistemic_progress(th: GlobalTheoryState, reference_evidence_ids: list[str]) -> dict[str, Any]:
         res = th.fixed_denominator_epistemic_progress(reference_evidence_ids=list(reference_evidence_ids))
-        return {k: (round(float(v), 6) if isinstance(v, float) else v) for k, v in dict(res).items() if not isinstance(v, (list, dict))}
+        scalar = {
+            k: (round(float(v), 6) if isinstance(v, float) else v)
+            for k, v in dict(res).items()
+            if not isinstance(v, (list, dict))
+        }
+        acquired_ids = sorted(set(th.obligations.keys()) - set(reference_evidence_ids))
+        scalar["acquired_active_evidence_count"] = len(acquired_ids)
+        return scalar
 
     @staticmethod
     def delta_r_retro(prior: GlobalTheoryState, nxt: GlobalTheoryState, evidence_ids: list[str]) -> float | None:
@@ -215,11 +333,21 @@ class TrackA:
         return th.clone_without_concepts(list(concept_ids), allow_rediscovery=allow_rediscovery)
 
     @staticmethod
-    def checkpoint_digest(th: GlobalTheoryState, policy: LearnedRevisionPolicy | None) -> str:
-        try:
-            ckpt = th.export_generation_checkpoint(policy)
-        except TypeError:
-            ckpt = th.export_generation_checkpoint(policy=policy)
+    def checkpoint_digest(
+        th: GlobalTheoryState,
+        policy: LearnedRevisionPolicy | None,
+        *,
+        evidence_ledger_cursor: int | None = None,
+        cost_ledger_cursor: int = 0,
+        decision_config_digest: str = "",
+    ) -> str:
+        ev_cur = len(th.obligations) if evidence_ledger_cursor is None else int(evidence_ledger_cursor)
+        ckpt = th.export_generation_checkpoint(
+            policy,
+            evidence_ledger_cursor=ev_cur,
+            cost_ledger_cursor=int(cost_ledger_cursor),
+            decision_config_digest=str(decision_config_digest),
+        )
         semantic = {
             k: ckpt[k]
             for k in (
@@ -309,6 +437,8 @@ class LineageSpec:
     promotion: list[list[PanelTask]]
     holdout: list[PanelTask]
     oracle: "LineageOracle"
+    promotion_pi: list[list[PanelTask]] = field(default_factory=list)
+    promotion_pi_oracle: "LineageOracle | None" = None
     meta: dict[str, Any] = field(default_factory=dict)
 
     def explore_evidence_ids(self, upto_generation: int | None = None) -> list[str]:
@@ -352,24 +482,56 @@ class LawBank:
 
 
 class LineageOracle:
-    """Picklable active-query oracle over the lineage's EXPLORE domains only (never panel domains)."""
+    """Picklable active-query oracle confined strictly to its registered public domain dictionary."""
 
-    def __init__(self, lineage_id: str, seed: int, bank: LawBank, domains: dict[str, tuple[str, dict[str, float], tuple[str, ...]]]) -> None:
+    def __init__(
+        self,
+        lineage_id: str,
+        seed: int,
+        bank: LawBank,
+        domains: dict[str, tuple[str, dict[str, float], tuple[str, ...]]],
+        *,
+        scope_tag: str = "explore",
+    ) -> None:
         self.lineage_id = lineage_id
         self.seed = seed
         self.bank = bank
         self.domains = domains
-        self.replay_callback_id = f"u3_lineage_oracle:{lineage_id}:{seed}"
+        self.scope_tag = str(scope_tag)
+        self.replay_callback_id = f"u3_lineage_oracle:{scope_tag}:{lineage_id}:{seed}"
         self.replay_identity = self.replay_callback_id
 
-    def __call__(self, domain: str, feature_names: tuple[str, ...], rows: list[tuple[float, ...]], is_interventional: bool = False,
-                 intervened_var: str | None = None) -> list[float]:
+    def protocol_digest(self) -> str:
+        payload = {
+            "lineage_id": self.lineage_id,
+            "seed": int(self.seed),
+            "scope_tag": self.scope_tag,
+            "family": self.bank.family,
+            "params": dict(sorted(self.bank.p.items())),
+            "domains": {
+                dom: [kind, dict(sorted(eta.items())), list(fnames)]
+                for dom, (kind, eta, fnames) in sorted(self.domains.items())
+            },
+        }
+        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+
+    def __call__(
+        self,
+        domain: str,
+        feature_names: tuple[str, ...],
+        rows: list[tuple[float, ...]],
+        is_interventional: bool = False,
+        intervened_var: str | None = None,
+    ) -> list[float]:
         if domain not in self.domains:
-            raise KeyError(f"Active query outside the explore stream: {domain}")
+            raise KeyError(f"Active query outside permitted {self.scope_tag} stream: {domain}")
         kind, eta, fnames = self.domains[domain]
         x = np.asarray(rows, dtype=float).reshape(len(rows), len(fnames))
         y = self.bank.domain_value(kind, eta, x)
-        noise = [u2r._deterministic_box_muller_noise(self.seed, domain, i, tuple(r), is_interventional, intervened_var, 0.002) for i, r in enumerate(rows)]
+        noise = [
+            u2r._deterministic_box_muller_noise(self.seed, domain, i, tuple(r), is_interventional, intervened_var, 0.002)
+            for i, r in enumerate(rows)
+        ]
         return [round(float(v + n), 8) for v, n in zip(y, noise)]
 
 
@@ -397,6 +559,8 @@ SUITE_FAMILIES: dict[str, tuple[str, ...]] = {
 
 def build_lineage(suite: str, index: int, *, generations: int | None = None) -> LineageSpec:
     cfg = U3_SUITES[suite]
+    if index < 0 or index >= int(cfg["n_lineages"]):
+        raise ValueError(f"lineage index {index} out of range [0, {cfg['n_lineages'] - 1}] for suite {suite!r}")
     lid = f"{cfg['prefix']}_{index:02d}"
     seed = int(cfg["base_seed"]) + 97 * index
     G = int(cfg["generations"] if generations is None else generations)
@@ -409,22 +573,30 @@ def build_lineage(suite: str, index: int, *, generations: int | None = None) -> 
     step = [0]
     oracle_domains: dict[str, tuple[str, dict[str, float], tuple[str, ...]]] = {}
 
-    def eta(kind: str, n_feat: int, drv: int, mod: int | None = None, ref: bool = False) -> dict[str, float]:
+    def eta(kind: str, n_feat: int, drv: int, mod: int | None = None, ref: bool = False, *, local_rng: np.random.Generator = rng) -> dict[str, float]:
         e = {
-            "s": 1.0 if ref else round(float(rng.uniform(0.75, 1.35)), 4),
-            "A": 1.0 if ref else round(float(rng.choice([-1.0, 1.0]) * rng.uniform(1.15, 1.6)), 4),
-            "c": 0.0 if ref else round(float(rng.choice([0.0, -0.3, 0.3])), 4),
+            "s": 1.0 if ref else round(float(local_rng.uniform(0.75, 1.35)), 4),
+            "A": 1.0 if ref else round(float(local_rng.choice([-1.0, 1.0]) * local_rng.uniform(1.15, 1.6)), 4),
+            "c": 0.0 if ref else round(float(local_rng.choice([0.0, -0.3, 0.3])), 4),
             "drv": drv,
         }
         if mod is not None:
             e["mod"] = mod
-            e["m"] = round(float(rng.uniform(0.6, 1.1)), 4)
+            e["m"] = round(float(local_rng.uniform(0.6, 1.1)), 4)
         if kind == "trap":
-            e.update({"A": round(float(rng.uniform(1.8, 2.5)), 4), "w": round(float(rng.uniform(1.9, 2.6)), 4), "c": 0.0})
+            e.update({"A": round(float(local_rng.uniform(1.8, 2.5)), 4), "w": round(float(local_rng.uniform(1.9, 2.6)), 4), "c": 0.0})
         return e
 
-    def make_x(n_feat: int, drv: int, u: np.ndarray, mod: int | None = None, v: np.ndarray | None = None) -> np.ndarray:
-        x = rng.uniform(-0.5, 0.5, size=(len(u), n_feat))
+    def make_x(
+        n_feat: int,
+        drv: int,
+        u: np.ndarray,
+        mod: int | None = None,
+        v: np.ndarray | None = None,
+        *,
+        local_rng: np.random.Generator = rng,
+    ) -> np.ndarray:
+        x = local_rng.uniform(-0.5, 0.5, size=(len(u), n_feat))
         x[:, drv] = u
         if mod is not None and v is not None:
             x[:, mod] = v
@@ -437,7 +609,7 @@ def build_lineage(suite: str, index: int, *, generations: int | None = None) -> 
         oracle_domains[o.domain] = (kind, e, fnames)
         return o
 
-    # --- explore domains (dom_0..dom_7) ---
+    # --- explore domains (dom_0..dom_7; RNG sequence 100% preserved so u3dev_00..05 stay bit-identical!) ---
     f = [tuple(pools[i][:2]) for i in range(8)]
     f3 = tuple(pools[8][:3])
     e0 = eta("first", 2, 0, ref=True)
@@ -490,18 +662,31 @@ def build_lineage(suite: str, index: int, *, generations: int | None = None) -> 
         ])
     gen_obs = gen_obs[:G]
     explore_domains = {o.domain for gen in gen_obs for o in gen}
-    oracle = LineageOracle(lid, seed, bank, {d: v for d, v in oracle_domains.items() if d in explore_domains})
+    oracle = LineageOracle(
+        lid, seed, bank, {d: v for d, v in oracle_domains.items() if d in explore_domains}, scope_tag="explore"
+    )
 
-    # --- panels (fresh domains; never in the explore stream, never reachable by the oracle) ---
-    def panel_task(task_id: str, kind: str, dom_number: int, n_feat: int, cal_u: np.ndarray, q_u: np.ndarray, tol: float,
-                   k: int) -> PanelTask:
+    # --- panels (fresh domains; never in the explore stream, never reachable by the explore oracle) ---
+    def panel_task(
+        task_id: str,
+        kind: str,
+        dom_number: int,
+        n_feat: int,
+        cal_u: np.ndarray,
+        q_u: np.ndarray,
+        tol: float,
+        k: int,
+        *,
+        local_rng: np.random.Generator = rng,
+        oracle_sink: dict[str, tuple[str, dict[str, float], tuple[str, ...]]] | None = None,
+    ) -> PanelTask:
         mod = 1 if kind in {"second_mul", "second_div"} else None
-        e = eta(kind, n_feat, 0, mod=mod)
+        e = eta(kind, n_feat, 0, mod=mod, local_rng=local_rng)
         fn = tuple(pools[(9 + k) % len(pools)][:n_feat])
         dom = f"dom_{dom_number}"
-        cal_v = rng.uniform(0.2, 2.0, len(cal_u)) if mod is not None else None
-        xc = make_x(n_feat, 0, cal_u, mod, cal_v)
-        yc = bank.domain_value(kind, e, xc) + rng.normal(0.0, 0.0015, size=len(cal_u))
+        cal_v = local_rng.uniform(0.2, 2.0, len(cal_u)) if mod is not None else None
+        xc = make_x(n_feat, 0, cal_u, mod, cal_v, local_rng=local_rng)
+        yc = bank.domain_value(kind, e, xc) + local_rng.normal(0.0, 0.0015, size=len(cal_u))
         cal = WorldObservation(
             evidence_id=f"{lid}_obs_{dom_number:03d}",
             step_index=CALIBRATION_STEP_BASE + dom_number,
@@ -511,12 +696,22 @@ def build_lineage(suite: str, index: int, *, generations: int | None = None) -> 
             y_values=tuple(round(float(v), 8) for v in yc),
             tolerance=tol,
         )
+        if oracle_sink is not None:
+            oracle_sink[dom] = (kind, e, fn)
         q_v = np.linspace(0.3, 2.0, len(q_u)) if mod is not None else None
-        xq = make_x(n_feat, 0, q_u, mod, q_v)
+        xq = make_x(n_feat, 0, q_u, mod, q_v, local_rng=local_rng)
         if mod is None:
             xq[:, 1:] = 0.0
-        probe = _make_probe(probe_id=f"{lid}_{task_id}", probe_kind=kind, domain=dom, feature_names=fn, x_arr=xq,
-                            y_arr=bank.domain_value(kind, e, xq), tolerance=tol + 0.04, active_after_step=0)
+        probe = _make_probe(
+            probe_id=f"{lid}_{task_id}",
+            probe_kind=kind,
+            domain=dom,
+            feature_names=fn,
+            x_arr=xq,
+            y_arr=bank.domain_value(kind, e, xq),
+            tolerance=tol + 0.04,
+            active_after_step=0,
+        )
         return PanelTask(task_id=task_id, kind=kind, domain=dom, calibration=(cal,), probes=(probe,))
 
     sparse_u = np.array([0.15, 0.42, 0.70, 0.98, 1.18])
@@ -537,18 +732,173 @@ def build_lineage(suite: str, index: int, *, generations: int | None = None) -> 
         panel_task("ho_e", "second_div", 204, 2, np.array([0.15, 0.45, 0.80, 1.10, 1.60, 2.40]), u2r._jitter_grid(rng, 0.30, 4.50, 20), 0.090, 44),
         panel_task("ho_f", "trap", 205, 2, u2r._jitter_grid(rng, 0.20, 4.40, 24), u2r._jitter_grid(rng, 4.60, 6.20, 20), 0.065, 45),
     ]
+
+    # --- disjoint `promotion_pi` decision calibration tranches (`P1-05`, derived child RNG AFTER holdout!) ---
+    # Each task uses a 2-step `(cal_seed, cal_shift)` regime sequence on its own fresh domain so even on frozen `01`
+    # (`nodes == {}`), step 2 faces an active seed node and genuine competition across `LocalRefit`, `Specialize`,
+    # `LocalExpr`, `Generalize`, and `AcquireObservation` (`calibration_oracle`).
+    pi_rng = np.random.default_rng(seed + PI_CALIBRATION_RNG_OFFSET)
+    pi_oracle_domains: dict[str, tuple[str, dict[str, float], tuple[str, ...]]] = {}
+
+    def pi_panel_task(
+        task_id: str,
+        kind: str,
+        dom_number: int,
+        n_feat: int,
+        seed_u: np.ndarray,
+        shift_u: np.ndarray,
+        q_u: np.ndarray,
+        tol: float,
+        k: int,
+    ) -> PanelTask:
+        mod = 1 if kind in {"second_mul", "second_div"} else None
+        e = eta(kind, n_feat, 0, mod=mod, local_rng=pi_rng)
+        fn = tuple(pools[(9 + k) % len(pools)][:n_feat])
+        dom = f"dom_{dom_number}"
+        pi_oracle_domains[dom] = (kind, e, fn)
+        cals: list[WorldObservation] = []
+        for sub_idx, u_vec in enumerate((seed_u, shift_u)):
+            cv = pi_rng.uniform(0.2, 2.0, len(u_vec)) if mod is not None else None
+            xc = make_x(n_feat, 0, u_vec, mod, cv, local_rng=pi_rng)
+            yc = bank.domain_value(kind, e, xc) + pi_rng.normal(0.0, 0.0015, size=len(u_vec))
+            cals.append(
+                WorldObservation(
+                    evidence_id=f"{lid}_obs_{dom_number:03d}_s{sub_idx}",
+                    step_index=CALIBRATION_STEP_BASE + 2 * dom_number + sub_idx,
+                    domain=dom,
+                    feature_names=fn,
+                    x_rows=tuple(tuple(round(float(v), 8) for v in row) for row in xc),
+                    y_values=tuple(round(float(v), 8) for v in yc),
+                    tolerance=tol,
+                )
+            )
+        q_v = np.linspace(0.3, 2.0, len(q_u)) if mod is not None else None
+        xq = make_x(n_feat, 0, q_u, mod, q_v, local_rng=pi_rng)
+        if mod is None:
+            xq[:, 1:] = 0.0
+        probe = _make_probe(
+            probe_id=f"{lid}_{task_id}",
+            probe_kind=kind,
+            domain=dom,
+            feature_names=fn,
+            x_arr=xq,
+            y_arr=bank.domain_value(kind, e, xq),
+            tolerance=tol + 0.04,
+            active_after_step=0,
+        )
+        return PanelTask(task_id=task_id, kind=kind, domain=dom, calibration=tuple(cals), probes=(probe,))
+
+    promotion_pi: list[list[PanelTask]] = []
+    seed_u_a = np.array([0.04, 0.10, 0.16, 0.22, 0.28, 0.34])
+    shift_u_a = np.array([0.85, 1.15, 1.45, 1.75, 2.05, 2.35])
+    seed_u_b = np.array([0.05, 0.12, 0.20, 0.28, 0.36, 0.44])
+    shift_u_b = np.array([0.95, 1.35, 1.80, 2.30, 2.85, 3.45, 4.05, 4.65])
+    for g in range(G):
+        pi_base_no = 300 + 10 * g
+        promotion_pi.append([
+            pi_panel_task(
+                f"pc{g}_a",
+                "first",
+                pi_base_no + 0,
+                2,
+                seed_u_a,
+                shift_u_a,
+                u2r._jitter_grid(pi_rng, 2.80, 5.60, 16),
+                0.065,
+                60 + 2 * g,
+            ),
+            pi_panel_task(
+                f"pc{g}_b",
+                "second_mul" if g >= 1 else "first",
+                pi_base_no + 1,
+                2,
+                seed_u_b,
+                shift_u_b,
+                u2r._jitter_grid(pi_rng, 0.40, 4.20, 16),
+                0.080,
+                60 + 2 * g + 1,
+            ),
+        ])
+    promotion_pi_oracle = LineageOracle(
+        lid,
+        seed + PI_CALIBRATION_RNG_OFFSET,
+        bank,
+        pi_oracle_domains,
+        scope_tag="promotion_pi",
+    )
+
     spec = LineageSpec(
-        lineage_id=lid, suite=suite, seed=seed, generations=G, explore=gen_obs, promotion=promotion, holdout=holdout, oracle=oracle,
-        meta={"family": f"u3fam_{family}", "family_params": bank.p, "explore_domains": sorted(explore_domains)},
+        lineage_id=lid,
+        suite=suite,
+        seed=seed,
+        generations=G,
+        explore=gen_obs,
+        promotion=promotion,
+        holdout=holdout,
+        oracle=oracle,
+        promotion_pi=promotion_pi,
+        promotion_pi_oracle=promotion_pi_oracle,
+        meta={
+            "family": f"u3fam_{family}",
+            "family_params": bank.p,
+            "explore_domains": sorted(explore_domains),
+            "promotion_pi_domains": sorted(pi_oracle_domains),
+        },
     )
     assert_lineage_neutral_and_split(spec)
     return spec
 
 
-def build_suite(suite: str, n_lineages: int | None = None, *, generations: int | None = None) -> list[LineageSpec]:
-    n = int(U3_SUITES[suite]["n_lineages"] if n_lineages is None else n_lineages)
-    if n > int(U3_SUITES[suite]["n_lineages"]):
-        raise ValueError(f"suite {suite} has at most {U3_SUITES[suite]['n_lineages']} lineages")
+def parse_lineage_indices(raw: str | list[int] | tuple[int, ...] | None) -> list[int] | None:
+    if raw is None:
+        return None
+    if isinstance(raw, (list, tuple)):
+        indices = [int(x) for x in raw]
+    else:
+        txt = str(raw).strip()
+        if not txt:
+            return None
+        indices = []
+        for token in txt.split(","):
+            part = token.strip()
+            if not part:
+                continue
+            if "-" in part and not part.startswith("-"):
+                lo_s, hi_s = part.split("-", 1)
+                lo, hi = int(lo_s.strip()), int(hi_s.strip())
+                if hi < lo:
+                    raise ValueError(f"Invalid lineage index range {part!r}")
+                indices.extend(range(lo, hi + 1))
+            else:
+                indices.append(int(part))
+    if not indices:
+        raise ValueError("Empty --lineage-indices specification")
+    if len(set(indices)) != len(indices):
+        raise ValueError(f"Duplicate indices in --lineage-indices: {indices}")
+    if any(i < 0 for i in indices):
+        raise ValueError(f"Negative lineage index in {indices}")
+    return indices
+
+
+def build_suite(
+    suite: str,
+    n_lineages: int | None = None,
+    *,
+    generations: int | None = None,
+    lineage_indices: list[int] | tuple[int, ...] | None = None,
+) -> list[LineageSpec]:
+    max_n = int(U3_SUITES[suite]["n_lineages"])
+    if lineage_indices is not None:
+        parsed = parse_lineage_indices(lineage_indices)
+        assert parsed is not None
+        if n_lineages is not None and int(n_lineages) != len(parsed):
+            raise ValueError(f"Conflicting n_lineages={n_lineages} vs lineage_indices={parsed} (len={len(parsed)})")
+        if any(i >= max_n for i in parsed):
+            raise ValueError(f"lineage_indices {parsed} exceed suite {suite!r} capacity ({max_n})")
+        return [build_lineage(suite, i, generations=generations) for i in parsed]
+    n = int(max_n if n_lineages is None else n_lineages)
+    if n < 1 or n > max_n:
+        raise ValueError(f"suite {suite} supports 1..{max_n} lineages, got {n}")
     return [build_lineage(suite, i, generations=generations) for i in range(n)]
 
 
@@ -556,28 +906,61 @@ def lineage_digests(spec: LineageSpec) -> dict[str, list[str]]:
     return {
         "explore": [o.observation_digest() for gen in spec.explore for o in gen],
         "promotion": [o.observation_digest() for tr in spec.promotion for t in tr for o in t.calibration],
+        "promotion_pi": [o.observation_digest() for tr in spec.promotion_pi for t in tr for o in t.calibration],
         "holdout": [o.observation_digest() for t in spec.holdout for o in t.calibration],
     }
 
 
 def panel_protocol_digest(specs: list[LineageSpec]) -> str:
+    """Bind ordered `explore` inputs + `oracle` protocol digests + `promotion_H` + `promotion_pi` + `holdout` (`P1-03`)."""
     payload = []
     for s in specs:
         d = lineage_digests(s)
-        probes = [[p.probe_id, list(map(list, p.x_rows)), list(p.y_values), p.tolerance] for tr in (*s.promotion, s.holdout) for t in tr for p in t.probes]
-        payload.append([s.lineage_id, d["promotion"], d["holdout"], hashlib.sha256(json.dumps(probes).encode()).hexdigest()])
-    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+        explore_by_gen = [[o.observation_digest() for o in gen] for gen in s.explore]
+        oracle_dig = s.oracle.protocol_digest()
+        pi_oracle_dig = s.promotion_pi_oracle.protocol_digest() if s.promotion_pi_oracle is not None else ""
+        probes = [
+            [
+                p.probe_id,
+                p.domain,
+                list(p.feature_names),
+                list(map(list, p.x_rows)),
+                list(p.y_values),
+                float(p.tolerance),
+                bool(p.is_interventional),
+                p.intervened_var,
+            ]
+            for tr in (*s.promotion, *s.promotion_pi, s.holdout)
+            for t in tr
+            for p in t.probes
+        ]
+        payload.append(
+            {
+                "lineage_id": s.lineage_id,
+                "seed": int(s.seed),
+                "generations": int(s.generations),
+                "explore_by_generation": explore_by_gen,
+                "oracle_digest": oracle_dig,
+                "promotion_pi_oracle_digest": pi_oracle_dig,
+                "promotion": d["promotion"],
+                "promotion_pi": d["promotion_pi"],
+                "holdout": d["holdout"],
+                "probes_sha256": hashlib.sha256(json.dumps(probes, sort_keys=True).encode("utf-8")).hexdigest(),
+            }
+        )
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def assert_lineage_neutral_and_split(spec: LineageSpec) -> None:
-    """Neutral public IDs + strict monotonic step_index + strict 3-way split disjointness."""
+    """Neutral public IDs + strict monotonic step_index + strict 4-way split & oracle confinement."""
     explore = [o for gen in spec.explore for o in gen]
     steps = [int(o.step_index) for o in explore]
     if steps != list(range(len(steps))):
         raise U3ProtocolError(f"non-monotonic explore step_index in {spec.lineage_id}: {steps}")
-    promo = [o for tr in spec.promotion for t in tr for o in t.calibration]
+    promo_h = [o for tr in spec.promotion for t in tr for o in t.calibration]
+    promo_pi = [o for tr in spec.promotion_pi for t in tr for o in t.calibration]
     hold = [o for t in spec.holdout for o in t.calibration]
-    for o in (*explore, *promo, *hold):
+    for o in (*explore, *promo_h, *promo_pi, *hold):
         if not o.domain.startswith("dom_"):
             raise U3ProtocolError(f"non-neutral domain {o.domain}")
         blob = json.dumps(o.to_dict(), sort_keys=True)
@@ -587,11 +970,16 @@ def assert_lineage_neutral_and_split(spec: LineageSpec) -> None:
     dom = lambda os_: {o.domain for o in os_}  # noqa: E731
     eids = lambda os_: {o.evidence_id for o in os_}  # noqa: E731
     digs = lambda os_: {o.observation_digest() for o in os_}  # noqa: E731
-    for a, b in ((explore, promo), (explore, hold), (promo, hold)):
-        if dom(a) & dom(b) or eids(a) & eids(b) or digs(a) & digs(b):
-            raise U3ProtocolError(f"3-way split overlap in lineage {spec.lineage_id}")
-    if any(d in spec.oracle.domains for d in dom(promo) | dom(hold)):
-        raise U3ProtocolError("active-query oracle can reach a panel domain")
+    splits = (("explore", explore), ("promotion_H", promo_h), ("promotion_pi", promo_pi), ("holdout", hold))
+    for idx_a, (na, sa) in enumerate(splits):
+        for nb, sb in splits[idx_a + 1 :]:
+            if dom(sa) & dom(sb) or eids(sa) & eids(sb) or digs(sa) & digs(sb):
+                raise U3ProtocolError(f"split overlap between {na} and {nb} in lineage {spec.lineage_id}")
+    if any(d in spec.oracle.domains for d in dom(promo_h) | dom(promo_pi) | dom(hold)):
+        raise U3ProtocolError("explore active-query oracle can reach a promotion or holdout domain")
+    if spec.promotion_pi_oracle is not None:
+        if any(d in spec.promotion_pi_oracle.domains for d in dom(explore) | dom(promo_h) | dom(hold)):
+            raise U3ProtocolError("promotion_pi calibration oracle can reach explore, promotion_H, or holdout domain")
 
 
 def mutate_holdout_labels(spec: LineageSpec, *, scale: float = 3.0) -> LineageSpec:
@@ -605,26 +993,43 @@ def mutate_holdout_labels(spec: LineageSpec, *, scale: float = 3.0) -> LineageSp
 
 
 # ============================================================================
-# 3. Engines, panel utility, gates
+# 3. Engines, isolated panel utility, decision calibration, & gates
 # ============================================================================
 
 
-def make_engine(policy: LearnedRevisionPolicy, *, oracle: Any, external_proposer: Any, concept_proposal_mode: str,
-                max_active_queries: int) -> PolicyGuidedRevisionEngine:
+def make_engine(
+    policy: LearnedRevisionPolicy,
+    *,
+    oracle: Any,
+    external_proposer: Any,
+    concept_proposal_mode: str,
+    max_active_queries: int,
+    max_active_queries_per_step: int | None = None,
+    max_active_queries_per_generation: int | None = None,
+    max_active_queries_per_lineage: int | None = None,
+    active_query_points_per_call: int | None = None,
+    concept_evolution_enabled: bool = True,
+    budget_vector: dict[str, Any] | None = None,
+) -> PolicyGuidedRevisionEngine:
+    bv = resolve_budget_vector(budget_vector)
+    pts = int(bv["active_query_points_per_call"] if active_query_points_per_call is None else active_query_points_per_call)
     base = DialecticalRevisionEngine(
         arm="FullHegel",
         use_blanket=True,
         epistemic_scoring_mode=r24.UNIFIED_NLL_MDL,
         active_disambiguation_mode="predictive_underdetermination",
         max_active_queries=int(max_active_queries),
-        active_query_points_per_call=int(U3_BUDGET_VECTOR["active_query_points_per_call"]),
+        max_active_queries_per_step=max_active_queries_per_step,
+        max_active_queries_per_generation=max_active_queries_per_generation,
+        max_active_queries_per_lineage=max_active_queries_per_lineage,
+        active_query_points_per_call=pts,
         active_query_oracle=oracle,
         external_proposer=external_proposer,
         concept_proposal_mode=concept_proposal_mode,
         public_noise_scale_ratio=r24.U24_PUBLIC_NOISE_SCALE_RATIO,
-        concept_evolution_enabled=True,
+        concept_evolution_enabled=bool(concept_evolution_enabled),
         concept_refutation_cascade_enabled=True,
-        retrospective_relifting_enabled=True,
+        retrospective_relifting_enabled=bool(concept_evolution_enabled),
     )
     return PolicyGuidedRevisionEngine(base, mode="learned", learned_policy=policy)
 
@@ -633,28 +1038,240 @@ def _receipt_count(th: GlobalTheoryState, kind: str) -> int:
     return int(th.verification_receipts.counts().get(kind, 0))
 
 
-def panel_utility(theory: GlobalTheoryState, policy: LearnedRevisionPolicy, tasks: list[PanelTask]) -> dict[str, Any]:
-    """Identical instance calibration on write-isolated clones (no proposer, no oracle, zero writeback)."""
+def _unvalidated_wormhole_ids(th: GlobalTheoryState) -> list[str]:
+    return sorted(
+        wid
+        for wid, wh in th.wormholes.items()
+        if not wh.has_certified_cross_domain_transport
+    )
+
+
+def panel_utility(
+    theory: GlobalTheoryState,
+    policy: LearnedRevisionPolicy,
+    tasks: list[PanelTask],
+    *,
+    strict_engine_errors: bool = False,
+    budget_vector: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Instance calibration on write-isolated clones (`P0-03`, `P1-06`: zero writeback, explicit error classification)."""
+    pre_digest = TrackA.full_checkpoint_digest(theory, policy)
     losses: list[float] = []
     per_task: dict[str, float] = {}
+    task_classifications: dict[str, str] = {}
+    calibration_errors: list[dict[str, Any]] = []
+    scientific_abstention_count = 0
+    local_stale_edge_count = 0
+    engine_error_count = 0
     cost = 0
-    for t in tasks:
-        th = theory.clone()
-        before = _receipt_count(th, "explain_obligation")
-        eng = make_engine(policy, oracle=None, external_proposer=None, concept_proposal_mode="open_dialectical", max_active_queries=0)
-        abstained = False
-        try:
+
+    try:
+        for t in tasks:
+            th = theory.clone(purpose="isolated_evaluation")
+            pol = TrackA.clone_policy(policy)
+            before = _receipt_count(th, "explain_obligation")
+            eng = make_engine(
+                pol,
+                oracle=None,
+                external_proposer=None,
+                concept_proposal_mode="open_dialectical",
+                max_active_queries=0,
+                max_active_queries_per_step=0,
+                max_active_queries_per_generation=0,
+                max_active_queries_per_lineage=0,
+                budget_vector=budget_vector,
+            )
+            step_error: dict[str, Any] | None = None
             for o in t.calibration:
-                eng.hegel_step(th, o)
-        except Exception:  # noqa: BLE001 - abstention: any calibration failure scores the maximal loss
-            abstained = True
-        cost += _receipt_count(th, "explain_obligation") - before
-        for pr in t.probes:
-            loss = 10.0 if abstained else float(u2r._score_probe_at_snapshot(th, pr)["normalized_loss"])
-            losses.append(loss)
-            per_task[pr.probe_id] = round(loss, 6)
+                try:
+                    eng.hegel_step(th, o)
+                except (AssertionError, U3ProtocolError, KeyboardInterrupt, SystemExit):
+                    raise
+                except Exception as exc:  # noqa: BLE001 - P1-06: explicitly classify unexpected engine contract errors
+                    if strict_engine_errors:
+                        raise
+                    step_error = {
+                        "task_id": t.task_id,
+                        "domain": t.domain,
+                        "evidence_id": o.evidence_id,
+                        "stage": "calibration_hegel_step",
+                        "error_type": type(exc).__name__,
+                        "error_message": str(exc),
+                    }
+                    calibration_errors.append(step_error)
+                    break
+
+            cost += _receipt_count(th, "explain_obligation") - before
+            contained_stale_wids = _unvalidated_wormhole_ids(th)
+            if contained_stale_wids and step_error is None:
+                local_stale_edge_count += 1
+
+            for pr in t.probes:
+                if step_error is not None:
+                    engine_error_count += 1
+                    loss = 10.0
+                    task_classifications[pr.probe_id] = "engine_contract_error"
+                else:
+                    pred = th.predict_rows_detailed(
+                        pr.domain,
+                        pr.feature_names,
+                        pr.x_rows,
+                        is_interventional=pr.is_interventional,
+                        intervened_var=pr.intervened_var,
+                        allow_extrapolation=True,
+                    )
+                    scored = u2r._score_probe_at_snapshot(th, pr)
+                    if pred.execution_status in {UNEXPLAINED, OUT_OF_SCOPE} or not pred.explanation_path:
+                        scientific_abstention_count += 1
+                        loss = 10.0
+                        task_classifications[pr.probe_id] = "scientific_abstention"
+                    elif pred.execution_status in {EXECUTION_ERROR, NONFINITE} or scored["rmse"] is None:
+                        engine_error_count += 1
+                        loss = 10.0
+                        task_classifications[pr.probe_id] = "prediction_execution_error"
+                        calibration_errors.append(
+                            {
+                                "task_id": t.task_id,
+                                "domain": pr.domain,
+                                "probe_id": pr.probe_id,
+                                "stage": "probe_prediction",
+                                "error_type": str(pred.execution_status),
+                                "error_message": str(pred.failure_reason),
+                            }
+                        )
+                    else:
+                        loss = float(scored["normalized_loss"])
+                        task_classifications[pr.probe_id] = (
+                            "evaluated_with_local_stale_containment" if contained_stale_wids else "evaluated"
+                        )
+                losses.append(loss)
+                per_task[pr.probe_id] = round(loss, 6)
+    finally:
+        post_digest = TrackA.full_checkpoint_digest(theory, policy)
+        if post_digest != pre_digest:
+            raise U3ProtocolError(
+                f"P0-03 violation: panel_utility mutated parent full_checkpoint_digest ({pre_digest} -> {post_digest})"
+            )
+
     y = 1.0 - (float(np.mean(losses)) / 10.0 if losses else 1.0)
-    return {"utility": round(y, 6), "per_task_loss": per_task, "verification_cost": int(cost)}
+    return {
+        "status": "engine_contract_error" if engine_error_count > 0 else "ok",
+        "utility": round(y, 6),
+        "per_task_loss": per_task,
+        "task_classifications": task_classifications,
+        "verification_cost": int(cost),
+        "scientific_abstention_count": int(scientific_abstention_count),
+        "local_stale_edge_count": int(local_stale_edge_count),
+        "engine_error_count": int(engine_error_count),
+        "calibration_errors": calibration_errors,
+    }
+
+
+def decision_calibration_utility(
+    theory: GlobalTheoryState,
+    policy: LearnedRevisionPolicy,
+    tasks: list[PanelTask],
+    *,
+    calibration_oracle: Any,
+    strict_engine_errors: bool = False,
+    budget_vector: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Evaluate `pi` on disjoint `promotion_pi` tasks WITH active-query oracle + bounded structural search (`P1-05`).
+
+    Runs strictly on write-isolated clones (`purpose="isolated_evaluation"` + `clone_policy`), zero external LLM calls,
+    and asserts `full_checkpoint_digest(theory, policy)` invariance before and after.
+    """
+    bv = resolve_budget_vector(budget_vector)
+    q_per_task = int(bv.get("promotion_pi_max_active_queries", 1))
+    pts_per_q = int(bv["active_query_points_per_call"])
+    pre_digest = TrackA.full_checkpoint_digest(theory, policy)
+
+    losses: list[float] = []
+    per_task: dict[str, float] = {}
+    selected_meta_actions: list[str] = []
+    chosen_actions: list[str] = []
+    calibration_errors: list[dict[str, Any]] = []
+    explain_cost = 0
+    cand_eval_cost = 0
+    queries_issued = 0
+    engine_error_count = 0
+
+    try:
+        for t in tasks:
+            th = theory.clone(purpose="isolated_evaluation")
+            pol = TrackA.clone_policy(policy)
+            before_exp = _receipt_count(th, "explain_obligation")
+            before_cand = _receipt_count(th, "candidate_eval")
+            eng = make_engine(
+                pol,
+                oracle=calibration_oracle,
+                external_proposer=None,
+                concept_proposal_mode="open_dialectical",
+                concept_evolution_enabled=False,
+                max_active_queries=q_per_task,
+                max_active_queries_per_step=min(1, q_per_task),
+                max_active_queries_per_generation=q_per_task,
+                max_active_queries_per_lineage=max(q_per_task, len(tasks) * q_per_task),
+                active_query_points_per_call=pts_per_q,
+                budget_vector=bv,
+            )
+            step_error = False
+            for o in t.calibration:
+                try:
+                    rep = eng.hegel_step(th, o)
+                    chosen_actions.append(str(rep.chosen_action))
+                    q_step = int(getattr(rep, "active_queries_issued", 0) or 0)
+                    queries_issued += q_step
+                    dts = getattr(rep, "decision_transitions", None) or ()
+                    if dts and isinstance(dts[0], dict):
+                        selected_meta_actions.append(str(dts[0].get("selected_meta_action", "")))
+                except (AssertionError, U3ProtocolError, KeyboardInterrupt, SystemExit):
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    if strict_engine_errors:
+                        raise
+                    step_error = True
+                    engine_error_count += 1
+                    calibration_errors.append(
+                        {
+                            "task_id": t.task_id,
+                            "domain": t.domain,
+                            "evidence_id": o.evidence_id,
+                            "stage": "promotion_pi_hegel_step",
+                            "error_type": type(exc).__name__,
+                            "error_message": str(exc),
+                        }
+                    )
+                    break
+
+            explain_cost += _receipt_count(th, "explain_obligation") - before_exp
+            cand_eval_cost += _receipt_count(th, "candidate_eval") - before_cand
+            for pr in t.probes:
+                loss = 10.0 if step_error else float(u2r._score_probe_at_snapshot(th, pr)["normalized_loss"])
+                losses.append(loss)
+                per_task[pr.probe_id] = round(loss, 6)
+    finally:
+        post_digest = TrackA.full_checkpoint_digest(theory, policy)
+        if post_digest != pre_digest:
+            raise U3ProtocolError(
+                f"P0-03 violation: decision_calibration_utility mutated parent full_checkpoint_digest ({pre_digest} -> {post_digest})"
+            )
+
+    y = 1.0 - (float(np.mean(losses)) / 10.0 if losses else 1.0)
+    decision_cost = int(explain_cost + cand_eval_cost + pts_per_q * queries_issued)
+    return {
+        "status": "engine_contract_error" if engine_error_count > 0 else "ok",
+        "utility": round(y, 6),
+        "per_task_loss": per_task,
+        "verification_cost": int(explain_cost),
+        "candidate_eval_cost": int(cand_eval_cost),
+        "queries_issued": int(queries_issued),
+        "decision_cost": decision_cost,
+        "selected_meta_actions": selected_meta_actions,
+        "chosen_actions": chosen_actions,
+        "engine_error_count": int(engine_error_count),
+        "calibration_errors": calibration_errors,
+    }
 
 
 def theory_mdl(th: GlobalTheoryState) -> float:
@@ -667,8 +1284,11 @@ def integrity_gate(th: GlobalTheoryState) -> dict[str, Any]:
     retained = all(
         str(obl.epistemic_status) in {"explained", "reinterpreted"} for obl in th.obligations.values() if obl.ever_validated
     )
-    return {"passed": bool(audit["graph_integrity_ok"] and audit["stale_dependency_count"] == 0 and retained),
-            "historical_retention_ok": retained, **audit}
+    return {
+        "passed": bool(audit["graph_integrity_ok"] and audit["stale_dependency_count"] == 0 and retained),
+        "historical_retention_ok": retained,
+        **audit,
+    }
 
 
 # ============================================================================
@@ -678,55 +1298,94 @@ def integrity_gate(th: GlobalTheoryState) -> dict[str, Any]:
 
 @dataclass
 class StreamContext:
-    transport: str = "zero_token"  # zero_token | mock | live
+    transport: str = "zero_token"  # zero_token | mock | live | sealed_replay
     protocol: dict[str, Any] | None = None
     out_dir: Path | None = None
-
-
-def _domain_concepts(th: GlobalTheoryState, domain: str) -> set[str]:
-    return set(r24._domain_concept_versions(th, domain))
+    proposer_factory: Callable[[str, int], Any] | None = None
 
 
 def _step_record(
     gen: int,
     obs: WorldObservation,
     rep: Any,
-    pre_concepts: set[str],
+    pre_concepts: dict[str, int],
     th: GlobalTheoryState,
     *,
-    conflict_kind: str = "",
-    u3_state_features: list[float] | None = None,
     verifier_calls: int = 0,
+    candidate_eval_calls: int = 0,
 ) -> dict[str, Any]:
+    """Build step trajectory record strictly from engine `decision_transitions` (`P1-05`: zero runner feature recomputation)."""
     final_rmse = float(rep.final_rmse) if math.isfinite(rep.final_rmse) else None
-    post_concepts = set(th.active_concept_index())
+    dts = [deepcopy(d) for d in (getattr(rep, "decision_transitions", None) or ())]
+    for dt_item in dts:
+        if isinstance(dt_item, dict) and isinstance(dt_item.get("actual_action_cost"), dict):
+            dt_item["actual_action_cost"].pop("elapsed_ms", None)
+    dt0 = dts[0] if dts and isinstance(dts[0], dict) else {}
+
+    executed_feats = [round(float(v), 6) for v in (dt0.get("executed_feature_vector") or ())]
+    final_obl = th.obligations.get(obs.evidence_id)
+    exec_concept_versions: dict[str, int] = {
+        str(cid): int(ver)
+        for cid, ver in dict(
+            dt0.get("executed_concept_versions")
+            if isinstance(dt0.get("executed_concept_versions"), dict)
+            else (getattr(final_obl, "bound_concept_versions", None) or {})
+        ).items()
+    }
+    post_concepts = {cid: int(c.version) for cid, c in th.active_concept_index().items()}
+    minted_concept_versions: dict[str, int] = (
+        {str(cid): int(ver) for cid, ver in dict(dt0["minted_concept_versions"]).items()}
+        if isinstance(dt0.get("minted_concept_versions"), dict)
+        else {
+            cid: ver
+            for cid, ver in sorted(post_concepts.items())
+            if cid not in pre_concepts or ver > int(pre_concepts[cid])
+        }
+    )
+    acquired_eids = [str(x) for x in (dt0.get("acquired_evidence_ids") or ())]
     rec: dict[str, Any] = {
-        "generation_index": gen,
+        "generation_index": int(gen),
         "evidence_id": obs.evidence_id,
         "step_index": int(obs.step_index),
         "domain": obs.domain,
         "tolerance": float(obs.tolerance),
-        "conflict_kind": str(conflict_kind),
         "active_concept_count": len(pre_concepts),
         "verifier_calls": int(verifier_calls),
+        "candidate_eval_calls": int(candidate_eval_calls),
         "chosen_action": rep.chosen_action,
+        "selected_meta_action": str(dt0.get("selected_meta_action", "")),
+        "eligible_actions": list(dt0.get("eligible_actions") or ()),
+        "policy_digest": str(dt0.get("policy_digest", "")),
+        "budget_before": deepcopy(dt0.get("budget_before") or {}),
         "requested_operation": getattr(rep, "requested_operation", None),
         "effective_operation": getattr(rep, "effective_operation", None) or rep.chosen_action,
         "candidate_scores": {k: round(float(v), 6) for k, v in dict(rep.candidate_scores).items()},
         "active_queries_issued": int(getattr(rep, "active_queries_issued", 0) or 0),
         "queries_used": int(getattr(rep, "queries_used", 0) or 0),
+        "acquired_evidence_ids": acquired_eids,
         "pre_disagreement": round(float(getattr(rep, "pre_disagreement", 0.0) or 0.0), 6),
+        "normalized_pre_disagreement": round(
+            float(dt0.get("normalized_pre_disagreement", (getattr(rep, "pre_disagreement", 0.0) or 0.0) / max(float(obs.tolerance), 1e-6))),
+            6,
+        ),
         "post_disagreement": round(float(getattr(rep, "post_disagreement", 0.0) or 0.0), 6),
         "contradiction_resolved": bool(rep.contradiction_resolved),
         "step_validated": bool(rep.contradiction_resolved and final_rmse is not None and final_rmse <= float(obs.tolerance) + 1e-9),
-        "minted_concept_ids": sorted(post_concepts - pre_concepts),
-        "used_concept_ids": sorted(_domain_concepts(th, obs.domain)),
+        "minted_concept_ids": sorted(minted_concept_versions.keys()),
+        "minted_concept_versions": minted_concept_versions,
+        "used_concept_ids": sorted(exec_concept_versions.keys()),
+        "executed_concept_versions": exec_concept_versions,
+        "accepted_structure_changes": bool(dt0.get("accepted_structure_changes", rep.chosen_action not in {"Reuse", "NoChange"})),
+        "pre_state_digest": str(dt0.get("pre_state_digest", "")),
+        "post_state_digest": str(dt0.get("post_state_digest", th.theory_sha256())),
         "epistemic_debt": json.loads(json.dumps(list(getattr(rep, "epistemic_debt", None) or []), default=str)),
         "initial_rmse": round(float(rep.initial_rmse), 6) if math.isfinite(rep.initial_rmse) else None,
         "final_rmse": round(final_rmse, 6) if final_rmse is not None else None,
+        "decision_transitions": dts,
     }
-    if u3_state_features is not None:
-        rec["u3_state_features"] = list(u3_state_features)
+    if executed_feats:
+        rec["executed_feature_vector"] = executed_feats
+        rec["u3_state_features"] = executed_feats
     return rec
 
 
@@ -739,45 +1398,64 @@ def _trajectory_groups(lineage_id: str, arm: str, trajectory: list[dict[str, Any
 
 def _concepts_by_generation(th: GlobalTheoryState) -> dict[str, dict[str, Any]]:
     return {
-        cid: {"version": int(c.version), "body_ir": c.body_ir, "introduced_generation": TrackA.concept_introduced_generation(c),
-              "deps": dict(c.dependency_concept_versions)}
+        cid: {
+            "version": int(c.version),
+            "body_ir": c.body_ir,
+            "introduced_generation": TrackA.concept_introduced_generation(c),
+            "deps": dict(c.dependency_concept_versions),
+        }
         for cid, c in sorted(th.active_concept_index().items())
     }
 
 
 def _make_explore_proposer(ctx: StreamContext, lineage_id: str, arm: str, gen: int) -> Any:
+    if ctx.proposer_factory is not None:
+        return ctx.proposer_factory(f"{lineage_id}__{arm}", gen)
     if ctx.transport == "zero_token":
         return None
-    return U3JournaledProposer(ctx, f"{lineage_id}__{arm}__g{gen}")
+    key = f"{arm}__g{gen}" if arm.startswith("diag__") else f"{lineage_id}__{arm}__g{gen}"
+    return U3JournaledProposer(ctx, key)
 
 
-def run_generation_explore(state: GlobalTheoryState, policy: LearnedRevisionPolicy, spec: LineageSpec, gen: int,
-                           ctx: StreamContext, arm: str, observations: list[WorldObservation] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def run_generation_explore(
+    state: GlobalTheoryState,
+    policy: LearnedRevisionPolicy,
+    spec: LineageSpec,
+    gen: int,
+    ctx: StreamContext,
+    arm: str,
+    observations: list[WorldObservation] | None = None,
+    *,
+    max_active_queries_override: tuple[int, int, int] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    bv = resolve_budget_vector(ctx.protocol)
     proposer = _make_explore_proposer(ctx, spec.lineage_id, arm, gen)
+    if max_active_queries_override is not None:
+        q_step, q_gen, q_lin = max_active_queries_override
+    else:
+        q_step = int(bv["max_active_queries_per_step"])
+        q_gen = int(bv["max_active_queries_per_generation"])
+        q_lin = int(bv["max_active_queries_per_lineage"])
     eng = make_engine(
         policy,
         oracle=spec.oracle,
         external_proposer=proposer,
         concept_proposal_mode="deterministic_grammar" if ctx.transport == "zero_token" else "open_dialectical",
-        max_active_queries=int(U3_BUDGET_VECTOR["max_active_queries_per_step"]),
+        max_active_queries=q_gen,
+        max_active_queries_per_step=q_step,
+        max_active_queries_per_generation=q_gen,
+        max_active_queries_per_lineage=q_lin,
+        active_query_points_per_call=int(bv["active_query_points_per_call"]),
+        budget_vector=bv,
     )
     records: list[dict[str, Any]] = []
-    before = _receipt_count(state, "explain_obligation")
+    before_exp = _receipt_count(state, "explain_obligation")
+    before_cand = _receipt_count(state, "candidate_eval")
     status = "completed"
     for obs in (spec.explore[gen] if observations is None else observations):
-        pre_concepts = set(state.active_concept_index())
-        pred_pre = state.predict_observation_detailed(obs)
-        diag_pre = ContradictionEngine.diagnose(state, obs, prediction=pred_pre)
-        blanket_pre = DynamicRevisionBlanket.discover_blanket(
-            state, obs, explanation_path=diag_pre.explanation_path, diagnosis=diag_pre,
-        )
-        u3_feats = [
-            round(float(v), 6)
-            for v in extract_policy_state_features(
-                state, obs, diag_pre, blanket_pre, feature_names=U3_POLICY_FEATURE_NAMES,
-            )
-        ]
-        step_before = _receipt_count(state, "explain_obligation")
+        pre_concepts = {cid: int(c.version) for cid, c in state.active_concept_index().items()}
+        step_before_exp = _receipt_count(state, "explain_obligation")
+        step_before_cand = _receipt_count(state, "candidate_eval")
         try:
             rep = eng.hegel_step(state, obs)
         except InfraExecutionPausedError as exc:
@@ -790,86 +1468,432 @@ def run_generation_explore(state: GlobalTheoryState, policy: LearnedRevisionPoli
                 rep,
                 pre_concepts,
                 state,
-                conflict_kind=diag_pre.conflict_kind,
-                u3_state_features=u3_feats,
-                verifier_calls=_receipt_count(state, "explain_obligation") - step_before,
+                verifier_calls=_receipt_count(state, "explain_obligation") - step_before_exp,
+                candidate_eval_calls=_receipt_count(state, "candidate_eval") - step_before_cand,
             )
         )
-    ledger = u2r._u2_cost_ledger([r.to_dict() for r in proposer.call_receipts]) if proposer is not None else u2r._u2_cost_ledger([])
-    return records, {"status": status, "verification_cost": _receipt_count(state, "explain_obligation") - before, "call_ledger": ledger}
+    raw_calls = [r.to_dict() if hasattr(r, "to_dict") else dict(r) for r in getattr(proposer, "call_receipts", ())]
+    ledger = u2r._u2_cost_ledger(raw_calls)
+    soft_cap = float(bv["soft_scope1_v2_cap_per_generation_stream"])
+    overshoot = max(0.0, round(float(ledger["scope1_v2_known"]) - soft_cap, 4))
+    return records, {
+        "status": status,
+        "verification_cost": _receipt_count(state, "explain_obligation") - before_exp,
+        "candidate_eval_cost": _receipt_count(state, "candidate_eval") - before_cand,
+        "active_queries_issued": sum(int(r.get("active_queries_issued", 0)) for r in records),
+        "budget_exhaustion": getattr(proposer, "budget_exhaustion", None),
+        "soft_scope1_v2_cap": soft_cap,
+        "soft_scope1_v2_overshoot_units": overshoot,
+        "soft_scope1_v2_overshoot": overshoot > 0.0,
+        "call_ledger": ledger,
+    }
 
 
-def run_arm_stream(spec: LineageSpec, arm: str, ctx: StreamContext | None = None) -> dict[str, Any]:
-    """Execute ONE isolated `Lineage x Arm` stream; returns checkpoints (in memory), trajectory, gates, costs."""
-    TrackA.require()
-    ctx = ctx or StreamContext()
-    flags = U3_ARM_FLAGS[arm]
-    h0 = TrackA.new_state(spec.lineage_id, 0)
-    pi0 = TrackA.initial_policy()
-    h_inc, pi_inc = h0.clone(), pi0
-    states: list[tuple[GlobalTheoryState, LearnedRevisionPolicy]] = [(h_inc.clone(), pi_inc)]
+def _stream_decision_config_digest(spec: LineageSpec, arm: str, ctx: StreamContext) -> str:
+    bv = resolve_budget_vector(ctx.protocol)
+    payload = {
+        "lineage_id": spec.lineage_id,
+        "arm": arm,
+        "flags": U3_ARM_FLAGS[arm],
+        "transport": ctx.transport,
+        "budget_vector": bv,
+        "parameter_gauge_version": PARAMETER_GAUGE_VERSION,
+        "promotion_delta": PROMOTION_DELTA,
+        "promotion_eps": PROMOTION_EPS,
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _generation_checkpoint_path(out_dir: Path, lineage_id: str, arm: str, gen_idx: int) -> Path:
+    return Path(out_dir) / "checkpoints" / "generations" / f"{lineage_id}__{arm}__S{gen_idx}.json"
+
+
+def _save_stream_generation_checkpoint(
+    out_dir: Path | None,
+    *,
+    lineage_id: str,
+    arm: str,
+    gen_idx: int,
+    parent_ckpt_sha256: str,
+    decision_config_digest: str,
+    theory: GlobalTheoryState,
+    policy: LearnedRevisionPolicy,
+    trajectory: list[dict[str, Any]],
+    gates: list[dict[str, Any]],
+    costs: list[dict[str, Any]],
+) -> str:
+    theory.lineage_id = lineage_id
+    theory.generation_index = int(gen_idx)
+    theory.parent_checkpoint_digest = str(parent_ckpt_sha256)
+    atomic_ckpt = theory.export_generation_checkpoint(
+        policy,
+        evidence_ledger_cursor=len(theory.obligations),
+        cost_ledger_cursor=len(costs),
+        decision_config_digest=decision_config_digest,
+    )
+    if out_dir is not None:
+        bundle: dict[str, Any] = {
+            "bundle_schema": "u3_stream_generation_checkpoint_v1",
+            "lineage_id": lineage_id,
+            "arm": arm,
+            "generation_index": int(gen_idx),
+            "parent_checkpoint_sha256": str(parent_ckpt_sha256),
+            "decision_config_digest": decision_config_digest,
+            "atomic_checkpoint": atomic_ckpt,
+            "trajectory_prefix": deepcopy(trajectory),
+            "gates_prefix": deepcopy(gates),
+            "costs_prefix": deepcopy(costs),
+        }
+        bundle["bundle_sha256"] = hashlib.sha256(
+            json.dumps({k: v for k, v in bundle.items() if k != "bundle_sha256"}, sort_keys=True, default=str).encode("utf-8")
+        ).hexdigest()
+        path = _generation_checkpoint_path(out_dir, lineage_id, arm, gen_idx)
+        write_json_checkpoint(path, bundle, base=path, allow_nan=True)
+    return str(atomic_ckpt["checkpoint_sha256"])
+
+
+def _load_and_verify_stream_generation_chain(
+    out_dir: Path,
+    *,
+    spec: LineageSpec,
+    arm: str,
+    decision_config_digest: str,
+) -> tuple[
+    list[tuple[GlobalTheoryState, LearnedRevisionPolicy]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    str,
+] | None:
+    """Validate contiguous persisted `S_0..S_k` checkpoints on disk; fail closed on any tampering/swap (`P1-03`)."""
+    s0_path = _generation_checkpoint_path(out_dir, spec.lineage_id, arm, 0)
+    if not s0_path.exists():
+        # Reject orphaned later checkpoints if S_0 is missing
+        for g_orphan in range(1, spec.generations + 1):
+            if _generation_checkpoint_path(out_dir, spec.lineage_id, arm, g_orphan).exists():
+                raise U3ProtocolError(f"Corrupt checkpoint chain for {spec.lineage_id}__{arm}: S_{g_orphan} exists without S_0")
+        return None
+
+    states: list[tuple[GlobalTheoryState, LearnedRevisionPolicy]] = []
     trajectory: list[dict[str, Any]] = []
     gates: list[dict[str, Any]] = []
     costs: list[dict[str, Any]] = []
+    expected_parent_sha = ""
+    saw_gap = False
+
+    for g_idx in range(spec.generations + 1):
+        path = _generation_checkpoint_path(out_dir, spec.lineage_id, arm, g_idx)
+        if not path.exists():
+            saw_gap = True
+            continue
+        if saw_gap:
+            raise U3ProtocolError(f"Non-contiguous generation checkpoint chain at {path}")
+        try:
+            bundle = read_json_checkpoint(path)
+        except Exception as exc:  # noqa: BLE001
+            raise U3ProtocolError(f"Unreadable generation checkpoint {path}: {exc}") from exc
+        if not isinstance(bundle, dict) or bundle.get("bundle_schema") != "u3_stream_generation_checkpoint_v1":
+            raise U3ProtocolError(f"Invalid generation checkpoint schema at {path}")
+        expected_bundle_sha = str(bundle.get("bundle_sha256", ""))
+        actual_bundle_sha = hashlib.sha256(
+            json.dumps({k: v for k, v in bundle.items() if k != "bundle_sha256"}, sort_keys=True, default=str).encode("utf-8")
+        ).hexdigest()
+        if not expected_bundle_sha or actual_bundle_sha != expected_bundle_sha:
+            raise U3ProtocolError(f"Generation checkpoint bundle SHA-256 mismatch at {path}")
+        if bundle.get("lineage_id") != spec.lineage_id:
+            raise U3ProtocolError(
+                f"Swapped lineage checkpoint rejected at {path}: expected {spec.lineage_id!r}, got {bundle.get('lineage_id')!r}"
+            )
+        if bundle.get("arm") != arm:
+            raise U3ProtocolError(
+                f"Swapped arm checkpoint rejected at {path}: expected {arm!r}, got {bundle.get('arm')!r}"
+            )
+        if int(bundle.get("generation_index", -1)) != g_idx:
+            raise U3ProtocolError(
+                f"Swapped generation checkpoint rejected at {path}: expected S_{g_idx}, got S_{bundle.get('generation_index')}"
+            )
+        if bundle.get("decision_config_digest") != decision_config_digest:
+            raise U3ProtocolError(f"Decision config digest mismatch on generation checkpoint {path}")
+        if str(bundle.get("parent_checkpoint_sha256", "")) != expected_parent_sha:
+            raise U3ProtocolError(f"Broken parent_checkpoint_sha256 chain at {path}")
+
+        atomic_ckpt = bundle.get("atomic_checkpoint")
+        if not isinstance(atomic_ckpt, dict):
+            raise U3ProtocolError(f"Missing atomic_checkpoint payload at {path}")
+        if atomic_ckpt.get("decision_config_digest") != decision_config_digest:
+            raise U3ProtocolError(f"Atomic checkpoint decision_config_digest mismatch at {path}")
+        try:
+            th_restored, pi_restored = GlobalTheoryState.restore_generation_checkpoint(atomic_ckpt)
+        except Exception as exc:  # noqa: BLE001
+            raise U3ProtocolError(f"Atomic checkpoint restore failed at {path}: {exc}") from exc
+        if pi_restored is None:
+            raise U3ProtocolError(f"Restored checkpoint at {path} has null policy_state")
+        if th_restored.lineage_id != spec.lineage_id or int(th_restored.generation_index) != g_idx:
+            raise U3ProtocolError(f"Restored theory metadata mismatch at {path}")
+        if str(th_restored.parent_checkpoint_digest) != expected_parent_sha:
+            raise U3ProtocolError(f"Restored theory parent_checkpoint_digest mismatch at {path}")
+        if int(atomic_ckpt.get("evidence_ledger_cursor", -1)) != len(th_restored.obligations):
+            raise U3ProtocolError(f"Evidence cursor mismatch at {path}")
+        costs_pref = list(bundle.get("costs_prefix") or ())
+        if int(atomic_ckpt.get("cost_ledger_cursor", -1)) != len(costs_pref) or len(costs_pref) != g_idx:
+            raise U3ProtocolError(f"Cost cursor mismatch at {path}")
+
+        states.append((th_restored.clone(purpose="isolated_branch"), TrackA.clone_policy(pi_restored)))
+        trajectory = deepcopy(list(bundle.get("trajectory_prefix") or ()))
+        gates = deepcopy(list(bundle.get("gates_prefix") or ()))
+        costs = deepcopy(costs_pref)
+        expected_parent_sha = str(atomic_ckpt["checkpoint_sha256"])
+
+    return states, trajectory, gates, costs, expected_parent_sha
+
+
+def load_persisted_stream(out_dir: Path, spec: LineageSpec, arm: str, ctx: StreamContext) -> dict[str, Any] | None:
+    """Restore a full completed `stream` dict (including `states = S_0..S_G`) from persisted generation checkpoints."""
+    dec_dig = _stream_decision_config_digest(spec, arm, ctx)
+    loaded = _load_and_verify_stream_generation_chain(out_dir, spec=spec, arm=arm, decision_config_digest=dec_dig)
+    if loaded is None:
+        return None
+    states, trajectory, gates, costs, _last_sha = loaded
+    if len(states) != spec.generations + 1:
+        return None
+    traj_digest = hashlib.sha256(json.dumps([trajectory, gates], sort_keys=True, default=str).encode("utf-8")).hexdigest()
+    return {
+        "lineage_id": spec.lineage_id,
+        "arm": arm,
+        "status": "completed",
+        "states": states,
+        "trajectory": trajectory,
+        "gates": gates,
+        "costs": costs,
+        "trajectory_digest": traj_digest,
+    }
+
+
+def run_arm_stream(spec: LineageSpec, arm: str, ctx: StreamContext | None = None) -> dict[str, Any]:
+    """Execute ONE isolated `Lineage x Arm` stream (`P0-01`, `P0-03`, `P1-03`, `P1-05`, `P1-06`, `P1-08`)."""
+    TrackA.require()
+    ctx = ctx or StreamContext()
+    bv = resolve_budget_vector(ctx.protocol)
+    flags = U3_ARM_FLAGS[arm]
+    dec_cfg_digest = _stream_decision_config_digest(spec, arm, ctx)
+
+    resumed = (
+        _load_and_verify_stream_generation_chain(ctx.out_dir, spec=spec, arm=arm, decision_config_digest=dec_cfg_digest)
+        if ctx.out_dir is not None
+        else None
+    )
+    if resumed is not None:
+        states, trajectory, gates, costs, parent_ckpt_sha = resumed
+        start_gen = len(states) - 1
+        h_inc, pi_inc = states[-1][0].clone(purpose="isolated_branch"), TrackA.clone_policy(states[-1][1])
+    else:
+        h0 = TrackA.new_state(spec.lineage_id, 0)
+        pi0 = TrackA.initial_policy()
+        h_inc = h0.clone(purpose="isolated_branch")
+        pi_inc = TrackA.clone_policy(pi0)
+        trajectory = []
+        gates = []
+        costs = []
+        start_gen = 0
+        parent_ckpt_sha = _save_stream_generation_checkpoint(
+            ctx.out_dir,
+            lineage_id=spec.lineage_id,
+            arm=arm,
+            gen_idx=0,
+            parent_ckpt_sha256="",
+            decision_config_digest=dec_cfg_digest,
+            theory=h_inc,
+            policy=pi_inc,
+            trajectory=trajectory,
+            gates=gates,
+            costs=costs,
+        )
+        states = [(h_inc.clone(purpose="isolated_branch"), TrackA.clone_policy(pi_inc))]
+
     status = "completed"
-    for g in range(spec.generations):
-        h_start = TrackA.set_generation(h_inc.clone() if flags["structure_evolution"] else h0.clone(), g)
+    for g in range(start_gen, spec.generations):
+        h_before_explore = TrackA.set_generation(h_inc.clone(purpose="isolated_branch"), g)
+        h_start = h_before_explore.clone(purpose="isolated_branch")
         records, cost = run_generation_explore(h_start, pi_inc, spec, g, ctx, arm)
         trajectory.extend(records)
         costs.append({"generation_index": g, **cost})
         if not cost["status"].startswith("completed"):
             status = cost["status"]
             break
-        gate: dict[str, Any] = {"generation_index": g}
-        # --- H promotion (separate gate) ---
+
+        # --- Non-rollback actual public evidence delta (`P0-01`: scheduled + active-query rows + query ledger) ---
+        actual_delta = TrackA.collect_public_evidence_delta(h_before_explore, h_start)
+        gate: dict[str, Any] = {
+            "generation_index": g,
+            "evidence_delta": {
+                "new_evidence_ids": list(actual_delta.get("new_evidence_ids") or ()),
+                "active_query_attempts_delta": int((actual_delta.get("cost_summary") or {}).get("active_query_attempts_delta", 0)),
+                "active_query_rows_delta": int((actual_delta.get("cost_summary") or {}).get("active_query_rows_delta", 0)),
+            },
+        }
+
+        # --- H promotion (`promotion_H[g]`, common observed prefix comparison, `P0-01` + `P1-06`) ---
         if flags["structure_evolution"]:
+            incumbent_with_facts = TrackA.retain_with_new_evidence(
+                h_before_explore.clone(purpose="isolated_branch"),
+                cost_records=[cost],
+                actual_delta=actual_delta,
+            )
             integ = integrity_gate(h_start)
-            u_c = panel_utility(h_start, pi_inc, spec.promotion[g])
-            u_i = panel_utility(h_inc, pi_inc, spec.promotion[g])
-            consolidate = u_c["utility"] >= u_i["utility"] - PROMOTION_EPS and theory_mdl(h_start) < theory_mdl(h_inc)
-            promote_h = integ["passed"] and (u_c["utility"] - u_i["utility"] > PROMOTION_DELTA or consolidate)
-            h_next = h_start if promote_h else TrackA.retain_with_new_evidence(h_inc, spec.explore[g], [cost])
-            gate["H"] = {"promoted": bool(promote_h), "integrity": integ["passed"], "u_candidate": u_c["utility"],
-                         "u_incumbent": u_i["utility"], "consolidation": bool(consolidate)}
+            u_c = panel_utility(h_start, pi_inc, spec.promotion[g], budget_vector=bv)
+            u_i = panel_utility(incumbent_with_facts, pi_inc, spec.promotion[g], budget_vector=bv)
+            consolidate = u_c["utility"] >= u_i["utility"] - PROMOTION_EPS and theory_mdl(h_start) < theory_mdl(incumbent_with_facts)
+            promote_h = (
+                integ["passed"]
+                and u_c["engine_error_count"] == 0
+                and (u_c["utility"] - u_i["utility"] > PROMOTION_DELTA or consolidate)
+            )
+            if promote_h:
+                h_next = h_start
+            else:
+                h_next = TrackA.retain_with_new_evidence(
+                    h_before_explore.clone(purpose="isolated_branch"),
+                    failed_receipts=[
+                        {
+                            "generation_index": g,
+                            "reason": "promotion_H_rejected",
+                            "u_candidate": u_c["utility"],
+                            "u_incumbent": u_i["utility"],
+                            "integrity": integ["passed"],
+                            "candidate_engine_errors": u_c["engine_error_count"],
+                        }
+                    ],
+                    cost_records=[cost],
+                    actual_delta=actual_delta,
+                )
+            gate["H"] = {
+                "promoted": bool(promote_h),
+                "integrity": integ["passed"],
+                "u_candidate": u_c["utility"],
+                "u_incumbent": u_i["utility"],
+                "consolidation": bool(consolidate),
+                "candidate_engine_errors": u_c["engine_error_count"],
+                "incumbent_engine_errors": u_i["engine_error_count"],
+                "calibration_errors": u_c["calibration_errors"] + u_i["calibration_errors"],
+            }
         else:
-            h_next = h0.clone()
-            gate["H"] = {"promoted": False, "frozen": True}
-        # --- pi promotion (separate gate, evaluated on the already-decided H_{g+1}) ---
+            # `00_Frozen` / `01_PolicyEvolution`: keep frozen initial structure + ALL accumulated arm evidence & costs!
+            h_next = TrackA.retain_evidence_on_frozen_structure(
+                h_before_explore,
+                h_start,
+                cost_records=[cost],
+                actual_delta=actual_delta,
+            )
+            gate["H"] = {"promoted": False, "frozen": True, "retained_obligations": len(h_next.obligations)}
+
+        # --- pi promotion (`promotion_pi[g]` decision calibration tranche WITH oracle + bounded search, `P1-05`) ---
         if flags["policy_evolution"]:
             pi_cand = TrackA.update_policy(pi_inc, _trajectory_groups(spec.lineage_id, arm, trajectory))
-            p_c = panel_utility(h_next, pi_cand, spec.promotion[g])
-            p_i = panel_utility(h_next, pi_inc, spec.promotion[g])
-            cheaper = p_c["utility"] >= p_i["utility"] - PROMOTION_EPS and p_c["verification_cost"] < p_i["verification_cost"]
-            promote_pi = p_c["utility"] - p_i["utility"] > PROMOTION_DELTA or cheaper
+            assert spec.promotion_pi_oracle is not None
+            p_c = decision_calibration_utility(
+                h_next,
+                pi_cand,
+                spec.promotion_pi[g],
+                calibration_oracle=spec.promotion_pi_oracle,
+                budget_vector=bv,
+            )
+            p_i = decision_calibration_utility(
+                h_next,
+                pi_inc,
+                spec.promotion_pi[g],
+                calibration_oracle=spec.promotion_pi_oracle,
+                budget_vector=bv,
+            )
+            cheaper = p_c["utility"] >= p_i["utility"] - PROMOTION_EPS and p_c["decision_cost"] < p_i["decision_cost"]
+            promote_pi = (
+                p_c["engine_error_count"] == 0
+                and (p_c["utility"] - p_i["utility"] > PROMOTION_DELTA or cheaper)
+            )
             pi_next = pi_cand if promote_pi else pi_inc
-            gate["pi"] = {"promoted": bool(promote_pi), "u_candidate": p_c["utility"], "u_incumbent": p_i["utility"],
-                          "cost_candidate": p_c["verification_cost"], "cost_incumbent": p_i["verification_cost"],
-                          "candidate_digest": TrackA.policy_digest(pi_cand)[:16]}
+            gate["pi"] = {
+                "promoted": bool(promote_pi),
+                "u_candidate": p_c["utility"],
+                "u_incumbent": p_i["utility"],
+                "cost_candidate": p_c["decision_cost"],
+                "cost_incumbent": p_i["decision_cost"],
+                "verification_cost_candidate": p_c["verification_cost"],
+                "verification_cost_incumbent": p_i["verification_cost"],
+                "queries_candidate": p_c["queries_issued"],
+                "queries_incumbent": p_i["queries_issued"],
+                "candidate_digest": TrackA.policy_digest(pi_cand)[:16],
+                "calibration_errors": p_c["calibration_errors"] + p_i["calibration_errors"],
+            }
         else:
             pi_next = pi_inc
             gate["pi"] = {"promoted": False, "frozen": True}
-        h_inc, pi_inc = TrackA.set_generation(h_next, g + 1), pi_next
-        gate["checkpoint_digest"] = TrackA.checkpoint_digest(h_inc, pi_inc)
+
+        h_inc = TrackA.set_generation(h_next, g + 1)
+        h_inc.parent_checkpoint_digest = str(parent_ckpt_sha)
+        pi_inc = TrackA.clone_policy(pi_next)
+        gate["checkpoint_digest"] = TrackA.checkpoint_digest(
+            h_inc,
+            pi_inc,
+            evidence_ledger_cursor=len(h_inc.obligations),
+            cost_ledger_cursor=len(costs),
+            decision_config_digest=dec_cfg_digest,
+        )
         gates.append(gate)
-        states.append((h_inc.clone(), pi_inc))
-    traj_digest = hashlib.sha256(json.dumps([trajectory, gates], sort_keys=True, default=str).encode()).hexdigest()
-    return {"lineage_id": spec.lineage_id, "arm": arm, "status": status, "states": states, "trajectory": trajectory,
-            "gates": gates, "costs": costs, "trajectory_digest": traj_digest}
+        parent_ckpt_sha = _save_stream_generation_checkpoint(
+            ctx.out_dir,
+            lineage_id=spec.lineage_id,
+            arm=arm,
+            gen_idx=g + 1,
+            parent_ckpt_sha256=parent_ckpt_sha,
+            decision_config_digest=dec_cfg_digest,
+            theory=h_inc,
+            policy=pi_inc,
+            trajectory=trajectory,
+            gates=gates,
+            costs=costs,
+        )
+        states.append((h_inc.clone(purpose="isolated_branch"), TrackA.clone_policy(pi_inc)))
+
+    traj_digest = hashlib.sha256(json.dumps([trajectory, gates], sort_keys=True, default=str).encode("utf-8")).hexdigest()
+    return {
+        "lineage_id": spec.lineage_id,
+        "arm": arm,
+        "status": status,
+        "states": states,
+        "trajectory": trajectory,
+        "gates": gates,
+        "costs": costs,
+        "trajectory_digest": traj_digest,
+    }
 
 
-def evaluate_stream(spec: LineageSpec, stream: dict[str, Any]) -> dict[str, Any]:
+def evaluate_stream(spec: LineageSpec, stream: dict[str, Any], *, budget_vector: dict[str, Any] | None = None) -> dict[str, Any]:
     """Post-hoc sealed holdout evaluation of every frozen checkpoint `S_0..S_G` + fixed-denominator progress."""
     ref_ids = spec.explore_evidence_ids()
-    curve, progress = [], []
+    curve: list[float] = []
+    progress: list[dict[str, Any]] = []
+    eval_details: list[dict[str, Any]] = []
     for g, (th, pi) in enumerate(stream["states"]):
-        curve.append(panel_utility(th, pi, spec.holdout)["utility"])
+        pu = panel_utility(th, pi, spec.holdout, budget_vector=budget_vector)
+        curve.append(pu["utility"])
+        eval_details.append(pu)
         progress.append({"generation_index": g, **TrackA.epistemic_progress(th, ref_ids)})
     states = stream["states"]
     retro = [TrackA.delta_r_retro(states[g][0], states[g + 1][0], ref_ids) for g in range(len(states) - 1)]
     final_th = states[-1][0]
+    term_eval = eval_details[-1]
     return {
         "holdout_curve": curve,
         "Y_terminal": curve[-1],
+        "terminal_holdout_details": {
+            "status": term_eval["status"],
+            "per_task_loss": term_eval["per_task_loss"],
+            "task_classifications": term_eval["task_classifications"],
+            "scientific_abstention_count": term_eval["scientific_abstention_count"],
+            "local_stale_edge_count": term_eval["local_stale_edge_count"],
+            "engine_error_count": term_eval["engine_error_count"],
+            "calibration_errors": term_eval["calibration_errors"],
+            "verification_cost": term_eval["verification_cost"],
+        },
         "epistemic_progress": progress,
         "delta_r_retro": retro,
         "final_concepts": _concepts_by_generation(final_th),
@@ -878,69 +1902,454 @@ def evaluate_stream(spec: LineageSpec, stream: dict[str, Any]) -> dict[str, Any]
 
 
 # ============================================================================
-# 5. Counterfactuals
+# 5. Counterfactuals, Opportunity Funnel, & Bidirectional Interventions (`P1-05`, `P1-07`)
 # ============================================================================
 
 
-def one_shot_batch(spec: LineageSpec) -> dict[str, Any]:
-    """Identical accumulated public data in ONE generation from `S_0` (arm-11 engine, no promotions)."""
+def one_shot_batch(
+    spec: LineageSpec,
+    actual_observations: list[WorldObservation] | None = None,
+    *,
+    ctx: StreamContext | None = None,
+    batch_mode: str = "matched_accumulated_evidence",
+) -> dict[str, Any]:
+    """Single-generation batch learning on actual accumulated public evidence `D_batch` (`P1-07`: zero_token & CLI)."""
+    TrackA.require()
+    eff_ctx = ctx or StreamContext()
+    bv = resolve_budget_vector(eff_ctx.protocol)
     th = TrackA.new_state(spec.lineage_id, 0)
     pi0 = TrackA.initial_policy()
-    all_obs = [o for gen in spec.explore for o in gen]
-    records, cost = run_generation_explore(th, pi0, spec, 0, StreamContext(), "one_shot", observations=all_obs)
-    return {"Y_terminal": panel_utility(th, pi0, spec.holdout)["utility"], "verification_cost": cost["verification_cost"],
-            "n_observations": len(all_obs), "final_concepts": _concepts_by_generation(th)}
+
+    if batch_mode == "matched_accumulated_evidence":
+        obs_batch = list(actual_observations) if actual_observations is not None else [o for gen in spec.explore for o in gen]
+        # Active-query observations already present in `actual_observations` are not re-bought; if none were passed, allow lineage cap.
+        has_acquired = any(o.evidence_id not in set(spec.explore_evidence_ids()) for o in obs_batch)
+        q_override = (0, 0, 0) if (actual_observations is not None and has_acquired) else (
+            int(bv["max_active_queries_per_step"]),
+            int(bv["max_active_queries_per_lineage"]),
+            int(bv["max_active_queries_per_lineage"]),
+        )
+    elif batch_mode == "same_budget_active_from_scratch":
+        obs_batch = [o for gen in spec.explore for o in gen]
+        q_override = (
+            int(bv["max_active_queries_per_step"]),
+            int(bv["max_active_queries_per_lineage"]),
+            int(bv["max_active_queries_per_lineage"]),
+        )
+    else:
+        raise ValueError(f"Unsupported one_shot_batch batch_mode: {batch_mode!r}")
+
+    arm_key = f"diag__{spec.lineage_id}__one_shot_batch"
+    h_before = th.clone(purpose="isolated_branch")
+    records, cost = run_generation_explore(
+        th,
+        pi0,
+        spec,
+        0,
+        eff_ctx,
+        arm_key,
+        observations=obs_batch,
+        max_active_queries_override=q_override,
+    )
+    if not cost["status"].startswith("completed"):
+        return {
+            "status": cost["status"],
+            "batch_mode": batch_mode,
+            "transport": eff_ctx.transport,
+            "Y_terminal": None,
+            "verification_cost": cost["verification_cost"],
+            "queries_used": cost["active_queries_issued"],
+            "call_ledger": cost["call_ledger"],
+            "n_observations": len(obs_batch),
+            "final_concepts": {},
+        }
+
+    delta = TrackA.collect_public_evidence_delta(h_before, th)
+    inc_facts = TrackA.retain_with_new_evidence(h_before.clone(purpose="isolated_branch"), cost_records=[cost], actual_delta=delta)
+    integ = integrity_gate(th)
+    u_c = panel_utility(th, pi0, spec.promotion[-1], budget_vector=bv)
+    u_i = panel_utility(inc_facts, pi0, spec.promotion[-1], budget_vector=bv)
+    h_promoted = integ["passed"] and u_c["engine_error_count"] == 0 and (
+        u_c["utility"] - u_i["utility"] > PROMOTION_DELTA
+        or (u_c["utility"] >= u_i["utility"] - PROMOTION_EPS and theory_mdl(th) < theory_mdl(inc_facts))
+    )
+    h_batch = th if h_promoted else inc_facts
+
+    pi_cand = TrackA.update_policy(pi0, _trajectory_groups(spec.lineage_id, "one_shot_batch", records))
+    assert spec.promotion_pi_oracle is not None
+    p_c = decision_calibration_utility(h_batch, pi_cand, spec.promotion_pi[-1], calibration_oracle=spec.promotion_pi_oracle, budget_vector=bv)
+    p_i = decision_calibration_utility(h_batch, pi0, spec.promotion_pi[-1], calibration_oracle=spec.promotion_pi_oracle, budget_vector=bv)
+    pi_promoted = p_c["engine_error_count"] == 0 and (
+        p_c["utility"] - p_i["utility"] > PROMOTION_DELTA
+        or (p_c["utility"] >= p_i["utility"] - PROMOTION_EPS and p_c["decision_cost"] < p_i["decision_cost"])
+    )
+    pi_batch = pi_cand if pi_promoted else pi0
+
+    ho = panel_utility(h_batch, pi_batch, spec.holdout, budget_vector=bv)
+    return {
+        "status": "completed",
+        "batch_mode": batch_mode,
+        "transport": eff_ctx.transport,
+        "Y_terminal": ho["utility"],
+        "verification_cost": int(cost["verification_cost"]),
+        "queries_used": int(cost["active_queries_issued"]),
+        "H_promoted": bool(h_promoted),
+        "pi_promoted": bool(pi_promoted),
+        "call_ledger": cost["call_ledger"],
+        "n_observations": len(obs_batch),
+        "final_concepts": _concepts_by_generation(h_batch),
+    }
 
 
-def concept_withdrawal(spec: LineageSpec, stream: dict[str, Any]) -> dict[str, Any]:
-    """Withdraw the earliest-introduced active concept from `S_G`: mechanical freeze AND fair-budget re-discovery."""
+def concept_withdrawal(
+    spec: LineageSpec,
+    stream: dict[str, Any],
+    *,
+    ctx: StreamContext | None = None,
+) -> dict[str, Any]:
+    """Matched cross-generational concept withdrawal (`P1-07`: common prior, unrelated wormholes preserved, live-capable)."""
+    TrackA.require()
+    eff_ctx = ctx or StreamContext()
+    bv = resolve_budget_vector(eff_ctx.protocol)
     states = stream["states"]
     h_final, pi_final = states[-1]
-    concepts = _concepts_by_generation(h_final)
-    if not concepts:
-        return {"applicable": False, "reason": "no active concepts at S_G"}
-    target = min(concepts, key=lambda c: (concepts[c]["introduced_generation"], c))
-    y_with_full = panel_utility(h_final, pi_final, spec.holdout)["utility"]
-    prior_final = h_final.export_generation_prior(promote_concepts=True, promote_wormholes=False)
-    y_with = panel_utility(prior_final, pi_final, spec.holdout)["utility"]
-    frozen = TrackA.clone_without_concepts(prior_final, [target], allow_rediscovery=False)
-    y_frozen = panel_utility(frozen, pi_final, spec.holdout)["utility"]
-    h_prev, pi_prev = states[-2]
-    prior_prev = h_prev.export_generation_prior(promote_concepts=True, promote_wormholes=False)
-    redisc = (
-        TrackA.clone_without_concepts(prior_prev, [target], allow_rediscovery=True)
-        if target in _concepts_by_generation(prior_prev)
-        else prior_prev.clone()
+    h_prev, pi_prev = states[-2] if len(states) >= 2 else states[-1]
+
+    # Pre-select verified concept from common prior checkpoint S_{G-1} when available, else from S_G
+    prev_concepts = _concepts_by_generation(h_prev)
+    final_concepts = _concepts_by_generation(h_final)
+    pool = prev_concepts if prev_concepts else final_concepts
+    if not pool:
+        return {"applicable": False, "reason": "no active concepts in prior or terminal checkpoint", "transport": eff_ctx.transport}
+    target = min(pool, key=lambda c: (pool[c]["introduced_generation"], c))
+    selected_from_prior = target in prev_concepts
+
+    # 1. Full prior & full terminal state scores (all domain nodes + wormholes intact)
+    y_full_prior = panel_utility(h_prev, pi_prev, spec.holdout, budget_vector=bv)["utility"]
+    y_with_full = panel_utility(h_final, pi_final, spec.holdout, budget_vector=bv)["utility"]
+
+    # 2. Matched starting projection at S_G preserving ALL unrelated wormholes & non-dependent domain nodes
+    matched_proj = h_final.clone(purpose="isolated_branch")
+    nid_map = matched_proj.concept_node_id_map()
+    target_nid = nid_map.get(target, f"concept:{target}")
+    unrelated_wids_before = {
+        wid
+        for wid, wh in matched_proj.wormholes.items()
+        if wh.epistemic_status != "revoked" and wh.source_node_id != target_nid and wh.target_node_id != target_nid
+    }
+    y_matched_proj = panel_utility(matched_proj, pi_final, spec.holdout, budget_vector=bv)["utility"]
+
+    # 3. Mechanical withdrawal on the exact same starting state (unrelated wormholes preserved unless endpoint depended on target)
+    mech = TrackA.clone_without_concepts(matched_proj, [target], allow_rediscovery=False)
+    unrelated_wids_after = {
+        wid
+        for wid in unrelated_wids_before
+        if wid in mech.wormholes and mech.wormholes[wid].epistemic_status != "revoked"
+        and mech.nodes.get(mech.wormholes[wid].source_node_id) is not None
+        and mech.nodes[mech.wormholes[wid].source_node_id].epistemic_status == "active"
+        and mech.nodes.get(mech.wormholes[wid].target_node_id) is not None
+        and mech.nodes[mech.wormholes[wid].target_node_id].epistemic_status == "active"
+    }
+    y_mech = panel_utility(mech, pi_final, spec.holdout, budget_vector=bv)["utility"]
+
+    # 4. Fair-budget re-discovery from common prior S_{G-1} under `eff_ctx` (`zero_token` OR `mock`/`live` CLI)
+    redisc_base = (
+        TrackA.clone_without_concepts(h_prev.clone(purpose="isolated_branch"), [target], allow_rediscovery=True)
+        if selected_from_prior
+        else TrackA.clone_without_concepts(h_final.clone(purpose="isolated_branch"), [target], allow_rediscovery=True)
     )
-    records, cost = run_generation_explore(redisc, pi_prev, spec, spec.generations - 1, StreamContext(), "withdrawal")
-    y_redisc = panel_utility(redisc, pi_prev, spec.holdout)["utility"]
-    return {"applicable": True, "withdrawn_concept": target, "introduced_generation": concepts[target]["introduced_generation"],
-            "Y_with": y_with, "Y_with_full_state": y_with_full, "Y_without_mechanical": y_frozen, "Y_without_rediscovery": y_redisc,
-            "rediscovery_verification_cost": cost["verification_cost"],
-            "rediscovered_concepts": sorted(_concepts_by_generation(redisc))}
+    redisc_before = TrackA.set_generation(redisc_base.clone(purpose="isolated_branch"), spec.generations - 1)
+    redisc_cand = redisc_before.clone(purpose="isolated_branch")
+    arm_key = f"diag__{spec.lineage_id}__withdrawal_redisc"
+    _records, cost = run_generation_explore(
+        redisc_cand,
+        TrackA.clone_policy(pi_prev),
+        spec,
+        spec.generations - 1,
+        eff_ctx,
+        arm_key,
+    )
+    if not cost["status"].startswith("completed"):
+        return {
+            "applicable": True,
+            "status": cost["status"],
+            "transport": eff_ctx.transport,
+            "withdrawn_concept": target,
+            "selected_from_prior": selected_from_prior,
+            "introduced_generation": pool[target]["introduced_generation"],
+            "Y_full_prior": y_full_prior,
+            "Y_matched_projection": y_matched_proj,
+            "Y_mechanical_withdrawal": y_mech,
+            "Y_fair_rediscovery": None,
+            "Y_with": y_matched_proj,
+            "Y_with_full_state": y_with_full,
+            "Y_without_mechanical": y_mech,
+            "Y_without_rediscovery": None,
+            "call_ledger": cost["call_ledger"],
+        }
+
+    delta_r = TrackA.collect_public_evidence_delta(redisc_before, redisc_cand)
+    redisc_inc = TrackA.retain_with_new_evidence(redisc_before.clone(purpose="isolated_branch"), cost_records=[cost], actual_delta=delta_r)
+    integ_r = integrity_gate(redisc_cand)
+    ur_c = panel_utility(redisc_cand, pi_prev, spec.promotion[-1], budget_vector=bv)
+    ur_i = panel_utility(redisc_inc, pi_prev, spec.promotion[-1], budget_vector=bv)
+    promote_r = integ_r["passed"] and ur_c["engine_error_count"] == 0 and (
+        ur_c["utility"] - ur_i["utility"] > PROMOTION_DELTA
+        or (ur_c["utility"] >= ur_i["utility"] - PROMOTION_EPS and theory_mdl(redisc_cand) < theory_mdl(redisc_inc))
+    )
+    redisc_final = redisc_cand if promote_r else redisc_inc
+    y_redisc = panel_utility(redisc_final, pi_prev, spec.holdout, budget_vector=bv)["utility"]
+
+    return {
+        "applicable": True,
+        "status": "completed",
+        "transport": eff_ctx.transport,
+        "withdrawn_concept": target,
+        "selected_from_prior": bool(selected_from_prior),
+        "introduced_generation": pool[target]["introduced_generation"],
+        "Y_full_prior": y_full_prior,
+        "Y_matched_projection": y_matched_proj,
+        "Y_mechanical_withdrawal": y_mech,
+        "Y_fair_rediscovery": y_redisc,
+        "Y_with": y_matched_proj,
+        "Y_with_full_state": y_with_full,
+        "Y_without_mechanical": y_mech,
+        "Y_without_rediscovery": y_redisc,
+        "unrelated_wormholes_preserved_count": len(unrelated_wids_after),
+        "rediscovery_H_promoted": bool(promote_r),
+        "rediscovery_verification_cost": int(cost["verification_cost"]),
+        "rediscovered_concepts": sorted(_concepts_by_generation(redisc_final)),
+        "call_ledger": cost["call_ledger"],
+    }
+
+
+def compute_opportunity_funnel(stream_a: dict[str, Any], stream_b: dict[str, Any]) -> dict[str, Any]:
+    """Compute `N1 -> N2 -> N3` policy opportunity funnel (`P1-05`), separating active-policy vs proposal-noise divergence."""
+    pi0_dig = TrackA.policy_digest(TrackA.initial_policy())
+    a = {(r["generation_index"], r["evidence_id"]): r for r in stream_a.get("trajectory", ()) if int(r["generation_index"]) >= 1}
+    b = {(r["generation_index"], r["evidence_id"]): r for r in stream_b.get("trajectory", ()) if int(r["generation_index"]) >= 1}
+    keys = sorted(set(a) & set(b))
+
+    n1_opps = 0
+    n2_active_pol = 0
+    n2_div = 0
+    noise_div = 0
+    n3_changes = 0
+
+    for k in keys:
+        ra, rb = a[k], b[k]
+        elig_b = rb.get("eligible_actions") or ()
+        rem_q_b = int((rb.get("budget_before") or {}).get("remaining_active_queries", 0) or 0)
+        is_opp = bool(len(elig_b) > 1 or rem_q_b > 0 or len(ra.get("eligible_actions") or ()) > 1)
+        if not is_opp:
+            continue
+        n1_opps += 1
+        pol_diff = str(ra.get("policy_digest", "")) != str(rb.get("policy_digest", "")) or (
+            bool(rb.get("policy_digest")) and str(rb.get("policy_digest")) != pi0_dig
+        )
+        if pol_diff:
+            n2_active_pol += 1
+        behav_diff = (
+            ra.get("selected_meta_action") != rb.get("selected_meta_action")
+            or ra.get("chosen_action") != rb.get("chosen_action")
+            or int(ra.get("queries_used", 0)) != int(rb.get("queries_used", 0))
+            or int(ra.get("verifier_calls", 0)) != int(rb.get("verifier_calls", 0))
+        )
+        if behav_diff:
+            if pol_diff:
+                n2_div += 1
+            else:
+                noise_div += 1
+        downstream_diff = (
+            list(ra.get("acquired_evidence_ids") or ()) != list(rb.get("acquired_evidence_ids") or ())
+            or list(ra.get("minted_concept_ids") or ()) != list(rb.get("minted_concept_ids") or ())
+            or (pol_diff and str(ra.get("post_state_digest", "")) != str(rb.get("post_state_digest", "")))
+        )
+        if pol_diff and downstream_diff:
+            n3_changes += 1
+
+    return {
+        "N1_decision_opportunities": n1_opps,
+        "N2_active_policy_steps": n2_active_pol,
+        "N2_policy_divergences": n2_div,
+        "proposal_noise_divergences": noise_div,
+        "N3_evidence_or_structure_changes": n3_changes,
+    }
 
 
 def policy_action_divergence(stream_a: dict[str, Any], stream_b: dict[str, Any]) -> dict[str, Any]:
-    """`G5-B`: steps (generation >= 1) where the evolved pi changed executed actions, queries, or verification cost."""
+    """`G5-B` + `P1-05` opportunity funnel between paired baseline (`stream_a`) and policy-evolving (`stream_b`) streams."""
     a = {(r["generation_index"], r["evidence_id"]): r for r in stream_a.get("trajectory", ()) if r["generation_index"] >= 1}
     b = {(r["generation_index"], r["evidence_id"]): r for r in stream_b.get("trajectory", ()) if r["generation_index"] >= 1}
     keys = sorted(set(a) & set(b))
     act = sum(1 for k in keys if a[k]["chosen_action"] != b[k]["chosen_action"])
+    meta_act = sum(1 for k in keys if a[k].get("selected_meta_action") != b[k].get("selected_meta_action"))
     qry = sum(1 for k in keys if a[k]["queries_used"] != b[k]["queries_used"])
     cost_a = sum(int(c.get("verification_cost", 0)) for c in stream_a.get("costs", ()) if int(c.get("generation_index", 0)) >= 1)
     cost_b = sum(int(c.get("verification_cost", 0)) for c in stream_b.get("costs", ()) if int(c.get("generation_index", 0)) >= 1)
     pi_promoted = sum(1 for gte in stream_b.get("gates", ()) if gte["pi"].get("promoted"))
+    funnel = compute_opportunity_funnel(stream_a, stream_b)
     return {
         "n_steps": len(keys),
         "action_changes": act,
+        "meta_action_changes": meta_act,
         "query_changes": qry,
         "verification_cost_delta": int(cost_b - cost_a),
         "pi_promotions": pi_promoted,
+        "opportunity_funnel": funnel,
+    }
+
+
+def matched_policy_swap_diagnostic(
+    spec: LineageSpec,
+    base_theory: GlobalTheoryState,
+    pi_evolved: LearnedRevisionPolicy,
+    pi_baseline: LearnedRevisionPolicy | None = None,
+    *,
+    generation_index: int = 1,
+    ctx: StreamContext | None = None,
+) -> dict[str, Any]:
+    """Bidirectional intervention `do(pi_g)` vs `do(pi_0)` on identical `(H_g, Omega_g, budget)` (`P1-05`)."""
+    TrackA.require()
+    eff_ctx = ctx or StreamContext()
+    bv = resolve_budget_vector(eff_ctx.protocol)
+    pi_base = TrackA.clone_policy(pi_baseline) if pi_baseline is not None else TrackA.initial_policy()
+    pi_evo = TrackA.clone_policy(pi_evolved)
+
+    pre_full = TrackA.full_checkpoint_digest(base_theory, pi_evo)
+    th_evo = TrackA.set_generation(base_theory.clone(purpose="isolated_branch"), generation_index)
+    th_base = TrackA.set_generation(base_theory.clone(purpose="isolated_branch"), generation_index)
+
+    rec_evo, cost_evo = run_generation_explore(
+        th_evo, pi_evo, spec, generation_index, eff_ctx, f"diag__{spec.lineage_id}__swap_pi_evo"
+    )
+    rec_base, cost_base = run_generation_explore(
+        th_base, pi_base, spec, generation_index, eff_ctx, f"diag__{spec.lineage_id}__swap_pi_base"
+    )
+    if TrackA.full_checkpoint_digest(base_theory, pi_evo) != pre_full:
+        raise U3ProtocolError("P0-03 violation in matched_policy_swap_diagnostic")
+
+    actions_evo = [r["chosen_action"] for r in rec_evo]
+    actions_base = [r["chosen_action"] for r in rec_base]
+    meta_evo = [r.get("selected_meta_action", "") for r in rec_evo]
+    meta_base = [r.get("selected_meta_action", "") for r in rec_base]
+    q_evo = sum(int(r.get("queries_used", 0)) for r in rec_evo)
+    q_base = sum(int(r.get("queries_used", 0)) for r in rec_base)
+    acq_evo = [eid for r in rec_evo for eid in (r.get("acquired_evidence_ids") or ())]
+    acq_base = [eid for r in rec_base for eid in (r.get("acquired_evidence_ids") or ())]
+    y_evo = panel_utility(th_evo, pi_evo, spec.holdout, budget_vector=bv)["utility"]
+    y_base = panel_utility(th_base, pi_base, spec.holdout, budget_vector=bv)["utility"]
+    cost_delta = int(cost_evo["verification_cost"]) - int(cost_base["verification_cost"]) + int(cost_evo["candidate_eval_cost"]) - int(cost_base["candidate_eval_cost"])
+
+    struct_or_ev_diff = (th_evo.theory_sha256() != th_base.theory_sha256()) or (acq_evo != acq_base)
+    action_diff = (actions_evo != actions_base) or (meta_evo != meta_base) or (q_evo != q_base)
+    if struct_or_ev_diff and abs(y_evo - y_base) > 1e-9:
+        classification = "structure_or_evidence_and_utility_changed"
+    elif struct_or_ev_diff:
+        classification = "structure_or_evidence_changed"
+    elif action_diff:
+        classification = "action_changed_same_prediction"
+    elif cost_delta != 0:
+        classification = "cost_only_changed"
+    else:
+        classification = "no_change"
+
+    return {
+        "generation_index": int(generation_index),
+        "pi_evolved_digest": TrackA.policy_digest(pi_evo)[:16],
+        "pi_baseline_digest": TrackA.policy_digest(pi_base)[:16],
+        "selected_meta_actions_evolved": meta_evo,
+        "selected_meta_actions_baseline": meta_base,
+        "chosen_actions_evolved": actions_evo,
+        "chosen_actions_baseline": actions_base,
+        "queries_evolved": q_evo,
+        "queries_baseline": q_base,
+        "acquired_evidence_evolved": acq_evo,
+        "acquired_evidence_baseline": acq_base,
+        "verification_cost_evolved": int(cost_evo["verification_cost"]),
+        "verification_cost_baseline": int(cost_base["verification_cost"]),
+        "candidate_eval_cost_evolved": int(cost_evo["candidate_eval_cost"]),
+        "candidate_eval_cost_baseline": int(cost_base["candidate_eval_cost"]),
+        "post_theory_digest_evolved": th_evo.theory_sha256()[:16],
+        "post_theory_digest_baseline": th_base.theory_sha256()[:16],
+        "Y_holdout_evolved": y_evo,
+        "Y_holdout_baseline": y_base,
+        "Y_holdout_delta": round(y_evo - y_base, 6),
+        "classification": classification,
+    }
+
+
+def matched_structure_withdrawal_diagnostic(
+    spec: LineageSpec,
+    prior_theory: GlobalTheoryState,
+    prior_policy: LearnedRevisionPolicy,
+    *,
+    concept_id: str | None = None,
+    generation_index: int = 1,
+    prior_trajectory: list[dict[str, Any]] | None = None,
+    ctx: StreamContext | None = None,
+) -> dict[str, Any]:
+    """Bidirectional intervention `do(H^+)` vs `do(H^-)` on identical `(pi_g, Omega_g, updater)` (`P1-05`)."""
+    TrackA.require()
+    eff_ctx = ctx or StreamContext()
+    concepts = _concepts_by_generation(prior_theory)
+    if not concepts:
+        return {"applicable": False, "reason": "no active concepts in prior_theory"}
+    target = concept_id if (concept_id and concept_id in concepts) else min(concepts, key=lambda c: (concepts[c]["introduced_generation"], c))
+
+    pre_full = TrackA.full_checkpoint_digest(prior_theory, prior_policy)
+    h_plus = TrackA.set_generation(prior_theory.clone(purpose="isolated_branch"), generation_index)
+    h_minus = TrackA.set_generation(
+        TrackA.clone_without_concepts(prior_theory.clone(purpose="isolated_branch"), [target], allow_rediscovery=True),
+        generation_index,
+    )
+    pi_plus_in = TrackA.clone_policy(prior_policy)
+    pi_minus_in = TrackA.clone_policy(prior_policy)
+
+    rec_plus, _ = run_generation_explore(h_plus, pi_plus_in, spec, generation_index, eff_ctx, f"diag__{spec.lineage_id}__h_plus")
+    rec_minus, _ = run_generation_explore(h_minus, pi_minus_in, spec, generation_index, eff_ctx, f"diag__{spec.lineage_id}__h_minus")
+    if TrackA.full_checkpoint_digest(prior_theory, prior_policy) != pre_full:
+        raise U3ProtocolError("P0-03 violation in matched_structure_withdrawal_diagnostic")
+
+    prefix = list(prior_trajectory or ())
+    pi_plus_next = TrackA.update_policy(pi_plus_in, _trajectory_groups(spec.lineage_id, "h_plus", [*prefix, *rec_plus]))
+    pi_minus_next = TrackA.update_policy(pi_minus_in, _trajectory_groups(spec.lineage_id, "h_minus", [*prefix, *rec_minus]))
+
+    feats_plus = [r.get("executed_feature_vector") for r in rec_plus]
+    feats_minus = [r.get("executed_feature_vector") for r in rec_minus]
+    feat_changed = feats_plus != feats_minus
+    reuse_plus = sum(len(r.get("executed_concept_versions") or {}) for r in rec_plus if r.get("step_validated"))
+    reuse_minus = sum(len(r.get("executed_concept_versions") or {}) for r in rec_minus if r.get("step_validated"))
+    dig_plus = TrackA.policy_digest(pi_plus_next)
+    dig_minus = TrackA.policy_digest(pi_minus_next)
+    pol_changed = dig_plus != dig_minus
+
+    if pol_changed and feat_changed:
+        classification = "policy_and_features_changed"
+    elif pol_changed:
+        classification = "policy_changed"
+    elif feat_changed:
+        classification = "features_changed_same_policy"
+    else:
+        classification = "no_change"
+
+    return {
+        "applicable": True,
+        "withdrawn_concept": target,
+        "generation_index": int(generation_index),
+        "feature_vector_changed": bool(feat_changed),
+        "executed_concept_reuse_plus": int(reuse_plus),
+        "executed_concept_reuse_minus": int(reuse_minus),
+        "executed_concept_reuse_delta": int(reuse_plus - reuse_minus),
+        "next_policy_digest_plus": dig_plus[:16],
+        "next_policy_digest_minus": dig_minus[:16],
+        "policy_updated_differently": bool(pol_changed),
+        "classification": classification,
     }
 
 
 # ============================================================================
-# 6. Statistics
+# 6. Statistics (`P1-09`: fixed denominator & explicit missing-lineage reporting)
 # ============================================================================
 
 
@@ -954,12 +2363,9 @@ def _paired(deltas: list[float]) -> dict[str, Any]:
     }
 
 
-def factorial_inference(y: dict[str, dict[str, float]]) -> dict[str, Any]:
-    """`y[lineage][arm]` -> primary interaction + secondary paired contrasts (unit = lineage)."""
-    lids = sorted(lid for lid, row in y.items() if all(a in row for a in U3_ARMS))
-
+def _compute_complete_block_contrasts(y: dict[str, dict[str, float]], lids: list[str]) -> dict[str, Any]:
     def col(a: str) -> list[float]:
-        return [y[lid][a] for lid in lids]
+        return [float(y[lid][a]) for lid in lids]
 
     y00, y10, y01, y11 = (col(a) for a in U3_ARMS)
     inter = [a - b - c + d for a, b, c, d in zip(y11, y10, y01, y00)]
@@ -971,10 +2377,105 @@ def factorial_inference(y: dict[str, dict[str, float]]) -> dict[str, Any]:
         "01_minus_00": [a - b for a, b in zip(y01, y00)],
     }
     return {
-        "lineages": lids,
         "arm_means": {a: round(float(np.mean(col(a))), 6) if lids else None for a in U3_ARMS},
-        "primary_interaction": {"estimand": "mean_l (Y11 - Y10 - Y01 + Y00) at S_G", "per_lineage": [round(v, 6) for v in inter], **_paired(inter)},
+        "primary_interaction": {
+            "estimand": "mean_l (Y11 - Y10 - Y01 + Y00) at S_G",
+            "per_lineage": [round(v, 6) for v in inter],
+            **_paired(inter),
+        },
         "secondary": {k: {"per_lineage": [round(v, 6) for v in d], **_paired(d)} for k, d in sec.items()},
+    }
+
+
+def factorial_inference(
+    y: dict[str, dict[str, float]],
+    *,
+    expected_lineages: list[str] | tuple[str, ...] | None = None,
+) -> dict[str, Any]:
+    """`y[lineage][arm]` -> primary interaction + secondary contrasts (`P1-09`: NEVER silently drop incomplete blocks)."""
+    expected = list(dict.fromkeys(expected_lineages)) if expected_lineages is not None else sorted(y.keys())
+    missing_arms_by_lineage: dict[str, list[str]] = {}
+    for lid in expected:
+        row = y.get(lid) or {}
+        missing_arms = [
+            a
+            for a in U3_ARMS
+            if a not in row or row[a] is None or not isinstance(row[a], (int, float)) or not math.isfinite(float(row[a]))
+        ]
+        if missing_arms:
+            missing_arms_by_lineage[lid] = missing_arms
+
+    missing_lineages = sorted(missing_arms_by_lineage.keys())
+    complete_lineages = [lid for lid in expected if lid not in missing_arms_by_lineage]
+    primary_valid = len(expected) > 0 and len(missing_lineages) == 0
+
+    if primary_valid:
+        contrasts = _compute_complete_block_contrasts(y, expected)
+        contrasts["primary_interaction"]["status"] = "valid"
+        contrasts["primary_interaction"]["primary_inference_valid"] = True
+        return {
+            "expected_lineages": expected,
+            "lineages": expected,
+            "complete_lineages": complete_lineages,
+            "missing_lineages": [],
+            "missing_arms_by_lineage": {},
+            "n_expected_lineages": len(expected),
+            "n_complete_lineages": len(complete_lineages),
+            "primary_inference_valid": True,
+            **contrasts,
+        }
+
+    # Incomplete blocks present: refuse to emit a filtered complete-case mean as primary inference!
+    diag_complete = _compute_complete_block_contrasts(y, complete_lineages) if complete_lineages else None
+    low_inter: list[float] = []
+    high_inter: list[float] = []
+    for lid in expected:
+        row = y.get(lid) or {}
+        # Since Y in [0, 1], worst-case bounds impute missing + arms (11, 00) as 0/1 and - arms (10, 01) as 1/0
+        v11_lo = float(row["11_UnifiedCoEvolution"]) if "11_UnifiedCoEvolution" not in missing_arms_by_lineage.get(lid, ()) else 0.0
+        v11_hi = float(row["11_UnifiedCoEvolution"]) if "11_UnifiedCoEvolution" not in missing_arms_by_lineage.get(lid, ()) else 1.0
+        v00_lo = float(row["00_Frozen"]) if "00_Frozen" not in missing_arms_by_lineage.get(lid, ()) else 0.0
+        v00_hi = float(row["00_Frozen"]) if "00_Frozen" not in missing_arms_by_lineage.get(lid, ()) else 1.0
+        v10_lo = float(row["10_StructureEvolution"]) if "10_StructureEvolution" not in missing_arms_by_lineage.get(lid, ()) else 1.0
+        v10_hi = float(row["10_StructureEvolution"]) if "10_StructureEvolution" not in missing_arms_by_lineage.get(lid, ()) else 0.0
+        v01_lo = float(row["01_PolicyEvolution"]) if "01_PolicyEvolution" not in missing_arms_by_lineage.get(lid, ()) else 1.0
+        v01_hi = float(row["01_PolicyEvolution"]) if "01_PolicyEvolution" not in missing_arms_by_lineage.get(lid, ()) else 0.0
+        low_inter.append(v11_lo - v10_lo - v01_lo + v00_lo)
+        high_inter.append(v11_hi - v10_hi - v01_hi + v00_hi)
+
+    return {
+        "expected_lineages": expected,
+        "lineages": expected,
+        "complete_lineages": complete_lineages,
+        "missing_lineages": missing_lineages,
+        "missing_arms_by_lineage": missing_arms_by_lineage,
+        "n_expected_lineages": len(expected),
+        "n_complete_lineages": len(complete_lineages),
+        "primary_inference_valid": False,
+        "arm_means": {a: None for a in U3_ARMS},
+        "primary_interaction": {
+            "estimand": "mean_l (Y11 - Y10 - Y01 + Y00) at S_G",
+            "status": "invalid_incomplete_blocks",
+            "primary_inference_valid": False,
+            "n_expected_lineages": len(expected),
+            "n_complete_lineages": len(complete_lineages),
+            "n_lineages": len(expected),
+            "per_lineage": None,
+            "mean": None,
+            "bootstrap": None,
+            "sign_test": None,
+            "wilcoxon": None,
+            "worst_case_missing_bounds": {
+                "mean_lower_bound": round(float(np.mean(low_inter)), 6) if low_inter else None,
+                "mean_upper_bound": round(float(np.mean(high_inter)), 6) if high_inter else None,
+            },
+        },
+        "secondary": {
+            k: {"status": "invalid_incomplete_blocks", "per_lineage": None, "n_lineages": len(expected), "mean": None,
+                "bootstrap": None, "sign_test": None, "wilcoxon": None}
+            for k in ("11_minus_00", "11_minus_10", "11_minus_01", "10_minus_00", "01_minus_00")
+        },
+        "complete_case_diagnostic_only": diag_complete,
     }
 
 
@@ -1004,20 +2505,41 @@ def git_commit() -> str:
         return "unknown"
 
 
-def build_protocol_manifest(specs: list[LineageSpec], *, suite: str, transport: str, model: str, reasoning_effort: str,
-                            workers: int) -> dict[str, Any]:
+def build_protocol_manifest(
+    specs: list[LineageSpec],
+    *,
+    suite: str,
+    transport: str,
+    model: str,
+    reasoning_effort: str,
+    workers: int,
+    budget_vector: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    bv = resolve_budget_vector(budget_vector)
     return {
         "design": "U3_recursive_coevolution_2x2",
         "suite": suite,
         "transport_mode": transport,
         "git_commit": git_commit(),
         "source_code_digest": source_code_digest(),
-        "prompt_schema_digest": compute_prompt_schema_digest(allow_concept_invention=True, dialectical_context=True, generation_context=True),
+        "prompt_schema_digest": compute_prompt_schema_digest(
+            allow_concept_invention=True,
+            dialectical_context=True,
+            generation_context=True,
+            max_patches=int(bv["max_patches"]),
+        ),
         "model": model,
         "reasoning_effort": reasoning_effort,
         "timeout_seconds": U3_TIMEOUT_SECONDS,
-        "budget_vector": U3_BUDGET_VECTOR,
+        "budget_vector": bv,
         "parameter_gauge_version": PARAMETER_GAUGE_VERSION,
+        "scoring_protocol": {
+            "cost_policy_version": cost_policy.COST_POLICY_VERSION,
+            "epistemic_scoring_mode": r24.UNIFIED_NLL_MDL,
+            "public_noise_scale_ratio": float(r24.U24_PUBLIC_NOISE_SCALE_RATIO),
+            "promotion_delta": float(PROMOTION_DELTA),
+            "promotion_eps": float(PROMOTION_EPS),
+        },
         "panel_protocol_digest": panel_protocol_digest(specs),
         "lineage_ids": [s.lineage_id for s in specs],
         "generations": sorted({s.generations for s in specs}),
@@ -1027,8 +2549,21 @@ def build_protocol_manifest(specs: list[LineageSpec], *, suite: str, transport: 
 
 
 SCIENTIFIC_MANIFEST_KEYS: tuple[str, ...] = (
-    "design", "suite", "transport_mode", "source_code_digest", "prompt_schema_digest", "model", "reasoning_effort",
-    "timeout_seconds", "budget_vector", "parameter_gauge_version", "panel_protocol_digest", "lineage_ids", "generations", "arms",
+    "design",
+    "suite",
+    "transport_mode",
+    "source_code_digest",
+    "prompt_schema_digest",
+    "model",
+    "reasoning_effort",
+    "timeout_seconds",
+    "budget_vector",
+    "parameter_gauge_version",
+    "scoring_protocol",
+    "panel_protocol_digest",
+    "lineage_ids",
+    "generations",
+    "arms",
 )
 
 
@@ -1039,8 +2574,10 @@ def assert_writable_output_dir(out_dir: Path) -> None:
         rel = out.relative_to(ev)
     except ValueError:
         return
-    if rel.parts and rel.parts[0].startswith(SEALED_EVIDENCE_PREFIXES):
-        raise U3ProtocolError(f"Refusing to write into sealed evidence directory {out}")
+    if rel.parts:
+        top = rel.parts[0]
+        if top.startswith(SEALED_EVIDENCE_PREFIXES) or top in SEALED_EVIDENCE_EXACT_DIRS:
+            raise U3ProtocolError(f"Refusing to write into sealed evidence directory {out}")
     r24.assert_not_sealed_output_dir(out)
 
 
@@ -1052,6 +2589,7 @@ def _summarize_stream(spec: LineageSpec, stream: dict[str, Any], ev: dict[str, A
         "trajectory_digest": stream["trajectory_digest"],
         "holdout_curve": ev["holdout_curve"],
         "Y_terminal": ev["Y_terminal"],
+        "terminal_holdout_details": ev["terminal_holdout_details"],
         "epistemic_progress": ev["epistemic_progress"],
         "delta_r_retro": ev["delta_r_retro"],
         "gates": stream["gates"],
@@ -1063,42 +2601,114 @@ def _summarize_stream(spec: LineageSpec, stream: dict[str, Any], ev: dict[str, A
     }
 
 
-def _zero_token_job(job: tuple[str, int, str, int | None]) -> dict[str, Any]:
-    suite, idx, arm, generations = job
-    spec = build_lineage(suite, idx, generations=generations)
-    stream = run_arm_stream(spec, arm)
-    ev = evaluate_stream(spec, stream)
-    row = _summarize_stream(spec, stream, ev)
-    row["trajectory"] = stream["trajectory"]
-    if arm == "11_UnifiedCoEvolution":
-        row["withdrawal"] = concept_withdrawal(spec, stream)
-    return row
+def _stream_actual_observations(stream: dict[str, Any]) -> list[WorldObservation]:
+    final_th = stream["states"][-1][0]
+    return [obl.observation for obl in final_th.obligations.values()]
 
 
-def _one_shot_job(job: tuple[str, int, int | None]) -> dict[str, Any]:
-    suite, idx, generations = job
-    spec = build_lineage(suite, idx, generations=generations)
-    return {"lineage_id": spec.lineage_id, **one_shot_batch(spec)}
+def _zero_token_job(job: tuple[str, int, str, int | None, str | None]) -> dict[str, Any]:
+    try:
+        suite, idx, arm, generations, scratch_dir = job
+        spec = build_lineage(suite, idx, generations=generations)
+        ctx = StreamContext(transport="zero_token", out_dir=Path(scratch_dir) if (scratch_dir and arm == "11_UnifiedCoEvolution") else None)
+        stream = run_arm_stream(spec, arm, ctx)
+        ev = evaluate_stream(spec, stream)
+        row = _summarize_stream(spec, stream, ev)
+        row["trajectory"] = stream["trajectory"]
+        return row
+    finally:
+        shutdown_prediction_workers()
+
+
+def _zero_token_one_shot_job(job: tuple[str, int, int | None, str]) -> dict[str, Any]:
+    try:
+        suite, idx, generations, scratch_dir = job
+        spec = build_lineage(suite, idx, generations=generations)
+        ctx = StreamContext(transport="zero_token", out_dir=Path(scratch_dir))
+        s11 = load_persisted_stream(Path(scratch_dir), spec, "11_UnifiedCoEvolution", ctx)
+        actual_obs = _stream_actual_observations(s11) if s11 is not None else None
+        return {"lineage_id": spec.lineage_id, **one_shot_batch(spec, actual_observations=actual_obs)}
+    finally:
+        shutdown_prediction_workers()
+
+
+def _zero_token_withdrawal_job(job: tuple[str, int, int | None, str]) -> dict[str, Any]:
+    try:
+        suite, idx, generations, scratch_dir = job
+        spec = build_lineage(suite, idx, generations=generations)
+        ctx = StreamContext(transport="zero_token", out_dir=Path(scratch_dir))
+        s11 = load_persisted_stream(Path(scratch_dir), spec, "11_UnifiedCoEvolution", ctx)
+        assert s11 is not None
+        return {"lineage_id": spec.lineage_id, "withdrawal": concept_withdrawal(spec, s11)}
+    finally:
+        shutdown_prediction_workers()
+
+
+def _zero_token_interventions_job(job: tuple[str, int, int | None, str]) -> dict[str, Any]:
+    try:
+        suite, idx, generations, scratch_dir = job
+        spec = build_lineage(suite, idx, generations=generations)
+        ctx = StreamContext(transport="zero_token", out_dir=Path(scratch_dir))
+        s11 = load_persisted_stream(Path(scratch_dir), spec, "11_UnifiedCoEvolution", ctx)
+        assert s11 is not None
+        gen_swap = min(spec.generations - 1, 1)
+        for g_try in range(1, spec.generations):
+            if TrackA.policy_digest(s11["states"][g_try][1]) != TrackA.policy_digest(TrackA.initial_policy()):
+                gen_swap = g_try
+                break
+        do_pi = matched_policy_swap_diagnostic(
+            spec,
+            s11["states"][gen_swap][0],
+            s11["states"][gen_swap][1],
+            generation_index=gen_swap,
+        )
+        gen_h = spec.generations - 1
+        for g_try in range(1, spec.generations):
+            if _concepts_by_generation(s11["states"][g_try][0]):
+                gen_h = g_try
+                break
+        prior_traj = [r for r in s11["trajectory"] if int(r["generation_index"]) < gen_h]
+        do_h = matched_structure_withdrawal_diagnostic(
+            spec,
+            s11["states"][gen_h][0],
+            s11["states"][gen_h][1],
+            generation_index=gen_h,
+            prior_trajectory=prior_traj,
+        )
+        return {"lineage_id": spec.lineage_id, "do_pi_swap": do_pi, "do_H_withdrawal": do_h}
+    finally:
+        shutdown_prediction_workers()
 
 
 def _negative_control_job(job: tuple[str, int, str, int | None]) -> dict[str, Any]:
     """`G5-C`: the same stream with scrambled sealed holdout labels (compared to the main stream's digest)."""
-    suite, idx, arm, generations = job
-    mutated = mutate_holdout_labels(build_lineage(suite, idx, generations=generations))
-    b = run_arm_stream(mutated, arm)
-    yb = panel_utility(b["states"][-1][0], b["states"][-1][1], mutated.holdout)["utility"]
-    return {"lineage_id": mutated.lineage_id, "arm": arm, "trajectory_digest_mutated": b["trajectory_digest"],
-            "holdout_utility_mutated": yb}
+    try:
+        suite, idx, arm, generations = job
+        mutated = mutate_holdout_labels(build_lineage(suite, idx, generations=generations))
+        b = run_arm_stream(mutated, arm)
+        yb = panel_utility(b["states"][-1][0], b["states"][-1][1], mutated.holdout)["utility"]
+        return {
+            "lineage_id": mutated.lineage_id,
+            "arm": arm,
+            "trajectory_digest_mutated": b["trajectory_digest"],
+            "holdout_utility_mutated": yb,
+        }
+    finally:
+        shutdown_prediction_workers()
 
 
-def _zero_token_dispatch(job: tuple[str, ...]) -> dict[str, Any]:
+def _zero_token_dispatch(job: tuple[Any, ...]) -> dict[str, Any]:
     kind, rest = job[0], job[1:]
     if kind == "stream":
         return {"kind": kind, **_zero_token_job(rest)}  # type: ignore[arg-type]
-    if kind == "one_shot":
-        return {"kind": kind, **_one_shot_job(rest)}  # type: ignore[arg-type]
     if kind == "negative_control":
         return {"kind": kind, **_negative_control_job(rest)}  # type: ignore[arg-type]
+    if kind == "one_shot":
+        return {"kind": kind, **_zero_token_one_shot_job(rest)}  # type: ignore[arg-type]
+    if kind == "withdrawal":
+        return {"kind": kind, **_zero_token_withdrawal_job(rest)}  # type: ignore[arg-type]
+    if kind == "interventions":
+        return {"kind": kind, **_zero_token_interventions_job(rest)}  # type: ignore[arg-type]
     raise ValueError(kind)
 
 
@@ -1106,10 +2716,10 @@ def render_zero_token_markdown(summary: dict[str, Any]) -> str:
     fi = summary["factorial"]
     pi_ = fi["primary_interaction"]
     lines = [
-        "# Stage U3.0-U3.1 Zero-Token Recursive Co-Evolution (2x2 factorial, unit = lineage)",
+        "# Stage U3.2.1 Zero-Token Recursive Co-Evolution Closure (2x2 factorial, unit = lineage)",
         "",
         f"- **Generated (UTC)**: `{summary['generated_at_utc']}`; paid LLM calls: `0`",
-        f"- **Lineages**: `{len(fi['lineages'])}` (`{', '.join(fi['lineages'])}`), generations `{summary['manifest']['generations']}`",
+        f"- **Lineages**: `{len(fi['lineages'])}` (`{', '.join(fi['lineages'])}`), `primary_inference_valid = {fi['primary_inference_valid']}`, generations `{summary['manifest']['generations']}`",
         f"- **Manifest**: commit `{summary['manifest']['git_commit'][:12]}`, source `{summary['manifest']['source_code_digest'][:16]}`, "
         f"prompt/schema `{summary['manifest']['prompt_schema_digest'][:16]}`, panels `{summary['manifest']['panel_protocol_digest'][:16]}`",
         "",
@@ -1133,39 +2743,76 @@ def render_zero_token_markdown(summary: dict[str, Any]) -> str:
     for k, v in fi["secondary"].items():
         b = v["bootstrap"] or {}
         lines.append(f"- `{k}`: mean `{v['mean']}` (95% CI `[{b.get('ci95_low')}, {b.get('ci95_high')}]`), per-lineage `{v['per_lineage']}`")
-    lines += ["", "## Counterfactuals & causal checks", ""]
-    lines.append(f"- **One-Shot Batch** (same public data, single generation): `{summary['one_shot']}`")
-    lines.append(f"- **Cross-Gen Concept Withdrawal** (arm 11): `{summary['withdrawal']}`")
-    lines.append(f"- **G5-B** (pi changes executed actions/queries, 01 vs 00): `{summary['g5b_policy_divergence']}`")
+    lines += ["", "## Counterfactuals, Opportunity Funnel, & Causal Interventions", ""]
+    lines.append(f"- **One-Shot Batch** (actual accumulated public data `D_batch`, batch H + pi): `{summary['one_shot']}`")
+    lines.append(f"- **Cross-Gen Concept Withdrawal** (arm 11, unrelated wormholes preserved): `{summary['withdrawal']}`")
+    lines.append(f"- **G5-B & Opportunity Funnel** (`01 vs 00` and `11 vs 10`): `{summary['g5b_policy_divergence']}`")
+    lines.append(f"- **Bidirectional Matched Interventions** (`do(pi_g) vs do(pi_0)` & `do(H^+) vs do(H^-)`): `{summary['matched_interventions']}`")
     lines.append(f"- **G5-C** (holdout label mutation): `{summary['g5c_negative_control']}`")
     lines.append(f"- **Promotions**: `{summary['promotion_counts']}`")
     lines.append(f"- **Terminal integrity**: `{summary['integrity_terminal']}`")
     return "\n".join(lines) + "\n"
 
 
-def run_zero_token(out_dir: Path, *, suite: str = "zero_token", n_lineages: int | None = None,
-                   generations: int | None = None, workers: int = 32) -> dict[str, Any]:
+def run_zero_token(
+    out_dir: Path,
+    *,
+    suite: str = "zero_token",
+    n_lineages: int | None = None,
+    lineage_indices: list[int] | tuple[int, ...] | None = None,
+    generations: int | None = None,
+    workers: int = 32,
+) -> dict[str, Any]:
     TrackA.require()
+    out_dir = Path(out_dir).resolve()
     assert_writable_output_dir(out_dir)
-    specs = build_suite(suite, n_lineages, generations=generations)
-    manifest = build_protocol_manifest(specs, suite=suite, transport="zero_token", model="none", reasoning_effort="none", workers=workers)
-    idx = {s.lineage_id: i for i, s in enumerate(build_suite(suite, generations=generations))}
-    schedule = balanced_arm_schedule([s.lineage_id for s in specs])
+    specs = build_suite(suite, n_lineages, generations=generations, lineage_indices=lineage_indices)
+    expected_lids = [s.lineage_id for s in specs]
+    manifest = build_protocol_manifest(
+        specs, suite=suite, transport="zero_token", model="none", reasoning_effort="none", workers=workers
+    )
+    all_suite_specs = build_suite(suite, generations=generations)
+    idx = {s.lineage_id: i for i, s in enumerate(all_suite_specs)}
+    schedule = balanced_arm_schedule(expected_lids)
     nc_arm = "11_UnifiedCoEvolution"
-    jobs: list[tuple[Any, ...]] = [("negative_control", suite, idx[specs[0].lineage_id], nc_arm, generations)]
-    jobs += [("stream", suite, idx[lid], arm, generations) for lid, arm in schedule]
-    jobs += [("one_shot", suite, idx[s.lineage_id], generations) for s in specs]
-    out_rows = run_process_trials(_zero_token_dispatch, jobs, max(1, min(int(workers), len(jobs))))
+    with tempfile.TemporaryDirectory(prefix="u3_zt_ckpt_") as scratch:
+        jobs: list[tuple[Any, ...]] = [("negative_control", suite, idx[specs[0].lineage_id], nc_arm, generations)]
+        jobs += [("stream", suite, idx[lid], arm, generations, scratch) for lid, arm in schedule]
+        shutdown_prediction_workers()
+        out_rows = run_process_trials(_zero_token_dispatch, jobs, max(1, min(int(workers), len(jobs))))
+        cf_jobs: list[tuple[Any, ...]] = []
+        for s in specs:
+            i_s = idx[s.lineage_id]
+            cf_jobs.append(("one_shot", suite, i_s, generations, scratch))
+            cf_jobs.append(("withdrawal", suite, i_s, generations, scratch))
+            cf_jobs.append(("interventions", suite, i_s, generations, scratch))
+        cf_rows = run_process_trials(_zero_token_dispatch, cf_jobs, max(1, min(int(workers), len(cf_jobs))))
+        shutdown_prediction_workers()
+
     rows = [r for r in out_rows if r["kind"] == "stream"]
-    one_shot = [r for r in out_rows if r["kind"] == "one_shot"]
+    os_rows = [r for r in cf_rows if r["kind"] == "one_shot"]
+    wd_map = {r["lineage_id"]: r["withdrawal"] for r in cf_rows if r["kind"] == "withdrawal"}
+    iv_map = {
+        r["lineage_id"]: {"do_pi_swap": r["do_pi_swap"], "do_H_withdrawal": r["do_H_withdrawal"]}
+        for r in cf_rows
+        if r["kind"] == "interventions"
+    }
+    for r in rows:
+        if r["arm"] == "11_UnifiedCoEvolution":
+            r["withdrawal"] = wd_map[r["lineage_id"]]
     neg_m = next(r for r in out_rows if r["kind"] == "negative_control")
     ref = next(r for r in rows if r["lineage_id"] == neg_m["lineage_id"] and r["arm"] == nc_arm)
-    neg = {"lineage_id": neg_m["lineage_id"], "arm": nc_arm, "trajectory_digest_true": ref["trajectory_digest"],
-           "trajectory_digest_mutated": neg_m["trajectory_digest_mutated"],
-           "byte_identical": ref["trajectory_digest"] == neg_m["trajectory_digest_mutated"],
-           "holdout_utility_true": ref["Y_terminal"], "holdout_utility_mutated": neg_m["holdout_utility_mutated"]}
+    neg = {
+        "lineage_id": neg_m["lineage_id"],
+        "arm": nc_arm,
+        "trajectory_digest_true": ref["trajectory_digest"],
+        "trajectory_digest_mutated": neg_m["trajectory_digest_mutated"],
+        "byte_identical": ref["trajectory_digest"] == neg_m["trajectory_digest_mutated"],
+        "holdout_utility_true": ref["Y_terminal"],
+        "holdout_utility_mutated": neg_m["holdout_utility_mutated"],
+    }
 
-    y = {s.lineage_id: {} for s in specs}
+    y: dict[str, dict[str, float]] = {lid: {} for lid in expected_lids}
     for r in rows:
         y[r["lineage_id"]][r["arm"]] = r["Y_terminal"]
     by = {(r["lineage_id"], r["arm"]): r for r in rows}
@@ -1174,38 +2821,70 @@ def run_zero_token(out_dir: Path, *, suite: str = "zero_token", n_lineages: int 
         d01 = policy_action_divergence(by[(s.lineage_id, "00_Frozen")], by[(s.lineage_id, "01_PolicyEvolution")])
         d11 = policy_action_divergence(by[(s.lineage_id, "10_StructureEvolution")], by[(s.lineage_id, "11_UnifiedCoEvolution")])
         g5b[s.lineage_id] = {**d01, "01_vs_00": d01, "11_vs_10": d11}
-    curves = {a: [round(float(np.mean([by[(s.lineage_id, a)]["holdout_curve"][g] for s in specs])), 6)
-                  for g in range(len(by[(specs[0].lineage_id, a)]["holdout_curve"]))] for a in U3_ARMS}
+    curves = {
+        a: [
+            round(float(np.mean([by[(s.lineage_id, a)]["holdout_curve"][g] for s in specs])), 6)
+            for g in range(len(by[(specs[0].lineage_id, a)]["holdout_curve"]))
+        ]
+        for a in U3_ARMS
+    }
+    one_shot_map = {
+        r["lineage_id"]: {
+            "Y_one_shot": r["Y_terminal"],
+            "Y_11_terminal": y[r["lineage_id"]]["11_UnifiedCoEvolution"],
+            "verification_cost": r["verification_cost"],
+            "queries_used": r["queries_used"],
+            "H_promoted": r["H_promoted"],
+            "pi_promoted": r["pi_promoted"],
+            "n_observations": r["n_observations"],
+        }
+        for r in os_rows
+    }
+    interventions_map = iv_map
     summary = {
-        "schema_version": "u3_zero_token_recursive_coevolution_v1",
+        "schema_version": "u3_zero_token_recursive_coevolution_v2",
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "live_llm_calls": 0,
         "manifest": manifest,
         "track_a_status": TrackA.status(),
-        "factorial": factorial_inference(y),
+        "factorial": factorial_inference(y, expected_lineages=expected_lids),
         "curves": curves,
-        "one_shot": {r["lineage_id"]: {"Y_one_shot": r["Y_terminal"], "Y_11_terminal": y[r["lineage_id"]]["11_UnifiedCoEvolution"],
-                                       "verification_cost": r["verification_cost"]} for r in one_shot},
+        "one_shot": one_shot_map,
         "withdrawal": {r["lineage_id"]: r["withdrawal"] for r in rows if r["arm"] == "11_UnifiedCoEvolution"},
         "g5b_policy_divergence": g5b,
+        "matched_interventions": interventions_map,
         "g5c_negative_control": neg,
-        "promotion_counts": {a: {"H": sum(1 for r in rows if r["arm"] == a for gte in r["gates"] if gte["H"].get("promoted")),
-                                 "pi": sum(1 for r in rows if r["arm"] == a for gte in r["gates"] if gte["pi"].get("promoted"))} for a in U3_ARMS},
+        "promotion_counts": {
+            a: {
+                "H": sum(1 for r in rows if r["arm"] == a for gte in r["gates"] if gte["H"].get("promoted")),
+                "pi": sum(1 for r in rows if r["arm"] == a for gte in r["gates"] if gte["pi"].get("promoted")),
+            }
+            for a in U3_ARMS
+        },
         "integrity_terminal": {a: sum(1 for r in rows if r["arm"] == a and r["integrity_terminal"]["passed"]) for a in U3_ARMS},
-        "streams": [{k: v for k, v in r.items() if k != "trajectory"} for r in sorted(rows, key=lambda r: (r["lineage_id"], r["arm"]))],
+        "streams": [
+            {k: v for k, v in r.items() if k not in {"trajectory", "one_shot", "matched_policy_swap", "matched_structure_withdrawal"}}
+            for r in sorted(rows, key=lambda r: (r["lineage_id"], r["arm"]))
+        ],
     }
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "u3_zero_token_summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
+    (out_dir / "u3_zero_token_summary.json").write_text(
+        json.dumps(summary, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8"
+    )
     (out_dir / "u3_zero_token_trajectories.jsonl").write_text(
-        "".join(json.dumps({"lineage_id": r["lineage_id"], "arm": r["arm"], "trajectory": r["trajectory"]}, sort_keys=True, default=str) + "\n"
-                for r in sorted(rows, key=lambda r: (r["lineage_id"], r["arm"]))), encoding="utf-8")
+        "".join(
+            json.dumps({"lineage_id": r["lineage_id"], "arm": r["arm"], "trajectory": r["trajectory"]}, sort_keys=True, default=str) + "\n"
+            for r in sorted(rows, key=lambda r: (r["lineage_id"], r["arm"]))
+        ),
+        encoding="utf-8",
+    )
     (out_dir / "u3_zero_token_report.md").write_text(render_zero_token_markdown(summary), encoding="utf-8")
     write_sha256sums(out_dir)
     return summary
 
 
 # ============================================================================
-# 8. mock_32cli / live_32cli (journaled, resumable, Scope-1 v2 conserved)
+# 8. mock_32cli / live_32cli (journaled, resumable, manifest-budgeted, Scope-1 v2 conserved)
 # ============================================================================
 
 
@@ -1222,6 +2901,55 @@ def _generation_schema_for_recovery() -> Iterator[None]:
         yield
     finally:
         u2r.build_patch_output_json_schema = original
+
+
+class U3EpisodeJournal(u2r.U2EpisodeJournal):
+    """U3 episode journal enforcing pre-truncation `compound_group_id` atomicity & manifest `max_patches` on recovery."""
+
+    def __init__(self, out_dir: Path, episode_key: str, *, max_patches: int = 4) -> None:
+        super().__init__(out_dir, episode_key)
+        self.max_patches = int(max_patches)
+
+    def _recover_in_flight_call(
+        self,
+        intent: dict[str, Any],
+        allowed_operations: tuple[str, ...],
+        allow_concept_invention: bool,
+    ) -> dict[str, Any] | None:
+        rec_dict = super()._recover_in_flight_call(intent, allowed_operations, allow_concept_invention)
+        if rec_dict is None or rec_dict.get("status") != "ok":
+            return rec_dict
+        # Re-normalize raw patches from the winning attempt with full pre-truncation compound_group_id atomicity
+        call_seq = int(intent["call_seq"])
+        attempts = list(rec_dict.get("attempt_receipts") or ())
+        if not attempts:
+            return rec_dict
+        last_idx = int(attempts[-1].get("attempt_index", len(attempts)))
+        raw_path = self.attempt_path(call_seq, last_idx)
+        if not raw_path.exists():
+            return rec_dict
+        ev = json.loads(raw_path.read_text(encoding="utf-8").splitlines()[-1])
+        raw_patches: list[Any] | None = None
+        if ev.get("mock_response"):
+            mock_payload = ast.literal_eval(ev["mock_response"])
+            raw_patches = list(mock_payload.get("patches") or ()) if isinstance(mock_payload, dict) else list(mock_payload)
+        elif ev.get("response"):
+            parsed = json.loads(ev["response"])
+            if isinstance(parsed, dict) and isinstance(parsed.get("patches"), list):
+                raw_patches = parsed["patches"]
+        if raw_patches is None:
+            return rec_dict
+        valid, rejections = normalize_raw_patch_portfolio(
+            raw_patches,
+            max_patches=self.max_patches,
+            base_theory_sha256=str(intent["base_theory_sha256"]),
+            default_domain=str(intent["domain"]),
+        )
+        rec_dict["proposed_patches"] = [asdict(p) for p in valid]
+        rec_dict["raw_patches_returned"] = len(raw_patches)
+        rec_dict["valid_patches_parsed"] = len(valid)
+        rec_dict["rejected_patches_count"] = len(rejections)
+        return rec_dict
 
 
 def make_u3_mock_response_fn() -> Callable[[Path, dict[str, Any]], dict[str, Any]]:
@@ -1248,14 +2976,21 @@ def make_u3_mock_response_fn() -> Callable[[Path, dict[str, Any]], dict[str, Any
 
 
 class U3JournaledProposer(u2r.U2JournaledProposer):
-    """Journaled proposer for one `Lineage x Arm x Generation` explore stream with the U3 generation context."""
+    """Manifest-budgeted journaled proposer (`P1-08`: hard call/attempt caps, honest soft Scope-1 v2 cap + overshoot)."""
 
     def __init__(self, ctx: StreamContext, key: str) -> None:
         assert ctx.protocol is not None and ctx.out_dir is not None
         protocol = ctx.protocol
-        self.journal = u2r.U2EpisodeJournal(ctx.out_dir, key)
-        self.budget_exhaustion = None
-        self._intent = None
+        bv = resolve_budget_vector(protocol)
+        self.max_logical_calls = int(bv["max_logical_calls_per_generation_stream"])
+        self.soft_scope1_v2_cap = float(bv["soft_scope1_v2_cap_per_generation_stream"])
+        max_patches_cfg = int(bv["max_patches"])
+        max_retries_cfg = int(bv["max_retries_per_call"])
+
+        self.journal = U3EpisodeJournal(ctx.out_dir, key, max_patches=max_patches_cfg)
+        self.budget_exhaustion: str | None = None
+        self.soft_cap_overshoot_units: float = 0.0
+        self._intent: dict[str, Any] | None = None
         is_mock = protocol["transport_mode"] == "mock"
         self._mock_delegate = make_u3_mock_response_fn() if is_mock else None
         ops = (*r24._LIVE_BASE_OPS, "InventOperator")
@@ -1270,16 +3005,72 @@ class U3JournaledProposer(u2r.U2JournaledProposer):
             reasoning_effort=protocol["reasoning_effort"],
             run_id=hashlib.sha256(f"{protocol['run_nonce']}:{key}".encode()).hexdigest()[:16],
             mode="mock" if is_mock else "live",
-            timeout_seconds=U3_TIMEOUT_SECONDS,
+            timeout_seconds=float(protocol.get("timeout_seconds", U3_TIMEOUT_SECONDS)),
             use_bwrap_isolation=True,
             pause_on_infra_failure=True,
-            max_patches=u2r.U2_MAX_PATCHES,
-            max_retries=u2r.U2_MAX_RETRIES,
+            max_patches=max_patches_cfg,
+            max_retries=max_retries_cfg,
             mock_response_fn=self._dispatch_mock if is_mock else None,
             prior_call_receipts=prior,
             canary_forbidden_strings=U3_CANARY_FORBIDDEN_STRINGS,
             generation_context=True,
         )
+
+    def __call__(self, public_state: Any, obs: WorldObservation, diagnosis: Any, blanket: Any = None) -> list[Any]:
+        base_sha = str(public_state.theory_sha256())
+        if (obs.evidence_id, base_sha) in self._completed_calls:
+            return IsolatedGPTTheoryProposer.__call__(self, public_state, obs, diagnosis, blanket)
+
+        # Never treat unknown usage as 0 (`P1-08`)
+        if any((not r.usage_known) or int(r.usage_unknown_attempt_count) > 0 for r in self.call_receipts):
+            self.budget_exhaustion = "unknown_usage_unbounded"
+            return []
+
+        if len(self.call_receipts) >= self.max_logical_calls:
+            self.budget_exhaustion = "logical_calls"
+            return []
+
+        ledger = u2r._u2_cost_ledger([r.to_dict() for r in self.call_receipts])
+        if int(ledger["scope1_v2_known_tenths"]) >= round(self.soft_scope1_v2_cap * 10.0):
+            self.budget_exhaustion = "soft_scope1_v2_cap"
+            return []
+
+        self._intent = {
+            "intent_uuid": uuid4().hex,
+            "run_id": self.run_id,
+            "arm": self.arm,
+            "mode": self.mode,
+            "model": self.model,
+            "reasoning_effort": self.reasoning_effort,
+            "evidence_id": obs.evidence_id,
+            "domain": obs.domain,
+            "step_index": int(obs.step_index),
+            "observation_digest": obs.observation_digest(),
+            "base_theory_sha256": base_sha,
+            "call_seq": self._call_seq + 1,
+            "in_flight": 0,
+            "sandbox_dir": "",
+        }
+        finalized = False
+        try:
+            patches = IsolatedGPTTheoryProposer.__call__(self, public_state, obs, diagnosis, blanket)
+            finalized = True
+            return patches
+        except InfraExecutionPausedError:
+            finalized = True
+            raise
+        finally:
+            try:
+                if finalized and self.call_receipts:
+                    rec = self.call_receipts[-1]
+                    self.journal.save_call(rec.call_seq, rec.to_dict())
+                    post_ledger = u2r._u2_cost_ledger([r.to_dict() for r in self.call_receipts])
+                    if int(post_ledger["scope1_v2_known_tenths"]) > round(self.soft_scope1_v2_cap * 10.0):
+                        self.soft_cap_overshoot_units = round(
+                            float(post_ledger["scope1_v2_known"]) - self.soft_scope1_v2_cap, 4
+                        )
+            finally:
+                self._intent = None
 
 
 _CLI_POOL_EXECUTOR = ProcessPoolExecutor
@@ -1287,21 +3078,61 @@ _CLI_POOL_EXECUTOR = ProcessPoolExecutor
 
 def _cli_job(job: tuple[str, int, str, dict[str, Any], str, int | None]) -> dict[str, Any]:
     try:
-        suite, idx, arm, protocol, out_dir, generations = job
+        suite, idx, arm, protocol, out_dir_str, generations = job
+        out_dir = Path(out_dir_str)
         spec = build_lineage(suite, idx, generations=generations)
+        ctx = StreamContext(transport=protocol["transport_mode"], protocol=protocol, out_dir=out_dir)
         key = f"{spec.lineage_id}__{arm}"
-        ckpt = Path(out_dir) / "checkpoints" / f"{key}.json"
+        ckpt = out_dir / "checkpoints" / f"{key}.json"
         if ckpt.exists():
             saved = read_json_checkpoint(ckpt)
             if saved.get("status") == "completed":
-                return saved["result_data"]
-        ctx = StreamContext(transport=protocol["transport_mode"], protocol=protocol, out_dir=Path(out_dir))
+                # Also verify the underlying generation checkpoint chain `S_0..S_G` is intact & unswapped (`P1-03`)
+                dec_dig = _stream_decision_config_digest(spec, arm, ctx)
+                chain = _load_and_verify_stream_generation_chain(out_dir, spec=spec, arm=arm, decision_config_digest=dec_dig)
+                if chain is not None and len(chain[0]) == spec.generations + 1:
+                    return saved["result_data"]
         stream = run_arm_stream(spec, arm, ctx)
         row: dict[str, Any] = {"lineage_id": spec.lineage_id, "arm": arm, "status": stream["status"], "costs": stream["costs"]}
         if stream["status"] == "completed":
-            row.update(_summarize_stream(spec, stream, evaluate_stream(spec, stream)))
+            row.update(_summarize_stream(spec, stream, evaluate_stream(spec, stream, budget_vector=protocol.get("budget_vector"))))
         write_json_checkpoint(ckpt, {"status": row["status"], "result_data": row}, base=ckpt, allow_nan=False)
         return row
+    finally:
+        shutdown_prediction_workers()
+
+
+def _cli_diagnostic_job(job: tuple[str, int, dict[str, Any], str, int | None]) -> dict[str, Any]:
+    """Run live/mock `one_shot_batch` + `concept_withdrawal` + matched interventions for one completed lineage (`P1-07`)."""
+    try:
+        suite, idx, protocol, out_dir_str, generations = job
+        out_dir = Path(out_dir_str)
+        spec = build_lineage(suite, idx, generations=generations)
+        diag_ckpt = out_dir / "checkpoints" / "diagnostics" / f"{spec.lineage_id}__diagnostics.json"
+        if diag_ckpt.exists():
+            saved = read_json_checkpoint(diag_ckpt)
+            if saved.get("status") == "completed":
+                return saved["result_data"]
+        ctx = StreamContext(transport=protocol["transport_mode"], protocol=protocol, out_dir=out_dir)
+        stream_11 = load_persisted_stream(out_dir, spec, "11_UnifiedCoEvolution", ctx)
+        if stream_11 is None:
+            return {"lineage_id": spec.lineage_id, "status": "skipped_incomplete_11_stream"}
+        actual_obs = _stream_actual_observations(stream_11)
+        os_res = one_shot_batch(spec, actual_observations=actual_obs, ctx=ctx)
+        wd_res = concept_withdrawal(spec, stream_11, ctx=ctx)
+        status = (
+            "completed"
+            if os_res.get("status") == "completed" and (not wd_res.get("applicable") or wd_res.get("status") == "completed")
+            else "paused"
+        )
+        res = {
+            "lineage_id": spec.lineage_id,
+            "status": status,
+            "one_shot": os_res,
+            "withdrawal": wd_res,
+        }
+        write_json_checkpoint(diag_ckpt, {"status": status, "result_data": res}, base=diag_ckpt, allow_nan=False)
+        return res
     finally:
         shutdown_prediction_workers()
 
@@ -1315,14 +3146,27 @@ def _run_u3_dynamic_cli_pool(
     pending_indices: list[int] = []
     pending_jobs: list[tuple[str, int, str, dict[str, Any], str, int | None]] = []
     for pos, job in enumerate(jobs):
-        suite, idx, arm, _protocol, out_dir, _gens = job
+        suite, idx, arm, protocol, out_dir, gens = job
         lid = f"{U3_SUITES[suite]['prefix']}_{idx:02d}"
         ckpt = Path(out_dir) / "checkpoints" / f"{lid}__{arm}.json"
         if ckpt.exists():
             saved = read_json_checkpoint(ckpt)
             if saved.get("status") == "completed":
-                results[pos] = saved["result_data"]
-                continue
+                gen_dir = Path(out_dir) / "checkpoints" / "generations"
+                if not gen_dir.exists():
+                    results[pos] = saved["result_data"]
+                    continue
+                spec = build_lineage(suite, idx, generations=gens)
+                ctx = StreamContext(
+                    transport=str(protocol.get("transport_mode", "mock")),
+                    protocol=protocol or None,
+                    out_dir=Path(out_dir),
+                )
+                dec_dig = _stream_decision_config_digest(spec, arm, ctx)
+                chain = _load_and_verify_stream_generation_chain(Path(out_dir), spec=spec, arm=arm, decision_config_digest=dec_dig)
+                if chain is not None and len(chain[0]) == spec.generations + 1:
+                    results[pos] = saved["result_data"]
+                    continue
         pending_indices.append(pos)
         pending_jobs.append(job)
 
@@ -1346,6 +3190,25 @@ def _run_u3_dynamic_cli_pool(
     return [r for r in results if r is not None]
 
 
+def _run_u3_diagnostics_pool(
+    diag_jobs: list[tuple[str, int, dict[str, Any], str, int | None]],
+    workers: int,
+) -> list[dict[str, Any]]:
+    if not diag_jobs:
+        return []
+    pool_size = max(1, min(int(workers), len(diag_jobs)))
+    if pool_size == 1:
+        return [_cli_diagnostic_job(j) for j in diag_jobs]
+    shutdown_prediction_workers()
+    mp_ctx = get_context("fork")
+    results: list[dict[str, Any] | None] = [None] * len(diag_jobs)
+    with _CLI_POOL_EXECUTOR(max_workers=pool_size, mp_context=mp_ctx, initializer=r24._u24_init_io_worker) as ex:
+        fut_map = {ex.submit(_cli_diagnostic_job, job): pos for pos, job in enumerate(diag_jobs)}
+        for fut in as_completed(fut_map):
+            results[fut_map[fut]] = fut.result()
+    return [r for r in results if r is not None]
+
+
 def render_cli_markdown(summary: dict[str, Any]) -> str:
     fi = summary["factorial"]
     pi_ = fi["primary_interaction"]
@@ -1356,9 +3219,9 @@ def render_cli_markdown(summary: dict[str, Any]) -> str:
     lines = [
         f"# Stage U3 Parallel CLI Recursive Co-Evolution (`mode = {summary['protocol']['transport_mode']}`, `workers = {summary['protocol']['workers']}`)",
         "",
-        f"- **Status**: `{summary['status']}` (`{summary['n_streams']}` streams, Call-UUID conservation = `{cost['conservation']['conserved']}`)",
-        f"- **Model**: `{summary['protocol']['model']} @ {summary['protocol']['reasoning_effort']}`; suite `{summary['protocol']['suite']}`; generations `{summary['protocol']['generations']}`",
-        f"- **Total Calls / Scope-1 v2**: `{tot['call_count']}` calls, Scope-1 v2 = `{tot['scope1_v2_display']}`",
+        f"- **Status**: `{summary['status']}` (`{summary['n_streams']}` streams, `primary_inference_valid = {fi['primary_inference_valid']}`, Call-UUID conservation = `{cost['conservation']['conserved']}`)",
+        f"- **Model**: `{summary['protocol']['model']} @ {summary['protocol']['reasoning_effort']}`; suite `{summary['protocol']['suite']}`; lineages `{summary['protocol']['lineage_ids']}`; generations `{summary['protocol']['generations']}`",
+        f"- **Main 4-Arm Calls / Scope-1 v2**: `{tot['call_count']}` calls, Scope-1 v2 = `{tot['scope1_v2_display']}` (soft-cap overshoots = `{cost['soft_cap_overshoot_stream_generations']}`)",
         f"- **Unified No-Cache `P_total + 4*O`**: `{uni['total']}`; **Literal Uncached `P_uncached + 4*O`**: `{lit['total']}`",
         "",
         "| Arm | Mean Y | Calls | Scope-1 v2 | Unified `P_total+4O` | Literal `P_uncached+4O` |",
@@ -1374,20 +3237,51 @@ def render_cli_markdown(summary: dict[str, Any]) -> str:
     lines += [
         "",
         f"## Primary Interaction `I = Y11 - Y10 - Y01 + Y00` = **`{pi_['mean']}`** "
-        f"(95% CI `[{bs.get('ci95_low')}, {bs.get('ci95_high')}]`, N = `{pi_['n_lineages']}`)",
+        f"(status = `{pi_.get('status')}`, 95% CI `[{bs.get('ci95_low')}, {bs.get('ci95_high')}]`, N = `{pi_['n_lineages']}`, missing = `{fi['missing_lineages']}`)",
         "",
     ]
+    if summary.get("diagnostics") is not None:
+        dc = summary["diagnostics_cost"]["total"]
+        lines += [
+            "## Pre-Registered Counterfactual Diagnostics Subset (Separated Cost Ledger)",
+            "",
+            f"- **Diagnostic Calls / Scope-1 v2**: `{dc['call_count']}` calls, Scope-1 v2 = `{dc['scope1_v2_display']}`",
+            f"- **Diagnostics Summary**: `{summary['diagnostics']}`",
+            "",
+        ]
     return "\n".join(lines) + "\n"
 
 
-def run_cli_suite(*, out_dir: Path, transport: str, suite: str, n_lineages: int | None, generations: int | None = None,
-                  workers: int, model: str, reasoning_effort: str, resume: bool) -> dict[str, Any]:
+def run_cli_suite(
+    *,
+    out_dir: Path,
+    transport: str,
+    suite: str,
+    n_lineages: int | None = None,
+    lineage_indices: list[int] | tuple[int, ...] | None = None,
+    generations: int | None = None,
+    workers: int,
+    model: str,
+    reasoning_effort: str,
+    resume: bool,
+    run_diagnostics_subset: bool = False,
+    budget_vector: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     TrackA.require()
     out_dir = Path(out_dir).resolve()
     assert_writable_output_dir(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    specs = build_suite(suite, n_lineages, generations=generations)
-    manifest = build_protocol_manifest(specs, suite=suite, transport=transport, model=model, reasoning_effort=reasoning_effort, workers=workers)
+    specs = build_suite(suite, n_lineages, generations=generations, lineage_indices=lineage_indices)
+    expected_lids = [s.lineage_id for s in specs]
+    manifest = build_protocol_manifest(
+        specs,
+        suite=suite,
+        transport=transport,
+        model=model,
+        reasoning_effort=reasoning_effort,
+        workers=workers,
+        budget_vector=budget_vector,
+    )
     proto_path = out_dir / "checkpoints" / "protocol.json"
     if proto_path.exists():
         if not resume:
@@ -1399,42 +3293,97 @@ def run_cli_suite(*, out_dir: Path, transport: str, suite: str, n_lineages: int 
     else:
         protocol = {**manifest, "run_nonce": uuid4().hex}
         write_json_checkpoint(proto_path, protocol, allow_nan=False)
-    idx = {s.lineage_id: i for i, s in enumerate(build_suite(suite, generations=generations))}
-    jobs = [(suite, idx[lid], arm, protocol, str(out_dir), generations) for lid, arm in balanced_arm_schedule([s.lineage_id for s in specs])]
+
+    all_suite_specs = build_suite(suite, generations=generations)
+    idx = {s.lineage_id: i for i, s in enumerate(all_suite_specs)}
+    jobs = [(suite, idx[lid], arm, protocol, str(out_dir), generations) for lid, arm in balanced_arm_schedule(expected_lids)]
     rows = _run_u3_dynamic_cli_pool(jobs, max(1, int(workers)))
 
+    bv = resolve_budget_vector(protocol)
+    max_patches_cfg = int(bv["max_patches"])
     receipts: list[dict[str, Any]] = []
     ops = (*r24._LIVE_BASE_OPS, "InventOperator")
     for s in specs:
         for arm in U3_ARMS:
             for g in range(s.generations):
-                journal = u2r.U2EpisodeJournal(out_dir, f"{s.lineage_id}__{arm}__g{g}")
+                journal = U3EpisodeJournal(out_dir, f"{s.lineage_id}__{arm}__g{g}", max_patches=max_patches_cfg)
                 with _generation_schema_for_recovery():
                     calls = journal.saved_calls(ops, True)
                 receipts.extend({**c, "lineage_id": s.lineage_id, "arm_label": arm, "generation_index": g} for c in calls)
     total = u2r._u2_cost_ledger(receipts)
     by_arm = {a: u2r._u2_cost_ledger(c for c in receipts if c["arm_label"] == a) for a in U3_ARMS}
-    by_stream = [u2r._u2_cost_ledger(c for c in receipts if (c["lineage_id"], c["arm_label"]) == (r["lineage_id"], r["arm"])) for r in rows]
+    by_stream = [
+        u2r._u2_cost_ledger(c for c in receipts if (c["lineage_id"], c["arm_label"]) == (r["lineage_id"], r["arm"]))
+        for r in rows
+    ]
     conservation = cost_policy.assert_hierarchical_ledger_conservation(
-        reference_arm_ledger=total, context_label="U3 CLI partition", named_partition_ledgers={"arms": by_arm.values(), "streams": by_stream},
+        reference_arm_ledger=total,
+        context_label="U3 CLI main 4-arm partition",
+        named_partition_ledgers={"arms": by_arm.values(), "streams": by_stream},
     )
+
     done = [r for r in rows if r.get("status") == "completed"]
-    y = {s.lineage_id: {} for s in specs}
+    y: dict[str, dict[str, float]] = {lid: {} for lid in expected_lids}
     for r in done:
         y[r["lineage_id"]][r["arm"]] = r["Y_terminal"]
+
+    # Compute paired opportunity funnel across completed lineages from persisted generation checkpoints
+    g5b_cli: dict[str, Any] = {}
+    ctx_restore = StreamContext(transport=transport, protocol=protocol, out_dir=out_dir)
+    for s in specs:
+        st_map = {arm: load_persisted_stream(out_dir, s, arm, ctx_restore) for arm in U3_ARMS}
+        if all(st_map[a] is not None for a in U3_ARMS):
+            d01 = policy_action_divergence(st_map["00_Frozen"], st_map["01_PolicyEvolution"])  # type: ignore[arg-type]
+            d11 = policy_action_divergence(st_map["10_StructureEvolution"], st_map["11_UnifiedCoEvolution"])  # type: ignore[arg-type]
+            g5b_cli[s.lineage_id] = {"01_vs_00": d01, "11_vs_10": d11}
+
+    # Optional pre-registered live/mock counterfactual diagnostics subset (separated cost ledger, `P1-07`)
+    diagnostics_summary: dict[str, Any] | None = None
+    diagnostics_cost: dict[str, Any] | None = None
+    diag_receipts: list[dict[str, Any]] = []
+    if run_diagnostics_subset:
+        subset_specs = specs[:8]
+        diag_jobs = [(suite, idx[s.lineage_id], protocol, str(out_dir), generations) for s in subset_specs]
+        diag_rows = _run_u3_diagnostics_pool(diag_jobs, max(1, int(workers)))
+        diagnostics_summary = {r["lineage_id"]: r for r in diag_rows}
+        for s in subset_specs:
+            for d_tag, d_gen in (("one_shot_batch", 0), ("withdrawal_redisc", s.generations - 1)):
+                j_diag = U3EpisodeJournal(out_dir, f"diag__{s.lineage_id}__{d_tag}__g{d_gen}", max_patches=max_patches_cfg)
+                with _generation_schema_for_recovery():
+                    d_calls = j_diag.saved_calls(ops, True)
+                diag_receipts.extend(
+                    {**c, "lineage_id": s.lineage_id, "diagnostic_kind": d_tag, "generation_index": d_gen}
+                    for c in d_calls
+                )
+        d_total = u2r._u2_cost_ledger(diag_receipts)
+        d_by_kind = {
+            k: u2r._u2_cost_ledger(c for c in diag_receipts if c["diagnostic_kind"] == k)
+            for k in ("one_shot_batch", "withdrawal_redisc")
+        }
+        d_cons = cost_policy.assert_hierarchical_ledger_conservation(
+            reference_arm_ledger=d_total,
+            context_label="U3 CLI diagnostics partition",
+            named_partition_ledgers={"diagnostic_kinds": d_by_kind.values()},
+        )
+        diagnostics_cost = {"total": d_total, "by_kind": d_by_kind, "conservation": d_cons}
+
+    overshoot_cnt = sum(
+        1 for r in rows for c in (r.get("costs") or ()) if bool(c.get("soft_scope1_v2_overshoot"))
+    )
     unified_uncached_by_arm = {
         a: int(by_arm[a]["prompt_tokens"]) + 4 * int(by_arm[a]["completion_tokens"]) for a in U3_ARMS
     }
     literal_uncached_by_arm = {
         a: int(by_arm[a]["uncached_prompt_tokens"]) + 4 * int(by_arm[a]["completion_tokens"]) for a in U3_ARMS
     }
-    summary = {
-        "schema_version": "u3_cli_recursive_coevolution_v1",
+    summary: dict[str, Any] = {
+        "schema_version": "u3_cli_recursive_coevolution_v2",
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "status": "completed" if len(done) == len(rows) else "paused",
         "protocol": protocol,
         "n_streams": len(rows),
-        "factorial": factorial_inference(y),
+        "factorial": factorial_inference(y, expected_lineages=expected_lids),
+        "g5b_policy_divergence": g5b_cli,
         "cost": {
             "total": total,
             "by_arm": by_arm,
@@ -1447,8 +3396,11 @@ def run_cli_suite(*, out_dir: Path, transport: str, suite: str, n_lineages: int 
                 "by_arm": literal_uncached_by_arm,
             },
             "uncached_P_plus_4O_by_arm": literal_uncached_by_arm,
+            "soft_cap_overshoot_stream_generations": overshoot_cnt,
             "conservation": conservation,
         },
+        "diagnostics": diagnostics_summary,
+        "diagnostics_cost": diagnostics_cost,
         "streams": rows,
     }
     sum_path = out_dir / "u3_cli_summary.json"
@@ -1456,26 +3408,454 @@ def run_cli_suite(*, out_dir: Path, transport: str, suite: str, n_lineages: int 
     write_json_checkpoint(sum_path, summary, base=sum_path, indent=2, allow_nan=False)
     md_path.write_text(render_cli_markdown(summary), encoding="utf-8")
     (out_dir / "u3_cli_call_receipts.jsonl").write_text("".join(u2r._json_line(r) for r in receipts), encoding="utf-8")
-    tracked = [sum_path, md_path, out_dir / "u3_cli_call_receipts.jsonl", *out_dir.joinpath("checkpoints").rglob("*.json"),
-               *out_dir.joinpath("raw_events").rglob("*.jsonl")]
+    extra_tracked: list[Path] = []
+    if run_diagnostics_subset:
+        diag_jsonl = out_dir / "u3_cli_diagnostic_call_receipts.jsonl"
+        diag_jsonl.write_text("".join(u2r._json_line(r) for r in diag_receipts), encoding="utf-8")
+        extra_tracked.append(diag_jsonl)
+    tracked = [
+        sum_path,
+        md_path,
+        out_dir / "u3_cli_call_receipts.jsonl",
+        *extra_tracked,
+        *out_dir.joinpath("checkpoints").rglob("*.json"),
+        *out_dir.joinpath("raw_events").rglob("*.jsonl"),
+    ]
     (out_dir / "SHA256SUMS.txt").write_text(
-        "".join(f"{sha256_bytes(p)}  {p.relative_to(out_dir).as_posix()}\n" for p in sorted(tracked) if p.is_file()), encoding="utf-8")
+        "".join(f"{sha256_bytes(p)}  {p.relative_to(out_dir).as_posix()}\n" for p in sorted(set(tracked)) if p.is_file()),
+        encoding="utf-8",
+    )
     return summary
 
 
 # ============================================================================
-# 9. CLI
+# 9. Read-only 4-arm symmetric post-fix sensitivity of sealed `u3dev_00..05` (`sensitivity_u32`)
+# ============================================================================
+
+
+def _verify_sha256sums_manifest(bundle_dir: Path) -> int:
+    sums_path = Path(bundle_dir) / "SHA256SUMS.txt"
+    if not sums_path.is_file():
+        raise U3ProtocolError(f"Missing SHA256SUMS.txt in {bundle_dir}")
+    lines = [ln for ln in sums_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    for line in lines:
+        digest, rel = line.split("  ", 1)
+        actual = sha256_bytes(Path(bundle_dir) / rel)
+        if actual != digest:
+            raise U3ProtocolError(f"SHA256 mismatch in {bundle_dir}/{rel}: expected {digest}, got {actual}")
+    return len(lines)
+
+
+class _SealedReceiptReplayProposer:
+    """Strictly read-only replay proposer backed by sealed `u3_cli_call_receipts.jsonl` (`0` LLM calls)."""
+
+    def __init__(
+        self,
+        calls_by_evidence: dict[str, dict[str, Any]],
+        *,
+        require_exact_base_sha: bool = False,
+    ) -> None:
+        self.calls_by_evidence = calls_by_evidence
+        self.require_exact_base_sha = bool(require_exact_base_sha)
+        self.call_receipts: list[dict[str, Any]] = []
+        self.sha_mismatches: list[dict[str, Any]] = []
+        self.missing_calls: list[str] = []
+        self.replay_callback_id = "u3_sealed_receipt_readonly_replay"
+        self.replay_identity = self.replay_callback_id
+
+    def __call__(self, public_state: Any, obs: WorldObservation, diagnosis: Any, blanket: Any = None) -> list[TheoryPatch]:
+        _ = (diagnosis, blanket)
+        base_sha = str(public_state.theory_sha256())
+        rec = self.calls_by_evidence.get(obs.evidence_id)
+        if rec is None:
+            self.missing_calls.append(obs.evidence_id)
+            return []
+        if str(rec.get("observation_digest", "")) != obs.observation_digest():
+            raise U3ProtocolError(f"Observation digest mismatch on sealed receipt {obs.evidence_id}")
+        sealed_sha = str(rec.get("base_theory_sha256", ""))
+        if sealed_sha != base_sha:
+            self.sha_mismatches.append(
+                {"evidence_id": obs.evidence_id, "sealed_base_sha256": sealed_sha, "replay_base_sha256": base_sha}
+            )
+            if self.require_exact_base_sha:
+                return []
+        self.call_receipts.append(deepcopy(rec))
+        patches: list[TheoryPatch] = []
+        for raw_p in rec.get("proposed_patches") or ():
+            p_dict = deepcopy(raw_p)
+            p_dict["base_theory_sha256"] = base_sha
+            patches.append(TheoryPatch.from_dict(p_dict))
+        return patches
+
+
+class _StrictReplayDivergedError(RuntimeError):
+    """Internal sentinel halting strict U3.2.1 replay audit once `base_theory_sha256` diverges from sealed receipt."""
+
+
+def _export_exact_sealed_u32_terminal_states(
+    sealed_pilot_dir: Path,
+    sealed_summary: dict[str, Any],
+    *,
+    workers: int = 8,
+) -> dict[tuple[str, str], dict[str, Any]] | None:
+    """Reconstruct exact 24 sealed `S_4` states via read-only `git archive` of execution commit (`0` LLM calls)."""
+    import io
+    import tarfile
+
+    exec_commit = str((sealed_summary.get("protocol") or {}).get("git_commit", "c0b268444"))
+    git_root = _REPO_ROOT.parent
+    try:
+        arc = subprocess.run(
+            ["git", "archive", exec_commit, "Hegel Machine/src", "Hegel Machine/scripts"],
+            cwd=git_root,
+            capture_output=True,
+            check=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+    with tempfile.TemporaryDirectory(prefix="u32_sealed_anchor_") as tmp:
+        with tarfile.open(fileobj=io.BytesIO(arc.stdout), mode="r:") as tf:
+            tf.extractall(tmp)
+        exporter = Path(tmp) / "export_u32_s4.py"
+        exporter.write_text(
+            """import json, sys
+from copy import deepcopy
+from pathlib import Path
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
+
+tmp_root, sealed_dir_s, out_path_s, workers_s = sys.argv[1:5]
+hm = Path(tmp_root) / "Hegel Machine"
+sealed_dir = Path(sealed_dir_s)
+sys.path[:0] = [str(hm / "src"), str(hm / "scripts")]
+import run_u3_recursive_coevolution as u3
+from hegel_machine.cognition.m11_contracts import TheoryPatch
+from hegel_machine.cognition.parallel_prediction import shutdown_prediction_workers
+
+CALLS = {}
+for line in (sealed_dir / "u3_cli_call_receipts.jsonl").read_text(encoding="utf-8").splitlines():
+    if not line.strip():
+        continue
+    r = json.loads(line)
+    CALLS.setdefault((r["lineage_id"], r["arm_label"]), {}).setdefault(int(r["generation_index"]), {})[r["evidence_id"]] = r
+
+class ReplayProp:
+    def __init__(self, m):
+        self.m = m
+        self.call_receipts = []
+        self.mismatches = 0
+    def __call__(self, pub, obs, diag, bl=None):
+        r = self.m[obs.evidence_id]
+        if r["base_theory_sha256"] != pub.theory_sha256():
+            self.mismatches += 1
+        return [TheoryPatch.from_dict(deepcopy(p)) for p in r["proposed_patches"]]
+
+def _job(pair):
+    try:
+        idx, arm = pair
+        spec = u3.build_lineage("dev_pilot", idx, generations=4)
+        holders = []
+        u3._make_explore_proposer = lambda ctx, lid, a, g: (holders.append(ReplayProp(CALLS[(lid, a)][g])) or holders[-1])
+        st = u3.run_arm_stream(spec, arm, u3.StreamContext(transport="live"))
+        th_f, pi_f = st["states"][-1]
+        y_old = u3.panel_utility(th_f, pi_f, spec.holdout)["utility"]
+        return {
+            "lineage_id": spec.lineage_id,
+            "arm": arm,
+            "sha_mismatches": sum(h.mismatches for h in holders),
+            "y_reproduced": y_old,
+            "actions": [r["chosen_action"] for r in st["trajectory"]],
+            "trajectory_digest": st["trajectory_digest"],
+            "th_dict": th_f.to_dict(),
+            "pi_dict": pi_f.to_dict(),
+        }
+    finally:
+        shutdown_prediction_workers()
+
+pairs = [(i, arm) for i in range(6) for arm in u3.U3_ARMS]
+with ProcessPoolExecutor(max_workers=max(1, min(int(workers_s), len(pairs))), mp_context=get_context("fork")) as ex:
+    rows = list(ex.map(_job, pairs))
+Path(out_path_s).write_text(json.dumps(rows), encoding="utf-8")
+""",
+            encoding="utf-8",
+        )
+        out_json = Path(tmp) / "u32_s4_states.json"
+        subprocess.run(
+            ["/usr/bin/python3", str(exporter), tmp, str(sealed_pilot_dir), str(out_json), str(max(1, int(workers)))],
+            check=True,
+            timeout=240,
+        )
+        exported_rows = json.loads(out_json.read_text(encoding="utf-8"))
+        return {(str(r["lineage_id"]), str(r["arm"])): r for r in exported_rows}
+
+
+def _sensitivity_stream_job(
+    job: tuple[int, str, dict[int, dict[str, dict[str, Any]]], dict[str, Any], dict[str, Any] | None],
+) -> dict[str, Any]:
+    """Score exact sealed `S_4` state symmetrically under U3.2.1 + run strict SHA-matched U3.2.1 replay audit."""
+    try:
+        idx, arm, gen_calls, sealed_row, exact_anchor = job
+        spec = build_lineage("dev_pilot", idx, generations=4)
+        flags = U3_ARM_FLAGS[arm]
+        sealed_gates = list(sealed_row.get("gates") or ())
+        sealed_actions = list(sealed_row.get("actions") or ())
+
+        # --- Part A: Exact sealed terminal state S_4 symmetrically re-scored under fixed U3.2.1 evaluator ---
+        if exact_anchor is not None:
+            h_inc = GlobalTheoryState.from_dict(exact_anchor["th_dict"])
+            pi_inc = LearnedRevisionPolicy.from_dict(exact_anchor["pi_dict"])
+            replayed_actions = list(exact_anchor["actions"])
+            sha_mismatch_cnt = int(exact_anchor["sha_mismatches"])
+            y_anchor_repro = float(exact_anchor["y_reproduced"])
+        else:
+            h0 = TrackA.new_state(spec.lineage_id, 0)
+            pi0 = TrackA.initial_policy()
+            h_inc = h0.clone(purpose="isolated_branch")
+            pi_inc = TrackA.clone_policy(pi0)
+            traj_sealed: list[dict[str, Any]] = []
+            sealed_sha_mismatches: list[dict[str, Any]] = []
+            for g in range(spec.generations):
+                h_start = TrackA.set_generation(
+                    h_inc.clone(purpose="isolated_branch") if flags["structure_evolution"] else h0.clone(purpose="isolated_branch"),
+                    g,
+                )
+                prop = _SealedReceiptReplayProposer(gen_calls.get(g, {}), require_exact_base_sha=False)
+                eng = make_engine(
+                    pi_inc, oracle=spec.oracle, external_proposer=prop, concept_proposal_mode="open_dialectical", max_active_queries=1
+                )
+                for obs in spec.explore[g]:
+                    pre_c = {cid: int(c.version) for cid, c in h_start.active_concept_index().items()}
+                    b_exp = _receipt_count(h_start, "explain_obligation")
+                    b_cand = _receipt_count(h_start, "candidate_eval")
+                    rep = eng.hegel_step(h_start, obs)
+                    traj_sealed.append(
+                        _step_record(
+                            g, obs, rep, pre_c, h_start,
+                            verifier_calls=_receipt_count(h_start, "explain_obligation") - b_exp,
+                            candidate_eval_calls=_receipt_count(h_start, "candidate_eval") - b_cand,
+                        )
+                    )
+                sealed_sha_mismatches.extend(prop.sha_mismatches)
+                g_sealed = sealed_gates[g]
+                if flags["structure_evolution"]:
+                    h_next = h_start if bool(g_sealed["H"].get("promoted")) else TrackA.retain_with_new_evidence(
+                        h_inc.clone(purpose="isolated_branch"), spec.explore[g], []
+                    )
+                else:
+                    h_next = h0.clone(purpose="isolated_branch")
+                if flags["policy_evolution"]:
+                    pi_cand = TrackA.update_policy(pi_inc, _trajectory_groups(spec.lineage_id, arm, traj_sealed))
+                    pi_next = pi_cand if bool(g_sealed["pi"].get("promoted")) else pi_inc
+                else:
+                    pi_next = pi_inc
+                h_inc = TrackA.set_generation(h_next, g + 1)
+                pi_inc = TrackA.clone_policy(pi_next)
+            replayed_actions = [r["chosen_action"] for r in traj_sealed]
+            sha_mismatch_cnt = len(sealed_sha_mismatches)
+            y_anchor_repro = round(float(sealed_row["Y_terminal"]), 6)
+
+        post_fix_eval = panel_utility(h_inc, pi_inc, spec.holdout)
+
+        # --- Part B: Strict SHA-matched identification audit under full U3.2.1 transition rules (`P0-01` + `P0-02` + `P1-05`) ---
+        strict_mismatches: list[dict[str, Any]] = []
+        strict_missing: list[str] = []
+
+        class _FailFastStrictProposer(_SealedReceiptReplayProposer):
+            def __call__(self, public_state: Any, obs: WorldObservation, diagnosis: Any, blanket: Any = None) -> list[TheoryPatch]:
+                out = super().__call__(public_state, obs, diagnosis, blanket)
+                if self.sha_mismatches or self.missing_calls:
+                    raise _StrictReplayDivergedError("strict_sha_diverged")
+                return out
+
+        strict_holders: list[_FailFastStrictProposer] = []
+
+        def _strict_factory(_stream_key: str, gen_i: int) -> Any:
+            p = _FailFastStrictProposer(gen_calls.get(gen_i, {}), require_exact_base_sha=True)
+            strict_holders.append(p)
+            return p
+
+        u321_ctx = StreamContext(transport="sealed_replay", proposer_factory=_strict_factory)
+        u321_stream: dict[str, Any] | None = None
+        try:
+            u321_stream = run_arm_stream(spec, arm, u321_ctx)
+        except _StrictReplayDivergedError:
+            u321_stream = None
+        for p in strict_holders:
+            strict_mismatches.extend(p.sha_mismatches)
+            strict_missing.extend(p.missing_calls)
+        strict_identified = u321_stream is not None and len(strict_mismatches) == 0 and len(strict_missing) == 0
+        u321_y = (
+            panel_utility(u321_stream["states"][-1][0], u321_stream["states"][-1][1], spec.holdout)["utility"]
+            if (strict_identified and u321_stream is not None)
+            else None
+        )
+
+        return {
+            "lineage_id": spec.lineage_id,
+            "arm": arm,
+            "Y_sealed": round(float(sealed_row["Y_terminal"]), 6),
+            "Y_sealed_anchor_reproduced": round(y_anchor_repro, 6),
+            "Y_postfix_symmetric_holdout": post_fix_eval["utility"],
+            "Y_delta_postfix_minus_sealed": round(post_fix_eval["utility"] - float(sealed_row["Y_terminal"]), 6),
+            "postfix_verification_cost": post_fix_eval["verification_cost"],
+            "postfix_per_task_loss": post_fix_eval["per_task_loss"],
+            "postfix_task_classifications": post_fix_eval["task_classifications"],
+            "postfix_local_stale_edge_count": post_fix_eval["local_stale_edge_count"],
+            "postfix_scientific_abstention_count": post_fix_eval["scientific_abstention_count"],
+            "postfix_engine_error_count": post_fix_eval["engine_error_count"],
+            "postfix_calibration_errors": post_fix_eval["calibration_errors"],
+            "actions_matched_sealed": replayed_actions == sealed_actions,
+            "reconstructed_explore_sha_mismatches": sha_mismatch_cnt,
+            "full_u321_strict_sha_identified": strict_identified,
+            "full_u321_first_divergence": strict_mismatches[0] if strict_mismatches else None,
+            "Y_full_u321_if_strictly_identified": u321_y,
+        }
+    finally:
+        shutdown_prediction_workers()
+
+
+def render_u32_sensitivity_markdown(sens: dict[str, Any]) -> str:
+    sf = sens["sealed_factorial"]
+    pf = sens["postfix_symmetric_factorial"]
+    lines = [
+        "# Stage U3.2.1 Read-Only 4-Arm Symmetric Post-Fix Sensitivity (`u3dev_00..05`)",
+        "",
+        f"- **Generated (UTC)**: `{sens['generated_at_utc']}`; **Paid LLM calls**: `0`",
+        f"- **Source Pilot Bundle (Read-Only)**: `{sens['sealed_pilot_dir']}` (`{sens['sealed_manifest_files_verified']}` files verified BEFORE and AFTER)",
+        f"- **Sealed Primary Interaction**: `{sf['primary_interaction']['mean']}` (95% CI `[{(sf['primary_interaction']['bootstrap'] or {}).get('ci95_low')}, {(sf['primary_interaction']['bootstrap'] or {}).get('ci95_high')}]`)",
+        f"- **Post-Fix Symmetric 4-Arm Holdout Re-Scoring Interaction**: **`{pf['primary_interaction']['mean']}`** (95% CI `[{(pf['primary_interaction']['bootstrap'] or {}).get('ci95_low')}, {(pf['primary_interaction']['bootstrap'] or {}).get('ci95_high')}]`)",
+        "",
+        "## Lineage-by-Lineage Sealed vs Post-Fix Symmetric Holdout `Y` (`S_4`)",
+        "",
+        "| Lineage | Sealed (`00 / 01 / 10 / 11`, `I`) | Post-Fix Symmetric (`00 / 01 / 10 / 11`, `I`) | Full U3.2.1 Replay Strictly Identified (`00/01/10/11`) |",
+        "| --- | --- | --- | --- |",
+    ]
+    by_la = {(r["lineage_id"], r["arm"]): r for r in sens["streams"]}
+    for i, lid in enumerate(pf["lineages"]):
+        s_vals = "/".join(f"{by_la[(lid, a)]['Y_sealed']:.6f}" for a in ("00_Frozen", "01_PolicyEvolution", "10_StructureEvolution", "11_UnifiedCoEvolution"))
+        p_vals = "/".join(f"{by_la[(lid, a)]['Y_postfix_symmetric_holdout']:.6f}" for a in ("00_Frozen", "01_PolicyEvolution", "10_StructureEvolution", "11_UnifiedCoEvolution"))
+        id_flags = "/".join("Y" if by_la[(lid, a)]["full_u321_strict_sha_identified"] else "diverged" for a in ("00_Frozen", "01_PolicyEvolution", "10_StructureEvolution", "11_UnifiedCoEvolution"))
+        lines.append(
+            f"| `{lid}` | `{s_vals}` (`I={sf['primary_interaction']['per_lineage'][i]:+.6f}`) | "
+            f"`{p_vals}` (`I={pf['primary_interaction']['per_lineage'][i]:+.6f}`) | `{id_flags}` |"
+        )
+    u01 = by_la.get(("u3dev_01", "11_UnifiedCoEvolution"))
+    if u01 is not None:
+        lines += [
+            "",
+            "## Key Counterexample Verification (`u3dev_01 / 11_UnifiedCoEvolution`)",
+            "",
+            f"- **Sealed `Y_terminal`**: `{u01['Y_sealed']}` -> **Post-fix local stale-edge containment `Y_terminal`**: **`{u01['Y_postfix_symmetric_holdout']}`** (`delta = {u01['Y_delta_postfix_minus_sealed']:+.6f}`)",
+            f"- **Per-probe losses**: `{u01['postfix_per_task_loss']}`",
+            f"- **Classifications**: `{u01['postfix_task_classifications']}` (`engine_error_count = {u01['postfix_engine_error_count']}`)",
+        ]
+    lines.append("")
+    return "\n".join(lines)
+
+
+def run_u32_readonly_sensitivity(
+    out_dir: Path,
+    *,
+    sealed_pilot_dir: Path = SEALED_U3_2_PILOT_DIR,
+    include_zero_token_closure: bool = True,
+    workers: int = 8,
+) -> dict[str, Any]:
+    """Run strictly read-only 4-arm symmetric post-fix sensitivity on sealed `u3dev_00..05` + fresh zero-token closure."""
+    TrackA.require()
+    out_dir = Path(out_dir).resolve()
+    sealed_pilot_dir = Path(sealed_pilot_dir).resolve()
+    assert_writable_output_dir(out_dir)
+    if out_dir == sealed_pilot_dir:
+        raise U3ProtocolError("sensitivity_u32 output_dir cannot equal sealed_pilot_dir")
+
+    verified_before = _verify_sha256sums_manifest(sealed_pilot_dir)
+    sealed_summary = json.loads((sealed_pilot_dir / "u3_cli_summary.json").read_text(encoding="utf-8"))
+    sealed_rows = {(r["lineage_id"], r["arm"]): r for r in sealed_summary["streams"]}
+
+    calls_index: dict[tuple[str, str], dict[int, dict[str, dict[str, Any]]]] = {}
+    for line in (sealed_pilot_dir / "u3_cli_call_receipts.jsonl").read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        rec = json.loads(line)
+        la = (str(rec["lineage_id"]), str(rec["arm_label"]))
+        gen_i = int(rec["generation_index"])
+        calls_index.setdefault(la, {}).setdefault(gen_i, {})[str(rec["evidence_id"])] = rec
+
+    lids = [f"u3dev_{i:02d}" for i in range(6)]
+    exact_anchors = _export_exact_sealed_u32_terminal_states(sealed_pilot_dir, sealed_summary, workers=workers)
+    jobs = [
+        (
+            i,
+            arm,
+            calls_index.get((f"u3dev_{i:02d}", arm), {}),
+            sealed_rows[(f"u3dev_{i:02d}", arm)],
+            exact_anchors.get((f"u3dev_{i:02d}", arm)) if exact_anchors is not None else None,
+        )
+        for i in range(6)
+        for arm in U3_ARMS
+    ]
+    shutdown_prediction_workers()
+    stream_sens = run_process_trials(_sensitivity_stream_job, jobs, max(1, min(int(workers), len(jobs))))
+    shutdown_prediction_workers()
+
+    y_sealed: dict[str, dict[str, float]] = {lid: {} for lid in lids}
+    y_postfix: dict[str, dict[str, float]] = {lid: {} for lid in lids}
+    for r in stream_sens:
+        y_sealed[r["lineage_id"]][r["arm"]] = r["Y_sealed"]
+        y_postfix[r["lineage_id"]][r["arm"]] = r["Y_postfix_symmetric_holdout"]
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    zt_summary: dict[str, Any] | None = None
+    if include_zero_token_closure:
+        zt_summary = run_zero_token(out_dir, suite="zero_token", workers=workers)
+
+    verified_after = _verify_sha256sums_manifest(sealed_pilot_dir)
+    if verified_after != verified_before:
+        raise U3ProtocolError("Sealed pilot manifest file count changed unexpectedly")
+
+    sens_summary: dict[str, Any] = {
+        "schema_version": "u3_2_1_readonly_symmetric_sensitivity_v1",
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "live_llm_calls": 0,
+        "sealed_pilot_dir": str(sealed_pilot_dir),
+        "sealed_manifest_files_verified": verified_after,
+        "manifest_source_code_digest": source_code_digest(),
+        "sealed_factorial": factorial_inference(y_sealed, expected_lineages=lids),
+        "postfix_symmetric_factorial": factorial_inference(y_postfix, expected_lineages=lids),
+        "streams": sorted(stream_sens, key=lambda r: (r["lineage_id"], r["arm"])),
+        "zero_token_closure_included": bool(include_zero_token_closure),
+        "zero_token_arm_means": zt_summary["factorial"]["arm_means"] if zt_summary is not None else None,
+        "zero_token_interaction": zt_summary["factorial"]["primary_interaction"]["mean"] if zt_summary is not None else None,
+    }
+    (out_dir / "u3_2_symmetric_sensitivity_summary.json").write_text(
+        json.dumps(sens_summary, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8"
+    )
+    (out_dir / "u3_2_symmetric_sensitivity_report.md").write_text(
+        render_u32_sensitivity_markdown(sens_summary), encoding="utf-8"
+    )
+    write_sha256sums(out_dir)
+    return sens_summary
+
+
+# ============================================================================
+# 10. CLI
 # ============================================================================
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    ap = argparse.ArgumentParser(description="Stage U3 multi-generation recursive co-evolution runner.")
-    ap.add_argument("--mode", choices=("zero_token", "mock_32cli", "live_32cli"), required=True)
+    ap = argparse.ArgumentParser(description="Stage U3 / U3.2.1 multi-generation recursive co-evolution runner.")
+    ap.add_argument("--mode", choices=("zero_token", "mock_32cli", "live_32cli", "sensitivity_u32"), required=True)
     ap.add_argument("--suite", choices=tuple(U3_SUITES), default=None)
     ap.add_argument("--lineages", type=int, default=None)
+    ap.add_argument("--lineage-indices", type=str, default=None, help="Explicit comma-separated lineage indices (e.g. 6,7,8,9,10,11).")
     ap.add_argument("--generations", type=int, default=None)
     ap.add_argument("--workers", type=int, default=32)
     ap.add_argument("--output-dir", type=Path, default=None)
+    ap.add_argument("--sealed-pilot-dir", type=Path, default=SEALED_U3_2_PILOT_DIR)
+    ap.add_argument("--skip-zero-token-in-sensitivity", action="store_true")
+    ap.add_argument("--run-diagnostics-subset", action="store_true")
     ap.add_argument("--model", default="gpt-6.2-sol")
     ap.add_argument("--reasoning-effort", default="high")
     ap.add_argument("--resume", action="store_true")
@@ -1485,20 +3865,59 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+    explicit_indices = parse_lineage_indices(args.lineage_indices)
+    if args.mode == "sensitivity_u32":
+        out = (args.output_dir or DEFAULT_U3_ZERO_TOKEN_DIR).resolve()
+        sens = run_u32_readonly_sensitivity(
+            out,
+            sealed_pilot_dir=Path(args.sealed_pilot_dir).resolve(),
+            include_zero_token_closure=not bool(args.skip_zero_token_in_sensitivity),
+            workers=max(1, int(args.workers)),
+        )
+        print(
+            json.dumps(
+                {
+                    "mode": "sensitivity_u32",
+                    "output_dir": str(out),
+                    "sealed_arm_means": sens["sealed_factorial"]["arm_means"],
+                    "postfix_symmetric_arm_means": sens["postfix_symmetric_factorial"]["arm_means"],
+                    "sealed_interaction": sens["sealed_factorial"]["primary_interaction"]["mean"],
+                    "postfix_symmetric_interaction": sens["postfix_symmetric_factorial"]["primary_interaction"]["mean"],
+                    "zero_token_arm_means": sens["zero_token_arm_means"],
+                },
+                indent=2,
+            )
+        )
+        return
     if args.mode == "zero_token":
         out = (args.output_dir or DEFAULT_U3_ZERO_TOKEN_DIR).resolve()
-        s = run_zero_token(out, suite=args.suite or "zero_token", n_lineages=args.lineages,
-                           generations=args.generations, workers=args.workers)
-        print(json.dumps({"mode": "zero_token", "output_dir": str(out), "arm_means": s["factorial"]["arm_means"],
-                          "interaction": s["factorial"]["primary_interaction"]["mean"],
-                          "g5c_byte_identical": s["g5c_negative_control"]["byte_identical"]}, indent=2))
+        s = run_zero_token(
+            out,
+            suite=args.suite or "zero_token",
+            n_lineages=args.lineages,
+            lineage_indices=explicit_indices,
+            generations=args.generations,
+            workers=args.workers,
+        )
+        print(
+            json.dumps(
+                {
+                    "mode": "zero_token",
+                    "output_dir": str(out),
+                    "arm_means": s["factorial"]["arm_means"],
+                    "interaction": s["factorial"]["primary_interaction"]["mean"],
+                    "g5c_byte_identical": s["g5c_negative_control"]["byte_identical"],
+                },
+                indent=2,
+            )
+        )
         return
     transport = "mock" if args.mode == "mock_32cli" else "live"
     if transport == "live" and not args.allow_paid_live:
         raise SystemExit("live_32cli launches PAID LLM calls; re-run with --allow-paid-live once approved.")
     suite = args.suite or ("zero_token" if transport == "mock" else "dev_pilot")
-    n = args.lineages if args.lineages is not None else (2 if transport == "mock" else None)
-    out = (args.output_dir or (DEFAULT_U3_MOCK_DIR if transport == "mock" else None))
+    n = args.lineages if args.lineages is not None else ((2 if transport == "mock" else None) if explicit_indices is None else None)
+    out = args.output_dir or (DEFAULT_U3_MOCK_DIR if transport == "mock" else None)
     if out is None:
         raise SystemExit("live_32cli requires --output-dir")
     out = Path(out).resolve()
@@ -1506,14 +3925,37 @@ def main(argv: list[str] | None = None) -> None:
     fd = os.open(out, os.O_RDONLY | os.O_DIRECTORY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        s = run_cli_suite(out_dir=out, transport=transport, suite=suite, n_lineages=n, generations=args.generations,
-                          workers=max(1, args.workers), model=args.model, reasoning_effort=args.reasoning_effort,
-                          resume=bool(args.resume))
+        s = run_cli_suite(
+            out_dir=out,
+            transport=transport,
+            suite=suite,
+            n_lineages=n,
+            lineage_indices=explicit_indices,
+            generations=args.generations,
+            workers=max(1, args.workers),
+            model=args.model,
+            reasoning_effort=args.reasoning_effort,
+            resume=bool(args.resume),
+            run_diagnostics_subset=bool(args.run_diagnostics_subset),
+        )
     finally:
         os.close(fd)
-    print(json.dumps({"mode": args.mode, "status": s["status"], "output_dir": str(out), "n_streams": s["n_streams"],
-                      "calls": s["cost"]["total"]["call_count"], "scope1_v2": s["cost"]["total"]["scope1_v2_display"],
-                      "conserved": s["cost"]["conservation"]["conserved"], "arm_means": s["factorial"]["arm_means"]}, indent=2))
+    print(
+        json.dumps(
+            {
+                "mode": args.mode,
+                "status": s["status"],
+                "output_dir": str(out),
+                "n_streams": s["n_streams"],
+                "calls": s["cost"]["total"]["call_count"],
+                "scope1_v2": s["cost"]["total"]["scope1_v2_display"],
+                "conserved": s["cost"]["conservation"]["conserved"],
+                "primary_inference_valid": s["factorial"]["primary_inference_valid"],
+                "arm_means": s["factorial"]["arm_means"],
+            },
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

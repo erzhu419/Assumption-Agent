@@ -41,6 +41,7 @@ import math
 from pathlib import Path
 import time
 from typing import Any, Callable
+import weakref
 
 from .m11_contracts import (
     M11_ABLATION_ARMS,
@@ -112,8 +113,42 @@ U3_V4_OPTIONAL_KEYS: frozenset[str] = frozenset(
         "policy_digest",
         "parameter_gauge_version",
         "panel_protocol_digest",
+        "max_active_queries_per_step",
+        "max_active_queries_per_generation",
+        "max_active_queries_per_lineage",
     }
 )
+
+# Module-private host capability registry (`P1-04`): maps exact function object -> `(weakref(engine), owner_kind)`.
+# Arbitrary/copied `_m12_registered_override_id` attributes on user callables are NEVER trusted!
+_HOST_REGISTERED_OVERRIDES: "weakref.WeakKeyDictionary[Any, tuple[weakref.ReferenceType[Any], str]]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _register_host_engine_override(callable_obj: Any, *, engine: Any, owner_kind: str) -> None:
+    """Register a host-constructed method wrapper bound to a specific `DialecticalRevisionEngine` instance."""
+    raw_fn = getattr(callable_obj, "__func__", callable_obj)
+    _HOST_REGISTERED_OVERRIDES[raw_fn] = (weakref.ref(engine), str(owner_kind))
+
+
+def _is_host_registered_engine_override(
+    callable_obj: Any,
+    *,
+    engine: Any,
+    wrapper: Any,
+    exporting_guided: bool,
+) -> bool:
+    raw_fn = getattr(callable_obj, "__func__", callable_obj)
+    entry = _HOST_REGISTERED_OVERRIDES.get(raw_fn)
+    if entry is None:
+        return False
+    eng_ref, owner_kind = entry
+    if eng_ref() is not engine:
+        return False
+    if owner_kind == "policy_guided_revision_engine_hook_v1" and wrapper is None and not exporting_guided:
+        return False
+    return True
 
 REQUIRED_V3_CONFIG_KEYS: frozenset[str] = frozenset(
     {
@@ -1394,6 +1429,9 @@ def extract_engine_replay_config(
         "dof_penalty_gamma",
         "active_disambiguation_mode",
         "max_active_queries",
+        "max_active_queries_per_step",
+        "max_active_queries_per_generation",
+        "max_active_queries_per_lineage",
         "active_query_points_per_call",
         "disagreement_tol_multiplier",
         "active_query_selection_strategy",
@@ -1459,9 +1497,11 @@ def extract_engine_replay_config(
     }
     exporting_guided = bool(getattr(engine, "_m12_exporting_guided_replay_config", False))
     for attr_k in sorted(eng_instance_dict.keys()):
-        if attr_k == "_propose_local_expressions":
-            continue
-        if attr_k in guarded_method_names or attr_k.startswith("_propose_") or hasattr(DialecticalRevisionEngine, attr_k) and callable(getattr(DialecticalRevisionEngine, attr_k)):
+        if (
+            attr_k in guarded_method_names
+            or attr_k.startswith("_propose_")
+            or (hasattr(DialecticalRevisionEngine, attr_k) and callable(getattr(DialecticalRevisionEngine, attr_k)))
+        ):
             override_val = eng_instance_dict[attr_k]
             cls_fn = getattr(DialecticalRevisionEngine, attr_k, None)
             if (
@@ -1470,11 +1510,27 @@ def extract_engine_replay_config(
                 and getattr(override_val, "__self__", None) is engine
             ):
                 continue
-            reg_id = getattr(override_val, "_m12_registered_override_id", None)
-            if not isinstance(reg_id, str) or not reg_id:
+            if not _is_host_registered_engine_override(
+                override_val,
+                engine=engine,
+                wrapper=wrapper,
+                exporting_guided=exporting_guided,
+            ):
                 reasons.append(f"unregistered_engine_method_override:{attr_k}")
-            elif reg_id == "policy_guided_revision_engine_hook_v1" and wrapper is None and not exporting_guided:
-                reasons.append(f"unregistered_engine_method_override:{attr_k}")
+
+    u3_hier_caps: dict[str, int] = {}
+    for h_cap_k in (
+        "max_active_queries_per_step",
+        "max_active_queries_per_generation",
+        "max_active_queries_per_lineage",
+    ):
+        raw_h_cap = eng_exported.get(h_cap_k, getattr(engine, h_cap_k, None))
+        if raw_h_cap is not None:
+            if isinstance(raw_h_cap, bool) or not isinstance(raw_h_cap, int) or int(raw_h_cap) < 0:
+                reasons.append(f"invalid_{h_cap_k}")
+                u1_invalid = True
+            else:
+                u3_hier_caps[h_cap_k] = int(raw_h_cap)
 
     u3_lineage_id = str(eng_exported.get("lineage_id", getattr(engine, "lineage_id", "")) or "")
     raw_u3_gen = eng_exported.get("generation_index", getattr(engine, "generation_index", 0))
@@ -1511,6 +1567,7 @@ def extract_engine_replay_config(
         or u3_pol_dig
         or u3_panel_dig
         or raw_u3_gauge
+        or bool(u3_hier_caps)
     )
     u3_gauge_ver = str(raw_u3_gauge or (PARAMETER_GAUGE_VERSION if has_u3_nondefault else ""))
 
@@ -1594,6 +1651,7 @@ def extract_engine_replay_config(
                     "policy_digest": u3_pol_dig,
                     "parameter_gauge_version": u3_gauge_ver,
                     "panel_protocol_digest": u3_panel_dig,
+                    **u3_hier_caps,
                 }
             )
     return base_cfg
@@ -2018,10 +2076,23 @@ def normalize_replay_execution_config(
                 u3_str_fields[u3_sk] = str(sv)
             else:
                 u3_str_fields[u3_sk] = sv
+        u3_hier_norm: dict[str, int] = {}
+        for h_cap_k in (
+            "max_active_queries_per_step",
+            "max_active_queries_per_generation",
+            "max_active_queries_per_lineage",
+        ):
+            raw_hc = raw_config.get(h_cap_k)
+            if raw_hc is not None:
+                if isinstance(raw_hc, bool) or not isinstance(raw_hc, int) or int(raw_hc) < 0:
+                    reasons.append(f"invalid_{h_cap_k}")
+                else:
+                    u3_hier_norm[h_cap_k] = int(raw_hc)
         u3_nondefault = bool(
             u3_lin_norm
             or u3_gen_norm > 0
             or any(bool(v) for v in u3_str_fields.values())
+            or bool(u3_hier_norm)
         )
         if u3_nondefault and not u3_str_fields["parameter_gauge_version"]:
             u3_str_fields["parameter_gauge_version"] = PARAMETER_GAUGE_VERSION
@@ -2080,6 +2151,7 @@ def normalize_replay_execution_config(
                         "lineage_id": u3_lin_norm,
                         "generation_index": u3_gen_norm,
                         **u3_str_fields,
+                        **u3_hier_norm,
                     }
                 )
 
@@ -2260,6 +2332,20 @@ def _canonical_step_outcome_projection(step_report: dict[str, Any]) -> dict[str,
     }
     if "epistemic_debt" in proj and not proj["epistemic_debt"]:
         proj.pop("epistemic_debt", None)
+    if "decision_transitions" in proj:
+        if not proj["decision_transitions"]:
+            proj.pop("decision_transitions", None)
+        elif isinstance(proj["decision_transitions"], list):
+            clean_dt: list[Any] = []
+            for dt_item in proj["decision_transitions"]:
+                if isinstance(dt_item, dict):
+                    dt_copy = deepcopy(dt_item)
+                    if isinstance(dt_copy.get("actual_action_cost"), dict):
+                        dt_copy["actual_action_cost"].pop("elapsed_ms", None)
+                    clean_dt.append(dt_copy)
+                else:
+                    clean_dt.append(dt_item)
+            proj["decision_transitions"] = clean_dt
     chosen_act_p = str(proj.get("chosen_action", ""))
     req_op_p = str(proj.get("requested_operation", ""))
     eff_op_p = str(proj.get("effective_operation", ""))
@@ -2715,7 +2801,11 @@ class TrajectoryRecorder:
             )
             return evaluated_prop
 
-        setattr(_instrumented_evaluate_candidate, "_m12_registered_override_id", "m12_trajectory_recorder_eval_v1")
+        _register_host_engine_override(
+            _instrumented_evaluate_candidate,
+            engine=eval_host,
+            owner_kind="m12_trajectory_recorder_eval_v1",
+        )
         eval_host.evaluate_candidate = _instrumented_evaluate_candidate
         try:
             report = engine.hegel_step(theory, obs)
@@ -2807,7 +2897,11 @@ class TrajectoryRecorder:
             finally:
                 engine.hegel_step = _wrapped_hegel_step  # type: ignore[method-assign]
 
-        setattr(_wrapped_hegel_step, "_m12_registered_override_id", "m12_trajectory_recorder_hegel_step_v1")
+        _register_host_engine_override(
+            _wrapped_hegel_step,
+            engine=engine,
+            owner_kind="m12_trajectory_recorder_hegel_step_v1",
+        )
         engine.hegel_step = _wrapped_hegel_step  # type: ignore[method-assign]
         return engine
 
@@ -3422,7 +3516,11 @@ def configure_single_action_engine(
     if act != "Specialize":
         engine._m12_local_expressions_disabled = True  # type: ignore[attr-defined]
         disabled_fn = lambda *args, **kwargs: []  # noqa: E731
-        setattr(disabled_fn, "_m12_registered_override_id", "m12_single_action_local_expressions_disabled")
+        _register_host_engine_override(
+            disabled_fn,
+            engine=engine,
+            owner_kind="m12_single_action_local_expressions_disabled",
+        )
         engine._propose_local_expressions = disabled_fn  # type: ignore[method-assign]
     else:
         engine._m12_local_expressions_disabled = False  # type: ignore[attr-defined]

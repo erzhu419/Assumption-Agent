@@ -1046,6 +1046,9 @@ class DialecticalRevisionEngine:
         concept_proposal_mode: str = "auto",
         retrospective_relifting_enabled: bool = False,
         public_noise_scale_ratio: float = DEFAULT_PUBLIC_NOISE_SCALE_RATIO,
+        max_active_queries_per_step: int | None = None,
+        max_active_queries_per_generation: int | None = None,
+        max_active_queries_per_lineage: int | None = None,
     ) -> None:
         if arm not in M11_ABLATION_ARMS:
             raise ValueError(f"Unknown M11 ablation arm {arm!r}; expected one of {M11_ABLATION_ARMS}")
@@ -1059,6 +1062,13 @@ class DialecticalRevisionEngine:
             raise ValueError("dof_penalty_gamma must be finite and >= 0")
         if int(max_active_queries) < 0:
             raise ValueError("max_active_queries must be >= 0")
+        for cap_name, cap_val in (
+            ("max_active_queries_per_step", max_active_queries_per_step),
+            ("max_active_queries_per_generation", max_active_queries_per_generation),
+            ("max_active_queries_per_lineage", max_active_queries_per_lineage),
+        ):
+            if cap_val is not None and (isinstance(cap_val, bool) or not isinstance(cap_val, int) or int(cap_val) < 0):
+                raise ValueError(f"{cap_name} must be None or an int >= 0")
         if int(active_query_points_per_call) < 1:
             raise ValueError("active_query_points_per_call must be >= 1")
         if not math.isfinite(float(disagreement_tol_multiplier)) or float(disagreement_tol_multiplier) <= 0.0:
@@ -1101,6 +1111,15 @@ class DialecticalRevisionEngine:
         self.dof_penalty_gamma = float(dof_penalty_gamma)
         self.active_disambiguation_mode = str(active_disambiguation_mode)
         self.max_active_queries = int(max_active_queries)
+        self.max_active_queries_per_step: int | None = (
+            None if max_active_queries_per_step is None else int(max_active_queries_per_step)
+        )
+        self.max_active_queries_per_generation: int | None = (
+            None if max_active_queries_per_generation is None else int(max_active_queries_per_generation)
+        )
+        self.max_active_queries_per_lineage: int | None = (
+            None if max_active_queries_per_lineage is None else int(max_active_queries_per_lineage)
+        )
         self.active_query_points_per_call = int(active_query_points_per_call)
         self.disagreement_tol_multiplier = float(disagreement_tol_multiplier)
         self.active_query_selection_strategy = str(active_query_selection_strategy)
@@ -1124,6 +1143,60 @@ class DialecticalRevisionEngine:
     def effective_active_query_rows_used(self, theory: GlobalTheoryState) -> int:
         """Authoritative episode requested rows (`max` of engine counter and persistent `theory.active_query_ledger`)."""
         return max(int(self.active_query_rows_used), theory.active_query_rows_used())
+
+    def active_query_usage_by_scope(
+        self,
+        theory: GlobalTheoryState,
+        obs: WorldObservation | None = None,
+    ) -> dict[str, int]:
+        """Count active-query attempts across `(step, generation, lineage)` scopes (`P1-08`)."""
+        cur_gen = int(getattr(theory, "generation_index", 0))
+        step_attempts = 0
+        gen_attempts = 0
+        for rec in theory.active_query_ledger.values():
+            if not isinstance(rec, dict):
+                continue
+            rec_gen = int(rec.get("generation_index", 0))
+            if rec_gen == cur_gen:
+                gen_attempts += 1
+                if obs is not None:
+                    same_eid = str(rec.get("evidence_id", "")) == str(obs.evidence_id)
+                    same_step = int(rec.get("step_index", -1)) == int(obs.step_index)
+                    if same_eid or same_step:
+                        step_attempts += 1
+        lineage_attempts = max(int(self.active_queries_used), theory.active_query_attempts_used())
+        return {
+            "step_attempts": step_attempts,
+            "generation_attempts": gen_attempts,
+            "lineage_attempts": lineage_attempts,
+        }
+
+    def remaining_active_query_budget(
+        self,
+        theory: GlobalTheoryState,
+        obs: WorldObservation | None = None,
+    ) -> int:
+        """Compute `min(B_step_rem, B_gen_rem, B_lineage_rem)` over hierarchical query caps (`P1-08`)."""
+        has_hierarchical = (
+            self.max_active_queries_per_step is not None
+            or self.max_active_queries_per_generation is not None
+            or self.max_active_queries_per_lineage is not None
+        )
+        if not has_hierarchical:
+            return max(0, int(self.max_active_queries) - int(self.effective_active_queries_used(theory)))
+        usage = self.active_query_usage_by_scope(theory, obs)
+        rem_caps: list[int] = []
+        if self.max_active_queries_per_step is not None and obs is not None:
+            rem_caps.append(max(0, int(self.max_active_queries_per_step) - usage["step_attempts"]))
+        gen_cap = (
+            int(self.max_active_queries_per_generation)
+            if self.max_active_queries_per_generation is not None
+            else int(self.max_active_queries)
+        )
+        rem_caps.append(max(0, gen_cap - usage["generation_attempts"]))
+        if self.max_active_queries_per_lineage is not None:
+            rem_caps.append(max(0, int(self.max_active_queries_per_lineage) - usage["lineage_attempts"]))
+        return min(rem_caps) if rem_caps else 0
 
     @staticmethod
     def _callable_replay_identity(fn: Any) -> tuple[bool, str | None, bool]:
@@ -1229,6 +1302,12 @@ class DialecticalRevisionEngine:
             out_cfg["concept_proposal_mode"] = resolved_cpm
             out_cfg["retrospective_relifting_enabled"] = bool(self.retrospective_relifting_enabled)
             out_cfg["public_noise_scale_ratio"] = float(self.public_noise_scale_ratio)
+        if self.max_active_queries_per_step is not None:
+            out_cfg["max_active_queries_per_step"] = int(self.max_active_queries_per_step)
+        if self.max_active_queries_per_generation is not None:
+            out_cfg["max_active_queries_per_generation"] = int(self.max_active_queries_per_generation)
+        if self.max_active_queries_per_lineage is not None:
+            out_cfg["max_active_queries_per_lineage"] = int(self.max_active_queries_per_lineage)
         return out_cfg
 
     def export_decision_context(self, theory: GlobalTheoryState) -> dict[str, Any]:
@@ -1711,6 +1790,7 @@ class DialecticalRevisionEngine:
                 recovery.append(CandidateProposal("LocalRefit", repaired, local_id))
 
         role_map = cand_th._effective_role_map(target_nd, obs.domain)
+        refit_exec_ctx = cand_th.execution_context(domain=obs.domain, node_id=target_id)
 
         # Handle additive_residual child by subtracting active parent predictions before refitting leaf weights
         if target_nd.metadata.get("composition_mode") == "additive_residual" and target_nd.parent_node_ids:
@@ -1741,9 +1821,21 @@ class DialecticalRevisionEngine:
                         intervened_var=b.intervened_var,
                     )
                 )
-            new_w, _, _ = _fit_basis_across_batches(target_nd.basis_terms, adj_batches, feature_role_map=role_map)
+            new_w, _, _ = _fit_basis_across_batches(
+                target_nd.basis_terms,
+                adj_batches,
+                feature_role_map=role_map,
+                concept_registry=refit_exec_ctx["concept_registry"],
+                concept_param_bindings=refit_exec_ctx["parameter_bindings"],
+            )
         else:
-            new_w, _, _ = _fit_basis_across_batches(target_nd.basis_terms, all_batches, feature_role_map=role_map)
+            new_w, _, _ = _fit_basis_across_batches(
+                target_nd.basis_terms,
+                all_batches,
+                feature_role_map=role_map,
+                concept_registry=refit_exec_ctx["concept_registry"],
+                concept_param_bindings=refit_exec_ctx["parameter_bindings"],
+            )
 
         if len(new_w) != len(target_nd.basis_terms):
             return recovery
@@ -1753,6 +1845,9 @@ class DialecticalRevisionEngine:
             target_nd,
             np.asarray(obs.x_rows, dtype=float),
             obs.feature_names,
+            role_map=role_map,
+            concept_registry=refit_exec_ctx["concept_registry"],
+            concept_param_bindings=refit_exec_ctx["parameter_bindings"],
         )
         cand_th.upsert_node(target_nd)
         return [CandidateProposal(action="LocalRefit", candidate_theory=cand_th, primary_node_id=target_id), *recovery]
@@ -1843,15 +1938,26 @@ class DialecticalRevisionEngine:
                 rmap = theory._effective_role_map(anc, b.domain)
                 scale = multiplicities[affected]
                 try:
+                    anc_exec_ctx = theory.execution_context(domain=b.domain, node_id=anc_id)
                     with np.errstate(over="raise", invalid="raise"):
                         if mechanism:
                             env = build_feature_env(b.feature_names, xb, rmap)
                             design = np.column_stack([env[role] for role in roles]) if roles else xb[:, :0]
-                            old = evaluate_basis_term(mechanism.expression, {**env, **mechanism.parameter_values})
+                            old = evaluate_basis_term(
+                                mechanism.expression,
+                                {**env, **mechanism.parameter_values},
+                                concept_registry=anc_exec_ctx["concept_registry"],
+                                concept_param_bindings=anc_exec_ctx["parameter_bindings"],
+                            )
                             old_contribution = scale * old
                         else:
                             design = evaluate_basis_matrix(
-                                anc.basis_terms, b.feature_names, xb, feature_role_map=rmap,
+                                anc.basis_terms,
+                                b.feature_names,
+                                xb,
+                                feature_role_map=rmap,
+                                concept_registry=anc_exec_ctx["concept_registry"],
+                                concept_param_bindings=anc_exec_ctx["parameter_bindings"],
                             ) * scale[:, None]
                             old_contribution = design @ np.asarray(anc.weights, dtype=float)
                         fixed = np.asarray(prediction.values)[affected] - old_contribution
@@ -1874,16 +1980,34 @@ class DialecticalRevisionEngine:
             weights = np.concatenate(w_blocks)
             cand_th = theory.clone()
             anc = cand_th.nodes[anc_id]
+            anc_fit_domain = obs.domain if anc.domain in {"*", "global", "abstract"} else anc.domain
+            try:
+                anc_fit_ctx = cand_th.execution_context(domain=anc_fit_domain, node_id=anc_id)
+            except ValueError:
+                continue
             if mechanism:
                 try:
-                    fitted = fit_symbolic_mechanism(mechanism, roles, design_matrix, targets, residual_scale=weights)
+                    fitted = fit_symbolic_mechanism(
+                        mechanism,
+                        roles,
+                        design_matrix,
+                        targets,
+                        residual_scale=weights,
+                        concept_registry=anc_fit_ctx["concept_registry"],
+                        concept_param_bindings=anc_fit_ctx["parameter_bindings"],
+                    )
                 except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError, np.linalg.LinAlgError):
                     continue
                 anc.metadata["symbolic_mechanism"] = fitted.to_dict()
             else:
                 anc.weights = list(map(float, _weighted_ridge_solve(design_matrix, targets, sample_weights=weights)))
                 anc.lipschitz_bound = estimate_node_lipschitz_bound(
-                    anc, np.asarray(obs.x_rows, dtype=float), obs.feature_names,
+                    anc,
+                    np.asarray(obs.x_rows, dtype=float),
+                    obs.feature_names,
+                    role_map=cand_th._effective_role_map(anc, anc_fit_domain),
+                    concept_registry=anc_fit_ctx["concept_registry"],
+                    concept_param_bindings=anc_fit_ctx["parameter_bindings"],
                 )
             anc.version += 1
             cand_th.upsert_node(anc)
@@ -4312,24 +4436,39 @@ class DialecticalRevisionEngine:
         initial_rmse: float,
         *,
         source_node_ids: tuple[str, ...] = (),
+        target_domain_override: str | None = None,
+        target_batches_override: list[WorldObservation] | None = None,
+        declared_features_override: tuple[str, ...] | None = None,
     ) -> list[CandidateProposal]:
-        """`U2.1` Concept -> Wormhole Instantiation (`L_t -> W_t`): instantiate active `C_1` / `C_2(C_1)` on `obs.domain`."""
+        """`U2.1` Concept -> Wormhole Instantiation (`L_t -> W_t`): instantiate active `C_1` / `C_2(C_1)` on target domain."""
         if "Unify" not in self.allowed_actions or obs.is_interventional or not obs.x_rows:
             return []
         active_concepts = theory.active_concept_index()
         if not active_concepts:
             return []
+        eff_domain = target_domain_override if (target_domain_override and target_domain_override != "*") else obs.domain
         c_nid_map = theory.concept_node_id_map()
-        domain_obls = [
-            obl
-            for obl in theory.obligations.values()
-            if obl.domain == obs.domain
-            and obl.evidence_id != obs.evidence_id
-            and obl.epistemic_status in {"explained", "reinterpreted"}
-        ]
-        target_batches = [obl.observation for obl in domain_obls] + [obs]
-        n_target_feats = len(obs.feature_names)
-        x_obs_arr = np.asarray(obs.x_rows, dtype=float).reshape(len(obs.x_rows), n_target_feats)
+        if target_batches_override is not None:
+            target_batches = [b for b in target_batches_override if b.x_rows]
+        else:
+            domain_obls = [
+                obl
+                for obl in theory.obligations.values()
+                if obl.domain == eff_domain
+                and obl.evidence_id != obs.evidence_id
+                and obl.epistemic_status in {"explained", "reinterpreted"}
+            ]
+            target_batches = [obl.observation for obl in domain_obls] + ([obs] if eff_domain == obs.domain else [])
+        if not target_batches:
+            return []
+        eff_features = (
+            tuple(declared_features_override)
+            if declared_features_override
+            else tuple(target_batches[-1].feature_names)
+        )
+        n_target_feats = len(eff_features)
+        ref_batch = target_batches[-1]
+        x_obs_arr = np.asarray(ref_batch.x_rows, dtype=float).reshape(len(ref_batch.x_rows), len(ref_batch.feature_names))
 
         # Prefer higher-order concepts `C_2(C_1)` and already transfer-validated concepts
         ordered_c = sorted(
@@ -4347,9 +4486,9 @@ class DialecticalRevisionEngine:
             k = len(c_obj.input_roles)
             if k == 0 or k > n_target_feats or k > 4:
                 continue
-            # Skip if `obs.domain` already instantiates `c_obj` (refutations of an already-bound concept
+            # Skip if `eff_domain` already instantiates `c_obj` (refutations of an already-bound concept
             # must go through `AncestorReweight`/`Generalize` cascade or higher-order lifting, never private re-scaling)
-            dom_active = theory.active_nodes(obs.domain)
+            dom_active = theory.active_nodes(eff_domain)
             if not source_node_ids and any(
                 c_obj.concept_id in extract_node_called_concepts(nd) for nd in dom_active
             ):
@@ -4358,7 +4497,7 @@ class DialecticalRevisionEngine:
             c_node = theory.nodes[c_nid]
             r_names = [f"__r{idx}" for idx in range(k)]
             best_l3: tuple[float, dict[str, Any], dict[str, Any], str, int, float] | None = None
-            for perm in permutations(obs.feature_names, k):
+            for perm in permutations(eff_features, k):
                 l3_cand = self._fit_l3_wormhole_morphism(
                     theory, c_node, list(c_obj.input_roles), r_names, perm, target_batches
                 )
@@ -4370,6 +4509,7 @@ class DialecticalRevisionEngine:
                 continue
 
             _, l3_in, l3_out, l3_kind, l3_k_free, l3_rmse = best_l3
+            eff_tol = float(ref_batch.tolerance)
             if (
                 self.epistemic_scoring_mode == UNIFIED_NLL_MDL_MODE
                 and not source_node_ids
@@ -4383,7 +4523,7 @@ class DialecticalRevisionEngine:
                 col_1d = str((l3_in.get("role_map") or {}).get("__r0", ""))
                 if col_1d and all(col_1d in b.feature_names for b in target_batches):
                     _, _, lin_prop_mr = _fit_basis_across_batches([col_1d], target_batches)
-                    if lin_prop_mr <= 0.12 and lin_prop_mr * obs.tolerance <= l3_rmse + 0.03 * obs.tolerance:
+                    if lin_prop_mr <= 0.12 and lin_prop_mr * eff_tol <= l3_rmse + 0.03 * eff_tol:
                         # Target snippet lies strictly inside the origin tangent regime (zero observable curvature);
                         # deferring nonlinear concept commitment avoids false-commonality merge under underdetermination.
                         continue
@@ -4401,7 +4541,7 @@ class DialecticalRevisionEngine:
                 and cand_th._effective_wormhole_status(wh) != "revoked"
                 and wh.target_node_id in cand_th.nodes
                 and cand_th.nodes[wh.target_node_id].epistemic_status == "active"
-            } | {obs.domain}
+            } | {eff_domain}
             next_c_status = c_obj.epistemic_status
             if len(bound_domains) >= 3:
                 next_c_status = "active"
@@ -4413,13 +4553,13 @@ class DialecticalRevisionEngine:
                 cand_th.register_concept_node(c_live, node_id=c_nid)
 
             demoted_nodes: list[TheoryNode] = []
-            for old_t in cand_th.active_nodes(obs.domain):
+            for old_t in cand_th.active_nodes(eff_domain):
                 old_t.epistemic_status = "limiting_case"
                 old_t.version += 1
                 cand_th.upsert_node(old_t)
                 demoted_nodes.append(theory.nodes[old_t.node_id])
 
-            target_id = self._next_node_id(theory, f"inst_{obs.domain}")
+            target_id = self._next_node_id(theory, f"inst_{eff_domain}")
             for dt in demoted_nodes:
                 cand_th.nodes[dt.node_id].limiting_case_of = target_id
                 cand_th.upsert_node(cand_th.nodes[dt.node_id])
@@ -4428,17 +4568,17 @@ class DialecticalRevisionEngine:
                 cand_th,
                 contract=c_live,
                 target_id=target_id,
-                domain=obs.domain,
+                domain=eff_domain,
                 in_map=l3_in,
                 out_map=l3_out,
                 morphism_kind=l3_kind,
                 hop_rmse=l3_rmse,
-                tolerance=obs.tolerance,
+                tolerance=eff_tol,
                 step_index=obs.step_index,
                 donor_rows=donor_rows,
                 source_evidence_ids=donor_eids,
                 x_ref=x_obs_arr,
-                feature_names=obs.feature_names,
+                feature_names=ref_batch.feature_names,
             )
             ok_rt, _ = self._verify_concept_roundtrip_and_stability(cand_th, tgt_node, target_batches)
             if not ok_rt:
@@ -4841,16 +4981,16 @@ class DialecticalRevisionEngine:
         return proposals
 
     @staticmethod
-    def _concept_body_has_free_multiplicative_scale(
+    def _detect_free_multiplicative_scale_param(
         body_ir: str,
         input_roles: tuple[str, ...],
         p_names: tuple[str, ...],
         p_bounds: dict[str, tuple[float, float]],
         concept_registry: dict[str, ConceptContract],
-    ) -> bool:
-        """Detect whether `body_ir` carries a free multiplicative scale parameter (`G3` reference gauge)."""
+    ) -> str | None:
+        """Return the parameter name carrying a free multiplicative output scale symmetry, or `None` (`G3`/`P1-02`)."""
         if not p_names:
-            return False
+            return None
         probe_pts = np.asarray([0.37, 1.13, 2.41], dtype=float)
         base_env: dict[str, Any] = {
             in_r: probe_pts + 0.19 * float(idx)
@@ -4899,8 +5039,25 @@ class DialecticalRevisionEngine:
                 and float(np.max(np.abs(y0))) <= 1e-9 * max(1.0, scale_y1)
                 and float(np.max(np.abs(y2 - 2.0 * y1))) <= 1e-7 * max(1.0, scale_y1)
             ):
-                return True
-        return False
+                return pn
+        return None
+
+    @classmethod
+    def _concept_body_has_free_multiplicative_scale(
+        cls,
+        body_ir: str,
+        input_roles: tuple[str, ...],
+        p_names: tuple[str, ...],
+        p_bounds: dict[str, tuple[float, float]],
+        concept_registry: dict[str, ConceptContract],
+    ) -> bool:
+        """Detect whether `body_ir` carries a free multiplicative scale parameter (`G3` reference gauge)."""
+        return (
+            cls._detect_free_multiplicative_scale_param(
+                body_ir, input_roles, p_names, p_bounds, concept_registry
+            )
+            is not None
+        )
 
     def _joint_revise_shared_concept(
         self,
@@ -5514,17 +5671,16 @@ class DialecticalRevisionEngine:
         _, win_p_opt, win_updates = best_cascade
         cand_th = theory.clone()
         attach_u3_meta = bool(theory.generation_index > 0 or theory.lineage_id)
-        attach_gauge = bool(attach_u3_meta or external_patch is not None or body_has_free_scale or any_non_wormhole_caller)
         ref_gauge = (
             build_reference_gauge(
                 ref_domain,
                 pin_input_scale=True,
-                pin_output_scale=bool(body_has_free_scale or any_wormhole_caller),
+                pin_output_scale=True,
             )
-            if attach_gauge
-            else deepcopy(c_orig.reference_gauge)
+            if body_has_free_scale
+            else {}
         )
-        cand_th.verification_receipts.record(
+        joint_rec = cand_th.verification_receipts.record(
             "external_concept_patch" if external_patch is not None else "host_concept_minted",
             evidence_id=obs.evidence_id,
             candidate_id=f"concept:{target_cid}",
@@ -5580,9 +5736,17 @@ class DialecticalRevisionEngine:
                         output_mapping=new_out,
                         preservation_contract={
                             **wh_live.preservation_contract,
+                            "guarantees_valid": True,
+                            "requires_verification_receipt": True,
                             "hop_error_budget": float(upd["max_rmse"]),
                             "commutativity_error_bound": float(upd["max_rmse"]),
+                            "empirical_transport_error": float(upd["max_rmse"]),
+                            "certification_mode": "empirical_transport_only",
+                            "commutativity_certified": False,
+                            "certified_source_version": int(src_live.version),
+                            "certified_target_version": int(nd_live.version),
                         },
+                        verification_receipt_ids=[str(joint_rec)],
                         epistemic_status="validated",
                     )
                 )
@@ -6071,6 +6235,8 @@ class DialecticalRevisionEngine:
             if raw_cs.get("epistemic_status") in {"deprecated", "refuted", "archived"} or raw_cs.get("lifecycle_state") in {"deprecated", "archived"}:
                 raise ValueError("External patch cannot propose a deprecated, refuted, or archived ConceptContract")
             raw_cs["epistemic_status"] = "candidate"
+            # Strip untrusted external `reference_gauge`; host computes canonical gauge iff scale symmetry exists (`P1-02`)
+            raw_cs["reference_gauge"] = {}
             p_names = tuple(str(x) for x in (raw_cs.get("parameter_names") or ()))
             raw_pvals = dict(raw_cs.get("parameter_values") or {})
             raw_pbounds = dict(raw_cs.get("parameter_constraints") or {})
@@ -6247,6 +6413,28 @@ class DialecticalRevisionEngine:
                 raise ValueError("External ConceptContract could not be fitted on observation batches")
 
             _, fit_rmse, p_fitted, sx0_f, sy_f, ty_f, win_perm = best_ext_fit
+            scale_param_ext = self._detect_free_multiplicative_scale_param(
+                c_draft.body_ir,
+                c_draft.input_roles,
+                c_draft.parameter_names,
+                p_bounds_fit,
+                active_c,
+            )
+            ref_gauge_ext: dict[str, Any] = {}
+            if scale_param_ext is not None:
+                absorbed_val = float(p_fitted[scale_param_ext]) * float(sy_f)
+                lo_sp, hi_sp = p_bounds_fit[scale_param_ext]
+                if lo_sp - 1e-9 <= absorbed_val <= hi_sp + 1e-9:
+                    p_fitted = {
+                        **p_fitted,
+                        scale_param_ext: float(np.clip(absorbed_val, lo_sp, hi_sp)),
+                    }
+                    sy_f = 1.0
+                    ref_gauge_ext = build_reference_gauge(
+                        target_domain,
+                        pin_input_scale=True,
+                        pin_output_scale=True,
+                    )
             host_trusted_eids = tuple(dict.fromkeys(b.evidence_id for b in batches if b.x_rows))
             attach_u3_meta = bool(theory.generation_index > 0 or theory.lineage_id)
             c_verified = replace(
@@ -6256,6 +6444,7 @@ class DialecticalRevisionEngine:
                 source_evidence_ids=host_trusted_eids,
                 source_wormhole_ids=(),
                 verification_receipt_ids=(),
+                reference_gauge=ref_gauge_ext,
                 introduced_generation=int(theory.generation_index) if attach_u3_meta else 0,
                 minted_by="external_proposer" if attach_u3_meta else "",
             )
@@ -6278,7 +6467,11 @@ class DialecticalRevisionEngine:
                 "shifts": {},
             }
             out_map_ext = {"scale": sy_f, "shift": ty_f}
-            k_free_ext = len(c_verified.parameter_names) + 1 + (1 if abs(ty_f) > 1e-9 else 0)
+            k_free_ext = (
+                len(c_verified.parameter_names)
+                + (0 if abs(sy_f - 1.0) <= 1e-9 else 1)
+                + (1 if abs(ty_f) > 1e-9 else 0)
+            )
         elif patch.wormhole_specs:
             wh_s0 = patch.wormhole_specs[0]
             src_nid_s = str(wh_s0.get("source_node_id", ""))
@@ -6288,7 +6481,15 @@ class DialecticalRevisionEngine:
             cid_s = str(raw_c_s.get("concept_id", ""))
             if cid_s not in active_c:
                 raise ValueError(f"Concept {cid_s!r} is not active/executable")
-            return self._propose_concept_instantiate(theory, obs, initial_rmse, source_node_ids=(src_nid_s,))
+            return self._propose_concept_instantiate(
+                theory,
+                obs,
+                initial_rmse,
+                source_node_ids=(src_nid_s,),
+                target_domain_override=target_domain,
+                target_batches_override=batches,
+                declared_features_override=declared_features,
+            )
         else:
             raise ValueError("External concept patch requires concept_spec or wormhole_specs")
 
@@ -7810,10 +8011,22 @@ class DialecticalRevisionEngine:
             if self.active_disambiguation_mode == "predictive_underdetermination"
             else 2.2
         )
+        scale_s_o = max(float(obs.tolerance), 1e-6)
+        norm_dis = float(max_dis) / scale_s_o
+        rem_q = self.remaining_active_query_budget(theory, obs)
         m12_wrapper = getattr(self, "_m12_policy_wrapper_ref", None)
         if m12_wrapper is not None and hasattr(m12_wrapper, "should_trigger_active_query"):
-            rem_q = max(0, int(self.max_active_queries) - int(self.effective_active_queries_used(theory)))
             if not m12_wrapper.should_trigger_active_query(
+                {
+                    "theory": theory,
+                    "obs": obs,
+                    "pre_disagreement": float(max_dis),
+                    "normalized_disagreement": norm_dis,
+                    "scale_s_o": scale_s_o,
+                    "remaining_budget": rem_q,
+                    "default_threshold": float(thresh_mult * obs.tolerance),
+                    "default_normalized_threshold": float(thresh_mult),
+                },
                 theory=theory,
                 obs=obs,
                 pre_disagreement=float(max_dis),
@@ -7900,8 +8113,8 @@ class DialecticalRevisionEngine:
             )
             return q_obs, q_obl, max_dis, pool_rows, c1, c2
 
-        # Check authoritative remaining budget BEFORE invoking oracle (`G3` / `P0-03`)!
-        if self.effective_active_queries_used(theory) >= self.max_active_queries:
+        # Check authoritative remaining budget BEFORE invoking oracle (`G3` / `P0-03` / `P1-08`)!
+        if self.remaining_active_query_budget(theory, obs) <= 0:
             return None
 
         # Reserve attempt & requested rows BEFORE calling `active_query_oracle`!
@@ -7912,6 +8125,7 @@ class DialecticalRevisionEngine:
             "ledger_key": ledger_key,
             "evidence_id": obs.evidence_id,
             "step_index": int(obs.step_index),
+            "generation_index": int(getattr(theory, "generation_index", 0)),
             "domain": obs.domain,
             "feature_names": list(obs.feature_names),
             "query_x": [list(r) for r in query_x],
@@ -8889,6 +9103,431 @@ class DialecticalRevisionEngine:
         with RevisionTransaction(theory) as tx:
             return self._revise_in_transaction(theory, obs, tx, t_start, pre_sha=pre_sha, pre_count=pre_count)
 
+    @staticmethod
+    def _evaluate_wormhole_edge_transport(
+        theory: GlobalTheoryState,
+        edge: GeneralizedWormhole,
+        feature_names: tuple[str, ...],
+        x_arr: np.ndarray,
+    ) -> np.ndarray:
+        """Compute direct transported prediction `O_W(f_A(I_W(x)))` across `edge` (`P0-02` / `P1-06`)."""
+        s_nd = theory.nodes[edge.source_node_id]
+        t_nd = theory.nodes[edge.target_node_id]
+        n_rows = x_arr.shape[0]
+        if n_rows == 0:
+            return np.zeros(0, dtype=float)
+        env_t = build_feature_env(feature_names, x_arr, theory._effective_role_map(t_nd, t_nd.domain))
+        exec_ctx = theory.execution_context(domain=t_nd.domain, node_id=t_nd.node_id)
+
+        if s_nd.layer_role == "concept":
+            raw_c = s_nd.metadata.get("concept_contract")
+            if not isinstance(raw_c, dict):
+                raise ValueError(f"Concept node {s_nd.node_id!r} missing concept_contract")
+            c_obj = ConceptContract.from_dict(raw_c)
+            if not c_obj.is_executable:
+                raise ValueError(f"Concept {c_obj.concept_id!r} is not executable")
+            canon_roles = tuple(f"__r{i}" for i in range(len(c_obj.input_roles)))
+            d_to_tgt, _, d_sc, d_sh = resolve_canonical_wormhole_bindings(
+                c_obj.input_roles,
+                canon_roles,
+                edge.input_mapping,
+                source_feature_map=s_nd.feature_role_map,
+                node_id=t_nd.node_id,
+            )
+            c_env: dict[str, Any] = {}
+            for role_name in c_obj.input_roles:
+                tgt_col = d_to_tgt[role_name]
+                if tgt_col not in env_t:
+                    raise KeyError(f"Missing target feature {tgt_col!r} for concept wormhole {edge.wormhole_id!r}")
+                c_env[role_name] = float(d_sc[role_name]) * np.asarray(env_t[tgt_col], dtype=float) + float(d_sh[role_name])
+            call_expr = f"{c_obj.concept_id}(" + ", ".join(c_obj.input_roles) + ")"
+            raw_pred = np.asarray(
+                np.broadcast_to(
+                    evaluate_basis_term(
+                        call_expr,
+                        c_env,
+                        strict=True,
+                        concept_registry=exec_ctx["concept_registry"],
+                        concept_param_bindings=exec_ctx["parameter_bindings"],
+                    ),
+                    (n_rows,),
+                ),
+                dtype=float,
+            )
+        else:
+            s_vars, canon_roles = theory._infer_wormhole_source_roles(s_nd, edge.input_mapping)
+            if not s_vars:
+                raise ValueError(f"Cannot infer source variable roles on {s_nd.node_id!r} for {edge.wormhole_id!r}")
+            d_to_tgt, _, d_sc, d_sh = resolve_canonical_wormhole_bindings(
+                s_vars,
+                canon_roles,
+                edge.input_mapping,
+                source_feature_map=s_nd.feature_role_map,
+                node_id=t_nd.node_id,
+            )
+            src_col_names: list[str] = []
+            src_cols: list[np.ndarray] = []
+            for sv in s_vars:
+                tgt_col = d_to_tgt[sv]
+                if tgt_col not in env_t:
+                    raise KeyError(f"Missing target feature {tgt_col!r} for wormhole {edge.wormhole_id!r}")
+                z_col = float(d_sc[sv]) * np.asarray(env_t[tgt_col], dtype=float) + float(d_sh[sv])
+                src_col_names.append(str(s_nd.feature_role_map.get(sv, sv)))
+                src_cols.append(z_col)
+            z_mat = np.column_stack(src_cols) if src_cols else np.zeros((n_rows, 0), dtype=float)
+            raw_pred = theory.evaluate_single_node(
+                s_nd,
+                s_nd.domain,
+                tuple(src_col_names),
+                z_mat,
+                is_interventional=False,
+                strict=True,
+            )
+
+        sy = float(edge.output_mapping.get("scale", 1.0))
+        ty = float(edge.output_mapping.get("shift", 0.0))
+        out = sy * np.asarray(raw_pred, dtype=float) + ty
+        if not np.all(np.isfinite(out)):
+            raise ValueError(f"Non-finite wormhole transport output on {edge.wormhole_id!r}")
+        return out
+
+    def _recertify_stale_wormholes_with_independent_witnesses(
+        self,
+        win_th: GlobalTheoryState,
+        *,
+        evidence_id: str,
+    ) -> None:
+        """Re-certify stale/rebound wormholes ONLY via direct transport on independent target witnesses (`P0-02` / `P1-06`)."""
+        stale_items = sorted(
+            win_th.wormholes.items(),
+            key=lambda item: (1 if item[1].composed_from_ids else 0, item[0]),
+        )
+        for wid, _ in stale_items:
+            live_edge = win_th.wormholes[wid]
+            is_rebound_cand = (
+                live_edge.epistemic_status == "candidate"
+                and bool((live_edge.structure_mapping or {}).get("stale_rebound_unverified", False))
+            )
+            if live_edge.epistemic_status != "stale_requires_reverify" and not is_rebound_cand:
+                continue
+
+            s_nd = win_th.nodes.get(live_edge.source_node_id)
+            t_nd = win_th.nodes.get(live_edge.target_node_id)
+            comps_ok = all(
+                cid in win_th.wormholes and win_th.wormholes[cid].has_certified_cross_domain_transport
+                for cid in live_edge.composed_from_ids
+            )
+            if (
+                not comps_ok
+                or bool((live_edge.structure_mapping or {}).get("unresolved_upstream_guard", False))
+                or s_nd is None
+                or t_nd is None
+                or s_nd.epistemic_status != "active"
+                or t_nd.epistemic_status != "active"
+            ):
+                win_th.wormholes[wid] = replace(
+                    live_edge,
+                    preservation_contract={
+                        **deepcopy(live_edge.preservation_contract),
+                        "guarantees_valid": False,
+                        "requires_verification_receipt": True,
+                    },
+                    verification_receipt_ids=[],
+                )
+                continue
+
+            # Check role compatibility safely (`P1-06`: never raise unhandled exception on donor signature change!)
+            role_ok = True
+            try:
+                if s_nd.layer_role == "concept":
+                    raw_c_chk = s_nd.metadata.get("concept_contract") or {}
+                    c_chk = ConceptContract.from_dict(raw_c_chk)
+                    resolve_canonical_wormhole_bindings(
+                        c_chk.input_roles,
+                        tuple(f"__r{i}" for i in range(len(c_chk.input_roles))),
+                        live_edge.input_mapping,
+                        source_feature_map=s_nd.feature_role_map,
+                        node_id=t_nd.node_id,
+                    )
+                else:
+                    sv_chk, cr_chk = win_th._infer_wormhole_source_roles(s_nd, live_edge.input_mapping)
+                    if not sv_chk:
+                        role_ok = False
+                    else:
+                        resolve_canonical_wormhole_bindings(
+                            sv_chk,
+                            cr_chk,
+                            live_edge.input_mapping,
+                            source_feature_map=s_nd.feature_role_map,
+                            node_id=t_nd.node_id,
+                        )
+            except (KeyError, ValueError, TypeError, SyntaxError):
+                role_ok = False
+
+            if not role_ok:
+                win_th.wormholes[wid] = replace(
+                    live_edge,
+                    structure_mapping={
+                        **deepcopy(live_edge.structure_mapping or {}),
+                        "role_binding_incompatible": True,
+                    },
+                    preservation_contract={
+                        **deepcopy(live_edge.preservation_contract),
+                        "guarantees_valid": False,
+                        "requires_verification_receipt": True,
+                    },
+                    verification_receipt_ids=[],
+                )
+                continue
+
+            # Gather independent public observations on `t_nd.domain` (`len > 0` mandatory — `all([])` forbidden!)
+            dom_obls = [
+                obl
+                for obl in win_th.obligations.values()
+                if obl.domain == t_nd.domain
+                and obl.observation.x_rows
+                and not obl.observation.is_interventional
+            ]
+            combined_guard = [*list(t_nd.scope_guard), *list(live_edge.applicability_guard)]
+            rmap_t = win_th._effective_role_map(t_nd, t_nd.domain)
+            is_synced_proxy = bool(
+                t_nd.metadata.get("wormhole_sync_donor")
+                and str(t_nd.metadata.get("bound_wormhole_id", "")) == wid
+            )
+
+            witness_eids: list[str] = []
+            max_trans_rmse = 0.0
+            max_comm_rmse = 0.0
+            all_witnesses_passed = True
+
+            for obl_t in dom_obls:
+                b_obs = obl_t.observation
+                xb_full = np.asarray(b_obs.x_rows, dtype=float).reshape(len(b_obs.x_rows), len(b_obs.feature_names))
+                yb_full = np.asarray(b_obs.y_values, dtype=float)
+                if combined_guard:
+                    try:
+                        g_mask = evaluate_scope_guard_mask(combined_guard, b_obs.feature_names, xb_full, feature_role_map=rmap_t)
+                    except (KeyError, ValueError, TypeError, ArithmeticError):
+                        all_witnesses_passed = False
+                        break
+                    if not np.any(g_mask):
+                        continue
+                    xb = xb_full[g_mask]
+                    yb = yb_full[g_mask]
+                else:
+                    xb = xb_full
+                    yb = yb_full
+                try:
+                    y_trans = self._evaluate_wormhole_edge_transport(win_th, live_edge, b_obs.feature_names, xb)
+                except (ArithmeticError, KeyError, ValueError, TypeError, SyntaxError):
+                    all_witnesses_passed = False
+                    break
+                trans_rmse = float(np.sqrt(np.mean((y_trans - yb) ** 2)))
+                if not math.isfinite(trans_rmse) or trans_rmse > float(b_obs.tolerance) + 1e-12:
+                    all_witnesses_passed = False
+                    break
+                max_trans_rmse = max(max_trans_rmse, trans_rmse)
+
+                if not is_synced_proxy:
+                    try:
+                        y_indep = win_th.evaluate_single_node(
+                            t_nd, b_obs.domain, b_obs.feature_names, xb, is_interventional=False, strict=True
+                        )
+                    except (ArithmeticError, KeyError, ValueError, TypeError, SyntaxError):
+                        all_witnesses_passed = False
+                        break
+                    comm_rmse = float(np.sqrt(np.mean((y_indep - y_trans) ** 2)))
+                    if not math.isfinite(comm_rmse) or comm_rmse > float(b_obs.tolerance) + 1e-12:
+                        all_witnesses_passed = False
+                        break
+                    max_comm_rmse = max(max_comm_rmse, comm_rmse)
+                witness_eids.append(obl_t.evidence_id)
+
+            if not witness_eids or not all_witnesses_passed:
+                win_th.wormholes[wid] = replace(
+                    live_edge,
+                    preservation_contract={
+                        **deepcopy(live_edge.preservation_contract),
+                        "guarantees_valid": False,
+                        "requires_verification_receipt": True,
+                    },
+                    verification_receipt_ids=[],
+                )
+                continue
+
+            cert_mode = "empirical_transport_only" if is_synced_proxy else "independent_commutativity"
+            eff_comm_bound = max_trans_rmse if is_synced_proxy else max_comm_rmse
+            rec_ev = win_th.verification_receipts.record(
+                "wormhole_edge_reverified",
+                evidence_id=evidence_id,
+                wormhole_id=wid,
+                source_node_id=s_nd.node_id,
+                source_node_version=s_nd.version,
+                target_node_id=t_nd.node_id,
+                target_node_version=t_nd.version,
+                witness_evidence_ids=witness_eids,
+                certification_mode=cert_mode,
+                empirical_transport_error=round(max_trans_rmse, 8),
+            )
+            new_struct_map = {
+                k_s: v_s
+                for k_s, v_s in deepcopy(live_edge.structure_mapping).items()
+                if k_s not in {"stale_rebound_unverified", "role_binding_incompatible"}
+            }
+            if live_edge.composed_from_ids:
+                new_struct_map["component_digests"] = {
+                    cid: win_th.wormholes[cid].semantic_digest()
+                    for cid in live_edge.composed_from_ids
+                }
+            new_pres = {
+                **deepcopy(live_edge.preservation_contract),
+                "guarantees_valid": True,
+                "requires_verification_receipt": True,
+                "hop_error_budget": float(max_trans_rmse),
+                "commutativity_error_bound": float(eff_comm_bound),
+                "empirical_transport_error": float(max_trans_rmse),
+                "certification_mode": cert_mode,
+                "commutativity_certified": bool(not is_synced_proxy),
+                "certified_source_version": int(s_nd.version),
+                "certified_target_version": int(t_nd.version),
+            }
+            try:
+                win_th.register_wormhole(
+                    replace(
+                        live_edge,
+                        source_node_version=s_nd.version,
+                        target_node_version=t_nd.version,
+                        structure_mapping=new_struct_map,
+                        preservation_contract=new_pres,
+                        epistemic_status="validated",
+                        source_evidence_ids=list(dict.fromkeys([*live_edge.source_evidence_ids, *witness_eids])),
+                        verification_receipt_ids=[str(rec_ev)],
+                        version=live_edge.version + 1,
+                    ),
+                    sync_forest=True,
+                    sync_peer_lists=False,
+                )
+            except (KeyError, ValueError, TypeError):
+                win_th.wormholes[wid] = replace(
+                    live_edge,
+                    preservation_contract={
+                        **deepcopy(live_edge.preservation_contract),
+                        "guarantees_valid": False,
+                        "requires_verification_receipt": True,
+                    },
+                    verification_receipt_ids=[],
+                )
+        win_th._cascade_wormhole_dependencies()
+
+    def _finalize_step_decision_transitions(
+        self,
+        *,
+        theory: GlobalTheoryState,
+        obs: WorldObservation,
+        post_intake_sha: str,
+        pre_concepts: dict[str, int],
+        pre_receipt_idx: int,
+        evaluated: list[CandidateProposal],
+        reported_action: str,
+        eff_op_out: str,
+        primary_node_id: str,
+        query_obs: WorldObservation | None,
+        active_queries_issued: int,
+        pre_disagreement_val: float,
+        post_disagreement_val: float,
+        elapsed_ms: float,
+    ) -> list[dict[str, Any]]:
+        """Assemble post-intake 37-D `decision_transitions` records for U3 / policy-guided runs (`P1-05`)."""
+        m12_wrapper = getattr(self, "_m12_policy_wrapper_ref", None)
+        u3_active = bool(
+            (m12_wrapper is not None and getattr(m12_wrapper, "_pending_step_decision", None) is not None)
+            or theory.generation_index > 0
+            or bool(theory.lineage_id)
+        )
+        if not u3_active:
+            return []
+
+        pending = None
+        if m12_wrapper is not None:
+            raw_pend = getattr(m12_wrapper, "_pending_step_decision", None)
+            if isinstance(raw_pend, dict) and raw_pend.get("evidence_id") == obs.evidence_id:
+                pending = deepcopy(raw_pend)
+            setattr(m12_wrapper, "_pending_step_decision", None)
+
+        final_obl = theory.obligations.get(obs.evidence_id)
+        exec_c_vers = dict(final_obl.bound_concept_versions) if final_obl is not None else {}
+        post_concepts = {cid: c.version for cid, c in theory.active_concept_index().items()}
+        minted_c_vers = {
+            cid: int(ver)
+            for cid, ver in sorted(post_concepts.items())
+            if cid not in pre_concepts or int(ver) > int(pre_concepts[cid])
+        }
+        new_events = theory.verification_receipts.events[pre_receipt_idx:]
+        explain_calls = sum(1 for e in new_events if e.get("kind") == "explain_obligation")
+        cand_eval_calls = sum(1 for e in new_events if e.get("kind") == "candidate_eval")
+        scale_s_o = max(float(obs.tolerance), 1e-6)
+        passed = bool(final_obl is not None and _observation_passed(final_obl))
+
+        feat_vec: list[float] = []
+        pol_dig = ""
+        elig_acts: list[str] = sorted(self.allowed_actions)
+        sel_meta = (
+            "AcquireObservation"
+            if active_queries_issued > 0
+            else (
+                "ExploreStructure"
+                if eff_op_out in {"InventOperator", "ConceptLift", "RetrospectiveRelift", "ConceptCompose", "Generalize", "Unify"}
+                else "VerifyOrReuse"
+            )
+        )
+        bud_before: dict[str, Any] = {
+            "remaining_active_queries": self.remaining_active_query_budget(theory, obs),
+        }
+        if pending is not None:
+            feat_vec = [float(v) for v in (pending.get("executed_feature_vector") or ())]
+            pol_dig = str(pending.get("policy_digest", ""))
+            elig_acts = list(pending.get("eligible_actions") or elig_acts)
+            sel_meta = str(pending.get("selected_meta_action") or sel_meta)
+            bud_before = deepcopy(pending.get("budget_before") or bud_before)
+
+        return [
+            {
+                "decision_id": f"dec:{obs.evidence_id}:{int(obs.step_index)}",
+                "step_index": int(obs.step_index),
+                "evidence_id": str(obs.evidence_id),
+                "domain": str(obs.domain),
+                "pre_state_digest": str(post_intake_sha),
+                "policy_digest": pol_dig,
+                "executed_feature_vector": feat_vec,
+                "eligible_actions": elig_acts,
+                "selected_meta_action": sel_meta,
+                "selected_action": str(eff_op_out or reported_action),
+                "reported_action": str(reported_action),
+                "selected_target": str(primary_node_id),
+                "budget_before": bud_before,
+                "actual_action_cost": {
+                    "explain_obligation_calls": int(explain_calls),
+                    "candidate_eval_calls": int(cand_eval_calls),
+                    "active_queries_issued": int(active_queries_issued),
+                    "elapsed_ms": round(float(elapsed_ms), 4),
+                },
+                "acquired_evidence_ids": (
+                    [str(query_obs.evidence_id)] if (active_queries_issued > 0 and query_obs is not None) else []
+                ),
+                "generated_candidate_ids": [str(p.primary_node_id) for p in evaluated],
+                "executed_concept_versions": exec_c_vers,
+                "minted_concept_versions": minted_c_vers,
+                "accepted_structure_changes": bool(reported_action not in {"Reuse", "NoChange"}),
+                "post_state_digest": theory.theory_sha256(),
+                "outcome_status": "validated" if passed else "unresolved",
+                "final_rmse": float(final_obl.residual_rmse) if (final_obl is not None and math.isfinite(final_obl.residual_rmse)) else None,
+                "tolerance": float(obs.tolerance),
+                "pre_disagreement": round(float(pre_disagreement_val), 6),
+                "normalized_pre_disagreement": round(float(pre_disagreement_val) / scale_s_o, 6),
+                "post_disagreement": round(float(post_disagreement_val), 6),
+            }
+        ]
+
     def _revise_in_transaction(
         self,
         theory: GlobalTheoryState,
@@ -8899,9 +9538,12 @@ class DialecticalRevisionEngine:
         pre_sha: str = "",
         pre_count: int = 0,
     ) -> M11StepReport:
+        pre_receipt_idx = len(theory.verification_receipts.events)
+        pre_concepts_map = {cid: c.version for cid, c in theory.active_concept_index().items()}
         d_view = self._build_decision_view_after_intake(
             theory, obs, pre_sha or theory.theory_sha256(), pre_count
         )
+        post_intake_sha = theory.theory_sha256()
         init_obl = d_view.initial_obligation
         initial_rmse = d_view.initial_rmse
         diagnosis = d_view.diagnosis
@@ -8979,6 +9621,22 @@ class DialecticalRevisionEngine:
                 reverified_cnt += 1
             tx.commit()
             elapsed_ms = (time.perf_counter() - t_start) * 1000.0
+            nochange_transitions = self._finalize_step_decision_transitions(
+                theory=theory,
+                obs=obs,
+                post_intake_sha=post_intake_sha,
+                pre_concepts=pre_concepts_map,
+                pre_receipt_idx=pre_receipt_idx,
+                evaluated=evaluated,
+                reported_action="NoChange",
+                eff_op_out="NoChange",
+                primary_node_id="",
+                query_obs=query_obs,
+                active_queries_issued=active_queries_issued,
+                pre_disagreement_val=pre_disagreement_val,
+                post_disagreement_val=post_disagreement_val,
+                elapsed_ms=elapsed_ms,
+            )
             return M11StepReport(
                 step_index=obs.step_index,
                 evidence_id=obs.evidence_id,
@@ -9005,6 +9663,7 @@ class DialecticalRevisionEngine:
                 incumbent_confirmed_alternative_refuted=False,
                 requested_operation="NoChange",
                 effective_operation="NoChange",
+                decision_transitions=nochange_transitions,
             )
 
         winner = min(valid, key=self._winner_key)
@@ -9043,67 +9702,11 @@ class DialecticalRevisionEngine:
         win_th.theory_version = theory.theory_version
         win_th.active_query_ledger = deepcopy(theory.active_query_ledger)
 
-        # Refresh verified GeneralizedWormholes in topological order (`U24-G7`: promote rebound `candidate` ONLY if obligations passed!)
-        stale_items = sorted(
-            win_th.wormholes.items(),
-            key=lambda item: (1 if item[1].composed_from_ids else 0, item[0]),
+        # Refresh verified GeneralizedWormholes in topological order via direct independent witness transport (`P0-02` / `P1-06`)
+        self._recertify_stale_wormholes_with_independent_witnesses(
+            win_th,
+            evidence_id=obs.evidence_id,
         )
-        for wid, wh_edge in stale_items:
-            live_edge = win_th.wormholes[wid]
-            is_rebound_cand = (
-                live_edge.epistemic_status == "candidate"
-                and bool((live_edge.structure_mapping or {}).get("stale_rebound_unverified", False))
-            )
-            if live_edge.epistemic_status == "stale_requires_reverify" or is_rebound_cand:
-                s_nd = win_th.nodes.get(live_edge.source_node_id)
-                t_nd = win_th.nodes.get(live_edge.target_node_id)
-                comps_ok = all(
-                    cid in win_th.wormholes and win_th.wormholes[cid].epistemic_status == "validated"
-                    for cid in live_edge.composed_from_ids
-                )
-                if (
-                    comps_ok
-                    and not bool((live_edge.structure_mapping or {}).get("unresolved_upstream_guard", False))
-                    and s_nd is not None
-                    and t_nd is not None
-                    and s_nd.epistemic_status == "active"
-                    and t_nd.epistemic_status == "active"
-                ):
-                    tgt_obls = [
-                        obl for obl in win_th.obligations.values()
-                        if t_nd.node_id in obl.explanation_path
-                    ]
-                    if (not is_rebound_cand or len(tgt_obls) > 0) and all(_observation_passed(obl) for obl in tgt_obls):
-                        new_struct_map = {
-                            k_s: v_s
-                            for k_s, v_s in deepcopy(live_edge.structure_mapping).items()
-                            if k_s != "stale_rebound_unverified"
-                        }
-                        if live_edge.composed_from_ids:
-                            new_struct_map["component_digests"] = {
-                                cid: win_th.wormholes[cid].semantic_digest()
-                                for cid in live_edge.composed_from_ids
-                            }
-                        max_emp_rmse = max((float(obl.residual_rmse) for obl in tgt_obls), default=0.05)
-                        new_pres = {
-                            **deepcopy(live_edge.preservation_contract),
-                            "guarantees_valid": True,
-                            "hop_error_budget": float(max_emp_rmse),
-                            "commutativity_error_bound": float(max_emp_rmse),
-                        }
-                        win_th.register_wormhole(
-                            replace(
-                                live_edge,
-                                source_node_version=s_nd.version,
-                                target_node_version=t_nd.version,
-                                structure_mapping=new_struct_map,
-                                preservation_contract=new_pres,
-                                epistemic_status="validated",
-                                version=live_edge.version + 1,
-                            ),
-                            sync_forest=True,
-                            sync_peer_lists=False,
-                        )
 
         # Record lightweight `candidate` wormholes between newly fitted domain predictor & compatible historical predictors (`U24-G5`)
         if self.retrospective_relifting_enabled and not obs.is_interventional:
@@ -9257,6 +9860,22 @@ class DialecticalRevisionEngine:
 
         final_obl = theory.obligations[obs.evidence_id]
         elapsed_ms = (time.perf_counter() - t_start) * 1000.0
+        step_transitions = self._finalize_step_decision_transitions(
+            theory=theory,
+            obs=obs,
+            post_intake_sha=post_intake_sha,
+            pre_concepts=pre_concepts_map,
+            pre_receipt_idx=pre_receipt_idx,
+            evaluated=evaluated,
+            reported_action=reported_action,
+            eff_op_out=eff_op_out,
+            primary_node_id=winner.primary_node_id,
+            query_obs=query_obs,
+            active_queries_issued=active_queries_issued,
+            pre_disagreement_val=pre_disagreement_val,
+            post_disagreement_val=post_disagreement_val,
+            elapsed_ms=elapsed_ms,
+        )
 
         return M11StepReport(
             step_index=obs.step_index,
@@ -9287,6 +9906,7 @@ class DialecticalRevisionEngine:
             epistemic_debt=step_debt,
             requested_operation=req_op_out,
             effective_operation=eff_op_out,
+            decision_transitions=step_transitions,
         )
 
     @staticmethod

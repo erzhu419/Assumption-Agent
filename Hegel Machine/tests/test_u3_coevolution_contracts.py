@@ -31,11 +31,13 @@ from hegel_machine.cognition.m11_contracts import (
     CONCEPT_LIFECYCLE_STATES,
     CONCEPT_SCOPE_TIERS,
     ConceptContract,
+    GeneralizedWormhole,
     PARAMETER_GAUGE_VERSION,
     SymbolicMechanism,
     TheoryNode,
     TheoryPatch,
     UNIFIED_NLL_MDL_MODE,
+    VALID_IN_SCOPE,
     WorldObservation,
     classify_concept_mint_provenance,
     evaluate_donor_corruption,
@@ -53,8 +55,11 @@ from hegel_machine.cognition.m11_revision_blanket import (
 from hegel_machine.cognition.m11_theory_state import (
     GlobalTheoryState,
     build_reference_gauge,
+    collect_public_evidence_delta,
     compute_delta_r_retro,
     evaluate_basis_term,
+    retain_evidence_on_frozen_structure,
+    retain_with_new_evidence,
     select_canonical_reference_domain,
 )
 from hegel_machine.cognition.m12_replay_kernel import (
@@ -63,10 +68,12 @@ from hegel_machine.cognition.m12_replay_kernel import (
     extract_engine_replay_config,
 )
 from hegel_machine.cognition.m12_revision_policy import (
+    EPISTEMIC_META_ACTIONS,
     PolicyGuidedRevisionEngine,
     U3_COEVOLUTION_OPERATOR_FAMILIES,
     U3_POLICY_FEATURE_NAMES,
     U3_POLICY_SCHEMA_V4,
+    extract_policy_state_features,
     generate_proposals_for_family,
     update_policy_from_generation_trajectories,
 )
@@ -1595,4 +1602,803 @@ def test_u3_integration_repro_clone_without_concepts_frozen_invent_and_subfamily
         include_concept_subfamilies=False,
     )
     assert all(cp.action == "Generalize" for cp in gen_pure)
+
+
+# ============================================================================
+# 7. Stage U3.2.1 One-Shot Closure: Adversarial & Counterexample Suite
+# ============================================================================
+
+
+def test_u321_p0_03_clone_isolation_and_full_checkpoint_digest() -> None:
+    """`P0-03`: Evaluation clones never mutate parent `verification_receipts` or `active_query_ledger`."""
+    th = GlobalTheoryState()
+    th.lineage_id = "u321_iso"
+    th.generation_index = 1
+    th.upsert_node(
+        TheoryNode(
+            node_id="law_a",
+            domain="dom_a",
+            layer_role="mid_mechanism",
+            claim="Linear law",
+            basis_terms=["x"],
+            weights=[2.0],
+        )
+    )
+    x = np.linspace(0.5, 2.5, 8).reshape(-1, 1)
+    obs0 = _make_obs("ev_0", "dom_a", ("x",), x, 2.0 * x[:, 0], step_index=0, tolerance=0.05)
+    th.append_observation(obs0)
+    th.explain_obligation(obs0, update_ledger=True)
+    pol = update_policy_from_generation_trajectories(None, [])
+
+    with pytest.raises(ValueError, match="Unsupported clone purpose"):
+        th.clone(purpose="unknown_mode")
+
+    # 1. Isolated evaluation & isolated branch clones keep parent full_checkpoint_digest bit-identical!
+    sha_before = th.full_checkpoint_digest(pol)
+    events_before = len(th.verification_receipts.events)
+    for iso_purpose in ("isolated_evaluation", "isolated_branch"):
+        eval_clone = th.clone(purpose=iso_purpose)
+        assert eval_clone.verification_receipts is not th.verification_receipts
+        assert eval_clone.active_query_ledger is not th.active_query_ledger
+        probe_obs = _make_obs("ev_probe_200", "dom_a", ("x",), x, 5.0 * x[:, 0], step_index=10, tolerance=0.05)
+        eval_clone.explain_obligation(probe_obs, update_ledger=True)
+        eval_clone.active_query_ledger["aq_probe"] = {"request_id": "aq_probe", "status": "failed", "requested_rows": 3}
+        eval_clone.persistent_epistemic_debt.append({"debt_id": "d_tmp", "kind": "explanation_debt", "status": "open"})
+        eng_eval = DialecticalRevisionEngine(arm="FullHegel")
+        eng_eval.hegel_step(eval_clone, probe_obs)
+
+    assert len(th.verification_receipts.events) == events_before
+    assert len(th.active_query_ledger) == 0
+    assert th.full_checkpoint_digest(pol) == sha_before
+
+    # 2. Default `purpose="revision_candidate"` still shares receipts & query ledger for candidate accounting
+    cand_clone = th.clone(purpose="revision_candidate")
+    assert cand_clone.verification_receipts is th.verification_receipts
+    assert cand_clone.active_query_ledger is th.active_query_ledger
+
+
+def test_u321_p0_01_public_evidence_delta_frozen_projection_and_idempotency() -> None:
+    """`P0-01`: `collect_public_evidence_delta`, `retain_evidence_on_frozen_structure`, and idempotency."""
+    x_col = np.linspace(0.5, 2.5, 8)
+    # Collinear training batch (`x1 == x0`), disambiguated by interventional active query!
+    x_train = np.column_stack([x_col, x_col])
+    y_train = 2.0 * x_col
+    obs_explore = _make_obs("ev_col_0", "dom_q", ("x0", "x1"), x_train, y_train, step_index=0, tolerance=0.05)
+
+    def _oracle_x1(
+        domain: str,
+        feature_names: tuple[str, ...],
+        query_rows: list[tuple[float, ...]],
+        is_interventional: bool = False,
+        intervened_var: str | None = None,
+    ) -> list[float]:
+        arr = np.asarray(query_rows, dtype=float)
+        return [float(2.0 * r[1]) for r in arr]
+
+    setattr(_oracle_x1, "replay_callback_id", "u321_test_oracle_x1")
+
+    h_before = GlobalTheoryState()
+    h_before.lineage_id = "u321_ev"
+    h_before.generation_index = 1
+    h_before.upsert_node(
+        TheoryNode(
+            node_id="frozen_wrong",
+            domain="dom_q",
+            layer_role="mid_mechanism",
+            claim="Frozen incumbent",
+            basis_terms=["x0"],
+            weights=[0.5],
+        )
+    )
+
+    h_after = h_before.clone(purpose="isolated_branch")
+    eng = DialecticalRevisionEngine(
+        arm="FullHegel",
+        epistemic_scoring_mode=UNIFIED_NLL_MDL_MODE,
+        active_disambiguation_mode="predictive_underdetermination",
+        active_query_oracle=_oracle_x1,
+        max_active_queries=2,
+        disagreement_tol_multiplier=1.2,
+    )
+    # Seed a failed query attempt + run live step with active query acquisition
+    h_after.active_query_ledger["aq_failed_0"] = {
+        "request_id": "aq_failed_0",
+        "ledger_key": "aq_failed_0",
+        "evidence_id": "ev_prior_fail",
+        "step_index": 0,
+        "generation_index": 1,
+        "requested_rows": 3,
+        "status": "failed",
+        "y_values": None,
+        "error": "oracle_timeout",
+    }
+    eng.hegel_step(h_after, obs_explore)
+    obs_extra = WorldObservation(
+        evidence_id="ev_aq_extra",
+        step_index=1,
+        domain="dom_q",
+        feature_names=("x0", "x1"),
+        x_rows=((1.0, 3.0), (2.0, 0.5)),
+        y_values=(6.0, 1.0),
+        tolerance=0.05,
+        is_interventional=True,
+        intervened_var="x0",
+    )
+    h_after.append_observation(obs_extra)
+    h_after.explain_obligation(obs_extra, update_ledger=True)
+
+    delta = collect_public_evidence_delta(h_before, h_after)
+    assert "ev_col_0" in delta["new_evidence_ids"]
+    assert "ev_aq_extra" in delta["new_evidence_ids"]
+    assert "aq_failed_0" in delta["new_active_query_ledger"]
+    assert delta["cost_summary"]["active_query_attempts_delta"] >= 1
+    assert delta["cost_summary"]["active_query_rows_delta"] >= 3
+
+    # 1. `00_Frozen` / `01_PolicyEvolution`: frozen structure + 100% accumulated evidence & failed query ledger!
+    frozen_next = retain_evidence_on_frozen_structure(h_before, h_after, actual_delta=delta)
+    assert frozen_next.nodes["frozen_wrong"].weights == [0.5]
+    assert set(delta["new_evidence_ids"]).issubset(frozen_next.obligations.keys())
+    assert "aq_failed_0" in frozen_next.active_query_ledger
+    assert any(d["status"] == "open" for d in frozen_next.persistent_epistemic_debt)
+
+    # 2. `10` / `11` rejected promotion: functional `retain_with_new_evidence(h_before, delta)` preserves everything
+    inc_with_facts = retain_with_new_evidence(h_before, delta)
+    assert set(delta["new_evidence_ids"]).issubset(inc_with_facts.obligations.keys())
+    assert inc_with_facts.active_query_attempts_used() == h_after.active_query_attempts_used()
+    assert len(h_before.obligations) == 0  # `clone_first=True` leaves original untouched
+
+    # 3. Conflicting `(evidence_id, observation_digest)` fails closed (`ValueError`)
+    conflicting_obs = _make_obs("ev_col_0", "dom_q", ("x0", "x1"), x_train, y_train + 9.0, step_index=0, tolerance=0.05)
+    with pytest.raises(ValueError, match="Conflicting observation"):
+        inc_with_facts.append_obligation(conflicting_obs)
+
+
+def test_u321_p0_02_and_p1_06_wormhole_counterexamples_circularity_and_role_mismatch() -> None:
+    """`P0-02` & `P1-06`: GPT-6 Pro Counterexamples 1 & 2, circularity guard, and `u3dev_01` role-mismatch containment."""
+    eng = DialecticalRevisionEngine(arm="FullHegel", epistemic_scoring_mode=UNIFIED_NLL_MDL_MODE)
+    x_grid = np.array([[1.0], [2.0], [3.0]], dtype=float)
+
+    def _build_ab_pair(sync_target: bool = False) -> GlobalTheoryState:
+        th = GlobalTheoryState()
+        th.upsert_node(
+            TheoryNode(
+                node_id="node_s",
+                domain="dom_a",
+                layer_role="mid_mechanism",
+                claim="s(u) = u",
+                basis_terms=["u"],
+                weights=[1.0],
+                version=1,
+            )
+        )
+        t_meta: dict[str, Any] = {}
+        if sync_target:
+            t_meta = {"bound_wormhole_id": "wh_s_to_t", "wormhole_sync_donor": True}
+        th.upsert_node(
+            TheoryNode(
+                node_id="node_t",
+                domain="dom_b",
+                layer_role="mid_mechanism",
+                claim="t(x) = x",
+                basis_terms=["x"],
+                weights=[1.0],
+                wormhole_peer_ids=["node_s"],
+                version=1,
+                metadata=t_meta,
+            )
+        )
+        th.register_wormhole(
+            GeneralizedWormhole(
+                wormhole_id="wh_s_to_t",
+                version=1,
+                source_node_id="node_s",
+                source_node_version=1,
+                target_node_id="node_t",
+                target_node_version=1,
+                morphism_kind="role_permutation",
+                input_mapping={"role_map": {"u": "x"}, "scales": {}, "shifts": {}},
+                output_mapping={"scale": 1.0, "shift": 0.0},
+                epistemic_status="validated",
+            )
+        )
+        obs_a0 = _make_obs("ev_a0", "dom_a", ("u",), x_grid, x_grid[:, 0], step_index=0, tolerance=0.05)
+        th.append_observation(obs_a0)
+        th.explain_obligation(obs_a0, update_ledger=True)
+        return th
+
+    # --- Counterexample 1: Revise s(u) -> 2u; 0 target obligations on dom_b; step in 3rd domain dom_c ---
+    th_ce1 = _build_ab_pair(sync_target=False)
+    s_rev = replace(th_ce1.nodes["node_s"], weights=[2.0], version=2)
+    th_ce1.upsert_node(s_rev)
+    # Replace ev_a0 with y = 2u so dom_a is consistent at v2
+    th_ce1.obligations.clear()
+    obs_a2 = _make_obs("ev_a2", "dom_a", ("u",), x_grid, 2.0 * x_grid[:, 0], step_index=0, tolerance=0.05)
+    th_ce1.append_observation(obs_a2)
+    th_ce1.explain_obligation(obs_a2, update_ledger=True)
+    assert th_ce1.wormholes["wh_s_to_t"].epistemic_status == "stale_requires_reverify"
+    assert th_ce1.wormholes["wh_s_to_t"].has_certified_cross_domain_transport is False
+
+    obs_c = _make_obs("ev_c1", "dom_c", ("z",), x_grid, 3.0 * x_grid[:, 0], step_index=1, tolerance=0.05)
+    eng.hegel_step(th_ce1, obs_c)
+    wh_after_ce1 = th_ce1.wormholes["wh_s_to_t"]
+    assert wh_after_ce1.epistemic_status != "validated"
+    assert wh_after_ce1.has_certified_cross_domain_transport is False
+    assert wh_after_ce1.preservation_contract.get("guarantees_valid") is False
+
+    # --- Counterexample 2: Standalone t(x) = x explains ev_b0 (`rmse == 0`), while s(u) = 2u (`O(s(I(1))) = 2 != 1`) ---
+    th_ce2 = _build_ab_pair(sync_target=False)
+    obs_b_id = _make_obs("ev_b_id", "dom_b", ("x",), x_grid, 1.0 * x_grid[:, 0], step_index=1, tolerance=0.05)
+    th_ce2.append_observation(obs_b_id)
+    assert th_ce2.explain_obligation(obs_b_id, update_ledger=True).residual_rmse == 0.0
+    th_ce2.upsert_node(replace(th_ce2.nodes["node_s"], weights=[2.0], version=2))
+    del th_ce2.obligations["ev_a0"]
+    obs_a_ce2 = _make_obs("ev_a0_2u", "dom_a", ("u",), x_grid, 2.0 * x_grid[:, 0], step_index=0, tolerance=0.05)
+    th_ce2.append_observation(obs_a_ce2)
+    th_ce2.explain_obligation(obs_a_ce2, update_ledger=True)
+    eng.hegel_step(th_ce2, obs_c)
+    wh_after_ce2 = th_ce2.wormholes["wh_s_to_t"]
+    assert wh_after_ce2.epistemic_status != "validated"
+    assert wh_after_ce2.has_certified_cross_domain_transport is False
+
+    # --- Positive Case A: Independent mechanisms `s(u) = 2u` and `t(x) = 2x` + matching witness `y = 2x` on `dom_b` ---
+    th_pos_indep = _build_ab_pair(sync_target=False)
+    th_pos_indep.obligations.clear()
+    th_pos_indep.upsert_node(replace(th_pos_indep.nodes["node_s"], weights=[2.0], version=2))
+    th_pos_indep.upsert_node(replace(th_pos_indep.nodes["node_t"], weights=[2.0], version=2))
+    for ob_w in (
+        _make_obs("ev_a_2u", "dom_a", ("u",), x_grid, 2.0 * x_grid[:, 0], step_index=0, tolerance=0.05),
+        _make_obs("ev_b_2x", "dom_b", ("x",), x_grid, 2.0 * x_grid[:, 0], step_index=1, tolerance=0.05),
+    ):
+        th_pos_indep.append_observation(ob_w)
+        assert th_pos_indep.explain_obligation(ob_w, update_ledger=True).is_currently_validated
+    eng.hegel_step(th_pos_indep, obs_c)
+    wh_indep = th_pos_indep.wormholes["wh_s_to_t"]
+    assert wh_indep.epistemic_status == "validated"
+    assert wh_indep.has_certified_cross_domain_transport is True
+    assert len(wh_indep.verification_receipt_ids) >= 1
+    assert wh_indep.preservation_contract["certification_mode"] == "independent_commutativity"
+    assert wh_indep.preservation_contract["commutativity_certified"] is True
+
+    # --- Positive Case B (`Circularity Guard`): `t` synced via `W` (`wormhole_sync_donor=True`) -> `empirical_transport_only` ---
+    th_pos_sync = _build_ab_pair(sync_target=True)
+    th_pos_sync.obligations.clear()
+    th_pos_sync.upsert_node(replace(th_pos_sync.nodes["node_s"], weights=[2.0], version=2))
+    for ob_w in (
+        _make_obs("ev_a_2u", "dom_a", ("u",), x_grid, 2.0 * x_grid[:, 0], step_index=0, tolerance=0.05),
+        _make_obs("ev_b_2x", "dom_b", ("x",), x_grid, 2.0 * x_grid[:, 0], step_index=1, tolerance=0.05),
+    ):
+        th_pos_sync.append_observation(ob_w)
+        assert th_pos_sync.explain_obligation(ob_w, update_ledger=True).is_currently_validated
+    eng.hegel_step(th_pos_sync, obs_c)
+    wh_sync = th_pos_sync.wormholes["wh_s_to_t"]
+    assert wh_sync.epistemic_status == "validated"
+    assert wh_sync.has_certified_cross_domain_transport is True
+    assert len(wh_sync.verification_receipt_ids) >= 1
+    assert wh_sync.preservation_contract["certification_mode"] == "empirical_transport_only"
+    assert wh_sync.preservation_contract["commutativity_certified"] is False
+
+    # --- `P1-06` (`u3dev_01`): Donor revised from 1 role (`u`) to 2 roles (`n_p * v_a`) while `W` binds only `u` ---
+    th_mismatch = _build_ab_pair(sync_target=True)
+    th_mismatch.obligations.clear()
+    th_mismatch.upsert_node(
+        TheoryNode(
+            node_id="node_s",
+            domain="dom_a",
+            layer_role="mid_mechanism",
+            claim="2-var donor",
+            basis_terms=["n_p * v_a"],
+            weights=[1.0],
+            version=2,
+        )
+    )
+    # Add an independent valid predictor in `dom_b` so `dom_b` stays routable despite broken stale `node_t`
+    th_mismatch.upsert_node(
+        TheoryNode(
+            node_id="node_t_valid_backup",
+            domain="dom_b",
+            layer_role="abstract_principle",
+            claim="Valid dom_b law",
+            basis_terms=["x"],
+            weights=[4.0],
+            version=1,
+        )
+    )
+    obs_a_2v = _make_obs(
+        "ev_a_2v", "dom_a", ("n_p", "v_a"), np.array([[1.0, 2.0], [2.0, 3.0]]), np.array([2.0, 6.0]), step_index=0, tolerance=0.05
+    )
+    obs_b_ok = _make_obs("ev_b_ok", "dom_b", ("x",), x_grid, 4.0 * x_grid[:, 0], step_index=1, tolerance=0.05)
+    th_mismatch.append_observation(obs_a_2v)
+    th_mismatch.explain_obligation(obs_a_2v, update_ledger=True)
+    th_mismatch.append_observation(obs_b_ok)
+    pred_b = th_mismatch.predict_observation_detailed(obs_b_ok)
+    assert pred_b.execution_status == VALID_IN_SCOPE
+    assert "node_t_valid_backup" in pred_b.explanation_path
+    th_mismatch.explain_obligation(obs_b_ok, update_ledger=True)
+
+    # Running `hegel_step` must NOT raise an unhandled `KeyError`/`ValueError` during wormhole re-certification!
+    rep_mm = eng.hegel_step(th_mismatch, obs_c)
+    assert rep_mm.contradiction_resolved is True
+    assert th_mismatch.wormholes["wh_s_to_t"].epistemic_status != "validated"
+    assert th_mismatch.wormholes["wh_s_to_t"].structure_mapping.get("role_binding_incompatible") is True
+
+
+def test_u321_p1_01_and_p1_02_execution_context_scopes_gauge_and_historical_wormhole_patch() -> None:
+    """`P1-01` & `P1-02`: Internal basis refit/AncestorReweight context, scope conflicts, MDL dedup, gauge, & hist wormhole."""
+    th = GlobalTheoryState()
+    c_mm = ConceptContract(
+        concept_id="c_mm",
+        version=1,
+        input_roles=("u0",),
+        body_ir="u0 / (p0 + u0)",
+        parameter_names=("p0",),
+        parameter_values={"p0": 2.0},
+        parameter_scopes={"p0": "domain"},
+        epistemic_status="transfer_validated",
+    )
+    c_nid = th.register_concept_node(c_mm).node_id
+
+    # 1. Cross-domain `(domain="dom_2", node_id="n_dom1")` rejected with `ValueError`!
+    th.upsert_node(
+        TheoryNode(
+            node_id="n_dom1",
+            domain="dom_1",
+            layer_role="scoped_branch",
+            claim="Branch 1",
+            basis_terms=["c_mm(x)"],
+            weights=[3.0],
+            scope_guard=[{"field": "x", "op": "<=", "value": 2.0}],
+            metadata={"domain_param_bindings": {"c_mm": {"p0": 1.0}}, "bound_concept_versions": {"c_mm": 1}},
+        )
+    )
+    with pytest.raises(ValueError, match="Cross-domain execution_context mismatch"):
+        th.execution_context(domain="dom_2", node_id="n_dom1")
+
+    # 2. Sibling branch in `dom_1` with SAME `domain_param_bindings` deduplicates domain-level MDL;
+    #    conflicting `domain_param_bindings` in `dom_1` raises `ValueError`!
+    mdl_one_branch = th.canonical_graph_mdl_bits()
+    th.upsert_node(
+        TheoryNode(
+            node_id="n_dom1_hi",
+            domain="dom_1",
+            layer_role="scoped_branch",
+            claim="Branch 2",
+            basis_terms=["c_mm(x)"],
+            weights=[3.0],
+            scope_guard=[{"field": "x", "op": ">", "value": 2.0}],
+            metadata={"domain_param_bindings": {"c_mm": {"p0": 1.0}}, "bound_concept_versions": {"c_mm": 1}},
+        )
+    )
+    mdl_two_branches_same_dom_param = th.canonical_graph_mdl_bits()
+
+    th_inst = th.clone(purpose="isolated_branch")
+    c_inst = replace(c_mm, parameter_scopes={"p0": "instance"})
+    th_inst.register_concept_node(c_inst, node_id=c_nid)
+    th_inst.nodes["n_dom1"].metadata = {"instance_param_bindings": {"c_mm": {"p0": 1.0}}, "bound_concept_versions": {"c_mm": 1}}
+    th_inst.nodes["n_dom1_hi"].metadata = {"instance_param_bindings": {"c_mm": {"p0": 1.0}}, "bound_concept_versions": {"c_mm": 1}}
+    assert th_inst.canonical_graph_mdl_bits() > mdl_two_branches_same_dom_param
+    assert mdl_two_branches_same_dom_param > mdl_one_branch  # still pays predictor header, not duplicate p0
+
+    th_conflict = th.clone(purpose="isolated_branch")
+    th_conflict.nodes["n_dom1_hi"].metadata["domain_param_bindings"] = {"c_mm": {"p0": 4.5}}
+    with pytest.raises(ValueError, match="Conflicting domain-scoped parameter binding"):
+        th_conflict.execution_context(domain="dom_1")
+
+    # 3. Internal `LocalRefit` & `AncestorReweight` on basis-term concept callers use `execution_context`!
+    th_fit = GlobalTheoryState()
+    th_fit.register_concept_node(c_mm)
+    th_fit.upsert_node(
+        TheoryNode(
+            node_id="anc_dom1",
+            domain="dom_1",
+            layer_role="mid_mechanism",
+            claim="Basis concept caller",
+            basis_terms=["c_mm(x)"],
+            weights=[2.0],
+            child_node_ids=["leaf_dom1"],
+            metadata={"domain_param_bindings": {"c_mm": {"p0": 1.0}}, "bound_concept_versions": {"c_mm": 1}},
+        )
+    )
+    th_fit.upsert_node(
+        TheoryNode(
+            node_id="leaf_dom1",
+            domain="dom_1",
+            layer_role="scoped_branch",
+            claim="Additive leaf",
+            basis_terms=["x"],
+            weights=[0.0],
+            parent_node_ids=["anc_dom1"],
+            metadata={"composition_mode": "additive_residual"},
+        )
+    )
+    xf = np.linspace(0.4, 3.5, 14).reshape(-1, 1)
+    obs_shift = _make_obs("ev_f1", "dom_1", ("x",), xf, 5.0 * (xf[:, 0] / (1.0 + xf[:, 0])), step_index=1, tolerance=0.04)
+    eng_fixed = DialecticalRevisionEngine(arm="FixedGraph", epistemic_scoring_mode=UNIFIED_NLL_MDL_MODE, concept_evolution_enabled=True)
+    rep_fit = eng_fixed.hegel_step(th_fit, obs_shift)
+    assert rep_fit.final_rmse <= 0.04
+    assert rep_fit.chosen_action in {"LocalRefit", "AncestorReweight"}
+
+    # 4. External `wormhole_specs` patch targeting historical `dom_hist != obs.domain` instantiates on `dom_hist`!
+    th_wh_hist = GlobalTheoryState()
+    c_nid_h = th_wh_hist.register_concept_node(c_mm).node_id
+    xh = np.linspace(0.5, 4.0, 14).reshape(-1, 1)
+    obs_hist = _make_obs("ev_hist", "dom_hist", ("u_h",), xh, 4.0 * (xh[:, 0] / (2.0 + xh[:, 0])), step_index=0, tolerance=0.05)
+    th_wh_hist.append_observation(obs_hist)
+    th_wh_hist.explain_obligation(obs_hist, update_ledger=True)
+    assert not th_wh_hist.obligations["ev_hist"].is_currently_validated
+
+    obs_curr = _make_obs("ev_curr", "dom_curr", ("z_c",), xh, 2.0 * xh[:, 0], step_index=1, tolerance=0.05)
+    th_wh_hist.upsert_node(
+        TheoryNode(node_id="law_curr", domain="dom_curr", layer_role="mid_mechanism", claim="curr", basis_terms=["z_c"], weights=[2.0])
+    )
+    eng_ext = DialecticalRevisionEngine(arm="FullHegel", epistemic_scoring_mode=UNIFIED_NLL_MDL_MODE, concept_evolution_enabled=True)
+    hist_patch = TheoryPatch(
+        base_theory_sha256=th_wh_hist.theory_sha256(),
+        operation="Unify",
+        domain="dom_hist",
+        wormhole_specs=({"source_node_id": c_nid_h, "input_mapping": {"role_map": {"__r0": "u_h"}}},),
+    )
+    props_h = eng_ext._apply_external_concept_patch(th_wh_hist, obs_curr, hist_patch, 1.0)
+    assert len(props_h) == 1
+    assert props_h[0].candidate_theory.active_nodes("dom_hist"), "Expected instantiation on historical dom_hist, not obs.domain"
+
+    # 5. External new-concept gauge: fake `reference_gauge` stripped when scale-free; absorbed & pinned when scale-symmetric!
+    th_gauge = GlobalTheoryState()
+    th_gauge.lineage_id = "u321_gauge"
+    th_gauge.generation_index = 1
+    obs_g = _make_obs("ev_g", "dom_g", ("x",), xh, 4.0 * (xh[:, 0] / (1.5 + xh[:, 0])), step_index=0, tolerance=0.05)
+    th_gauge.append_observation(obs_g)
+    patch_no_scale = TheoryPatch(
+        base_theory_sha256=th_gauge.theory_sha256(),
+        operation="InventOperator",
+        domain="dom_g",
+        concept_spec={
+            "concept_id": "c_noscale",
+            "input_roles": ["__a0"],
+            "body_ir": "__a0 / (p0 + __a0)",
+            "parameter_names": ["p0"],
+            "parameter_values": {"p0": 1.5},
+            "parameter_constraints": {"p0": [0.1, 10.0]},
+            "reference_gauge": {"gauge_version": "spoofed_gauge", "reference_domain": "fake_dom"},
+        },
+    )
+    p_ns = eng_ext._apply_external_concept_patch(th_gauge, obs_g, patch_no_scale, 1.0)[0]
+    assert p_ns.candidate_theory.active_concept_index()["c_noscale"].reference_gauge == {}
+
+    patch_with_scale = TheoryPatch(
+        base_theory_sha256=th_gauge.theory_sha256(),
+        operation="InventOperator",
+        domain="dom_g",
+        concept_spec={
+            "concept_id": "c_withscale",
+            "input_roles": ["__a0"],
+            "body_ir": "(p0 * __a0) / (p1 + __a0)",
+            "parameter_names": ["p0", "p1"],
+            "parameter_values": {"p0": 1.0, "p1": 1.5},
+            "parameter_constraints": {"p0": [0.1, 20.0], "p1": [0.1, 10.0]},
+        },
+    )
+    p_ws = eng_ext._apply_external_concept_patch(th_gauge, obs_g, patch_with_scale, 1.0)[0]
+    c_ws = p_ws.candidate_theory.active_concept_index()["c_withscale"]
+    assert c_ws.reference_gauge.get("gauge_version") == PARAMETER_GAUGE_VERSION
+    assert c_ws.reference_gauge.get("reference_domain") == "dom_g"
+    wh_ws = next(iter(p_ws.candidate_theory.wormholes.values()))
+    assert abs(float(wh_ws.output_mapping["scale"]) - 1.0) < 1e-9
+
+
+def test_u321_p1_04_host_bound_replay_override_registry_rejects_spoofing() -> None:
+    """`P1-04` (`U3-P1-06`): Spoofed or transplanted override callables fail closed (`config_supported_for_exact_replay=False`)."""
+    pol = update_policy_from_generation_trajectories(None, [])
+    eng_legit = DialecticalRevisionEngine(arm="FullHegel")
+    pg_legit = PolicyGuidedRevisionEngine(eng_legit, mode="learned", learned_policy=pol)
+    cfg_legit = pg_legit.export_replay_config()
+    assert cfg_legit["config_supported_for_exact_replay"] is True
+
+    # Attack 1: Attach `_m12_registered_override_id` string onto a custom callable
+    eng_spoof1 = DialecticalRevisionEngine(arm="FullHegel")
+    custom_fn1 = lambda *args, **kwargs: []  # noqa: E731
+    setattr(custom_fn1, "_m12_registered_override_id", "policy_guided_revision_engine_hook_v1")
+    eng_spoof1._collect_all_proposals = custom_fn1  # type: ignore[method-assign]
+    cfg_s1 = extract_engine_replay_config(eng_spoof1)
+    assert cfg_s1["config_supported_for_exact_replay"] is False
+    assert "unregistered_engine_method_override:_collect_all_proposals" in cfg_s1["unsupported_config_reason"]
+
+    # Attack 2: Copy `__dict__` from `eng_legit._collect_all_proposals` onto another callable
+    eng_spoof2 = DialecticalRevisionEngine(arm="FullHegel")
+
+    def _custom_fn2(*args: Any, **kwargs: Any) -> list[Any]:
+        return []
+
+    _custom_fn2.__dict__.update(getattr(eng_legit._collect_all_proposals, "__dict__", {}))
+    eng_spoof2._collect_all_proposals = _custom_fn2  # type: ignore[method-assign]
+    cfg_s2 = extract_engine_replay_config(eng_spoof2)
+    assert cfg_s2["config_supported_for_exact_replay"] is False
+
+    # Attack 3: Transplant genuine registered hook function from `eng_legit` onto a different engine `eng_spoof3`
+    eng_spoof3 = DialecticalRevisionEngine(arm="FullHegel")
+    eng_spoof3._collect_all_proposals = eng_legit._collect_all_proposals  # type: ignore[method-assign]
+    cfg_s3 = extract_engine_replay_config(eng_spoof3)
+    assert cfg_s3["config_supported_for_exact_replay"] is False
+
+    # Genuine TrajectoryRecorder wrap remains supported
+    eng_rec = DialecticalRevisionEngine(arm="FullHegel")
+    rec = TrajectoryRecorder(store_post_snapshots=True)
+    rec.wrap_engine(eng_rec)
+    assert extract_engine_replay_config(eng_rec)["config_supported_for_exact_replay"] is True
+
+
+def test_u321_p1_05_and_p1_08_bidirectional_coupling_normalized_disagreement_and_hierarchical_budgets() -> None:
+    """`P1-05` & `P1-08`: Scale-invariant disagreement, hierarchical query caps, executed-only credit, & causal coupling."""
+    pol0 = update_policy_from_generation_trajectories(None, [])
+    assert pol0.query_trigger_threshold == 1.0
+
+    # 1. Scale-normalized disagreement (`A: 0.01/0.001 = 10` triggers; `B: 0.1/1.0 = 0.1` does NOT; 100x rescaling invariant!)
+    obs_a = _make_obs("ev_scale_a", "dom_a", ("x",), [[1.0], [2.0]], [0.01, 0.02], step_index=0, tolerance=0.001)
+    obs_b = _make_obs("ev_scale_b", "dom_b", ("x",), [[1.0], [2.0]], [1.0, 2.0], step_index=0, tolerance=1.0)
+    obs_a_100x = _make_obs("ev_scale_a100", "dom_a", ("x",), [[1.0], [2.0]], [1.0, 2.0], step_index=0, tolerance=0.1)
+
+    trig_a = pol0.should_trigger_active_query(obs=obs_a, pre_disagreement=0.01, remaining_budget=1)
+    trig_b = pol0.should_trigger_active_query(obs=obs_b, pre_disagreement=0.10, remaining_budget=1)
+    trig_a_100x = pol0.should_trigger_active_query(obs=obs_a_100x, pre_disagreement=1.00, remaining_budget=1)
+    assert trig_a is True
+    assert trig_b is False
+    assert trig_a_100x == trig_a
+
+    # 2. Hierarchical Active Query Budgets (`step=1, gen=2, lineage=5`): Step 0 does NOT zero out Step 1!
+    th_q = GlobalTheoryState()
+    th_q.lineage_id = "u321_hier_q"
+    th_q.generation_index = 0
+    eng_q = DialecticalRevisionEngine(
+        arm="FullHegel",
+        max_active_queries=10,
+        max_active_queries_per_step=1,
+        max_active_queries_per_generation=2,
+        max_active_queries_per_lineage=5,
+    )
+    s0_obs = _make_obs("ev_s0", "dom_q", ("x",), [[1.0]], [1.0], step_index=0, tolerance=0.05)
+    s1_obs = _make_obs("ev_s1", "dom_q", ("x",), [[2.0]], [2.0], step_index=1, tolerance=0.05)
+    s2_obs = _make_obs("ev_s2", "dom_q", ("x",), [[3.0]], [3.0], step_index=2, tolerance=0.05)
+
+    assert eng_q.remaining_active_query_budget(th_q, s0_obs) == 1
+    th_q.active_query_ledger["aq_g0_s0"] = {
+        "request_id": "aq_g0_s0",
+        "evidence_id": "ev_s0",
+        "step_index": 0,
+        "generation_index": 0,
+        "requested_rows": 3,
+        "status": "succeeded",
+    }
+    assert eng_q.remaining_active_query_budget(th_q, s0_obs) == 0  # step cap hit on step 0
+    assert eng_q.remaining_active_query_budget(th_q, s1_obs) == 1  # step 1 still has 1 query available!
+
+    # Failed query attempt on step 1 ALSO counts against step/gen/lineage budgets
+    th_q.active_query_ledger["aq_g0_s1_fail"] = {
+        "request_id": "aq_g0_s1_fail",
+        "evidence_id": "ev_s1",
+        "step_index": 1,
+        "generation_index": 0,
+        "requested_rows": 3,
+        "status": "failed",
+    }
+    assert eng_q.remaining_active_query_budget(th_q, s2_obs) == 0  # generation cap (2) reached in Gen 0
+    th_q.generation_index = 1
+    assert eng_q.remaining_active_query_budget(th_q, s0_obs) == 1  # Gen 1 gets fresh generation budget (3 lineage left)
+    cfg_hier = extract_engine_replay_config(eng_q)
+    assert cfg_hier["max_active_queries_per_step"] == 1
+    assert cfg_hier["max_active_queries_per_generation"] == 2
+    assert cfg_hier["max_active_queries_per_lineage"] == 5
+
+    # 3. Executed-path-only `(concept_id, version)` delayed reuse credit: idle unexecuted domain node gets 0 credit!
+    th_idle = GlobalTheoryState()
+    c_idle = ConceptContract(
+        concept_id="c_idle",
+        version=1,
+        input_roles=("u0",),
+        body_ir="u0 / (p0 + u0)",
+        parameter_names=("p0",),
+        parameter_values={"p0": 1.5},
+        epistemic_status="transfer_validated",
+    )
+    th_idle.register_concept_node(c_idle)
+    # `node_unused` sits active in `dom_2` with `bound_concept_ids=["c_idle"]`, guarded out so it NEVER executes!
+    th_idle.upsert_node(
+        TheoryNode(
+            node_id="node_unused",
+            domain="dom_2",
+            layer_role="scoped_branch",
+            claim="Unused branch",
+            basis_terms=["c_idle(x)"],
+            weights=[1.0],
+            scope_guard=[{"field": "x", "op": ">", "value": 999.0}],
+            metadata={"bound_concept_ids": ["c_idle"], "bound_concept_versions": {"c_idle": 1}},
+        )
+    )
+    th_idle.upsert_node(
+        TheoryNode(
+            node_id="node_winner_linear",
+            domain="dom_2",
+            layer_role="mid_mechanism",
+            claim="Linear winner",
+            basis_terms=["x"],
+            weights=[2.0],
+        )
+    )
+    obs_d2 = _make_obs("ev_d2_lin", "dom_2", ("x",), [[1.0], [2.0]], [2.0, 4.0], step_index=1, tolerance=0.05)
+    th_idle.append_observation(obs_d2)
+    th_idle.explain_obligation(obs_d2, update_ledger=True)
+    assert th_idle.obligations["ev_d2_lin"].bound_concept_versions == {}
+
+    traj_unexecuted = [
+        [
+            {
+                "step_index": 0,
+                "domain": "dom_1",
+                "executed_family": "InventOperator",
+                "minted_concept_versions": {"c_idle": 1},
+                "executed_concept_versions": {"c_idle": 1},
+                "step_validated": True,
+                "initial_rmse": 0.8,
+                "final_rmse": 0.01,
+                "tolerance": 0.05,
+            },
+            {
+                "step_index": 1,
+                "incoming_evidence_id": "ev_d2_lin",
+                "domain": "dom_2",
+                "executed_family": "LocalRefit",
+                "post_theory_snapshot": th_idle.to_dict(),
+                "step_validated": True,
+                "initial_rmse": 0.2,
+                "final_rmse": 0.0,
+                "tolerance": 0.05,
+            },
+        ]
+    ]
+    pol_no_credit = update_policy_from_generation_trajectories(pol0, traj_unexecuted)
+    assert pol_no_credit.delayed_reuse_credit_by_family.get("InventOperator", 0.0) == 0.0
+
+    # Positive check: when `(c_idle, 1)` IS in winning `executed_concept_versions` on `dom_2 != dom_1`, credit > 0!
+    traj_executed = [
+        [
+            traj_unexecuted[0][0],
+            {
+                "step_index": 1,
+                "incoming_evidence_id": "ev_d2_used",
+                "domain": "dom_2",
+                "executed_family": "Unify",
+                "executed_concept_versions": {"c_idle": 1},
+                "step_validated": True,
+                "initial_rmse": 0.6,
+                "final_rmse": 0.01,
+                "tolerance": 0.05,
+            },
+        ]
+    ]
+    pol_with_credit = update_policy_from_generation_trajectories(pol0, traj_executed)
+    assert pol_with_credit.delayed_reuse_credit_by_family.get("InventOperator", 0.0) > 0.0
+
+    # 4. Decision-time 37-D features + `select_next_epistemic_action` bidirectional `pi -> H` & `H -> pi` coupling!
+    assert EPISTEMIC_META_ACTIONS == ("VerifyOrReuse", "AcquireObservation", "ExploreStructure")
+    pol_explore = replace(
+        pol_with_credit,
+        abstraction_priority_bias=0.95,
+        delayed_reuse_credit_by_family={"InventOperator": 0.90, "ConceptLift": 0.85},
+    )
+    pol_explore.weights_sha256 = pol_explore.compute_weights_sha256()
+
+    xg = np.linspace(0.4, 2.0, 14).reshape(-1, 1)
+    # Mildly curved saturation on [0.4, 2.0]: linear `LocalRefit` passes within tol=0.10 (`VerifyOrReuse` stops!),
+    # while `ExploreStructure` invokes external proposer to mint exact `c_bi_01` (`RMSE = 0.0`)!
+    obs_shared = _make_obs("ev_bi", "dom_bi", ("x",), xg, 4.0 * (xg[:, 0] / (1.0 + 0.08 * xg[:, 0])), step_index=0, tolerance=0.10)
+
+    proposer_calls = {"verify": 0, "explore": 0}
+
+    def _make_bi_patch(th_v: GlobalTheoryState, ob_v: WorldObservation) -> list[TheoryPatch]:
+        return [
+            TheoryPatch(
+                base_theory_sha256=th_v.theory_sha256(),
+                operation="InventOperator",
+                domain=ob_v.domain,
+                concept_spec={
+                    "concept_id": "c_bi_01",
+                    "input_roles": ["__a0"],
+                    "body_ir": "__a0 / (1.0 + p0 * __a0)",
+                    "parameter_names": ["p0"],
+                    "parameter_values": {"p0": 0.08},
+                    "parameter_constraints": {"p0": [0.01, 5.0]},
+                },
+            )
+        ]
+
+    def _counting_proposer_verify(th_v: GlobalTheoryState, ob_v: WorldObservation, dg_v: Any, bk_v: Any = None) -> list[TheoryPatch]:
+        proposer_calls["verify"] += 1
+        return _make_bi_patch(th_v, ob_v)
+
+    def _counting_proposer_explore(th_v: GlobalTheoryState, ob_v: WorldObservation, dg_v: Any, bk_v: Any = None) -> list[TheoryPatch]:
+        proposer_calls["explore"] += 1
+        return _make_bi_patch(th_v, ob_v)
+
+    setattr(_counting_proposer_verify, "replay_callback_id", "u321_cnt_verify")
+    setattr(_counting_proposer_explore, "replay_callback_id", "u321_cnt_explore")
+
+    # Exact `do(pi)` intervention: IDENTICAL `H_0`, IDENTICAL `obs_shared`, IDENTICAL proposer & budgets!
+    th_v = GlobalTheoryState()
+    th_v.lineage_id = "u321_bi"
+    th_v.generation_index = 1
+    th_e = th_v.clone(purpose="isolated_branch")
+
+    eng_v = DialecticalRevisionEngine(
+        arm="FullHegel",
+        epistemic_scoring_mode=UNIFIED_NLL_MDL_MODE,
+        concept_evolution_enabled=True,
+        external_proposer=_counting_proposer_verify,
+    )
+    pg_v = PolicyGuidedRevisionEngine(eng_v, mode="learned", learned_policy=pol0, guided_family_budget=2)
+    rep_v = pg_v.hegel_step(th_v, obs_shared)
+
+    eng_e = DialecticalRevisionEngine(
+        arm="FullHegel",
+        epistemic_scoring_mode=UNIFIED_NLL_MDL_MODE,
+        concept_evolution_enabled=True,
+        external_proposer=_counting_proposer_explore,
+    )
+    pg_e = PolicyGuidedRevisionEngine(eng_e, mode="learned", learned_policy=pol_explore, guided_family_budget=2)
+    rep_e = pg_e.hegel_step(th_e, obs_shared)
+
+    assert len(rep_v.decision_transitions) == 1
+    dt_v = rep_v.decision_transitions[0]
+    assert len(dt_v["executed_feature_vector"]) == len(U3_POLICY_FEATURE_NAMES)
+    assert dt_v["selected_meta_action"] == "VerifyOrReuse"
+    assert proposer_calls["verify"] == 0  # `VerifyOrReuse` stopped cleanly without invoking external proposer!
+    assert len(th_v.active_concept_index()) == 0
+
+    assert len(rep_e.decision_transitions) == 1
+    dt_e = rep_e.decision_transitions[0]
+    assert dt_e["selected_meta_action"] == "ExploreStructure"
+    assert proposer_calls["explore"] == 1
+    assert "c_bi_01" in th_e.active_concept_index()  # `do(pi_explore) -> H` minted shared concept on SAME obs!
+    assert th_e.theory_sha256() != th_v.theory_sha256()
+
+    # Verify `dt_v["executed_feature_vector"]` matches exact post-intake 37-D feature extraction
+    th_post_intake = GlobalTheoryState()
+    th_post_intake.lineage_id = "u321_bi"
+    th_post_intake.generation_index = 1
+    obs_b = th_post_intake.append_observation(obs_shared).observation
+    pred_b = th_post_intake.predict_observation_detailed(obs_b)
+    diag_b = ContradictionEngine.diagnose(th_post_intake, obs_b, prediction=pred_b)
+    blk_b = DynamicRevisionBlanket.discover_blanket(th_post_intake, obs_b, explanation_path=diag_b.explanation_path, diagnosis=diag_b)
+    expected_u3_vec = extract_policy_state_features(
+        th_post_intake, obs_b, diag_b, blk_b, feature_names=U3_POLICY_FEATURE_NAMES
+    )
+    np.testing.assert_allclose(dt_v["executed_feature_vector"], expected_u3_vec, atol=1e-12)
+
+    # `H -> pi` coupling: running `obs_mm2` on `th_e` (`H^+` with minted concept) vs concept-free `H^-` updates `pol0` differently!
+    xg2 = np.linspace(0.5, 8.0, 18).reshape(-1, 1)
+    obs_mm2 = _make_obs("ev_bi2", "dom_bi_2", ("u",), xg2, 2.5 * (xg2[:, 0] / (1.0 + 0.08 * xg2[:, 0])), step_index=1, tolerance=0.04)
+    h_plus = th_e.clone(purpose="isolated_branch")
+    h_minus = th_e.clone_without_concepts(set(th_e.active_concept_index().keys()), allow_rediscovery=False)
+
+    pg_plus = PolicyGuidedRevisionEngine(
+        DialecticalRevisionEngine(arm="FullHegel", epistemic_scoring_mode=UNIFIED_NLL_MDL_MODE, concept_evolution_enabled=True),
+        mode="learned",
+        learned_policy=pol0,
+    )
+    rep_plus = pg_plus.hegel_step(h_plus, obs_mm2)
+
+    pg_minus = PolicyGuidedRevisionEngine(
+        DialecticalRevisionEngine(arm="FullHegel", epistemic_scoring_mode=UNIFIED_NLL_MDL_MODE, concept_evolution_enabled=False),
+        mode="learned",
+        learned_policy=pol0,
+    )
+    rep_minus = pg_minus.hegel_step(h_minus, obs_mm2)
+
+    pol_from_h_plus = update_policy_from_generation_trajectories(
+        pol0,
+        [[{"step_report": {"chosen_action": rep_plus.chosen_action, "decision_transitions": rep_plus.decision_transitions}}]],
+    )
+    pol_from_h_minus = update_policy_from_generation_trajectories(
+        pol0,
+        [[{"step_report": {"chosen_action": rep_minus.chosen_action, "decision_transitions": rep_minus.decision_transitions}}]],
+    )
+    assert pol_from_h_plus.policy_digest() != pol_from_h_minus.policy_digest()
+
 

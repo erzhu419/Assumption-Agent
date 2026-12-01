@@ -1230,13 +1230,19 @@ class TheoryNode:
                 bits += _numeric_description_bits(float(sc_y))
             if isinstance(sh_y, (int, float)) and abs(float(sh_y)) > 1e-9:
                 bits += _numeric_description_bits(float(sh_y))
-        c_bindings = self.metadata.get("concept_param_bindings")
-        if isinstance(c_bindings, dict):
-            for cid_map in c_bindings.values():
-                if isinstance(cid_map, dict):
-                    for pval in cid_map.values():
-                        if _is_finite_number(pval):
-                            bits += 1.0 + _numeric_description_bits(float(pval))
+        seen_param_keys: set[tuple[str, str]] = set()
+        for b_key in ("domain_param_bindings", "instance_param_bindings", "concept_param_bindings"):
+            c_bindings = self.metadata.get(b_key)
+            if isinstance(c_bindings, dict):
+                for cid_k, cid_map in c_bindings.items():
+                    if isinstance(cid_map, dict):
+                        for pname_k, pval in cid_map.items():
+                            pk = (str(cid_k), str(pname_k))
+                            if pk in seen_param_keys:
+                                continue
+                            if _is_finite_number(pval):
+                                seen_param_keys.add(pk)
+                                bits += 1.0 + _numeric_description_bits(float(pval))
         return bits
 
     def to_dict(self) -> dict[str, Any]:
@@ -1532,9 +1538,15 @@ class GeneralizedWormhole:
     @property
     def has_certified_cross_domain_transport(self) -> bool:
         """True iff this wormhole carries validated cross-domain transport guarantees (not trial-only)."""
+        needs_receipt = bool(
+            self.preservation_contract.get("requires_verification_receipt", False)
+            or "certification_mode" in self.preservation_contract
+        )
         return (
             self.epistemic_status == "validated"
             and not bool(self.structure_mapping.get("unresolved_upstream_guard", False))
+            and bool(self.preservation_contract.get("guarantees_valid", True))
+            and (not needs_receipt or bool(self.verification_receipt_ids))
         )
 
     def mdl_bits(self) -> float:
@@ -1693,6 +1705,7 @@ class M11StepReport:
     epistemic_debt: list[dict[str, Any]] = field(default_factory=list)
     requested_operation: str = ""
     effective_operation: str = ""
+    decision_transitions: list[dict[str, Any]] = field(default_factory=list)
 
 
 def evaluate_donor_corruption(

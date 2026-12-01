@@ -1852,35 +1852,133 @@ class GlobalTheoryState:
                         pending_pins.append((str(dep_cid), int(dep_ver)))
 
         param_bindings: dict[str, dict[str, float]] = {}
-        if domain is not None and node_id is None:
-            for nid_cand in sorted(self.nodes.keys()):
-                nd_cand = self.nodes[nid_cand]
-                if nd_cand.domain != domain or nd_cand.epistemic_status != "active" or nd_cand.layer_role == "concept":
-                    continue
-                raw_b = nd_cand.metadata.get("concept_param_bindings")
-                if isinstance(raw_b, dict):
-                    for b_cid, b_map in raw_b.items():
-                        if isinstance(b_map, dict):
-                            c_ref = reg.get(str(b_cid))
-                            for p_k, p_v in b_map.items():
-                                if c_ref is None or c_ref.parameter_scopes.get(str(p_k), "shared") == "domain":
-                                    param_bindings.setdefault(str(b_cid), {})[str(p_k)] = float(p_v)
+        domain_bindings: dict[str, dict[str, float]] = {}
+        instance_bindings: dict[str, dict[str, float]] = {}
+
+        nd_target: TheoryNode | None = None
         if node_id is not None and node_id in self.nodes:
             nd_target = self.nodes[node_id]
+            if (
+                domain is not None
+                and nd_target.domain not in {"*", "global", "abstract", "concept", domain}
+            ):
+                raise ValueError(
+                    f"Cross-domain execution_context mismatch: node {node_id!r} belongs to domain "
+                    f"{nd_target.domain!r}, cannot resolve in domain {domain!r}"
+                )
+
+        eff_domain: str | None = domain
+        if eff_domain is None and nd_target is not None and nd_target.domain not in {"*", "global", "abstract", "concept"}:
+            eff_domain = nd_target.domain
+
+        if eff_domain is not None:
+            seen_dom_vals: dict[tuple[str, str], tuple[float, str]] = {}
+            for nid_cand in sorted(self.nodes.keys()):
+                nd_cand = self.nodes[nid_cand]
+                if nd_cand.domain != eff_domain or nd_cand.epistemic_status != "active" or nd_cand.layer_role == "concept":
+                    continue
+                cand_dom_maps: list[dict[str, Any]] = []
+                raw_dom_b = nd_cand.metadata.get("domain_param_bindings")
+                if isinstance(raw_dom_b, dict):
+                    cand_dom_maps.append(raw_dom_b)
+                raw_legacy_b = nd_cand.metadata.get("concept_param_bindings")
+                if isinstance(raw_legacy_b, dict):
+                    cand_dom_maps.append(raw_legacy_b)
+                for src_idx, m_dict in enumerate(cand_dom_maps):
+                    is_explicit_dom = src_idx == 0 and isinstance(raw_dom_b, dict)
+                    for b_cid, b_map in m_dict.items():
+                        if not isinstance(b_map, dict):
+                            continue
+                        c_ref = reg.get(str(b_cid))
+                        for p_k, p_v in b_map.items():
+                            p_scope = c_ref.parameter_scopes.get(str(p_k), "shared") if c_ref is not None else "domain"
+                            if not is_explicit_dom and p_scope != "domain":
+                                continue
+                            if is_explicit_dom and c_ref is not None and p_scope not in {"domain", "shared"}:
+                                raise ValueError(
+                                    f"Parameter {b_cid}.{p_k} has scope {p_scope!r} and cannot be bound in domain_param_bindings"
+                                )
+                            f_val = float(p_v)
+                            d_key = (str(b_cid), str(p_k))
+                            if d_key in seen_dom_vals:
+                                prev_val, prev_nid = seen_dom_vals[d_key]
+                                if abs(f_val - prev_val) > 1e-12:
+                                    raise ValueError(
+                                        f"Conflicting domain-scoped parameter binding for {b_cid}.{p_k} in domain "
+                                        f"{eff_domain!r}: {prev_nid}={prev_val} vs {nd_cand.node_id}={f_val}"
+                                    )
+                            else:
+                                seen_dom_vals[d_key] = (f_val, nd_cand.node_id)
+                            domain_bindings.setdefault(str(b_cid), {})[str(p_k)] = f_val
+                            param_bindings.setdefault(str(b_cid), {})[str(p_k)] = f_val
+
+        if nd_target is not None:
             wh, _, _ = self._resolve_node_wormhole_binding(nd_target, strict=False)
-            if wh is not None and nd_target.metadata.get("wormhole_sync_donor") and wh.source_node_id in self.nodes:
+            if (
+                wh is not None
+                and nd_target.metadata.get("wormhole_sync_donor")
+                and wh.source_node_id in self.nodes
+                and wh.has_certified_cross_domain_transport
+            ):
                 donor_b = self.nodes[wh.source_node_id].metadata.get("concept_param_bindings")
                 if isinstance(donor_b, dict):
                     for b_cid, b_map in donor_b.items():
                         if isinstance(b_map, dict):
-                            param_bindings[str(b_cid)] = {str(k): float(v) for k, v in b_map.items()}
+                            c_ref = reg.get(str(b_cid))
+                            for k, v in b_map.items():
+                                p_scope = c_ref.parameter_scopes.get(str(k), "shared") if c_ref is not None else "shared"
+                                if p_scope == "shared" and str(k) not in param_bindings.get(str(b_cid), {}):
+                                    param_bindings.setdefault(str(b_cid), {})[str(k)] = float(v)
+            raw_t_dom = nd_target.metadata.get("domain_param_bindings")
+            if isinstance(raw_t_dom, dict):
+                for b_cid, b_map in raw_t_dom.items():
+                    if isinstance(b_map, dict):
+                        for p_k, p_v in b_map.items():
+                            f_val = float(p_v)
+                            if (
+                                str(b_cid) in domain_bindings
+                                and str(p_k) in domain_bindings[str(b_cid)]
+                                and abs(domain_bindings[str(b_cid)][str(p_k)] - f_val) > 1e-12
+                            ):
+                                raise ValueError(
+                                    f"Conflicting domain-scoped parameter binding for {b_cid}.{p_k} on {nd_target.node_id!r}"
+                                )
+                            domain_bindings.setdefault(str(b_cid), {})[str(p_k)] = f_val
+                            param_bindings.setdefault(str(b_cid), {})[str(p_k)] = f_val
+            raw_t_inst = nd_target.metadata.get("instance_param_bindings")
+            if isinstance(raw_t_inst, dict):
+                for b_cid, b_map in raw_t_inst.items():
+                    if isinstance(b_map, dict):
+                        c_ref = reg.get(str(b_cid))
+                        for p_k, p_v in b_map.items():
+                            if c_ref is not None and c_ref.parameter_scopes.get(str(p_k), "instance") == "domain":
+                                raise ValueError(
+                                    f"Domain-scoped parameter {b_cid}.{p_k} cannot be overridden in instance_param_bindings on {nd_target.node_id!r}"
+                                )
+                            f_val = float(p_v)
+                            instance_bindings.setdefault(str(b_cid), {})[str(p_k)] = f_val
+                            param_bindings.setdefault(str(b_cid), {})[str(p_k)] = f_val
             raw_b = nd_target.metadata.get("concept_param_bindings")
             if isinstance(raw_b, dict):
                 for b_cid, b_map in raw_b.items():
                     if isinstance(b_map, dict):
+                        c_ref = reg.get(str(b_cid))
                         tgt_map = param_bindings.setdefault(str(b_cid), {})
                         for p_k, p_v in b_map.items():
-                            tgt_map[str(p_k)] = float(p_v)
+                            f_val = float(p_v)
+                            p_scope = c_ref.parameter_scopes.get(str(p_k), "shared") if c_ref is not None else "instance"
+                            if (
+                                p_scope == "domain"
+                                and str(b_cid) in domain_bindings
+                                and str(p_k) in domain_bindings[str(b_cid)]
+                                and abs(domain_bindings[str(b_cid)][str(p_k)] - f_val) > 1e-12
+                            ):
+                                raise ValueError(
+                                    f"Conflicting domain-scoped parameter binding for {b_cid}.{p_k} on {nd_target.node_id!r}"
+                                )
+                            if p_scope == "instance":
+                                instance_bindings.setdefault(str(b_cid), {})[str(p_k)] = f_val
+                            tgt_map[str(p_k)] = f_val
 
         return {
             "theory_digest": self.theory_sha256(),
@@ -1888,6 +1986,8 @@ class GlobalTheoryState:
             "node_id": node_id,
             "concept_registry": reg,
             "parameter_bindings": param_bindings,
+            "domain_parameter_bindings": domain_bindings,
+            "instance_parameter_bindings": instance_bindings,
             "parameter_gauge_version": PARAMETER_GAUGE_VERSION,
         }
 
@@ -2014,16 +2114,42 @@ class GlobalTheoryState:
                 if cid in self.wormholes
             )
             unresolved_guard = bool((wh.structure_mapping or {}).get("unresolved_upstream_guard", False))
+            role_compatible = True
+            s_vars_chk, canon_roles_chk = self._infer_wormhole_source_roles(src, wh.input_mapping)
+            if s_vars_chk:
+                try:
+                    resolve_canonical_wormhole_bindings(
+                        s_vars_chk,
+                        canon_roles_chk,
+                        wh.input_mapping,
+                        source_feature_map=src.feature_role_map,
+                        node_id=tgt.node_id,
+                    )
+                except (KeyError, ValueError, TypeError):
+                    role_compatible = False
+            needs_receipt = bool(wh.preservation_contract.get("requires_verification_receipt", False))
 
-            if is_ver and comps_validated and not unresolved_guard:
+            if is_ver and comps_validated and not unresolved_guard and role_compatible:
+                rec_ids = list(wh.verification_receipt_ids)
+                if not rec_ids:
+                    rec_id = self.verification_receipts.record(
+                        "wormhole_rebind_verified",
+                        wormhole_id=wid,
+                        source_node_id=src.node_id,
+                        source_node_version=src.version,
+                        target_node_id=tgt.node_id,
+                        target_node_version=tgt.version,
+                    )
+                    rec_ids = [str(rec_id)]
                 clean_smap = {
                     k: v
                     for k, v in deepcopy(wh.structure_mapping or {}).items()
-                    if k != "stale_rebound_unverified"
+                    if k not in {"stale_rebound_unverified", "role_binding_incompatible"}
                 }
                 clean_pres = {
                     **deepcopy(wh.preservation_contract),
                     "guarantees_valid": True,
+                    "requires_verification_receipt": True,
                 }
                 self.wormholes[wid] = replace(
                     wh,
@@ -2031,20 +2157,24 @@ class GlobalTheoryState:
                     target_node_version=tgt.version,
                     structure_mapping=clean_smap,
                     preservation_contract=clean_pres,
+                    verification_receipt_ids=rec_ids,
                     epistemic_status="validated",
                 )
             elif (
                 wh.epistemic_status == "stale_requires_reverify"
                 or wh.source_node_version != src.version
                 or wh.target_node_version != tgt.version
+                or not role_compatible
             ):
                 rebound_smap = {
                     **deepcopy(wh.structure_mapping or {}),
                     "stale_rebound_unverified": True,
+                    **({"role_binding_incompatible": True} if not role_compatible else {}),
                 }
                 rebound_pres = {
                     **deepcopy(wh.preservation_contract),
                     "guarantees_valid": False,
+                    "requires_verification_receipt": True,
                     "hop_error_budget": max(float(wh.preservation_contract.get("hop_error_budget", 0.05)), 1.0),
                     "commutativity_error_bound": max(float(wh.preservation_contract.get("commutativity_error_bound", 0.05)), 1.0),
                 }
@@ -2056,6 +2186,7 @@ class GlobalTheoryState:
                     preservation_contract=rebound_pres,
                     permission_tier="bounded_trial",
                     epistemic_status="candidate",
+                    verification_receipt_ids=[],
                 )
         self._cascade_wormhole_dependencies()
 
@@ -2082,7 +2213,18 @@ class GlobalTheoryState:
                 stored.version != wh.source_node_version or stored.epistemic_status != "active"
             ):
                 if wh.epistemic_status == "validated":
-                    self.wormholes[wid] = replace(wh, epistemic_status="stale_requires_reverify", version=wh.version + 1)
+                    stale_pres = {
+                        **deepcopy(wh.preservation_contract),
+                        "guarantees_valid": False,
+                        "requires_verification_receipt": True,
+                    }
+                    self.wormholes[wid] = replace(
+                        wh,
+                        epistemic_status="stale_requires_reverify",
+                        preservation_contract=stale_pres,
+                        verification_receipt_ids=[],
+                        version=wh.version + 1,
+                    )
             elif wh.target_node_id == stored.node_id:
                 if stored.epistemic_status != "active":
                     self.wormholes[wid] = replace(wh, epistemic_status="revoked", version=wh.version + 1)
@@ -2090,8 +2232,17 @@ class GlobalTheoryState:
                     if stored.metadata.get("bound_wormhole_id") == wid:
                         self.wormholes[wid] = replace(wh, target_node_version=stored.version)
                     else:
+                        stale_pres = {
+                            **deepcopy(wh.preservation_contract),
+                            "guarantees_valid": False,
+                            "requires_verification_receipt": True,
+                        }
                         self.wormholes[wid] = replace(
-                            wh, epistemic_status="stale_requires_reverify", version=wh.version + 1
+                            wh,
+                            epistemic_status="stale_requires_reverify",
+                            preservation_contract=stale_pres,
+                            verification_receipt_ids=[],
+                            version=wh.version + 1,
                         )
         self._cascade_wormhole_dependencies()
         if sync_forest:
@@ -2355,6 +2506,17 @@ class GlobalTheoryState:
                     raise ValueError(
                         f"Wormhole {wid!r} cannot be validated with unresolved_upstream_guard"
                     )
+                if not bool(wh.preservation_contract.get("guarantees_valid", True)):
+                    raise ValueError(
+                        f"Wormhole {wid!r} claims validated status with guarantees_valid=False"
+                    )
+                if (
+                    bool(wh.preservation_contract.get("requires_verification_receipt", False))
+                    and not bool(wh.verification_receipt_ids)
+                ):
+                    raise ValueError(
+                        f"Validated wormhole {wid!r} requires non-empty verification_receipt_ids after re-certification"
+                    )
                 if src_nd.version != wh.source_node_version:
                     raise ValueError(
                         f"Validated wormhole {wid!r} source_node_version {wh.source_node_version} != live {src_nd.version}"
@@ -2506,41 +2668,65 @@ class GlobalTheoryState:
         # Canonicalize input_mapping against `src_nd`'s AST variable order (`G1` + `G2` implicit scale normalization)
         s_vars, canon_roles = self._infer_wormhole_source_roles(src_nd, stored.input_mapping)
         if s_vars:
-            donor_to_tgt, canon_to_tgt, donor_sc, donor_sh = resolve_canonical_wormhole_bindings(
-                s_vars,
-                canon_roles,
-                stored.input_mapping,
-                source_feature_map=src_nd.feature_role_map,
-                node_id=stored.target_node_id,
-            )
-            orig_rmap = stored.input_mapping.get("role_map") or {}
-            uses_canon_keys = bool(orig_rmap) and all(str(k) in canon_roles for k in orig_rmap.keys())
-            norm_rmap = (
-                dict(sorted(canon_to_tgt.items(), key=lambda kv: kv[0]))
-                if uses_canon_keys
-                else dict(sorted(donor_to_tgt.items(), key=lambda kv: kv[0]))
-            )
-            key_for_sv = {sv: (cr if uses_canon_keys else sv) for sv, cr in zip(s_vars, canon_roles)}
-            norm_scales = {
-                key_for_sv[sv]: float(donor_sc[sv])
-                for sv in sorted(s_vars, key=lambda v: key_for_sv[v])
-                if abs(float(donor_sc[sv]) - 1.0) > 1e-12
-            }
-            norm_shifts = {
-                key_for_sv[sv]: float(donor_sh[sv])
-                for sv in sorted(s_vars, key=lambda v: key_for_sv[v])
-                if abs(float(donor_sh[sv])) > 1e-12
-            }
-            stored = replace(
-                stored,
-                input_mapping={
-                    "role_map": norm_rmap,
-                    "scales": norm_scales,
-                    "shifts": norm_shifts,
-                    "source_variable_roles": list(s_vars),
-                    "target_role_bindings": dict(sorted(donor_to_tgt.items(), key=lambda kv: kv[0])),
-                },
-            )
+            try:
+                donor_to_tgt, canon_to_tgt, donor_sc, donor_sh = resolve_canonical_wormhole_bindings(
+                    s_vars,
+                    canon_roles,
+                    stored.input_mapping,
+                    source_feature_map=src_nd.feature_role_map,
+                    node_id=stored.target_node_id,
+                )
+            except (KeyError, ValueError, TypeError):
+                if stored.epistemic_status == "validated":
+                    raise
+                stored = replace(
+                    stored,
+                    structure_mapping={
+                        **deepcopy(stored.structure_mapping or {}),
+                        "role_binding_incompatible": True,
+                    },
+                    preservation_contract={
+                        **deepcopy(stored.preservation_contract),
+                        "guarantees_valid": False,
+                        "requires_verification_receipt": True,
+                    },
+                    verification_receipt_ids=[],
+                )
+            else:
+                orig_rmap = stored.input_mapping.get("role_map") or {}
+                uses_canon_keys = bool(orig_rmap) and all(str(k) in canon_roles for k in orig_rmap.keys())
+                norm_rmap = (
+                    dict(sorted(canon_to_tgt.items(), key=lambda kv: kv[0]))
+                    if uses_canon_keys
+                    else dict(sorted(donor_to_tgt.items(), key=lambda kv: kv[0]))
+                )
+                key_for_sv = {sv: (cr if uses_canon_keys else sv) for sv, cr in zip(s_vars, canon_roles)}
+                norm_scales = {
+                    key_for_sv[sv]: float(donor_sc[sv])
+                    for sv in sorted(s_vars, key=lambda v: key_for_sv[v])
+                    if abs(float(donor_sc[sv]) - 1.0) > 1e-12
+                }
+                norm_shifts = {
+                    key_for_sv[sv]: float(donor_sh[sv])
+                    for sv in sorted(s_vars, key=lambda v: key_for_sv[v])
+                    if abs(float(donor_sh[sv])) > 1e-12
+                }
+                clean_smap_reg = {
+                    k: v
+                    for k, v in deepcopy(stored.structure_mapping or {}).items()
+                    if k != "role_binding_incompatible"
+                }
+                stored = replace(
+                    stored,
+                    input_mapping={
+                        "role_map": norm_rmap,
+                        "scales": norm_scales,
+                        "shifts": norm_shifts,
+                        "source_variable_roles": list(s_vars),
+                        "target_role_bindings": dict(sorted(donor_to_tgt.items(), key=lambda kv: kv[0])),
+                    },
+                    structure_mapping=clean_smap_reg,
+                )
 
         if stored.epistemic_status == "validated":
             if self._effective_wormhole_status(stored) != "validated":
@@ -2550,6 +2736,17 @@ class GlobalTheoryState:
             if bool((stored.structure_mapping or {}).get("unresolved_upstream_guard", False)):
                 raise ValueError(
                     f"Cannot register validated wormhole {stored.wormhole_id!r} with unresolved_upstream_guard"
+                )
+            if not bool(stored.preservation_contract.get("guarantees_valid", True)):
+                raise ValueError(
+                    f"Cannot register validated wormhole {stored.wormhole_id!r} with guarantees_valid=False"
+                )
+            if (
+                bool(stored.preservation_contract.get("requires_verification_receipt", False))
+                and not bool(stored.verification_receipt_ids)
+            ):
+                raise ValueError(
+                    f"Cannot register validated wormhole {stored.wormhole_id!r} without verification_receipt_ids"
                 )
             if src_nd.version != stored.source_node_version:
                 raise ValueError(
@@ -2932,6 +3129,7 @@ class GlobalTheoryState:
             total += c_bits
 
         # 2. Domain Predictor Nodes (`L_calls + L_bindings + L_guards + L_parameters + L_routing`)
+        charged_domain_params: set[tuple[str, str, str]] = set()
         for nid in sorted(self.nodes.keys()):
             nd = self.nodes[nid]
             if nd.layer_role == "concept":
@@ -3010,13 +3208,39 @@ class GlobalTheoryState:
                 else:
                     n_bits += sum(_expression_description_bits(term) for term in nd.basis_terms)
                     n_bits += sum(1.0 + _numeric_description_bits(float(w)) for w in nd.weights)
-            c_param_binds = nd.metadata.get("concept_param_bindings")
-            if isinstance(c_param_binds, dict):
+            node_charged_params: set[tuple[str, str]] = set()
+            for bind_key in ("domain_param_bindings", "instance_param_bindings", "concept_param_bindings"):
+                c_param_binds = nd.metadata.get(bind_key)
+                if not isinstance(c_param_binds, dict):
+                    continue
                 for cid_b, p_map in sorted(c_param_binds.items(), key=lambda kv: str(kv[0])):
-                    if isinstance(p_map, dict):
-                        for p_k, p_val in sorted(p_map.items(), key=lambda kv: str(kv[0])):
-                            if isinstance(p_val, (int, float)) and not isinstance(p_val, bool) and math.isfinite(float(p_val)):
-                                n_bits += 1.0 + _numeric_description_bits(float(p_val))
+                    if not isinstance(p_map, dict):
+                        continue
+                    c_def = all_c.get(str(cid_b))
+                    for p_k, p_val in sorted(p_map.items(), key=lambda kv: str(kv[0])):
+                        if not (isinstance(p_val, (int, float)) and not isinstance(p_val, bool) and math.isfinite(float(p_val))):
+                            continue
+                        pk_pair = (str(cid_b), str(p_k))
+                        if pk_pair in node_charged_params:
+                            continue
+                        p_scope = (
+                            "domain"
+                            if bind_key == "domain_param_bindings"
+                            else (
+                                "instance"
+                                if bind_key == "instance_param_bindings"
+                                else (c_def.parameter_scopes.get(str(p_k), "instance") if c_def is not None else "instance")
+                            )
+                        )
+                        if p_scope == "domain":
+                            dom_key = (nd.domain, str(cid_b), str(p_k))
+                            node_charged_params.add(pk_pair)
+                            if dom_key in charged_domain_params:
+                                continue
+                            charged_domain_params.add(dom_key)
+                        else:
+                            node_charged_params.add(pk_pair)
+                        n_bits += 1.0 + _numeric_description_bits(float(p_val))
             total += n_bits
         return float(total)
 
@@ -3125,14 +3349,46 @@ class GlobalTheoryState:
                     candidates.append(nd)
         return candidates
 
+    def _has_incompatible_stale_wormhole(self, node: TheoryNode) -> bool:
+        """Return `True` iff `node` is a wormhole-synced predictor whose stale/candidate edge fails source role binding."""
+        if not node.metadata.get("wormhole_sync_donor"):
+            return False
+        wh, wh_in, _ = self._resolve_node_wormhole_binding(node, strict=False)
+        if wh is None or wh.epistemic_status == "validated":
+            return False
+        if bool((wh.structure_mapping or {}).get("role_binding_incompatible", False)):
+            return True
+        src_nd = self.nodes.get(wh.source_node_id)
+        if src_nd is None or wh_in is None:
+            return False
+        s_vars, canon_roles = self._infer_wormhole_source_roles(src_nd, wh_in)
+        if not s_vars:
+            return False
+        try:
+            resolve_canonical_wormhole_bindings(
+                s_vars,
+                canon_roles,
+                wh_in,
+                source_feature_map=src_nd.feature_role_map,
+                node_id=node.node_id,
+            )
+        except (KeyError, ValueError, TypeError):
+            return True
+        return False
+
     def _predictive_routing_candidates(self, domain: str) -> list[TheoryNode]:
-        return [
+        raw = [
             node for node in self.routing_candidates_for_domain(domain)
             if not node.metadata.get("is_router_only", False) and (
                 node.basis_terms or node.metadata.get("symbolic_mechanism") or node.metadata.get("structural_equations")
                 or "invalid_structural_equations" in node.metadata or "bound_wormhole_id" in node.metadata
             )
         ]
+        if len(raw) > 1:
+            compatible = [nd for nd in raw if not self._has_incompatible_stale_wormhole(nd)]
+            if compatible:
+                return compatible
+        return raw
 
     def _resolve_node_wormhole_binding(
         self,
@@ -3933,24 +4189,66 @@ class GlobalTheoryState:
     # Stage U3 Generation State, Non-Rollback Evidence, Fixed-Denominator Progress & Logical GC (`G4`)
     # ------------------------------------------------------------------
 
+    def collect_public_evidence_delta(self, after_theory: "GlobalTheoryState") -> dict[str, Any]:
+        """Extract ordered newly appended public observations, active-query ledger entries, and receipts (`P0-01`)."""
+        return collect_public_evidence_delta(self, after_theory)
+
     def retain_with_new_evidence(
         self,
-        new_observations: list[WorldObservation] | tuple[WorldObservation, ...],
+        new_observations: list[WorldObservation] | tuple[WorldObservation, ...] | dict[str, Any] = (),
         failed_receipts: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
         cost_records: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+        *,
+        actual_delta: dict[str, Any] | None = None,
+        active_query_ledger_updates: dict[str, dict[str, Any]] | None = None,
     ) -> "GlobalTheoryState":
-        """Retain incumbent structure while irreversibly appending new public evidence, failures & costs (`G4`).
+        """Retain incumbent structure while irreversibly appending new public evidence, query ledger, failures & costs (`G4`/`P0-01`).
 
         Invalidates any incumbent certificate, wormhole guarantee, or domain status contradicted by `new_observations`
-        so a rejected promotion NEVER erases observed refutations.
+        so a rejected promotion or frozen-structure baseline NEVER erases observed refutations, acquired active-query
+        observations, or failed query ledger entries.
         """
+        if isinstance(new_observations, dict):
+            if actual_delta is None:
+                actual_delta = new_observations
+            combined_obs: list[WorldObservation] = []
+        else:
+            combined_obs = list(new_observations or ())
+        if isinstance(actual_delta, dict):
+            for raw_o in actual_delta.get("new_observations") or ():
+                obs_item = raw_o if isinstance(raw_o, WorldObservation) else WorldObservation.from_dict(raw_o)
+                combined_obs.append(obs_item)
+
+        merged_aq_updates: dict[str, dict[str, Any]] = {}
+        if isinstance(actual_delta, dict) and isinstance(actual_delta.get("new_active_query_ledger"), dict):
+            for k_aq, v_aq in actual_delta["new_active_query_ledger"].items():
+                if isinstance(v_aq, dict):
+                    merged_aq_updates[str(k_aq)] = deepcopy(v_aq)
+        if isinstance(active_query_ledger_updates, dict):
+            for k_aq, v_aq in active_query_ledger_updates.items():
+                if isinstance(v_aq, dict):
+                    merged_aq_updates[str(k_aq)] = deepcopy(v_aq)
+
+        for k_aq, v_aq in merged_aq_updates.items():
+            existing_aq = self.active_query_ledger.get(k_aq)
+            if existing_aq is not None and existing_aq != v_aq:
+                # Allow monotonic progression from reserved -> succeeded/failed on the same request_id
+                if existing_aq.get("request_id") == v_aq.get("request_id") and existing_aq.get("status") == "reserved":
+                    self.active_query_ledger[k_aq] = deepcopy(v_aq)
+                else:
+                    raise ValueError(f"Conflicting active_query_ledger entry for key {k_aq!r}")
+            else:
+                self.active_query_ledger[k_aq] = deepcopy(v_aq)
+
         contradicted_nodes: set[str] = set()
         contradicted_domains: set[str] = set()
         appended_ids: list[str] = []
 
-        for obs in new_observations or ():
+        for obs in combined_obs:
+            was_present = obs.evidence_id in self.obligations
             self.append_obligation(obs)
-            appended_ids.append(obs.evidence_id)
+            if not was_present or obs.evidence_id not in appended_ids:
+                appended_ids.append(obs.evidence_id)
             obl = self.explain_obligation(obs, update_ledger=True)
             if not obl.is_currently_validated:
                 contradicted_domains.add(obs.domain)
@@ -3990,11 +4288,16 @@ class GlobalTheoryState:
                     )
             for wid, wh in list(self.wormholes.items()):
                 if wh.epistemic_status == "validated" and wh.target_node_id in contradicted_nodes:
-                    new_pres = {**deepcopy(wh.preservation_contract), "guarantees_valid": False}
+                    new_pres = {
+                        **deepcopy(wh.preservation_contract),
+                        "guarantees_valid": False,
+                        "requires_verification_receipt": True,
+                    }
                     self.wormholes[wid] = replace(
                         wh,
                         epistemic_status="stale_requires_reverify",
                         preservation_contract=new_pres,
+                        verification_receipt_ids=[],
                         version=wh.version + 1,
                     )
             self._cascade_wormhole_dependencies()
@@ -4004,22 +4307,27 @@ class GlobalTheoryState:
                 if eid not in appended_ids and prev_obl.domain in contradicted_domains:
                     self.explain_obligation(prev_obl.observation, update_ledger=True)
 
+        eff_cost_records: list[dict[str, Any]] = list(cost_records or ())
+        if isinstance(actual_delta, dict) and actual_delta.get("cost_summary"):
+            eff_cost_records.append(deepcopy(actual_delta["cost_summary"]))
+
         for f_rec in failed_receipts or ():
             payload = deepcopy(f_rec) if isinstance(f_rec, dict) else {"record": str(f_rec)}
             self.verification_receipts.record("retained_failed_promotion", details=payload)
 
-        for c_rec in cost_records or ():
+        for c_rec in eff_cost_records:
             payload = deepcopy(c_rec) if isinstance(c_rec, dict) else {"record": str(c_rec)}
             self.verification_receipts.record("retained_cost_record", details=payload)
 
-        if appended_ids or failed_receipts or cost_records:
+        if appended_ids or failed_receipts or eff_cost_records or merged_aq_updates:
             self.revision_history.append(
                 {
                     "action": "RetainWithNewEvidence",
                     "appended_evidence_ids": appended_ids,
+                    "active_query_keys_retained": sorted(merged_aq_updates.keys()),
                     "contradicted_domains": sorted(contradicted_domains),
                     "failed_receipt_count": len(failed_receipts or ()),
-                    "cost_record_count": len(cost_records or ()),
+                    "cost_record_count": len(eff_cost_records),
                 }
             )
         return self
@@ -4693,12 +5001,57 @@ class GlobalTheoryState:
         self.archived_concept_snapshots = recovered.archived_concept_snapshots
         self._concept_version_history = recovered._concept_version_history
 
-    def clone(self) -> "GlobalTheoryState":
-        state = GlobalTheoryState.from_dict(self._snapshot_for_revision())
-        state.verification_receipts = self.verification_receipts
-        state.active_query_ledger = self.active_query_ledger
-        state._concept_version_history.update(deepcopy(self._concept_version_history))
+    def clone(self, *, purpose: str = "revision_candidate") -> "GlobalTheoryState":
+        """Clone `GlobalTheoryState` with explicit receipt & query-ledger isolation semantics (`P0-03`).
+
+        - `purpose="revision_candidate"` (default inside `hegel_step` / `RevisionTransaction`): shares
+          `verification_receipts` and `active_query_ledger` so rejected candidate work and oracle calls
+          are durably accounted on the parent transaction.
+        - `purpose="isolated_evaluation"` / `"isolated_branch"`: deep-copies `verification_receipts`,
+          `active_query_ledger`, `persistent_epistemic_debt`, and `_concept_version_history` so evaluation
+          panels, ablations, and counterfactual probes NEVER mutate the parent state (`HashFull(S_before) == HashFull(S_after)`).
+        """
+        valid_purposes = {"revision_candidate", "isolated_evaluation", "isolated_branch"}
+        if purpose not in valid_purposes:
+            raise ValueError(f"Unsupported clone purpose {purpose!r}; expected one of {sorted(valid_purposes)}")
+        if purpose == "revision_candidate":
+            state = GlobalTheoryState.from_dict(self._snapshot_for_revision())
+            state.verification_receipts = self.verification_receipts
+            state.active_query_ledger = self.active_query_ledger
+            state._concept_version_history.update(deepcopy(self._concept_version_history))
+            return state
+        state = GlobalTheoryState.from_dict(self.to_dict())
+        state._concept_version_history = deepcopy(self._concept_version_history)
         return state
+
+    def full_checkpoint_digest(self, policy: Any = None) -> str:
+        """Compute 64-hex SHA-256 over the ENTIRE checkpoint (`to_dict()` + receipts + query ledger + debts + policy)."""
+        def _sanitize_for_hash(val: Any) -> Any:
+            if isinstance(val, float):
+                if math.isnan(val):
+                    return {"__nonfinite_float__": "nan"}
+                if math.isinf(val):
+                    return {"__nonfinite_float__": "+inf" if val > 0 else "-inf"}
+                return val
+            if isinstance(val, dict):
+                return {str(k): _sanitize_for_hash(v) for k, v in val.items()}
+            if isinstance(val, (list, tuple)):
+                return [_sanitize_for_hash(x) for x in val]
+            return val
+
+        pol_dig: str | None = None
+        if policy is not None:
+            if hasattr(policy, "policy_digest") and callable(policy.policy_digest):
+                pol_dig = str(policy.policy_digest())
+            elif hasattr(policy, "to_dict") and callable(policy.to_dict):
+                pol_dig = canonical_json_hash(_sanitize_for_hash(policy.to_dict()), length=64)
+        payload = {
+            "schema_version": "u3_full_checkpoint_digest_v1",
+            "theory_full_state": _sanitize_for_hash(self.to_dict()),
+            "concept_version_history": _sanitize_for_hash(self._concept_version_history),
+            "policy_digest": pol_dig,
+        }
+        return canonical_json_hash(payload, length=64)
 
     def transaction(self) -> RevisionTransaction:
         return RevisionTransaction(self)
@@ -4713,6 +5066,97 @@ class GlobalTheoryState:
     def load_checkpoint(cls, path: str | Path) -> "GlobalTheoryState":
         """Load a persisted `GlobalTheoryState` checkpoint with bit-exact state & prediction recovery."""
         return cls.from_dict(read_json_checkpoint(path))
+
+
+def collect_public_evidence_delta(
+    before_theory: GlobalTheoryState,
+    after_theory: GlobalTheoryState,
+) -> dict[str, Any]:
+    """Extract ordered newly added public observations, active-query ledger entries, and receipt costs (`P0-01`)."""
+    for eid_prev, obl_prev in before_theory.obligations.items():
+        if eid_prev in after_theory.obligations:
+            after_obl = after_theory.obligations[eid_prev]
+            if obl_prev.observation.observation_digest() != after_obl.observation.observation_digest():
+                raise ValueError(
+                    f"Conflicting historical observation digest for evidence_id {eid_prev!r} in collect_public_evidence_delta"
+                )
+    new_obs: list[WorldObservation] = []
+    new_eids: list[str] = []
+    for eid_cur, obl_cur in after_theory.obligations.items():
+        if eid_cur not in before_theory.obligations:
+            new_obs.append(obl_cur.observation)
+            new_eids.append(eid_cur)
+
+    new_aq_ledger: dict[str, dict[str, Any]] = {}
+    for k_aq, v_aq in after_theory.active_query_ledger.items():
+        prev_aq = before_theory.active_query_ledger.get(k_aq)
+        if prev_aq is None or prev_aq != v_aq:
+            new_aq_ledger[str(k_aq)] = deepcopy(v_aq)
+
+    ev_before_n = len(before_theory.verification_receipts.events)
+    ev_after = after_theory.verification_receipts.events
+    new_events = deepcopy(ev_after[ev_before_n:]) if len(ev_after) >= ev_before_n else []
+    before_counts = before_theory.verification_receipts.counts()
+    after_counts = after_theory.verification_receipts.counts()
+    delta_counts = {
+        k: max(0, int(after_counts.get(k, 0)) - int(before_counts.get(k, 0)))
+        for k in sorted(set(before_counts.keys()) | set(after_counts.keys()))
+    }
+    return {
+        "new_observations": new_obs,
+        "new_evidence_ids": new_eids,
+        "new_active_query_ledger": new_aq_ledger,
+        "new_verification_events_count": len(new_events),
+        "cost_summary": {
+            "receipt_delta_counts": delta_counts,
+            "active_query_attempts_delta": max(
+                0, after_theory.active_query_attempts_used() - before_theory.active_query_attempts_used()
+            ),
+            "active_query_rows_delta": max(
+                0, after_theory.active_query_rows_used() - before_theory.active_query_rows_used()
+            ),
+        },
+    }
+
+
+def retain_evidence_on_frozen_structure(
+    frozen_template: GlobalTheoryState,
+    source_with_evidence: GlobalTheoryState,
+    *,
+    failed_receipts: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+    cost_records: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+    actual_delta: dict[str, Any] | None = None,
+) -> GlobalTheoryState:
+    """Project all public evidence, active-query ledger records, & refutations onto frozen `00/01` structure (`P0-01`)."""
+    out = frozen_template.clone(purpose="isolated_branch")
+    delta = actual_delta if actual_delta is not None else collect_public_evidence_delta(out, source_with_evidence)
+    out.retain_with_new_evidence(
+        failed_receipts=failed_receipts,
+        cost_records=cost_records,
+        actual_delta=delta,
+    )
+    return out
+
+
+def retain_with_new_evidence(
+    incumbent_theory: GlobalTheoryState,
+    new_observations_or_delta: list[WorldObservation] | tuple[WorldObservation, ...] | dict[str, Any] = (),
+    failed_receipts: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+    cost_records: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+    *,
+    actual_delta: dict[str, Any] | None = None,
+    active_query_ledger_updates: dict[str, dict[str, Any]] | None = None,
+    clone_first: bool = True,
+) -> GlobalTheoryState:
+    """Functional wrapper returning an isolated incumbent state updated with `new_observations_or_delta` (`P0-01`)."""
+    target = incumbent_theory.clone(purpose="isolated_branch") if clone_first else incumbent_theory
+    return target.retain_with_new_evidence(
+        new_observations_or_delta,
+        failed_receipts=failed_receipts,
+        cost_records=cost_records,
+        actual_delta=actual_delta,
+        active_query_ledger_updates=active_query_ledger_updates,
+    )
 
 
 def compute_delta_r_retro(

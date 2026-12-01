@@ -1,22 +1,34 @@
-"""Stage U3 Track B tests (`test_u3_runner_and_bridge.py`).
+"""Stage U3 / U3.2.1 Track B tests (`test_u3_runner_and_bridge.py`).
 
-1. Bridge: opt-in `generation_context` (schema `compound_group_id`, `u3_public_context_v5`, G1-G3 prompt) with byte-identical
-   legacy / U2.4 behaviour, `compute_prompt_schema_digest`, sandbox isolation under the U3 canary set.
-2. Lineages: disjoint `u3z / u3dev / u3conf` seed namespaces, strict 3-way split, oracle confinement, `G5-C` label mutation
-   touches ONLY the sealed holdout panel, balanced Latin-square schedule, frozen manifest, sealed-output guard, paid gate.
-3. Track-A-dependent (skipped only until the Track A U3 contract lands): 2x2 write-permission isolation, zero-token smoke
-   (One-Shot, Withdrawal, G5-B, G5-C byte-identical), `mock_32cli` conservation + fail-closed resume.
+Covers all Track B `U3.2.1` contracts and adversarial counterexamples:
+1. Bridge (`P1-01`): opt-in `generation_context`, `u3_public_context_v5`, pre-truncation `compound_group_id` atomicity
+   (bad group member, member truncated past `max_patches`, ambiguous non-dict item), and 100% legacy invariance.
+2. Lineages & Manifest (`P1-03`, `P1-09`): disjoint `u3z_00..03` / `u3dev_00..11` / `u3conf_00..47` seed namespaces,
+   bit-identical `u3dev_00..05` vs sealed `U3.2` pilot, `--lineage-indices 6,7,8,9,10,11`, strict 4-way split & oracle
+   confinement, ordered `explore` + `oracle` manifest binding, restorable `(H, pi)` generation checkpoints & swap rejection,
+   and explicit `expected_lineages` fixed-denominator `factorial_inference` (never silently dropping incomplete blocks).
+3. Runner & Engine Integration (`P0-01`, `P0-03`, `P1-05`, `P1-06`, `P1-07`, `P1-08`):
+   - `P0-03`: `full_checkpoint_digest` zero-writeback across `panel_utility` and `decision_calibration_utility`;
+   - `P0-01`: non-rollback public evidence & active-query rows across `00/01` frozen arms and rejected `10/11` `H` gates;
+   - `P1-06`: strict separation of scientific abstention vs unexpected engine contract error in `panel_utility`;
+   - `P1-05`: post-intake 37-D `executed_feature_vector` parity, winning-path `executed_concept_versions`, observable
+     `promotion_pi` discrimination on frozen `H`, opportunity funnel, and matched `do(pi_g)` / `do(H^+)` interventions;
+   - `P1-07` & `P1-08`: `mock_32cli` live `one_shot_batch` & `concept_withdrawal` (preserving unrelated wormholes,
+     separated diagnostic cost ledger) and manifest `budget_vector` enforcement.
 """
 
 from __future__ import annotations
 
+from copy import deepcopy
+from dataclasses import fields, replace
 import hashlib
 import json
-from dataclasses import fields
 from pathlib import Path
+import shutil
 import sys
 from typing import Any
 
+import numpy as np
 import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -24,15 +36,22 @@ for _p in (_REPO_ROOT / "src", _REPO_ROOT / "scripts"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from hegel_machine.cognition.m11_contracts import ConceptContract, TheoryPatch  # noqa: E402
 from hegel_machine.cognition import m11_live_llm_bridge as bridge  # noqa: E402
+from hegel_machine.cognition.m11_contracts import (  # noqa: E402
+    ConceptContract,
+    GeneralizedWormhole,
+    TheoryNode,
+    TheoryPatch,
+    WorldObservation,
+)
 from hegel_machine.cognition.m11_revision_blanket import ConflictDiagnosis  # noqa: E402
 from hegel_machine.cognition.m11_theory_state import GlobalTheoryState  # noqa: E402
+from hegel_machine.cognition.m12_revision_policy import LearnedRevisionPolicy, PolicyGuidedRevisionEngine  # noqa: E402
 
 import run_u3_recursive_coevolution as u3  # noqa: E402
 
 _READY = u3.TrackA.status()["ready"]
-_needs_track_a = pytest.mark.skipif(not _READY, reason="Waiting for Track A U3 core contract (G1-G5)")
+_needs_track_a = pytest.mark.skipif(not _READY, reason="Waiting for Track A U3.2.1 core contract")
 _HINTS = ("saturat", "exp(", "sin(", "tanh(", "damp", "decay", "oscillat", "michaelis", "peak", "wave", "logistic")
 
 
@@ -45,7 +64,7 @@ def _sums_ok(out: Path) -> int:
 
 
 # ============================================================================
-# 1. Bridge
+# 1. Bridge (`P1-01` pre-truncation compound-group atomicity + legacy invariance)
 # ============================================================================
 
 
@@ -91,6 +110,66 @@ def test_bridge_compound_group_normalization() -> None:
             bridge._normalize_raw_patch_dict({"operation": "NoChange", "compound_group_id": "g1"}, "a" * 64, "dom_0")
 
 
+def test_p1_01_bridge_compound_group_pre_truncation_atomicity() -> None:
+    base_sha = "b" * 64
+    # 1. Bad member inside `g_bad` rejects the ENTIRE `g_bad` group while `g_good` and singleton survive
+    raw_bad_member = [
+        {"operation": "NoChange", "domain": "dom_0", "compound_group_id": "g_bad"},
+        {"operation": "UnknownInvalidOp", "domain": "dom_1", "compound_group_id": "g_bad"},
+        {"operation": "NoChange", "domain": "dom_2", "compound_group_id": "g_good"},
+        {"operation": "NoChange", "domain": "dom_3", "compound_group_id": "g_good"},
+    ]
+    valid_1, rej_1 = bridge.normalize_raw_patch_portfolio(
+        raw_bad_member, max_patches=4, base_theory_sha256=base_sha, default_domain="dom_0"
+    )
+    assert [p.domain for p in valid_1] == ["dom_2", "dom_3"]
+    assert all(getattr(p, "compound_group_id", None) == "g_good" for p in valid_1)
+    assert any(r["stage"] == "proposer_compound_group_atomic_reject" and r["compound_group_id"] == "g_bad" for r in rej_1)
+
+    # 2. Group `g_trunc` straddling `max_patches=2` (member at index 2 >= 2) is rejected atomically; singleton survives
+    raw_truncated = [
+        {"operation": "NoChange", "domain": "dom_0", "compound_group_id": None},
+        {"operation": "NoChange", "domain": "dom_1", "compound_group_id": "g_trunc"},
+        {"operation": "NoChange", "domain": "dom_2", "compound_group_id": "g_trunc"},
+    ]
+    valid_2, rej_2 = bridge.normalize_raw_patch_portfolio(
+        raw_truncated, max_patches=2, base_theory_sha256=base_sha, default_domain="dom_0"
+    )
+    assert len(valid_2) == 1 and valid_2[0].domain == "dom_0" and getattr(valid_2[0], "compound_group_id", None) in (None, "")
+    assert any("truncated_past_max_patches" in r["reason"] and r["compound_group_id"] == "g_trunc" for r in rej_2)
+
+    # 3. Unparseable non-dict item taints declared groups (cannot prove group completeness), singleton still survives
+    raw_ambiguous: list[Any] = [
+        {"operation": "NoChange", "domain": "dom_0", "compound_group_id": None},
+        {"operation": "NoChange", "domain": "dom_1", "compound_group_id": "g_ambig"},
+        "not_a_dict_patch_item",
+    ]
+    valid_3, rej_3 = bridge.normalize_raw_patch_portfolio(
+        raw_ambiguous, max_patches=4, base_theory_sha256=base_sha, default_domain="dom_0"
+    )
+    assert len(valid_3) == 1 and valid_3[0].domain == "dom_0"
+    assert any("ambiguous_due_to_unparseable_item" in r["reason"] for r in rej_3)
+
+    # 4. End-to-end through `IsolatedGPTTheoryProposer` with `max_patches=2`
+    th, obs = _u3_state_and_obs()
+    diag = ConflictDiagnosis(conflict_kind="missing_domain_theory", residual_rmse=1.0, tolerance=0.05, explanation_path=[])
+    prop = bridge.IsolatedGPTTheoryProposer(
+        arm="FullHegel",
+        allow_concept_invention=True,
+        mode="mock",
+        max_patches=2,
+        mock_response_fn=lambda _sb, _ctx: {
+            "patches": deepcopy(raw_truncated),
+            "usage": {"prompt_tokens": 10, "cached_tokens": 0, "completion_tokens": 5},
+        },
+        generation_context=True,
+    )
+    out_patches = prop(th, obs, diag, None)
+    assert len(out_patches) == 1 and out_patches[0].domain == "dom_0"
+    assert prop.call_receipts[-1].valid_patches_parsed == 1
+    assert prop.call_receipts[-1].rejected_patches_count == 1
+
+
 def _u3_state_and_obs() -> tuple[GlobalTheoryState, Any]:
     spec = u3.build_lineage("zero_token", 0)
     th = GlobalTheoryState()
@@ -132,8 +211,10 @@ def test_bridge_u3_mock_sandbox_isolation() -> None:
         seen.append({"schema": disk["schema_version"], "cg": "compound_group_id" in schema["properties"]["patches"]["items"]["required"]})
         return {"patches": [], "usage": {"prompt_tokens": 5, "cached_tokens": 0, "completion_tokens": 1}}
 
-    prop = bridge.IsolatedGPTTheoryProposer(arm="FullHegel", allow_concept_invention=True, mode="mock", mock_response_fn=_mock,
-                                           canary_forbidden_strings=u3.U3_CANARY_FORBIDDEN_STRINGS, generation_context=True)
+    prop = bridge.IsolatedGPTTheoryProposer(
+        arm="FullHegel", allow_concept_invention=True, mode="mock", mock_response_fn=_mock,
+        canary_forbidden_strings=u3.U3_CANARY_FORBIDDEN_STRINGS, generation_context=True,
+    )
     diag = ConflictDiagnosis(conflict_kind="missing_domain_theory", residual_rmse=1.0, tolerance=0.05, explanation_path=[])
     assert prop(th, obs, diag, None) == [] and prop.call_receipts[-1].status == "ok"
     assert seen == [{"schema": "u3_public_context_v5", "cg": True}]
@@ -142,21 +223,26 @@ def test_bridge_u3_mock_sandbox_isolation() -> None:
 
 
 # ============================================================================
-# 2. Lineages, splits, schedule, manifest, guards
+# 2. Lineages, splits, schedule, manifest, checkpoints, & fixed denominator
 # ============================================================================
 
 
 def test_lineage_namespaces_disjoint_and_deterministic() -> None:
     seen: dict[str, set[str]] = {}
+    assert u3.U3_SUITES["dev_pilot"]["n_lineages"] == 12
     for suite, cfg in u3.U3_SUITES.items():
         specs = u3.build_suite(suite)
         assert [s.lineage_id for s in specs] == [f"{cfg['prefix']}_{i:02d}" for i in range(cfg["n_lineages"])]
-        assert all(s.generations == cfg["generations"] and len(s.explore) == len(s.promotion) == s.generations for s in specs)
+        assert all(
+            s.generations == cfg["generations"]
+            and len(s.explore) == len(s.promotion) == len(s.promotion_pi) == s.generations
+            for s in specs
+        )
         seen[suite] = {d for s in specs for v in u3.lineage_digests(s).values() for d in v}
     assert u3.lineage_digests(u3.build_lineage("dev_pilot", 3)) == u3.lineage_digests(u3.build_lineage("dev_pilot", 3))
     suites = list(seen)
     for i, a in enumerate(suites):
-        for b in suites[i + 1:]:
+        for b in suites[i + 1 :]:
             assert not seen[a] & seen[b], (a, b)
     seeds = {(s, i): u3.U3_SUITES[s]["base_seed"] + 97 * i for s in u3.U3_SUITES for i in range(u3.U3_SUITES[s]["n_lineages"])}
     assert len(set(seeds.values())) == len(seeds)
@@ -165,15 +251,25 @@ def test_lineage_namespaces_disjoint_and_deterministic() -> None:
 def test_three_way_split_oracle_confinement_and_g5c_mutation_scope() -> None:
     spec = u3.build_lineage("confirmation", 7)
     u3.assert_lineage_neutral_and_split(spec)
-    for t in (*[t for tr in spec.promotion for t in tr], *spec.holdout):
+    assert spec.promotion_pi_oracle is not None
+    # Explore oracle cannot query promotion_H, promotion_pi, or holdout
+    for t in (*[t for tr in spec.promotion for t in tr], *[t for tr in spec.promotion_pi for t in tr], *spec.holdout):
         with pytest.raises(KeyError):
             spec.oracle(t.domain, t.calibration[0].feature_names, [t.calibration[0].x_rows[0]])
+    # promotion_pi oracle CAN query promotion_pi, and CANNOT query explore, promotion_H, or holdout
+    pi_task = spec.promotion_pi[0][0]
+    vals = spec.promotion_pi_oracle(pi_task.domain, pi_task.calibration[0].feature_names, [pi_task.calibration[0].x_rows[0]])
+    assert len(vals) == 1
+    for o_bad in (spec.explore[0][0], spec.promotion[0][0].calibration[0], spec.holdout[0].calibration[0]):
+        with pytest.raises(KeyError):
+            spec.promotion_pi_oracle(o_bad.domain, o_bad.feature_names, [o_bad.x_rows[0]])
+
     mutated = u3.mutate_holdout_labels(spec)
     a, b = u3.lineage_digests(spec), u3.lineage_digests(mutated)
-    assert a["explore"] == b["explore"] and a["promotion"] == b["promotion"] and a["holdout"] != b["holdout"]
+    assert a["explore"] == b["explore"] and a["promotion"] == b["promotion"] and a["promotion_pi"] == b["promotion_pi"]
+    assert a["holdout"] != b["holdout"]
+
     bad = u3.build_lineage("zero_token", 1)
-    bad.holdout[0] = bad.holdout[0].__class__(task_id="x", kind="first", domain=bad.explore[0][0].domain,
-                                              calibration=bad.holdout[0].calibration, probes=bad.holdout[0].probes)
     leak = bad.holdout[0].calibration[0].__class__(**{**bad.holdout[0].calibration[0].to_dict(), "domain": bad.explore[0][0].domain})
     bad.holdout[0] = bad.holdout[0].__class__(task_id="x", kind="first", domain=leak.domain, calibration=(leak,), probes=bad.holdout[0].probes)
     with pytest.raises(u3.U3ProtocolError):
@@ -185,21 +281,28 @@ def test_balanced_schedule_manifest_and_guards(tmp_path: Path) -> None:
     sched = u3.balanced_arm_schedule(lids)
     assert sorted(sched) == sorted((lid, a) for lid in lids for a in u3.U3_ARMS)
     for block in range(len(u3.U3_ARMS)):
-        assert sorted(a for _, a in sched[block * 4:(block + 1) * 4]) == sorted(u3.U3_ARMS)
+        assert sorted(a for _, a in sched[block * 4 : (block + 1) * 4]) == sorted(u3.U3_ARMS)
     specs = u3.build_suite("zero_token", 2)
     man = u3.build_protocol_manifest(specs, suite="zero_token", transport="zero_token", model="none", reasoning_effort="none", workers=4)
     assert set(u3.SCIENTIFIC_MANIFEST_KEYS) <= set(man)
-    assert man["prompt_schema_digest"] == bridge.compute_prompt_schema_digest(allow_concept_invention=True, dialectical_context=True, generation_context=True)
+    assert man["prompt_schema_digest"] == bridge.compute_prompt_schema_digest(
+        allow_concept_invention=True, dialectical_context=True, generation_context=True
+    )
     assert man["parameter_gauge_version"] == "u3_ref_gauge_v1" and man["timeout_seconds"] == 600.0
     assert man["panel_protocol_digest"] == u3.panel_protocol_digest(u3.build_suite("zero_token", 2))
-    with pytest.raises(u3.U3ProtocolError):
-        u3.assert_writable_output_dir(_REPO_ROOT / "docs" / "evidence" / "u2_4_zero_token_and_forensic_20261130")
+    for sealed_sub in (
+        "u2_4_zero_token_and_forensic_20261130",
+        "u3_0_and_u3_1_zero_token_20261201",
+        "u3_2_live_pilot_gpt62_sol_high_20261201",
+    ):
+        with pytest.raises(u3.U3ProtocolError):
+            u3.assert_writable_output_dir(_REPO_ROOT / "docs" / "evidence" / sealed_sub)
     u3.assert_writable_output_dir(tmp_path / "ok")
     with pytest.raises(SystemExit, match="allow-paid-live"):
         u3.main(["--mode", "live_32cli", "--suite", "dev_pilot", "--output-dir", str(tmp_path / "live")])
     assert not (tmp_path / "live").exists()
-    parsed = u3.parse_args(["--mode", "zero_token", "--generations", "2", "--workers", "32"])
-    assert parsed.generations == 2 and parsed.workers == 32
+    parsed = u3.parse_args(["--mode", "zero_token", "--generations", "2", "--workers", "32", "--lineage-indices", "6,7,8,9,10,11"])
+    assert parsed.generations == 2 and parsed.workers == 32 and u3.parse_lineage_indices(parsed.lineage_indices) == [6, 7, 8, 9, 10, 11]
     assert u3.build_lineage("dev_pilot", 0, generations=2).generations == 2
 
 
@@ -236,12 +339,7 @@ def test_dynamic_32cli_pool_no_16_core_cap_and_upfront_skip(tmp_path: Path, monk
 
     ckpt_dir = tmp_path / "checkpoints"
     ckpt_dir.mkdir(parents=True, exist_ok=True)
-    # 9 lineages x 4 arms = 36 total streams; 4 pre-completed -> 32 pending streams -> max_workers MUST be 32 (> 16!)
-    jobs = [
-        ("confirmation", i, arm, {}, str(tmp_path), None)
-        for i in range(9)
-        for arm in u3.U3_ARMS
-    ]
+    jobs = [("confirmation", i, arm, {}, str(tmp_path), None) for i in range(9) for arm in u3.U3_ARMS]
     for i in range(1):
         for arm in u3.U3_ARMS:
             lid = f"u3conf_{i:02d}"
@@ -252,39 +350,411 @@ def test_dynamic_32cli_pool_no_16_core_cap_and_upfront_skip(tmp_path: Path, monk
 
     rows = u3._run_u3_dynamic_cli_pool(jobs, workers=32)
     assert len(rows) == 36
-    assert captured_workers == [32]
-    assert captured_workers[0] > 16
+    assert captured_workers == [32] and captured_workers[0] > 16
     assert len(executed_keys) == 32
     assert all(not k.startswith("u3conf_00__") for k in executed_keys)
     assert sum(1 for r in rows if not r["from_pool"]) == 4
 
 
 def test_factorial_inference_estimand() -> None:
-    y = {"a": {"00_Frozen": 0.1, "10_StructureEvolution": 0.5, "01_PolicyEvolution": 0.2, "11_UnifiedCoEvolution": 0.9},
-         "b": {"00_Frozen": 0.2, "10_StructureEvolution": 0.4, "01_PolicyEvolution": 0.2, "11_UnifiedCoEvolution": 0.6}}
-    fi = u3.factorial_inference(y)
+    y = {
+        "a": {"00_Frozen": 0.1, "10_StructureEvolution": 0.5, "01_PolicyEvolution": 0.2, "11_UnifiedCoEvolution": 0.9},
+        "b": {"00_Frozen": 0.2, "10_StructureEvolution": 0.4, "01_PolicyEvolution": 0.2, "11_UnifiedCoEvolution": 0.6},
+    }
+    fi = u3.factorial_inference(y, expected_lineages=["a", "b"])
+    assert fi["primary_inference_valid"] is True and fi["missing_lineages"] == []
     assert fi["primary_interaction"]["per_lineage"] == [0.3, 0.2]
     assert fi["primary_interaction"]["mean"] == pytest.approx(0.25)
     assert fi["secondary"]["11_minus_00"]["per_lineage"] == [0.8, 0.4]
 
 
+def test_p1_09_explicit_lineage_indices_and_incomplete_block_never_silently_dropped() -> None:
+    # 1. Disjoint `u3dev_06..11` via `--lineage-indices 6,7,8,9,10,11` + bit-identical `u3dev_00..05`
+    first_half = u3.build_suite("dev_pilot", lineage_indices=[0, 1, 2, 3, 4, 5])
+    second_half = u3.build_suite("dev_pilot", lineage_indices=u3.parse_lineage_indices("6,7,8,9,10,11"))
+    assert [s.lineage_id for s in second_half] == [f"u3dev_{i:02d}" for i in range(6, 12)]
+    dig_0_5 = {d for s in first_half for v in u3.lineage_digests(s).values() for d in v}
+    dig_6_11 = {d for s in second_half for v in u3.lineage_digests(s).values() for d in v}
+    assert not (dig_0_5 & dig_6_11)
+
+    # Verify `u3dev_00..05` explore observation digests are 100% bit-identical to sealed U3.2 pilot receipts
+    if u3.SEALED_U3_2_PILOT_DIR.is_dir():
+        by_eid = {o.evidence_id: o.observation_digest() for s in first_half for gen in s.explore for o in gen}
+        for line in (u3.SEALED_U3_2_PILOT_DIR / "u3_cli_call_receipts.jsonl").read_text(encoding="utf-8").splitlines()[:40]:
+            rec = json.loads(line)
+            assert by_eid[rec["evidence_id"]] == rec["observation_digest"]
+
+    # 2. GPT-6 Pro counterexample (`P1-09`): dropping `u3dev_01 / 11_UnifiedCoEvolution` MUST NOT emit N=5 mean!
+    y_pilot = {
+        "u3dev_00": {"00_Frozen": 0.442621, "01_PolicyEvolution": 0.442621, "10_StructureEvolution": 0.573811, "11_UnifiedCoEvolution": 0.665132},
+        "u3dev_01": {"00_Frozen": 0.203864, "01_PolicyEvolution": 0.203864, "10_StructureEvolution": 0.203864},  # 11 missing!
+        "u3dev_02": {"00_Frozen": 0.205528, "01_PolicyEvolution": 0.205528, "10_StructureEvolution": 0.740032, "11_UnifiedCoEvolution": 0.783286},
+        "u3dev_03": {"00_Frozen": 0.132422, "01_PolicyEvolution": 0.132422, "10_StructureEvolution": 0.132422, "11_UnifiedCoEvolution": 0.385791},
+        "u3dev_04": {"00_Frozen": 0.332707, "01_PolicyEvolution": 0.332707, "10_StructureEvolution": 0.596789, "11_UnifiedCoEvolution": 0.596789},
+        "u3dev_05": {"00_Frozen": 0.077760, "01_PolicyEvolution": 0.077760, "10_StructureEvolution": 0.656667, "11_UnifiedCoEvolution": 0.656667},
+    }
+    expected = [f"u3dev_{i:02d}" for i in range(6)]
+    for fi in (u3.factorial_inference(y_pilot, expected_lineages=expected), u3.factorial_inference(y_pilot)):
+        assert fi["primary_inference_valid"] is False
+        assert fi["missing_lineages"] == ["u3dev_01"]
+        assert fi["missing_arms_by_lineage"] == {"u3dev_01": ["11_UnifiedCoEvolution"]}
+        assert fi["n_expected_lineages"] == 6 and fi["n_complete_lineages"] == 5
+        assert fi["primary_interaction"]["mean"] is None
+        assert fi["primary_interaction"]["status"] == "invalid_incomplete_blocks"
+        assert fi["complete_case_diagnostic_only"]["primary_interaction"]["mean"] == pytest.approx(0.077589, abs=1e-6)
+
+
+@_needs_track_a
+def test_p1_03_explore_manifest_binding_and_restorable_checkpoint_swap_rejection(tmp_path: Path) -> None:
+    # 1. Mutating `explore[0][0].y_values` or `oracle` MUST change `panel_protocol_digest` & `protocol.json`
+    spec_a = u3.build_lineage("dev_pilot", 0, generations=2)
+    spec_b = u3.build_lineage("dev_pilot", 0, generations=2)
+    o0 = spec_b.explore[0][0]
+    spec_b.explore[0][0] = replace(o0, y_values=(round(o0.y_values[0] + 0.05, 8), *o0.y_values[1:]))
+    assert u3.panel_protocol_digest([spec_a]) != u3.panel_protocol_digest([spec_b])
+    man_a = u3.build_protocol_manifest([spec_a], suite="dev_pilot", transport="mock", model="gpt-6.2-sol", reasoning_effort="high", workers=4)
+    man_b = u3.build_protocol_manifest([spec_b], suite="dev_pilot", transport="mock", model="gpt-6.2-sol", reasoning_effort="high", workers=4)
+    assert man_a["panel_protocol_digest"] != man_b["panel_protocol_digest"]
+
+    spec_c = u3.build_lineage("dev_pilot", 0, generations=2)
+    spec_c.oracle.bank.p["a"] = round(spec_c.oracle.bank.p["a"] + 0.25, 4)
+    assert u3.panel_protocol_digest([spec_a]) != u3.panel_protocol_digest([spec_c])
+
+    # 2. Restorable generation checkpoints (`S_0..S_G`): atomic mid-stream resume + swapped arm/lineage/gen rejection
+    spec_z = u3.build_lineage("zero_token", 0, generations=2)
+    full_dir = tmp_path / "full_run"
+    ctx_full = u3.StreamContext(transport="zero_token", out_dir=full_dir)
+    s_full = u3.run_arm_stream(spec_z, "11_UnifiedCoEvolution", ctx_full)
+    s_00 = u3.run_arm_stream(spec_z, "00_Frozen", ctx_full)
+
+    resume_dir = tmp_path / "resume_run"
+    (resume_dir / "checkpoints" / "generations").mkdir(parents=True, exist_ok=True)
+    for g_keep in (0, 1):
+        src = u3._generation_checkpoint_path(full_dir, spec_z.lineage_id, "11_UnifiedCoEvolution", g_keep)
+        dst = u3._generation_checkpoint_path(resume_dir, spec_z.lineage_id, "11_UnifiedCoEvolution", g_keep)
+        shutil.copy(src, dst)
+    ctx_res = u3.StreamContext(transport="zero_token", out_dir=resume_dir)
+    s_resumed = u3.run_arm_stream(spec_z, "11_UnifiedCoEvolution", ctx_res)
+    assert s_resumed["trajectory_digest"] == s_full["trajectory_digest"]
+    assert u3.TrackA.full_checkpoint_digest(*s_resumed["states"][-1]) == u3.TrackA.full_checkpoint_digest(*s_full["states"][-1])
+    assert s_00["trajectory_digest"] != s_full["trajectory_digest"]
+
+    # Reject swapped arm checkpoint (`00_Frozen__S1` copied over `11_UnifiedCoEvolution__S1`)
+    bad_arm_dir = tmp_path / "bad_arm"
+    shutil.copytree(resume_dir, bad_arm_dir)
+    shutil.copy(
+        u3._generation_checkpoint_path(full_dir, spec_z.lineage_id, "00_Frozen", 1),
+        u3._generation_checkpoint_path(bad_arm_dir, spec_z.lineage_id, "11_UnifiedCoEvolution", 1),
+    )
+    with pytest.raises(u3.U3ProtocolError, match="Swapped arm checkpoint rejected"):
+        u3.run_arm_stream(spec_z, "11_UnifiedCoEvolution", u3.StreamContext(transport="zero_token", out_dir=bad_arm_dir))
+
+    # Reject swapped lineage checkpoint (`u3z_01__11__S0` copied over `u3z_00__11__S0`)
+    spec_z1 = u3.build_lineage("zero_token", 1, generations=1)
+    other_dir = tmp_path / "other_lin"
+    u3.run_arm_stream(spec_z1, "11_UnifiedCoEvolution", u3.StreamContext(transport="zero_token", out_dir=other_dir))
+    bad_lin_dir = tmp_path / "bad_lin"
+    (bad_lin_dir / "checkpoints" / "generations").mkdir(parents=True, exist_ok=True)
+    shutil.copy(
+        u3._generation_checkpoint_path(other_dir, spec_z1.lineage_id, "11_UnifiedCoEvolution", 0),
+        u3._generation_checkpoint_path(bad_lin_dir, spec_z.lineage_id, "11_UnifiedCoEvolution", 0),
+    )
+    with pytest.raises(u3.U3ProtocolError, match="Swapped lineage checkpoint rejected"):
+        u3.run_arm_stream(spec_z, "11_UnifiedCoEvolution", u3.StreamContext(transport="zero_token", out_dir=bad_lin_dir))
+
+
 # ============================================================================
-# 3. Track-A-dependent
+# 3. Track-A-dependent Runner Contracts (`P0-01`, `P0-03`, `P1-05..08`)
 # ============================================================================
 
 
 @_needs_track_a
-def test_arm_write_permission_isolation() -> None:
+def test_p0_03_panel_and_decision_calibration_full_digest_isolation(monkeypatch: pytest.MonkeyPatch) -> None:
+    # GPT-6 Pro exact counterexample: empty `u3dev_00` state + first holdout task MUST leave full digest & receipts 0
+    spec = u3.build_lineage("dev_pilot", 0, generations=2)
+    h0 = u3.TrackA.new_state(spec.lineage_id, 0)
+    pi0 = u3.TrackA.initial_policy()
+    pre_hash = u3.TrackA.full_checkpoint_digest(h0, pi0)
+    assert len(h0.verification_receipts.events) == 0 and not h0.obligations and not h0.active_query_ledger
+
+    res_ho = u3.panel_utility(h0, pi0, spec.holdout[:1])
+    assert res_ho["verification_cost"] > 0
+    assert u3.TrackA.full_checkpoint_digest(h0, pi0) == pre_hash
+    assert len(h0.verification_receipts.events) == 0 and not h0.obligations and not h0.active_query_ledger
+
+    assert spec.promotion_pi_oracle is not None
+    res_pi = u3.decision_calibration_utility(h0, pi0, spec.promotion_pi[0], calibration_oracle=spec.promotion_pi_oracle)
+    assert res_pi["decision_cost"] > 0
+    assert u3.TrackA.full_checkpoint_digest(h0, pi0) == pre_hash
+    assert len(h0.verification_receipts.events) == 0 and not h0.obligations and not h0.active_query_ledger
+
+    # Fail-closed guard if parent state is ever mutated during evaluation
+    orig_step = PolicyGuidedRevisionEngine.hegel_step
+
+    def _leaky_step(self: Any, th: GlobalTheoryState, obs: WorldObservation) -> Any:
+        h0.verification_receipts.record("explain_obligation", evidence_id="illegal_parent_leak")
+        return orig_step(self, th, obs)
+
+    monkeypatch.setattr(PolicyGuidedRevisionEngine, "hegel_step", _leaky_step)
+    with pytest.raises(u3.U3ProtocolError, match="P0-03 violation"):
+        u3.panel_utility(h0, pi0, spec.holdout[:1])
+
+
+@_needs_track_a
+def test_p1_06_panel_utility_separates_abstention_and_engine_contract_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = u3.build_lineage("zero_token", 0, generations=1)
+    h0 = u3.TrackA.new_state(spec.lineage_id, 0)
+    pi0 = u3.TrackA.initial_policy()
+
+    # 1. Pure scientific abstention (zero calibration data on unseen domain -> unexplained, zero engine errors)
+    uncalibrated_task = replace(spec.holdout[0], calibration=())
+    res_abs = u3.panel_utility(h0, pi0, [uncalibrated_task])
+    assert res_abs["status"] == "ok"
+    assert res_abs["scientific_abstention_count"] == 1
+    assert res_abs["engine_error_count"] == 0 and res_abs["calibration_errors"] == []
+    assert list(res_abs["task_classifications"].values()) == ["scientific_abstention"]
+    assert res_abs["utility"] == 0.0
+
+    # 2. Unexpected internal engine exception MUST NOT be masked as `scientific_abstention`!
+    def _crashing_step(self: Any, th: GlobalTheoryState, obs: WorldObservation) -> Any:
+        raise RuntimeError("simulated internal engine contract bug")
+
+    monkeypatch.setattr(PolicyGuidedRevisionEngine, "hegel_step", _crashing_step)
+    res_err = u3.panel_utility(h0, pi0, spec.holdout[:1], strict_engine_errors=False)
+    assert res_err["status"] == "engine_contract_error"
+    assert res_err["engine_error_count"] == 1
+    assert res_err["scientific_abstention_count"] == 0
+    assert len(res_err["calibration_errors"]) == 1 and res_err["calibration_errors"][0]["error_type"] == "RuntimeError"
+    assert list(res_err["task_classifications"].values()) == ["engine_contract_error"]
+
+    with pytest.raises(RuntimeError, match="simulated internal engine contract bug"):
+        u3.panel_utility(h0, pi0, spec.holdout[:1], strict_engine_errors=True)
+
+
+@_needs_track_a
+def test_arm_write_permission_isolation_and_p0_01_non_rollback_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
     spec = u3.build_lineage("zero_token", 0, generations=2)
     pi0 = u3.TrackA.policy_digest(u3.TrackA.initial_policy())
     s00 = u3.run_arm_stream(spec, "00_Frozen")
     s10 = u3.run_arm_stream(spec, "10_StructureEvolution")
     s01 = u3.run_arm_stream(spec, "01_PolicyEvolution")
-    assert all(not th.active_concept_index() and not th.obligations for th, _ in s00["states"])
+
+    # `00` and `01` keep frozen structure (`nodes == {}`, `concepts == {}`, `wormholes == {}`) AND retain ALL public evidence!
+    for stream in (s00, s01):
+        assert not stream["states"][0][0].obligations
+        for g in range(1, spec.generations + 1):
+            th_g, _ = stream["states"][g]
+            assert not th_g.active_concept_index() and not th_g.nodes and not th_g.wormholes
+            assert set(spec.explore_evidence_ids(g)) <= set(th_g.obligations.keys())
+
     assert all(u3.TrackA.policy_digest(pi) == pi0 for _, pi in (*s00["states"], *s10["states"]))
-    assert all(not th.active_concept_index() and not th.obligations for th, _ in s01["states"])
     assert all(not g["H"]["promoted"] for g in (*s00["gates"], *s01["gates"]))
     assert all(not g["pi"]["promoted"] for g in (*s00["gates"], *s10["gates"]))
+
+    # `P0-01` rejected-`H` active-query retention (`u3dev_02/11` `obs_07` counterexample):
+    # Inject an active-query observation + ledger entry during explore and force `H` promotion to reject.
+    spec_1g = u3.build_lineage("zero_token", 1, generations=1)
+    orig_explore = u3.run_generation_explore
+
+    def _explore_with_acquired_row(
+        state: GlobalTheoryState,
+        policy: LearnedRevisionPolicy,
+        sp: u3.LineageSpec,
+        gen: int,
+        ctx: u3.StreamContext,
+        arm: str,
+        observations: Any = None,
+        **kw: Any,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        recs, cost = orig_explore(state, policy, sp, gen, ctx, arm, observations=observations, **kw)
+        o_base = sp.explore[0][0]
+        aq_obs = WorldObservation(
+            evidence_id=f"{sp.lineage_id}_aq_gen0_00",
+            step_index=o_base.step_index,
+            domain=o_base.domain,
+            feature_names=o_base.feature_names,
+            x_rows=o_base.x_rows[:3],
+            y_values=o_base.y_values[:3],
+            tolerance=o_base.tolerance,
+        )
+        state.append_obligation(aq_obs)
+        state.active_query_ledger["req_aq_gen0_00"] = {
+            "request_id": "req_aq_gen0_00",
+            "status": "succeeded",
+            "generation_index": 0,
+            "step_index": int(o_base.step_index),
+            "evidence_id": o_base.evidence_id,
+            "acquired_evidence_id": aq_obs.evidence_id,
+            "rows_requested": 3,
+        }
+        return recs, cost
+
+    monkeypatch.setattr(u3, "run_generation_explore", _explore_with_acquired_row)
+    monkeypatch.setattr(u3, "PROMOTION_DELTA", 99.0)  # guarantee H candidate is rejected
+    s_rej = u3.run_arm_stream(spec_1g, "11_UnifiedCoEvolution")
+    assert s_rej["gates"][0]["H"]["promoted"] is False
+    th_s1 = s_rej["states"][1][0]
+    assert f"{spec_1g.lineage_id}_aq_gen0_00" in th_s1.obligations
+    assert "req_aq_gen0_00" in th_s1.active_query_ledger
+    assert not th_s1.nodes  # incumbent structure stayed empty while acquired evidence & query ledger survived!
+
+
+@_needs_track_a
+def test_p1_05_decision_time_features_promotion_pi_discrimination_and_funnel() -> None:
+    spec = u3.build_lineage("zero_token", 0, generations=2)
+    h0 = u3.TrackA.new_state(spec.lineage_id, 0)
+    pi0 = u3.TrackA.initial_policy()
+
+    # 1. Decision-time 37-D feature parity & winning-path `executed_concept_versions`
+    h_run = h0.clone(purpose="isolated_branch")
+    recs, _ = u3.run_generation_explore(h_run, pi0, spec, 0, u3.StreamContext(), "11_UnifiedCoEvolution")
+    assert recs and recs[0]["decision_transitions"]
+    dt0 = recs[0]["decision_transitions"][0]
+    assert len(recs[0]["executed_feature_vector"]) == len(pi0.feature_names) == 37
+    assert recs[0]["executed_feature_vector"] == [round(float(v), 6) for v in dt0["executed_feature_vector"]]
+    # Post-ingest feature check: at step 0, `obs_00` is ALREADY ingested into `obligations`, so unresolved count/debt > 0!
+    feat_map = dict(zip(pi0.feature_names, dt0["executed_feature_vector"]))
+    assert feat_map.get("unresolved_obligation_ratio", 1.0) > 0.0
+    assert recs[0]["used_concept_ids"] == sorted(dt0["executed_concept_versions"].keys())
+
+    # 2. `promotion_pi` observable policy discrimination on FROZEN `H` (`h0`)
+    assert spec.promotion_pi_oracle is not None
+    # Construct a policy strongly preferring cheap local verification & high query threshold vs `pi0`
+    pi_selective = LearnedRevisionPolicy.from_dict(pi0.to_dict())
+    for fam in pi_selective.operator_families:
+        is_local = fam in {"LocalRefit", "VerifyOrReuse", "Specialize"}
+        d_tail = len(pi_selective.pass_weights[fam]) - 1
+        pi_selective.pass_weights[fam] = [2.5 if is_local else -2.5] + [0.0] * d_tail
+        pi_selective.advantage_weights[fam] = [1.5 if is_local else -1.5] + [0.0] * d_tail
+        pi_selective.cost_weights[fam] = [0.1 if is_local else 3.0] + [0.0] * d_tail
+    pi_selective.query_trigger_threshold = 50.0  # suppress expensive active query on narrow window
+    pi_selective.weights_sha256 = pi_selective.compute_weights_sha256()
+    pi0_eager = LearnedRevisionPolicy.from_dict(pi0.to_dict())
+    pi0_eager.query_trigger_threshold = 0.01  # eagerly issue active query on underdetermination
+    pi0_eager.weights_sha256 = pi0_eager.compute_weights_sha256()
+
+    cal_eager = u3.decision_calibration_utility(h0, pi0_eager, spec.promotion_pi[0], calibration_oracle=spec.promotion_pi_oracle)
+    cal_sel = u3.decision_calibration_utility(h0, pi_selective, spec.promotion_pi[0], calibration_oracle=spec.promotion_pi_oracle)
+    assert (
+        cal_eager["decision_cost"] != cal_sel["decision_cost"]
+        or cal_eager["queries_issued"] != cal_sel["queries_issued"]
+        or cal_eager["utility"] != cal_sel["utility"]
+    )
+
+    # 3. Opportunity funnel + matched bidirectional interventions (`do(pi_g)` and `do(H^+)`)
+    swap = u3.matched_policy_swap_diagnostic(spec, h0, pi_selective, pi0_eager, generation_index=1)
+    assert swap["classification"] in {
+        "structure_or_evidence_and_utility_changed",
+        "structure_or_evidence_changed",
+        "action_changed_same_prediction",
+        "cost_only_changed",
+        "no_change",
+    }
+    h_with_c = h_run.clone(purpose="isolated_branch")
+    if not h_with_c.active_concept_index():
+        h_with_c.register_concept_node(ConceptContract(
+            concept_id="c_test", version=1, input_roles=("__a0",), output_role="y",
+            body_ir="(__a0 / (1.0 + p0 * __a0))", parameter_names=("p0",), parameter_values={"p0": 1.2},
+            parameter_constraints={"p0": (0.01, 50.0)}, epistemic_status="active",
+        ))
+    do_h = u3.matched_structure_withdrawal_diagnostic(spec, h_with_c, pi0, generation_index=1, prior_trajectory=recs)
+    assert do_h["applicable"] is True and "policy_updated_differently" in do_h
+
+
+@_needs_track_a
+def test_p1_07_and_p1_08_mock_cli_live_counterfactuals_and_manifest_budgets(tmp_path: Path) -> None:
+    # 1. `P1-08`: Manifest `budget_vector` hard call cap + soft Scope-1 v2 cap overshoot disclosure + hierarchical query caps
+    eng = u3.make_engine(
+        u3.TrackA.initial_policy(),
+        oracle=None,
+        external_proposer=None,
+        concept_proposal_mode="open_dialectical",
+        max_active_queries=2,
+        max_active_queries_per_step=1,
+        max_active_queries_per_generation=2,
+        max_active_queries_per_lineage=5,
+        active_query_points_per_call=4,
+    )
+    assert eng.engine.max_active_queries_per_step == 1
+    assert eng.engine.max_active_queries_per_generation == 2
+    assert eng.engine.max_active_queries_per_lineage == 5
+    assert eng.engine.active_query_points_per_call == 4
+
+    spec_b = u3.build_lineage("dev_pilot", 6, generations=1)
+    tight_bv = {
+        **u3.U3_BUDGET_VECTOR,
+        "max_logical_calls_per_generation_stream": 1,
+        "soft_scope1_v2_cap_per_generation_stream": 10.0,
+    }
+    b_dir = tmp_path / "tight_budget"
+    b_dir.mkdir(parents=True, exist_ok=True)
+    proto = {
+        **u3.build_protocol_manifest(
+            [spec_b], suite="dev_pilot", transport="mock", model="gpt-6.2-sol",
+            reasoning_effort="high", workers=1, budget_vector=tight_bv,
+        ),
+        "run_nonce": "tight_budget_nonce",
+    }
+    ctx_b = u3.StreamContext(transport="mock", protocol=proto, out_dir=b_dir)
+    h_b = u3.TrackA.new_state(spec_b.lineage_id, 0)
+    _, cost_b = u3.run_generation_explore(h_b, u3.TrackA.initial_policy(), spec_b, 0, ctx_b, "11_UnifiedCoEvolution")
+    # Gen 0 has 2 observations (`dom_0`, `dom_1`): call 1 runs & overshoots 10.0 soft cap; call 2 is blocked by hard cap=1!
+    assert cost_b["call_ledger"]["call_count"] == 1
+    assert cost_b["budget_exhaustion"] == "logical_calls"
+    assert cost_b["soft_scope1_v2_overshoot"] is True and cost_b["soft_scope1_v2_overshoot_units"] > 0.0
+
+    # 2. `P1-07`: `concept_withdrawal` preserves unrelated validated wormholes
+    h_prev = u3.TrackA.new_state(spec_b.lineage_id, 0)
+    h_prev.register_concept_node(ConceptContract(
+        concept_id="c_withdrawn", version=1, input_roles=("__a0",), output_role="y",
+        body_ir="(__a0 / (1.0 + p0 * __a0))", parameter_names=("p0",), parameter_values={"p0": 1.0},
+        parameter_constraints={"p0": (0.01, 20.0)}, epistemic_status="active",
+    ))
+    f0 = spec_b.explore[0][0].feature_names[0]
+    f1 = spec_b.explore[0][1].feature_names[1]
+    nd_a = TheoryNode(node_id="plain_a", layer_role="mechanism", domain="dom_0", claim="test_a", basis_terms=(f0,), weights=[1.0], epistemic_status="active")
+    nd_b = TheoryNode(node_id="plain_b", layer_role="mechanism", domain="dom_1", claim="test_b", basis_terms=(f1,), weights=[1.0], epistemic_status="active")
+    h_prev.upsert_node(nd_a)
+    h_prev.upsert_node(nd_b)
+    h_prev.wormholes["wh_unrelated"] = GeneralizedWormhole(
+        wormhole_id="wh_unrelated",
+        source_node_id="plain_a",
+        target_node_id="plain_b",
+        input_mapping={f0: f1},
+        epistemic_status="validated",
+        verification_receipt_ids=["m11v_1"],
+        preservation_contract={"guarantees_valid": True, "requires_verification_receipt": True},
+    )
+    pi0 = u3.TrackA.initial_policy()
+    fake_stream = {"states": [(h_prev.clone(purpose="isolated_branch"), pi0), (h_prev.clone(purpose="isolated_branch"), pi0)]}
+    wd = u3.concept_withdrawal(spec_b, fake_stream, ctx=ctx_b)
+    assert wd["applicable"] is True and wd["transport"] == "mock"
+    assert wd["unrelated_wormholes_preserved_count"] == 1
+    assert {"Y_full_prior", "Y_matched_projection", "Y_mechanical_withdrawal", "Y_fair_rediscovery"} <= set(wd)
+
+    # 3. `P1-07`: `run_cli_suite(..., run_diagnostics_subset=True)` runs live/mock counterfactuals with separated ledger
+    cli_dir = tmp_path / "mock_diag_suite"
+    s_cli = u3.run_cli_suite(
+        out_dir=cli_dir,
+        transport="mock",
+        suite="dev_pilot",
+        lineage_indices=[6],
+        generations=1,
+        workers=4,
+        model="gpt-6.2-sol",
+        reasoning_effort="high",
+        resume=False,
+        run_diagnostics_subset=True,
+    )
+    assert s_cli["status"] == "completed"
+    assert s_cli["cost"]["conservation"]["conserved"] is True
+    assert s_cli["diagnostics_cost"]["conservation"]["conserved"] is True
+    assert s_cli["diagnostics"]["u3dev_06"]["one_shot"]["transport"] == "mock"
+    os_calls = s_cli["diagnostics"]["u3dev_06"]["one_shot"]["call_ledger"]["call_count"]
+    wd_calls = (s_cli["diagnostics"]["u3dev_06"]["withdrawal"].get("call_ledger") or {}).get("call_count", 0)
+    assert os_calls > 0
+    assert s_cli["diagnostics_cost"]["total"]["call_count"] == os_calls + wd_calls
+    assert _sums_ok(cli_dir) >= 6
 
 
 @_needs_track_a
@@ -292,10 +762,13 @@ def test_zero_token_smoke_counterfactuals_and_g5c(tmp_path: Path) -> None:
     out = tmp_path / "zt"
     s = u3.run_zero_token(out, n_lineages=1, generations=2, workers=8)
     assert s["live_llm_calls"] == 0 and s["track_a_status"]["ready"]
+    assert s["factorial"]["primary_inference_valid"] is True
     assert set(s["factorial"]["arm_means"]) == set(u3.U3_ARMS)
     assert s["g5c_negative_control"]["byte_identical"] is True
     lid = s["factorial"]["lineages"][0]
     assert lid in s["one_shot"] and lid in s["withdrawal"] and lid in s["g5b_policy_divergence"]
+    assert "opportunity_funnel" in s["g5b_policy_divergence"][lid]["01_vs_00"]
+    assert lid in s["matched_interventions"]
     assert all(len(c) == 3 for c in s["curves"].values())
     assert _sums_ok(out) == 3
 
@@ -348,4 +821,3 @@ def test_g4_dev_pilot_monotonic_steps_and_mock_cli_completion(tmp_path: Path) ->
     assert s["status"] == "completed"
     assert all(st["status"] == "completed" for st in s["streams"])
     assert s["cost"]["conservation"]["conserved"] is True
-

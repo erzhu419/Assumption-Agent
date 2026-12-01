@@ -76,6 +76,7 @@ from .m12_replay_kernel import (
     RevisionTrajectoryStep,
     TrajectoryRecorder,
     _deserialize_rng_state_json,
+    _register_host_engine_override,
     _serialize_rng_state_json,
     build_single_action_replay_config,
     configure_single_action_engine,
@@ -84,6 +85,36 @@ from .m12_replay_kernel import (
     execute_single_action_counterfactual,
     extract_dynamic_decision_context,
     extract_engine_replay_config,
+)
+
+
+EPISTEMIC_META_ACTIONS: tuple[str, ...] = (
+    "VerifyOrReuse",
+    "AcquireObservation",
+    "ExploreStructure",
+)
+
+VERIFY_OR_REUSE_FAMILIES: frozenset[str] = frozenset(
+    {
+        "LocalRefit",
+        "AncestorReweight",
+        "Specialize",
+        "LocalExpr",
+        "Reground",
+        "Merge",
+        "Collapse",
+    }
+)
+
+EXPLORE_STRUCTURE_FAMILIES: frozenset[str] = frozenset(
+    {
+        "InventOperator",
+        "ConceptLift",
+        "RetrospectiveRelift",
+        "ConceptCompose",
+        "Generalize",
+        "Unify",
+    }
 )
 
 
@@ -2030,18 +2061,29 @@ class LearnedRevisionPolicy:
         theory: GlobalTheoryState | None = None,
         obs: WorldObservation | None = None,
         pre_disagreement: float = 0.0,
+        normalized_disagreement: float | None = None,
+        scale_s_o: float | None = None,
         remaining_budget: int = 1,
         default_threshold: float = 1.0,
     ) -> bool:
-        """Decide whether active disambiguation query should fire (`G5` learned query-triggering)."""
+        """Decide whether active disambiguation query should fire using scale-normalized disagreement (`G5`/`P1-05`)."""
         th_obj = theory
+        obs_obj = obs
         dis_val = float(pre_disagreement)
+        norm_dis_val = normalized_disagreement
+        s_o_val = scale_s_o
         rem_bud = int(remaining_budget)
         def_thr = float(default_threshold)
         if isinstance(context_or_theory, dict):
             if th_obj is None and isinstance(context_or_theory.get("theory"), GlobalTheoryState):
                 th_obj = context_or_theory["theory"]
+            if obs_obj is None and isinstance(context_or_theory.get("obs"), WorldObservation):
+                obs_obj = context_or_theory["obs"]
             dis_val = float(context_or_theory.get("pre_disagreement", dis_val))
+            if norm_dis_val is None and context_or_theory.get("normalized_disagreement") is not None:
+                norm_dis_val = float(context_or_theory["normalized_disagreement"])
+            if s_o_val is None and context_or_theory.get("scale_s_o") is not None:
+                s_o_val = float(context_or_theory["scale_s_o"])
             rem_bud = int(context_or_theory.get("remaining_budget", rem_bud))
             def_thr = float(context_or_theory.get("default_threshold", def_thr))
         elif isinstance(context_or_theory, GlobalTheoryState) and th_obj is None:
@@ -2052,12 +2094,129 @@ class LearnedRevisionPolicy:
         if not self.u3_coevolution_enabled:
             return bool(dis_val > def_thr)
 
+        eff_s_o = max(
+            float(s_o_val if s_o_val is not None else (obs_obj.tolerance if obs_obj is not None else 1.0)),
+            1e-6,
+        )
+        eff_norm_dis = float(norm_dis_val) if norm_dis_val is not None else (dis_val / eff_s_o)
+
         eff_thr = max(1e-6, float(self.query_trigger_threshold))
         if th_obj is not None:
             open_kinds = _parse_open_debt_kinds(getattr(th_obj, "persistent_epistemic_debt", None))
             if "identification_debt" in open_kinds:
                 eff_thr *= 0.75
-        return bool(dis_val > eff_thr)
+        return bool(eff_norm_dis > eff_thr)
+
+    def select_next_epistemic_action(
+        self,
+        theory: GlobalTheoryState,
+        obs: WorldObservation,
+        diagnosis: ConflictDiagnosis,
+        blanket: RevisionBlanketResult,
+        *,
+        eligible_families: list[str] | tuple[str, ...] | set[str] | frozenset[str] | None = None,
+        remaining_budgets: dict[str, Any] | None = None,
+        estimated_normalized_disagreement: float | None = None,
+    ) -> dict[str, Any]:
+        """Pre-work epistemic action selector over `(VerifyOrReuse, AcquireObservation, ExploreStructure)` (`P1-05`)."""
+        u3_vec = extract_policy_state_features(
+            theory,
+            obs,
+            diagnosis,
+            blanket,
+            feature_names=U3_POLICY_FEATURE_NAMES,
+        )
+        comps = self.predict_family_components(theory, obs, diagnosis, blanket)
+        elig_set = (
+            {str(f) for f in eligible_families}
+            if eligible_families is not None
+            else set(self.operator_families)
+        )
+        budgets = dict(remaining_budgets or {})
+        rem_queries = int(budgets.get("remaining_active_queries", 0))
+        rem_struct = int(budgets.get("remaining_structural_proposals", 1))
+        has_active_concepts = bool(hasattr(theory, "active_concept_index") and len(theory.active_concept_index()) > 0)
+
+        verify_candidates = [
+            f
+            for f in self.operator_families
+            if f in elig_set and (f in VERIFY_OR_REUSE_FAMILIES or (f == "Unify" and has_active_concepts))
+        ]
+        explore_candidates = [
+            f
+            for f in self.operator_families
+            if f in elig_set and f in EXPLORE_STRUCTURE_FAMILIES
+        ]
+
+        eligible_metas: list[str] = []
+        meta_scores: dict[str, float] = {}
+        if verify_candidates or not explore_candidates:
+            eligible_metas.append("VerifyOrReuse")
+            meta_scores["VerifyOrReuse"] = max(
+                (float(comps[f]["priority"]) for f in verify_candidates if f in comps),
+                default=0.10,
+            )
+        if rem_queries > 0 and ("AcquireObservation" in elig_set or len(obs.x_rows) >= 6):
+            eligible_metas.append("AcquireObservation")
+            base_aq = float(comps["AcquireObservation"]["priority"]) if "AcquireObservation" in comps else 0.15
+            open_kinds = _parse_open_debt_kinds(getattr(theory, "persistent_epistemic_debt", None))
+            if estimated_normalized_disagreement is not None:
+                if self.should_trigger_active_query(
+                    theory=theory,
+                    obs=obs,
+                    normalized_disagreement=float(estimated_normalized_disagreement),
+                    remaining_budget=rem_queries,
+                ):
+                    base_aq = max(base_aq, 1.05 + 0.10 * min(5.0, float(estimated_normalized_disagreement)))
+                else:
+                    base_aq *= 0.25
+            elif "identification_debt" in open_kinds and len(obs.x_rows) <= len(obs.feature_names) + 4:
+                base_aq *= 1.35
+            else:
+                base_aq *= 0.70
+            meta_scores["AcquireObservation"] = base_aq
+        if rem_struct > 0 and explore_candidates:
+            eligible_metas.append("ExploreStructure")
+            base_exp = max(
+                (float(comps[f]["priority"]) for f in explore_candidates if f in comps),
+                default=0.10,
+            )
+            if self.should_prioritize_abstraction_and_relift(theory, obs, diagnosis):
+                base_exp += 0.20 * max(0.25, float(self.abstraction_priority_bias))
+            meta_scores["ExploreStructure"] = base_exp
+
+        if not eligible_metas:
+            eligible_metas = ["VerifyOrReuse"]
+            meta_scores["VerifyOrReuse"] = 0.10
+
+        best_meta = max(
+            eligible_metas,
+            key=lambda m: (meta_scores.get(m, -1.0), -EPISTEMIC_META_ACTIONS.index(m)),
+        )
+        ranked_all = sorted(
+            [f for f in self.operator_families if f in elig_set],
+            key=lambda f: (-float(comps[f]["priority"]), self.operator_families.index(f)),
+        )
+        if best_meta == "ExploreStructure":
+            ordered_fams = [
+                *[f for f in ranked_all if f in EXPLORE_STRUCTURE_FAMILIES],
+                *[f for f in ranked_all if f not in EXPLORE_STRUCTURE_FAMILIES],
+            ]
+        else:
+            ordered_fams = [
+                *[f for f in ranked_all if f not in EXPLORE_STRUCTURE_FAMILIES or (f == "Unify" and has_active_concepts)],
+                *[f for f in ranked_all if f in EXPLORE_STRUCTURE_FAMILIES and not (f == "Unify" and has_active_concepts)],
+            ]
+
+        return {
+            "selected_meta_action": best_meta,
+            "meta_action_scores": {k: round(float(v), 8) for k, v in meta_scores.items()},
+            "eligible_meta_actions": eligible_metas,
+            "ranked_families": ordered_fams,
+            "executed_feature_vector": [float(v) for v in u3_vec],
+            "policy_digest": self.policy_digest(),
+            "remaining_budgets": budgets,
+        }
 
     def should_prioritize_abstraction_and_relift(
         self,
@@ -2327,6 +2486,7 @@ class PolicyGuidedRevisionEngine:
         self.policy_cpu_ms_total: float = 0.0
         self.fit_eval_cpu_ms_total: float = 0.0
         self.telemetry_log: list[dict[str, Any]] = []
+        self._pending_step_decision: dict[str, Any] | None = None
         self._install_hooks()
 
     def export_replay_config(
@@ -2468,29 +2628,137 @@ class PolicyGuidedRevisionEngine:
         theory: GlobalTheoryState | None = None,
         obs: WorldObservation | None = None,
         pre_disagreement: float = 0.0,
+        normalized_disagreement: float | None = None,
+        scale_s_o: float | None = None,
         remaining_budget: int = 1,
         default_threshold: float = 1.0,
     ) -> bool:
-        """Delegate active-query trigger decision to `self.learned_policy` when in learned mode (`G5`)."""
+        """Delegate active-query trigger decision to `self.learned_policy` when in learned mode (`G5`/`P1-05`)."""
         if self.mode == "learned" and self.learned_policy is not None:
             return self.learned_policy.should_trigger_active_query(
                 context_or_theory,
                 theory=theory,
                 obs=obs,
                 pre_disagreement=pre_disagreement,
+                normalized_disagreement=normalized_disagreement,
+                scale_s_o=scale_s_o,
                 remaining_budget=remaining_budget,
                 default_threshold=default_threshold,
             )
         dis_val = float(pre_disagreement)
         rem_bud = int(remaining_budget)
         def_thr = float(default_threshold)
+        norm_dis_v = normalized_disagreement
+        def_norm_thr: float | None = None
         if isinstance(context_or_theory, dict):
             dis_val = float(context_or_theory.get("pre_disagreement", dis_val))
             rem_bud = int(context_or_theory.get("remaining_budget", rem_bud))
             def_thr = float(context_or_theory.get("default_threshold", def_thr))
+            if norm_dis_v is None and context_or_theory.get("normalized_disagreement") is not None:
+                norm_dis_v = float(context_or_theory["normalized_disagreement"])
+            if context_or_theory.get("default_normalized_threshold") is not None:
+                def_norm_thr = float(context_or_theory["default_normalized_threshold"])
         if rem_bud <= 0:
             return False
+        if norm_dis_v is not None and def_norm_thr is not None:
+            return bool(float(norm_dis_v) > float(def_norm_thr))
         return bool(dis_val > def_thr)
+
+    def select_next_epistemic_action(
+        self,
+        theory: GlobalTheoryState,
+        obs: WorldObservation,
+        diagnosis: ConflictDiagnosis,
+        blanket: RevisionBlanketResult,
+        *,
+        eligible_families: list[str] | tuple[str, ...] | set[str] | frozenset[str] | None = None,
+        remaining_budgets: dict[str, Any] | None = None,
+        estimated_normalized_disagreement: float | None = None,
+    ) -> dict[str, Any]:
+        """Pre-work epistemic action selector with matched action space & budgets across `00/10` and `01/11` (`P1-05`)."""
+        if (
+            self.mode == "learned"
+            and self.learned_policy is not None
+            and self.learned_policy.u3_coevolution_enabled
+        ):
+            return self.learned_policy.select_next_epistemic_action(
+                theory,
+                obs,
+                diagnosis,
+                blanket,
+                eligible_families=eligible_families,
+                remaining_budgets=remaining_budgets,
+                estimated_normalized_disagreement=estimated_normalized_disagreement,
+            )
+
+        u3_vec = extract_policy_state_features(
+            theory,
+            obs,
+            diagnosis,
+            blanket,
+            feature_names=U3_POLICY_FEATURE_NAMES,
+        )
+        base_order = (
+            list(U3_STATIC_HEURISTIC_FAMILY_ORDER)
+            if (self.learned_policy is not None and self.learned_policy.u3_coevolution_enabled)
+            else list(self.static_family_order)
+        )
+        elig_set = (
+            {str(f) for f in eligible_families}
+            if eligible_families is not None
+            else set(base_order)
+        )
+        budgets = dict(remaining_budgets or {})
+        rem_queries = int(budgets.get("remaining_active_queries", 0))
+        rem_struct = int(budgets.get("remaining_structural_proposals", 1))
+        has_active_concepts = bool(hasattr(theory, "active_concept_index") and len(theory.active_concept_index()) > 0)
+
+        verify_candidates = [
+            f
+            for f in base_order
+            if f in elig_set and (f in VERIFY_OR_REUSE_FAMILIES or (f == "Unify" and has_active_concepts))
+        ]
+        explore_candidates = [
+            f for f in base_order if f in elig_set and f in EXPLORE_STRUCTURE_FAMILIES
+        ]
+        eligible_metas: list[str] = []
+        meta_scores: dict[str, float] = {}
+        if verify_candidates or not explore_candidates:
+            eligible_metas.append("VerifyOrReuse")
+            meta_scores["VerifyOrReuse"] = 0.60
+        if rem_queries > 0 and ("AcquireObservation" in elig_set or len(obs.x_rows) >= 6):
+            eligible_metas.append("AcquireObservation")
+            def_mult = float(getattr(self.engine, "disagreement_tol_multiplier", 3.0))
+            if estimated_normalized_disagreement is not None and float(estimated_normalized_disagreement) > def_mult:
+                meta_scores["AcquireObservation"] = 0.85
+            else:
+                meta_scores["AcquireObservation"] = 0.25
+        if rem_struct > 0 and explore_candidates:
+            eligible_metas.append("ExploreStructure")
+            meta_scores["ExploreStructure"] = 0.40 if verify_candidates else 0.70
+        if not eligible_metas:
+            eligible_metas = ["VerifyOrReuse"]
+            meta_scores["VerifyOrReuse"] = 0.50
+
+        best_meta = max(
+            eligible_metas,
+            key=lambda m: (meta_scores.get(m, -1.0), -EPISTEMIC_META_ACTIONS.index(m)),
+        )
+        ranked_fams = [f for f in base_order if f in elig_set]
+        pol_dig = (
+            self.learned_policy.policy_digest()
+            if (self.learned_policy is not None and hasattr(self.learned_policy, "policy_digest"))
+            else ""
+        )
+        return {
+            "selected_meta_action": best_meta,
+            "meta_action_scores": meta_scores,
+            "eligible_meta_actions": eligible_metas,
+            "ranked_families": ranked_fams,
+            "executed_feature_vector": [float(v) for v in u3_vec],
+            "policy_digest": pol_dig,
+            "remaining_budgets": budgets,
+        }
 
     def should_prioritize_abstraction_and_relift(
         self,
@@ -2595,6 +2863,24 @@ class PolicyGuidedRevisionEngine:
                 or bool(getattr(self.engine, "retrospective_relifting_enabled", False))
                 or bool(getattr(self.engine, "concept_evolution_enabled", False))
             )
+            emit_u3_decision = bool(
+                u3_subfamilies_active
+                or int(getattr(theory, "generation_index", 0)) > 0
+                or bool(getattr(theory, "lineage_id", ""))
+            )
+            has_oracle_now = (
+                getattr(self.engine, "active_query_oracle", None) is not None
+                and "AcquireObservation" in self.engine.allowed_actions
+            )
+            rem_q_now = (
+                (
+                    self.engine.remaining_active_query_budget(theory, obs)
+                    if hasattr(self.engine, "remaining_active_query_budget")
+                    else max(0, int(getattr(self.engine, "max_active_queries", 0)) - int(getattr(self.engine, "active_queries_used", 0)))
+                )
+                if has_oracle_now
+                else 0
+            )
 
             proposals.extend(self.engine._propose_reuse_or_nochange(theory, obs, diagnosis, initial_rmse))
             if not self.selective_stop_loss and "Collapse" in eligible_set:
@@ -2602,6 +2888,29 @@ class PolicyGuidedRevisionEngine:
 
             # Match `DialecticalRevisionEngine._collect_all_proposals` via shared `eligible_revision_families` (`U24-G8`)
             if initial_rmse <= obs.tolerance and diagnosis.explanation_path:
+                if emit_u3_decision:
+                    u3_early_vec = [
+                        float(v)
+                        for v in extract_policy_state_features(
+                            theory, obs, diagnosis, pre_blanket, feature_names=U3_POLICY_FEATURE_NAMES
+                        )
+                    ]
+                    self._pending_step_decision = {
+                        "evidence_id": obs.evidence_id,
+                        "executed_feature_vector": u3_early_vec,
+                        "policy_digest": (
+                            self.learned_policy.policy_digest()
+                            if (self.learned_policy is not None and hasattr(self.learned_policy, "policy_digest"))
+                            else ""
+                        ),
+                        "eligible_actions": sorted(eligible_set | {"Reuse"}),
+                        "selected_meta_action": "VerifyOrReuse",
+                        "budget_before": {
+                            "remaining_active_queries": rem_q_now,
+                            "remaining_candidate_evals": self.max_candidate_evals_per_step,
+                            "guided_family_budget": self.guided_family_budget,
+                        },
+                    }
                 if self.selective_stop_loss and "Collapse" in eligible_set:
                     proposals.extend(self.engine._propose_collapse(theory, obs, initial_rmse))
                 if self.engine.arm in {"WormholeDAG", "FullHegel"} and len(obs.x_rows) <= len(obs.feature_names) + 2:
@@ -2630,6 +2939,29 @@ class PolicyGuidedRevisionEngine:
                 return proposals
 
             if diagnosis.conflict_kind == "noise_only" and diagnosis.explanation_path:
+                if emit_u3_decision:
+                    u3_noise_vec = [
+                        float(v)
+                        for v in extract_policy_state_features(
+                            theory, obs, diagnosis, pre_blanket, feature_names=U3_POLICY_FEATURE_NAMES
+                        )
+                    ]
+                    self._pending_step_decision = {
+                        "evidence_id": obs.evidence_id,
+                        "executed_feature_vector": u3_noise_vec,
+                        "policy_digest": (
+                            self.learned_policy.policy_digest()
+                            if (self.learned_policy is not None and hasattr(self.learned_policy, "policy_digest"))
+                            else ""
+                        ),
+                        "eligible_actions": sorted(eligible_set | {"NoChange"}),
+                        "selected_meta_action": "VerifyOrReuse",
+                        "budget_before": {
+                            "remaining_active_queries": rem_q_now,
+                            "remaining_candidate_evals": self.max_candidate_evals_per_step,
+                            "guided_family_budget": self.guided_family_budget,
+                        },
+                    }
                 self.fit_eval_cpu_ms_total += (time.process_time() - t_f0) * 1000.0
                 return proposals
             self.fit_eval_cpu_ms_total += (time.process_time() - t_f0) * 1000.0
@@ -2644,6 +2976,33 @@ class PolicyGuidedRevisionEngine:
                     feature_names=U1_POLICY_FEATURE_NAMES,
                 )
             ]
+            selected_meta_action = "VerifyOrReuse"
+            online_u3_features: list[float] = []
+            if emit_u3_decision:
+                meta_dec = self.select_next_epistemic_action(
+                    theory,
+                    obs,
+                    diagnosis,
+                    pre_blanket,
+                    eligible_families=eligible_set,
+                    remaining_budgets={
+                        "remaining_active_queries": rem_q_now,
+                        "remaining_structural_proposals": 1,
+                        "remaining_candidate_evals": self.max_candidate_evals_per_step,
+                        "guided_family_budget": self.guided_family_budget,
+                    },
+                )
+                selected_meta_action = str(meta_dec["selected_meta_action"])
+                online_u3_features = list(meta_dec["executed_feature_vector"])
+                self._pending_step_decision = {
+                    "evidence_id": obs.evidence_id,
+                    "executed_feature_vector": online_u3_features,
+                    "policy_digest": str(meta_dec["policy_digest"]),
+                    "eligible_actions": sorted(eligible_set),
+                    "selected_meta_action": selected_meta_action,
+                    "budget_before": deepcopy(meta_dec["remaining_budgets"]),
+                }
+
             raw_ranked_families, fam_components = self._rank_and_components_for_step(
                 theory,
                 obs,
@@ -2651,6 +3010,18 @@ class PolicyGuidedRevisionEngine:
                 pre_blanket,
             )
             ranked_families = [f for f in raw_ranked_families if f in eligible_set]
+            if u3_subfamilies_active:
+                has_act_c = bool(hasattr(theory, "active_concept_index") and len(theory.active_concept_index()) > 0)
+                if selected_meta_action == "ExploreStructure":
+                    ranked_families = [
+                        *[f for f in ranked_families if f in EXPLORE_STRUCTURE_FAMILIES],
+                        *[f for f in ranked_families if f not in EXPLORE_STRUCTURE_FAMILIES],
+                    ]
+                elif selected_meta_action == "VerifyOrReuse":
+                    ranked_families = [
+                        *[f for f in ranked_families if f not in EXPLORE_STRUCTURE_FAMILIES or (f == "Unify" and has_act_c)],
+                        *[f for f in ranked_families if f in EXPLORE_STRUCTURE_FAMILIES and not (f == "Unify" and has_act_c)],
+                    ]
             non_empty_evaluated = 0
             step_cand_evals = 0
             any_gate_passed = False
@@ -2691,11 +3062,19 @@ class PolicyGuidedRevisionEngine:
                     if hasattr(self.engine, "effective_active_queries_used")
                     else int(getattr(self.engine, "active_queries_used", 0))
                 )
+                rem_q_loop = (
+                    self.engine.remaining_active_query_budget(theory, obs)
+                    if hasattr(self.engine, "remaining_active_query_budget")
+                    else max(0, int(getattr(self.engine, "max_active_queries", 0)) - aq_used_now)
+                )
                 can_check_underdetermination = (
                     not has_pending_aq
-                    and getattr(self.engine, "active_disambiguation_mode", "score_tie") == "predictive_underdetermination"
+                    and (
+                        getattr(self.engine, "active_disambiguation_mode", "score_tie") == "predictive_underdetermination"
+                        or (u3_subfamilies_active and selected_meta_action == "AcquireObservation")
+                    )
                     and getattr(self.engine, "active_query_oracle", None) is not None
-                    and int(getattr(self.engine, "max_active_queries", 0)) > aq_used_now
+                    and rem_q_loop > 0
                     and not had_prior_domain_nodes
                 )
 
@@ -2817,7 +3196,33 @@ class PolicyGuidedRevisionEngine:
                         break
                     fallback_triggered = True
 
-            ext_raw = self.engine._propose_from_external_hook(theory, obs, diagnosis, pre_blanket, initial_rmse)
+            skip_external_for_verify = bool(
+                u3_subfamilies_active
+                and selected_meta_action == "VerifyOrReuse"
+                and best_overall_passed is not None
+                and (
+                    float(best_overall_passed.new_loss) + float(getattr(best_overall_passed, "overfit_penalty", 0.0))
+                    <= self.early_accept_new_loss
+                )
+                and best_overall_passed.history_loss <= self.early_accept_new_loss
+                and not (
+                    u24_guard_active
+                    and has_structural_competition_signal(
+                        self.engine,
+                        theory,
+                        obs,
+                        diagnosis,
+                        blanket=pre_blanket,
+                        evaluated_proposals=proposals,
+                        visited_families=visited_families,
+                    )
+                )
+            )
+            ext_raw = (
+                []
+                if skip_external_for_verify
+                else self.engine._propose_from_external_hook(theory, obs, diagnosis, pre_blanket, initial_rmse)
+            )
             if u24_guard_active:
                 if (
                     getattr(self.engine, "concept_evolution_enabled", False)
@@ -2851,6 +3256,7 @@ class PolicyGuidedRevisionEngine:
                 {
                     "evidence_id": obs.evidence_id,
                     "step_index": obs.step_index,
+                    "selected_meta_action": selected_meta_action,
                     "ranked_top3": ranked_families[:3],
                     "visited_families": visited_families,
                     "proposals_evaluated": len(proposals),
@@ -2858,16 +3264,26 @@ class PolicyGuidedRevisionEngine:
                     "guided_family_budget": self.guided_family_budget,
                     "selective_stop_loss": self.selective_stop_loss,
                     "selective_stop_triggered": selective_stop_triggered,
+                    "skip_external_for_verify": skip_external_for_verify,
                     "fallback_triggered": fallback_triggered,
                     "hard_eval_cap_hit": hard_eval_cap_hit,
                     "unvisited_structural_families": unvisited_struct,
                     "decision_state_features_u1": online_u1_features,
+                    **({"decision_state_features_u3": online_u3_features} if online_u3_features else {}),
                 }
             )
             return proposals
 
-        setattr(_memoized_evaluate_candidate, "_m12_registered_override_id", "policy_guided_revision_engine_hook_v1")
-        setattr(_guided_collect_all_proposals, "_m12_registered_override_id", "policy_guided_revision_engine_hook_v1")
+        _register_host_engine_override(
+            _memoized_evaluate_candidate,
+            engine=self.engine,
+            owner_kind="policy_guided_revision_engine_hook_v1",
+        )
+        _register_host_engine_override(
+            _guided_collect_all_proposals,
+            engine=self.engine,
+            owner_kind="policy_guided_revision_engine_hook_v1",
+        )
         self.engine.evaluate_candidate = _memoized_evaluate_candidate  # type: ignore[method-assign]
         self.engine._collect_all_proposals = _guided_collect_all_proposals  # type: ignore[method-assign]
 
@@ -3194,24 +3610,36 @@ def _fit_anchored_quasi_poisson(
 
 
 def _extract_step_u3_features(step_dict: dict[str, Any]) -> np.ndarray:
-    """Extract `37`-D `U3_POLICY_FEATURE_NAMES` vector strictly from public step fields."""
-    if isinstance(step_dict.get("u3_state_features"), (list, tuple)) and len(step_dict["u3_state_features"]) == len(U3_POLICY_FEATURE_NAMES):
-        return np.asarray([float(v) for v in step_dict["u3_state_features"]], dtype=float)
+    """Extract post-intake `37`-D `U3_POLICY_FEATURE_NAMES` vector strictly from decision-time public records (`P1-05`)."""
+    for direct_key in ("executed_feature_vector", "u3_state_features"):
+        raw_vec = step_dict.get(direct_key)
+        if isinstance(raw_vec, (list, tuple)) and len(raw_vec) == len(U3_POLICY_FEATURE_NAMES):
+            return np.asarray([float(v) for v in raw_vec], dtype=float)
+
+    step_rep_top = step_dict.get("step_report") if isinstance(step_dict.get("step_report"), dict) else {}
+    for dt_source in (step_dict.get("decision_transitions"), step_rep_top.get("decision_transitions")):
+        if isinstance(dt_source, (list, tuple)) and dt_source and isinstance(dt_source[0], dict):
+            dt_vec = dt_source[0].get("executed_feature_vector")
+            if isinstance(dt_vec, (list, tuple)) and len(dt_vec) == len(U3_POLICY_FEATURE_NAMES):
+                return np.asarray([float(v) for v in dt_vec], dtype=float)
 
     pre_th = step_dict.get("pre_theory")
     obs_obj = step_dict.get("observation")
     if isinstance(pre_th, GlobalTheoryState) and isinstance(obs_obj, WorldObservation):
-        pred = pre_th.predict_observation_detailed(obs_obj)
-        diag = ContradictionEngine.diagnose(pre_th, obs_obj, prediction=pred)
+        # Always compute decision features POST-INTAKE on an isolated clone (`P1-05`)
+        work_th = pre_th.clone(purpose="isolated_evaluation")
+        obs_bound = work_th.append_observation(obs_obj).observation
+        pred = work_th.predict_observation_detailed(obs_bound)
+        diag = ContradictionEngine.diagnose(work_th, obs_bound, prediction=pred)
         blanket = DynamicRevisionBlanket.discover_blanket(
-            pre_th,
-            obs_obj,
+            work_th,
+            obs_bound,
             explanation_path=diag.explanation_path,
             diagnosis=diag,
         )
         return extract_policy_state_features(
-            pre_th,
-            obs_obj,
+            work_th,
+            obs_bound,
             diag,
             blanket,
             feature_names=U3_POLICY_FEATURE_NAMES,
@@ -3324,43 +3752,96 @@ def _resolve_executed_family(step_dict: dict[str, Any]) -> str:
     return raw_fam
 
 
-def _extract_step_concepts_and_domain(step_dict: dict[str, Any]) -> tuple[str, set[str], set[str], bool]:
-    """Return `(domain, minted_concept_ids, used_concept_ids, step_validated)` from public step records."""
+def _extract_step_concepts_and_domain(
+    step_dict: dict[str, Any],
+) -> tuple[str, dict[str, int], dict[str, int], bool]:
+    """Return `(domain, minted_concept_versions, executed_concept_versions, step_validated)` strictly from winning path (`P1-05`)."""
     step_rep = step_dict.get("step_report") if isinstance(step_dict.get("step_report"), dict) else {}
-    domain = str(step_dict.get("domain") or step_rep.get("domain") or "")
-    minted = {str(c) for c in (step_dict.get("minted_concept_ids") or step_rep.get("minted_concept_ids") or ()) if c}
-    used = {str(c) for c in (step_dict.get("used_concept_ids") or step_dict.get("bound_concept_ids") or ()) if c}
+    dt_list = (
+        step_dict.get("decision_transitions")
+        if isinstance(step_dict.get("decision_transitions"), (list, tuple))
+        else step_rep.get("decision_transitions")
+    )
+    dt0 = dt_list[0] if (isinstance(dt_list, (list, tuple)) and dt_list and isinstance(dt_list[0], dict)) else {}
 
+    domain = str(step_dict.get("domain") or step_rep.get("domain") or dt0.get("domain") or "")
     snap = step_dict.get("post_theory_snapshot")
+    snap_concept_vers: dict[str, int] = {}
+    if isinstance(snap, dict) and isinstance(snap.get("nodes"), dict):
+        for nd_d in snap["nodes"].values():
+            if not isinstance(nd_d, dict) or nd_d.get("epistemic_status") != "active":
+                continue
+            cc_d = nd_d.get("concept_contract")
+            if isinstance(cc_d, dict):
+                c_status = str(cc_d.get("epistemic_status", "active"))
+                c_life = str(cc_d.get("lifecycle_state", "active"))
+                cid_s = str(cc_d.get("concept_id", ""))
+                if cid_s and c_status not in {"deprecated", "refuted", "archived", "candidate"} and c_life not in {"deprecated", "archived"}:
+                    snap_concept_vers[cid_s] = int(cc_d.get("version", 1))
+
+    minted_vers: dict[str, int] = {}
+    for m_src in (step_dict.get("minted_concept_versions"), dt0.get("minted_concept_versions")):
+        if isinstance(m_src, dict):
+            for cid_k, ver_v in m_src.items():
+                cid_s = str(cid_k)
+                if not cid_s:
+                    continue
+                if isinstance(snap, dict) and snap_concept_vers and cid_s not in snap_concept_vers:
+                    continue
+                minted_vers[cid_s] = int(ver_v)
+    for raw_m_id in (step_dict.get("minted_concept_ids") or step_rep.get("minted_concept_ids") or ()):
+        cid_s = str(raw_m_id)
+        if not cid_s:
+            continue
+        if isinstance(snap, dict):
+            if cid_s not in snap_concept_vers:
+                continue
+            minted_vers.setdefault(cid_s, snap_concept_vers[cid_s])
+        else:
+            minted_vers.setdefault(cid_s, 1)
+
+    executed_vers: dict[str, int] = {}
+    for u_src in (
+        step_dict.get("executed_concept_versions"),
+        step_dict.get("used_concept_versions"),
+        dt0.get("executed_concept_versions"),
+    ):
+        if isinstance(u_src, dict):
+            for cid_k, ver_v in u_src.items():
+                if cid_k:
+                    executed_vers[str(cid_k)] = int(ver_v)
+
     if isinstance(snap, dict):
-        ev_id = str(step_dict.get("incoming_evidence_id") or step_rep.get("evidence_id") or "")
+        ev_id = str(step_dict.get("incoming_evidence_id") or step_rep.get("evidence_id") or dt0.get("evidence_id") or "")
         obls = snap.get("obligations") or {}
         if ev_id and isinstance(obls, dict) and isinstance(obls.get(ev_id), dict):
             obl_d = obls[ev_id]
             if not domain:
                 domain = str(obl_d.get("domain", ""))
-            for cid in (obl_d.get("bound_concept_versions") or {}).keys():
-                used.add(str(cid))
-        nodes_d = snap.get("nodes") or {}
-        if isinstance(nodes_d, dict):
-            for nd_d in nodes_d.values():
-                if isinstance(nd_d, dict) and nd_d.get("epistemic_status") == "active":
-                    if domain and nd_d.get("domain") == domain:
-                        for cid in nd_d.get("bound_concept_ids") or ():
-                            used.add(str(cid))
+            # ONLY bind concepts from the winning explanation path (`obl_d.bound_concept_versions`) — NEVER scan unexecuted domain nodes!
+            for cid_k, ver_v in (obl_d.get("bound_concept_versions") or {}).items():
+                if cid_k:
+                    executed_vers[str(cid_k)] = int(ver_v)
+
+    for raw_u_id in (step_dict.get("used_concept_ids") or step_dict.get("bound_concept_ids") or ()):
+        cid_s = str(raw_u_id)
+        if cid_s and cid_s not in executed_vers:
+            executed_vers[cid_s] = int(snap_concept_vers.get(cid_s, 1))
 
     if "step_validated" in step_dict:
         validated = bool(step_dict["step_validated"])
     elif "gate_passed" in step_dict:
         validated = bool(step_dict["gate_passed"])
+    elif dt0.get("outcome_status") in {"validated", "unresolved"}:
+        validated = dt0.get("outcome_status") == "validated"
     else:
         fin_rmse = step_dict.get("final_rmse", step_rep.get("final_rmse"))
         tol = step_dict.get("tolerance", (step_dict.get("diagnosis_summary") or {}).get("tolerance", 1.0))
         if isinstance(fin_rmse, (int, float)) and math.isfinite(float(fin_rmse)) and isinstance(tol, (int, float)):
             validated = float(fin_rmse) <= float(tol) + 1e-9
         else:
-            validated = bool(step_rep.get("accepted_new_node", False))
-    return domain, minted, used, validated
+            validated = bool(step_rep.get("contradiction_resolved", step_rep.get("accepted_new_node", False)))
+    return domain, minted_vers, executed_vers, validated
 
 
 def update_policy_from_generation_trajectories(
@@ -3403,41 +3884,75 @@ def update_policy_from_generation_trajectories(
 
     for traj_steps in groups:
         parsed_meta = [_extract_step_concepts_and_domain(st) for st in traj_steps]
-        # Track first step index where each concept appears in `post_theory_snapshot` if `minted_concept_ids` omitted
-        seen_concepts_so_far: set[str] = set()
+        # Track first step index where each `(concept_id, version)` is accepted into active `post_theory_snapshot`
+        seen_concept_vers: dict[str, int] = {}
         for idx_s, st in enumerate(traj_steps):
             snap = st.get("post_theory_snapshot")
             if isinstance(snap, dict) and isinstance(snap.get("nodes"), dict):
-                curr_cids: set[str] = set()
+                curr_cvers: dict[str, int] = {}
                 for nd_d in snap["nodes"].values():
-                    if isinstance(nd_d, dict) and isinstance(nd_d.get("concept_contract"), dict):
-                        cid_s = str(nd_d["concept_contract"].get("concept_id", ""))
-                        if cid_s:
-                            curr_cids.add(cid_s)
-                newly_seen = curr_cids - seen_concepts_so_far
-                if newly_seen:
+                    if not isinstance(nd_d, dict) or nd_d.get("epistemic_status") != "active":
+                        continue
+                    cc_d = nd_d.get("concept_contract")
+                    if isinstance(cc_d, dict):
+                        cid_s = str(cc_d.get("concept_id", ""))
+                        c_st = str(cc_d.get("epistemic_status", "active"))
+                        c_lf = str(cc_d.get("lifecycle_state", "active"))
+                        if cid_s and c_st not in {"deprecated", "refuted", "archived", "candidate"} and c_lf not in {"deprecated", "archived"}:
+                            curr_cvers[cid_s] = int(cc_d.get("version", 1))
+                newly_minted: dict[str, int] = {
+                    cid_k: ver_v
+                    for cid_k, ver_v in curr_cvers.items()
+                    if cid_k not in seen_concept_vers or ver_v > seen_concept_vers[cid_k]
+                }
+                if newly_minted:
                     dom_i, mint_i, used_i, val_i = parsed_meta[idx_s]
-                    parsed_meta[idx_s] = (dom_i, mint_i | newly_seen, used_i, val_i)
-                seen_concepts_so_far |= curr_cids
+                    merged_mint = {**newly_minted, **mint_i}
+                    parsed_meta[idx_s] = (dom_i, merged_mint, used_i, val_i)
+                for cid_k, ver_v in curr_cvers.items():
+                    seen_concept_vers[cid_k] = max(seen_concept_vers.get(cid_k, 0), ver_v)
 
         for idx_s, st in enumerate(traj_steps):
             exec_fam = _resolve_executed_family(st)
             step_rep = st.get("step_report") if isinstance(st.get("step_report"), dict) else {}
+            dt_list_s = (
+                st.get("decision_transitions")
+                if isinstance(st.get("decision_transitions"), (list, tuple))
+                else step_rep.get("decision_transitions")
+            )
+            dt0_s = dt_list_s[0] if (isinstance(dt_list_s, (list, tuple)) and dt_list_s and isinstance(dt_list_s[0], dict)) else {}
             dom_t, minted_t, _, passed_t = parsed_meta[idx_s]
 
-            # Calibrate active query trigger threshold from observed query steps / disambiguation events
+            # Calibrate active query trigger threshold in scale-normalized disagreement units (`P1-05`)
             q_used_step = int(st.get("queries_used", step_rep.get("queries_used", step_rep.get("active_queries_issued", 0))) or 0)
-            pre_dis = float(st.get("pre_disagreement", step_rep.get("pre_disagreement", 0.0)) or 0.0)
+            raw_pre_dis = float(st.get("pre_disagreement", step_rep.get("pre_disagreement", dt0_s.get("pre_disagreement", 0.0))) or 0.0)
+            tol_step_q = max(
+                1e-6,
+                float(
+                    st.get(
+                        "tolerance",
+                        dt0_s.get("tolerance", (st.get("diagnosis_summary") or {}).get("tolerance", 1.0)),
+                    )
+                    or 1.0
+                ),
+            )
+            norm_pre_dis = float(
+                st.get(
+                    "normalized_pre_disagreement",
+                    dt0_s.get("normalized_pre_disagreement", raw_pre_dis / tol_step_q),
+                )
+                or 0.0
+            )
             if exec_fam == "AcquireObservation" or q_used_step > 0:
                 q_helpful = st.get("query_helpful")
                 if q_helpful is None:
-                    post_dis = float(st.get("post_disagreement", step_rep.get("post_disagreement", pre_dis)) or 0.0)
-                    q_helpful = bool(passed_t or post_dis < 0.7 * max(pre_dis, 1e-6))
-                if pre_dis > 0.0:
+                    post_dis = float(st.get("post_disagreement", step_rep.get("post_disagreement", raw_pre_dis)) or 0.0)
+                    q_helpful = bool(passed_t or post_dis < 0.7 * max(raw_pre_dis, 1e-6))
+                if norm_pre_dis > 0.0:
                     if bool(q_helpful):
-                        query_disagreements_pos.append(pre_dis)
+                        query_disagreements_pos.append(norm_pre_dis)
                     else:
-                        query_disagreements_neg.append(pre_dis)
+                        query_disagreements_neg.append(norm_pre_dis)
 
             if exec_fam not in exec_psi_by_fam:
                 continue
@@ -3452,7 +3967,7 @@ def update_policy_from_generation_trajectories(
             else:
                 init_r = float(st.get("initial_rmse", step_rep.get("initial_rmse", 1.0)) or 1.0)
                 fin_r = float(st.get("final_rmse", step_rep.get("final_rmse", init_r)) or init_r)
-                tol_r = max(1e-6, float(st.get("tolerance", (st.get("diagnosis_summary") or {}).get("tolerance", 1.0)) or 1.0))
+                tol_r = max(1e-6, float(st.get("tolerance", dt0_s.get("tolerance", (st.get("diagnosis_summary") or {}).get("tolerance", 1.0))) or 1.0))
                 if passed_t:
                     rel_fit = max(0.20, 1.0 - 0.25 * min(1.0, fin_r / tol_r))
                     improvement = min(0.45, 0.15 * math.log1p(max(0.0, init_r - fin_r) / tol_r))
@@ -3462,32 +3977,40 @@ def update_policy_from_generation_trajectories(
 
             if "delayed_reuse_reward" in st and st["delayed_reuse_reward"] is not None:
                 r_delayed = max(0.0, min(1.20, float(st["delayed_reuse_reward"])))
+            elif not passed_t:
+                # Unvalidated / rejected steps NEVER earn delayed concept-reuse credit (`P1-05`)
+                r_delayed = 0.0
             else:
-                reused_pairs: set[tuple[str, str]] = set()
+                reused_pairs: set[tuple[str, int, str]] = set()
                 explicit_doms = st.get("delayed_reuse_domains") or ()
                 for edom in explicit_doms:
                     if edom and str(edom) != dom_t:
-                        for cid_m in (minted_t or {"__minted__"}):
-                            reused_pairs.add((cid_m, str(edom)))
+                        for cid_m, ver_m in (minted_t.items() if minted_t else [("__minted__", 1)]):
+                            reused_pairs.add((cid_m, int(ver_m), str(edom)))
                 if minted_t:
                     for idx_later in range(idx_s + 1, len(traj_steps)):
-                        dom_l, _, used_l, val_l = parsed_meta[idx_later]
+                        dom_l, _, exec_vers_l, val_l = parsed_meta[idx_later]
                         if not val_l:
                             continue
-                        shared_c = minted_t & used_l
-                        for cid_s in shared_c:
-                            if not dom_t or not dom_l or dom_l != dom_t:
-                                reused_pairs.add((cid_s, dom_l or f"step_{idx_later}"))
+                        for cid_m, ver_m in minted_t.items():
+                            # Credit ONLY if exact `(concept_id, version)` was executed in winning path on `dom_l != dom_t`!
+                            if cid_m in exec_vers_l and int(exec_vers_l[cid_m]) == int(ver_m):
+                                if not dom_t or not dom_l or dom_l != dom_t:
+                                    reused_pairs.add((cid_m, int(ver_m), dom_l or f"step_{idx_later}"))
                 r_delayed = min(1.20, 0.40 * float(len(reused_pairs)))
 
             r_total = float(np.clip(r_imm + float(delayed_reuse_weight) * r_delayed, 0.05, 2.20))
             hist_cost = st.get("historical_cost") if isinstance(st.get("historical_cost"), dict) else {}
+            dt_cost = dt0_s.get("actual_action_cost") if isinstance(dt0_s.get("actual_action_cost"), dict) else {}
             v_calls = max(
                 0.0,
                 float(
                     st.get(
                         "verifier_calls",
-                        hist_cost.get("explain_obligation_calls", step_rep.get("blanket_reverified_count", 1.0)),
+                        dt_cost.get(
+                            "explain_obligation_calls",
+                            hist_cost.get("explain_obligation_calls", step_rep.get("blanket_reverified_count", 1.0)),
+                        ),
                     )
                     or 0.0
                 ),
@@ -4468,11 +4991,17 @@ def build_m12_confirmation_n24_suite(base_seed: int = 20261224) -> list[HiddenWo
 
 __all__ = [
     "CounterfactualDecisionSnapshot",
+    "EPISTEMIC_META_ACTIONS",
+    "EXPLORE_STRUCTURE_FAMILIES",
     "LearnedRevisionPolicy",
     "POLICY_OPERATOR_FAMILIES",
     "PUBLIC_BASE_FEATURE_NAMES",
     "PolicyGuidedRevisionEngine",
     "STATIC_HEURISTIC_FAMILY_ORDER",
+    "U3_COEVOLUTION_OPERATOR_FAMILIES",
+    "U3_POLICY_FEATURE_NAMES",
+    "U3_POLICY_SCHEMA_V4",
+    "VERIFY_OR_REUSE_FAMILIES",
     "build_m12_confirmation_n24_suite",
     "collect_policy_training_dataset",
     "compute_file_bytes_sha256",
@@ -4481,4 +5010,5 @@ __all__ = [
     "extract_policy_state_features",
     "generate_proposals_for_family",
     "retag_world_split_id",
+    "update_policy_from_generation_trajectories",
 ]
