@@ -1587,5 +1587,14 @@ def test_u321d_p0_09_sealed_resume_rejects_tampered_diagnostic_and_journal(tmp_p
             )
         with pytest.raises(u3.U3ProtocolError, match="symlink"):
             u3._cli_diagnostic_job(("zero_token", 0, s1["protocol"], str(out_dir), 1))
+        # Also verify `_cli_diagnostic_job` rejects a symlink manifest even when generation checkpoints are absent!
+        empty_sym_dir = tmp_path / f"empty_sym_{link_target.name}"
+        empty_sym_dir.mkdir(exist_ok=True)
+        empty_sums = empty_sym_dir / "SHA256SUMS.txt"
+        if empty_sums.is_symlink() or empty_sums.exists():
+            empty_sums.unlink()
+        empty_sums.symlink_to(link_target)
+        with pytest.raises(u3.U3ProtocolError, match="symlink"):
+            u3._cli_diagnostic_job(("zero_token", 0, s1["protocol"], str(empty_sym_dir), 1))
     sums_path.unlink()
     sums_path.write_bytes(orig_sums_bytes)

@@ -3622,6 +3622,9 @@ def _cli_job(job: tuple[str, int, str, dict[str, Any], str, int | None]) -> dict
     try:
         suite, idx, arm, protocol, out_dir_str, generations = job
         out_dir = Path(out_dir_str)
+        sums_path = out_dir / "SHA256SUMS.txt"
+        if sums_path.is_symlink() or sums_path.is_file():
+            _verify_sealed_sha256_manifest(out_dir)
         spec = build_lineage(suite, idx, generations=generations)
         ctx = StreamContext(transport=protocol["transport_mode"], protocol=protocol, out_dir=out_dir)
         key = f"{spec.lineage_id}__{arm}"
@@ -3666,6 +3669,10 @@ def _cli_diagnostic_job(job: tuple[str, int, dict[str, Any], str, int | None]) -
     try:
         suite, idx, protocol, out_dir_str, generations = job
         out_dir = Path(out_dir_str)
+        sums_path = out_dir / "SHA256SUMS.txt"
+        sealed_sums: dict[str, str] | None = None
+        if sums_path.is_symlink() or sums_path.is_file():
+            sealed_sums = _verify_sealed_sha256_manifest(out_dir)
         spec = build_lineage(suite, idx, generations=generations)
         ctx = StreamContext(transport=protocol["transport_mode"], protocol=protocol, out_dir=out_dir)
         stream_11 = load_persisted_stream(out_dir, spec, "11_UnifiedCoEvolution", ctx)
@@ -3675,9 +3682,7 @@ def _cli_diagnostic_job(job: tuple[str, int, dict[str, Any], str, int | None]) -
         expected_manifest_dig = _manifest_scientific_digest(protocol)
 
         diag_ckpt = out_dir / "checkpoints" / "diagnostics" / f"{spec.lineage_id}__diagnostics.json"
-        sums_path = out_dir / "SHA256SUMS.txt"
-        if sums_path.is_symlink() or sums_path.is_file():
-            sealed_sums = _verify_sealed_sha256_manifest(out_dir)
+        if sealed_sums is not None:
             rel_diag = diag_ckpt.relative_to(out_dir).as_posix()
             if not diag_ckpt.exists() or rel_diag not in sealed_sums:
                 raise U3ProtocolError(f"Diagnostic cache {rel_diag!r} missing from sealed SHA256SUMS.txt in {out_dir}")
