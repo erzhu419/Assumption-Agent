@@ -3627,6 +3627,10 @@ class GlobalTheoryState:
                             continue
                         pk_pair = (str(cid_b), str(p_k))
                         f_pval = float(p_val)
+                        if c_def is not None and c_def.parameter_scopes.get(str(p_k)) == "shared":
+                            shared_value = c_def.parameter_values.get(str(p_k))
+                            if shared_value is not None and abs(f_pval - shared_value) <= 1e-12:
+                                continue  # The concept definition already accounts for this value.
                         p_scope = (
                             "domain"
                             if bind_key == "domain_param_bindings"
@@ -4729,11 +4733,10 @@ class GlobalTheoryState:
                     self.explain_obligation(prev_obl.observation, update_ledger=True)
 
         eff_cost_records: list[dict[str, Any]] = list(cost_records or ())
-        if isinstance(actual_delta, dict) and actual_delta.get("cost_summary"):
-            delta_cost = deepcopy(actual_delta["cost_summary"])
-            if isinstance(delta_cost, dict) and actual_delta.get("delta_id") and "delta_id" not in delta_cost:
-                delta_cost["delta_id"] = str(actual_delta["delta_id"])
-            eff_cost_records.append(delta_cost)
+        delta_summary = actual_delta.get("cost_summary") if isinstance(actual_delta, dict) else None
+        if delta_summary:
+            eff_cost_records.append(delta_summary)
+        delta_id = actual_delta.get("delta_id") if isinstance(actual_delta, dict) else None
 
         def _unwrap_receipt_details(ev: dict[str, Any]) -> Any:
             raw_d = ev.get("details", {})
@@ -4746,11 +4749,31 @@ class GlobalTheoryState:
             for ev in self.verification_receipts.events
             if ev.get("kind") == "retained_failed_promotion"
         }
-        seen_cost_digests = {
-            canonical_json_hash(_unwrap_receipt_details(ev), length=64)
+        retained_costs = [
+            _unwrap_receipt_details(ev)
             for ev in self.verification_receipts.events
             if ev.get("kind") == "retained_cost_record"
-        }
+        ]
+        seen_cost_digests = {canonical_json_hash(payload, length=64) for payload in retained_costs}
+        if delta_id and cost_records and isinstance(delta_summary, dict):
+            # Older checkpoints tagged only the last receipt (the summary) in each retention.
+            # Use its recorded group size to associate legacy costs without rewriting history.
+            tagged_summary = {**delta_summary, "delta_id": str(delta_id)}
+            if tagged_summary in retained_costs:
+                sizes = [
+                    r.get("cost_record_count", 0) for r in self.revision_history
+                    if r.get("action") == "RetainWithNewEvidence"
+                ]
+                if all(type(n) is int and n >= 0 for n in sizes) and sum(sizes) == len(retained_costs):
+                    start = 0
+                    for size in sizes:
+                        batch = retained_costs[start:start + size]
+                        start += size
+                        if batch and batch[-1] == tagged_summary:
+                            seen_cost_digests.update(
+                                canonical_json_hash({**payload, "delta_id": str(delta_id)}, length=64)
+                                for payload in batch[:-1] if isinstance(payload, dict) and "delta_id" not in payload
+                            )
         recorded_failed_n = 0
         recorded_cost_n = 0
 
@@ -4764,6 +4787,8 @@ class GlobalTheoryState:
 
         for c_rec in eff_cost_records:
             payload = deepcopy(c_rec) if isinstance(c_rec, dict) else {"record": str(c_rec)}
+            if delta_id:
+                payload["delta_id"] = str(delta_id)
             c_dig = canonical_json_hash(payload, length=64)
             if c_dig not in seen_cost_digests:
                 self.verification_receipts.record("retained_cost_record", details=payload)

@@ -2573,6 +2573,41 @@ def test_u321b_p0_03_live_policy_mutation_changes_policy_and_checkpoint_digests(
     assert th.full_checkpoint_digest(pol) != dig_ckpt_1
 
 
+def test_u321c_p1_02_legacy_shared_equal_alias_mdl_invariant() -> None:
+    theory = GlobalTheoryState()
+    concept = ConceptContract(
+        concept_id="c_sh", version=1, input_roles=("u0",), body_ir="u0 / (p0 + u0)",
+        parameter_names=("p0",), parameter_values={"p0": 1.0}, parameter_scopes={"p0": "shared"},
+        epistemic_status="transfer_validated",
+    )
+    theory.register_concept_node(concept)
+    theory.upsert_node(TheoryNode(
+        node_id="law", domain="d", layer_role="mid_mechanism", claim="Shared law",
+        basis_terms=["c_sh(x)"], weights=[1.0], metadata={"bound_concept_versions": {"c_sh": 1}},
+    ))
+    rows = np.array([[1.0], [2.0]])
+    expected, _, _ = theory.predict_rows("d", ("x",), rows)
+    np.testing.assert_allclose(expected, [0.5, 2.0 / 3.0])
+    assert theory.canonical_graph_mdl_bits() == 15.25
+
+    metadata = theory.nodes["law"].metadata
+    metadata["concept_param_bindings"] = {"c_sh": {"p0": 1.0}}
+    prediction, _, _ = theory.predict_rows("d", ("x",), rows)
+    np.testing.assert_array_equal(prediction, expected)
+    assert theory.canonical_graph_mdl_bits() == 15.25
+    metadata["concept_param_bindings"]["c_sh"]["p0"] += 5e-13
+    assert theory.canonical_graph_mdl_bits() == 15.25
+    metadata["concept_param_bindings"]["c_sh"]["p0"] = 1.5
+    with pytest.raises(ValueError, match="Shared parameter c_sh.p0"):
+        theory.execution_context(domain="d", node_id="law")
+    del metadata["concept_param_bindings"]
+
+    for key in ("instance_param_bindings", "domain_param_bindings"):
+        metadata[key] = {"c_sh": {"p0": 1.0}}
+        assert theory.canonical_graph_mdl_bits() == 15.25
+        del metadata[key]
+
+
 def test_u321b_p1_02_shared_scope_ownership_shadow_mdl_and_gauge_restore() -> None:
     """`P1-02`: Shared-scope ownership enforced; instance overrides never shadowed in MDL; scale-free gauge rejected on restore."""
     # 1. Shared-scope parameter cannot be bound in `instance_param_bindings`, `domain_param_bindings`, or divergent branch bindings
@@ -2726,6 +2761,56 @@ def test_u321b_p1_10_bwrap_clearenv_blocks_host_env_canary(tmp_path: Path, monke
     routed_out = json.loads(proc.stdout.strip())
     assert routed_out["canary"] is None
     assert routed_out["codex_home"] == "/run/hegel-codex-profile"
+
+
+def test_u321c_p2_01_distinct_deltas_with_identical_cost_payload_both_retained() -> None:
+    before = GlobalTheoryState()
+    after_first = before.clone(purpose="isolated_branch")
+    after_first.verification_receipts.record("candidate_evaluated")
+    after_second = after_first.clone(purpose="isolated_branch")
+    after_second.verification_receipts.record("candidate_evaluated")
+    first = collect_public_evidence_delta(before, after_first)
+    second = collect_public_evidence_delta(after_first, after_second)
+    assert first["delta_id"] != second["delta_id"]
+    assert first["cost_summary"] == second["cost_summary"]
+
+    retained = GlobalTheoryState()
+    cost = {"llm_calls": 1, "scope1_v2_known_tenths": 122}
+    for delta in (first, second):
+        retained.retain_with_new_evidence(actual_delta=delta, cost_records=[cost])
+        digest = retained.full_checkpoint_digest()
+        retained.retain_with_new_evidence(actual_delta=delta, cost_records=[cost])
+        assert retained.full_checkpoint_digest() == digest
+
+    receipts = [
+        event["details"]["details"] for event in retained.verification_receipts.events
+        if event["kind"] == "retained_cost_record"
+    ]
+    assert receipts == [
+        {**payload, "delta_id": delta["delta_id"]}
+        for delta in (first, second) for payload in (cost, delta["cost_summary"])
+    ]
+
+    # Old checkpoints tagged only the closing cost summary of each retention.
+    legacy = GlobalTheoryState()
+    unrelated = {"llm_calls": 3}
+    legacy.retain_with_new_evidence(cost_records=[unrelated])
+    legacy.retain_with_new_evidence(actual_delta=first, cost_records=[cost])
+    serialized = legacy.to_dict()
+    explicit_cost = serialized["verification_receipts"]["events"][1]["details"]["details"]
+    assert explicit_cost.pop("delta_id") == first["delta_id"]
+    legacy_checkpoint = GlobalTheoryState.from_dict(serialized).export_generation_checkpoint()
+    restored, _ = GlobalTheoryState.restore_generation_checkpoint(legacy_checkpoint)
+    restored.retain_with_new_evidence(actual_delta=first, cost_records=[cost])
+    assert restored.export_generation_checkpoint() == legacy_checkpoint
+    restored.retain_with_new_evidence(actual_delta=first, cost_records=[unrelated])
+    restored.retain_with_new_evidence(actual_delta=second, cost_records=[cost])
+    added = restored.verification_receipts.events[3:]
+    assert [ev["details"]["details"] for ev in added] == [
+        {**unrelated, "delta_id": first["delta_id"]},
+        {**cost, "delta_id": second["delta_id"]},
+        {**second["cost_summary"], "delta_id": second["delta_id"]},
+    ]
 
 
 def test_u321b_p2_01_02_idempotent_delta_retention_and_unhashable_override() -> None:

@@ -79,6 +79,7 @@ from hegel_machine.cognition.m11_dialectical_engine import DialecticalRevisionEn
 from hegel_machine.cognition.m11_live_llm_bridge import (  # noqa: E402
     InfraExecutionPausedError,
     IsolatedGPTTheoryProposer,
+    ProposerCallReceipt,
     compute_prompt_schema_digest,
     normalize_raw_patch_portfolio,
 )
@@ -162,6 +163,9 @@ CORE_SOURCE_FILES: tuple[str, ...] = (
     "src/hegel_machine/cognition/m12_replay_kernel.py",
     "src/hegel_machine/cognition/m12_revision_policy.py",
     "src/hegel_machine/cognition/m11_live_llm_bridge.py",
+    "src/hegel_machine/cognition/m11_os_isolation.py",
+    "src/hegel_machine/cognition/cost_policy.py",
+    "scripts/run_u2_wormhole_concept_validation.py",
     "scripts/run_u3_recursive_coevolution.py",
 )
 
@@ -1540,41 +1544,31 @@ def run_generation_explore(
     before_exp = _receipt_count(state, "explain_obligation")
     before_cand = _receipt_count(state, "candidate_eval")
     status = "completed"
+    pause_reason = None
     prior_receipts = list(getattr(proposer, "call_receipts", ()))
-    if any(_receipt_has_unknown_usage(r) for r in prior_receipts):
-        if proposer is not None:
-            proposer.budget_exhaustion = "unknown_usage_unbounded"
-        status = "paused_unknown_usage"
-    else:
-        for obs in (spec.explore[gen] if observations is None else observations):
-            pre_concepts = {cid: int(c.version) for cid, c in state.active_concept_index().items()}
-            step_before_exp = _receipt_count(state, "explain_obligation")
-            step_before_cand = _receipt_count(state, "candidate_eval")
-            try:
+    if not any(_receipt_has_unknown_usage(r) for r in prior_receipts):
+        try:
+            for obs in (spec.explore[gen] if observations is None else observations):
+                pre_concepts = {cid: int(c.version) for cid, c in state.active_concept_index().items()}
+                step_before_exp = _receipt_count(state, "explain_obligation")
+                step_before_cand = _receipt_count(state, "candidate_eval")
                 rep = eng.hegel_step(state, obs)
-            except InfraExecutionPausedError as exc:
-                cur_receipts = list(getattr(proposer, "call_receipts", ()))
-                if (
-                    getattr(proposer, "budget_exhaustion", None) == "unknown_usage_unbounded"
-                    or any(_receipt_has_unknown_usage(r) for r in cur_receipts)
-                ):
-                    if proposer is not None:
-                        proposer.budget_exhaustion = "unknown_usage_unbounded"
-                    status = "paused_unknown_usage"
-                else:
-                    status = f"paused:{exc}"
-                break
-            records.append(
-                _step_record(
-                    gen,
-                    obs,
-                    rep,
-                    pre_concepts,
-                    state,
-                    verifier_calls=_receipt_count(state, "explain_obligation") - step_before_exp,
-                    candidate_eval_calls=_receipt_count(state, "candidate_eval") - step_before_cand,
+                records.append(
+                    _step_record(
+                        gen,
+                        obs,
+                        rep,
+                        pre_concepts,
+                        state,
+                        verifier_calls=_receipt_count(state, "explain_obligation") - step_before_exp,
+                        candidate_eval_calls=_receipt_count(state, "candidate_eval") - step_before_cand,
+                    )
                 )
-            )
+            if isinstance(proposer, U3JournaledProposer):
+                proposer.raise_if_unresolved_failure()
+        except InfraExecutionPausedError as exc:
+            status = "paused_cli_failure"
+            pause_reason = str(exc)
     raw_calls = [r.to_dict() if hasattr(r, "to_dict") else dict(r) for r in getattr(proposer, "call_receipts", ())]
     if any(_receipt_has_unknown_usage(c) for c in raw_calls):
         if proposer is not None:
@@ -1585,6 +1579,7 @@ def run_generation_explore(
     overshoot = max(0.0, round(float(ledger["scope1_v2_known"]) - soft_cap, 4))
     return records, {
         "status": status,
+        **({"pause_reason": pause_reason} if pause_reason is not None else {}),
         "verification_cost": _receipt_count(state, "explain_obligation") - before_exp,
         "candidate_eval_cost": _receipt_count(state, "candidate_eval") - before_cand,
         "active_queries_issued": sum(int(r.get("active_queries_issued", 0)) for r in records),
@@ -1760,7 +1755,7 @@ def load_persisted_stream(out_dir: Path, spec: LineageSpec, arm: str, ctx: Strea
     loaded = _load_and_verify_stream_generation_chain(out_dir, spec=spec, arm=arm, decision_config_digest=dec_dig)
     if loaded is None:
         return None
-    states, trajectory, gates, costs, _last_sha = loaded
+    states, trajectory, gates, costs, final_sha = loaded
     if len(states) != spec.generations + 1:
         return None
     traj_digest = hashlib.sha256(json.dumps([trajectory, gates], sort_keys=True, default=str).encode("utf-8")).hexdigest()
@@ -1769,6 +1764,7 @@ def load_persisted_stream(out_dir: Path, spec: LineageSpec, arm: str, ctx: Strea
         "arm": arm,
         "status": "completed",
         "states": states,
+        "final_checkpoint_sha256": final_sha,
         "trajectory": trajectory,
         "gates": gates,
         "costs": costs,
@@ -2402,6 +2398,7 @@ def compute_opportunity_funnel(
         "unmatched_cross_arm_active_policy_divergences": n2_div,
         "unmatched_cross_arm_same_policy_divergences": noise_div,
         "matched_state_policy_divergences": matched_div,
+        "post_divergence_branch_steps": matched_swap.get("post_divergence_branch_steps") if matched_swap else None,
         "N3_evidence_or_structure_changes": n3_changes,
     }
 
@@ -2432,6 +2429,7 @@ def policy_action_divergence(
         "pi_promotions": pi_promoted,
         "unmatched_cross_arm_divergences": funnel["unmatched_cross_arm_divergences"],
         "matched_state_policy_divergences": funnel["matched_state_policy_divergences"],
+        "post_divergence_branch_steps": funnel["post_divergence_branch_steps"],
         "opportunity_funnel": funnel,
     }
 
@@ -2473,16 +2471,22 @@ def matched_policy_swap_diagnostic(
     q_base = sum(int(r.get("queries_used", 0)) for r in rec_base)
     acq_evo = [eid for r in rec_evo for eid in (r.get("acquired_evidence_ids") or ())]
     acq_base = [eid for r in rec_base for eid in (r.get("acquired_evidence_ids") or ())]
-    matched_step_divs = sum(
-        1
-        for ra, rb in zip(rec_base, rec_evo)
-        if (
-            ra.get("selected_meta_action") != rb.get("selected_meta_action")
-            or ra.get("chosen_action") != rb.get("chosen_action")
-            or int(ra.get("queries_used", 0)) != int(rb.get("queries_used", 0))
-            or int(ra.get("verifier_calls", 0)) != int(rb.get("verifier_calls", 0))
-        )
+    matched_step_divs = 0
+    post_divergence_steps = 0
+    # The engine records the post-intake theory digest and the exact inputs to each policy decision.
+    pre_action_fields = (
+        "pre_state_digest", "evidence_id", "step_index", "executed_feature_vector", "eligible_actions", "budget_before",
     )
+    for evolved, baseline in zip(rec_evo, rec_base):
+        evo_input = (evolved.get("decision_transitions") or (evolved,))[0]
+        base_input = (baseline.get("decision_transitions") or (baseline,))[0]
+        if any(evo_input.get(key) != base_input.get(key) for key in pre_action_fields):
+            post_divergence_steps += 1
+        elif evo_input.get("pre_state_digest") and (
+            evolved["chosen_action"] != baseline["chosen_action"]
+            or evolved.get("selected_meta_action") != baseline.get("selected_meta_action")
+        ):
+            matched_step_divs += 1
     ev_evo = panel_utility(th_evo, pi_evo, spec.holdout, budget_vector=bv)
     ev_base = panel_utility(th_base, pi_base, spec.holdout, budget_vector=bv)
     y_evo = ev_evo["utility"]
@@ -2516,6 +2520,7 @@ def matched_policy_swap_diagnostic(
         "pi_evolved_digest": TrackA.policy_digest(pi_evo)[:16],
         "pi_baseline_digest": TrackA.policy_digest(pi_base)[:16],
         "matched_state_policy_divergences": int(matched_step_divs),
+        "post_divergence_branch_steps": post_divergence_steps,
         "selected_meta_actions_evolved": meta_evo,
         "selected_meta_actions_baseline": meta_base,
         "chosen_actions_evolved": actions_evo,
@@ -2723,15 +2728,15 @@ def _collect_valid_factorial_cells(
             continue
         lid = str(r["lineage_id"])
         arm = str(r["arm"])
-        term_det = r.get("terminal_holdout_details") or {}
-        err_cnt = int(term_det.get("engine_error_count", 0) or 0)
-        term_status = str(term_det.get("status", "ok"))
+        term_det = r.get("terminal_holdout_details")
+        err_cnt = term_det.get("engine_error_count") if isinstance(term_det, dict) else None
+        term_status = term_det.get("status") if isinstance(term_det, dict) else None
         y_val = r.get("Y_terminal")
         if (
-            err_cnt > 0
+            type(err_cnt) is not int
+            or err_cnt != 0
             or term_status != "ok"
-            or y_val is None
-            or not isinstance(y_val, (int, float))
+            or type(y_val) not in (int, float)
             or not math.isfinite(float(y_val))
         ):
             invalid_terminal_streams.append(
@@ -2947,42 +2952,40 @@ def _manifest_scientific_digest(protocol_or_manifest: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 
+def _assert_unsealed_ancestors(out: Path) -> None:
+    ev = (_REPO_ROOT / "docs" / "evidence").resolve()
+    if out.is_relative_to(ev):
+        parts = out.relative_to(ev).parts
+        if parts and (parts[0].startswith(SEALED_EVIDENCE_PREFIXES) or any(p in SEALED_EVIDENCE_EXACT_DIRS for p in parts)):
+            raise U3ProtocolError(f"Refusing to write into sealed evidence directory {out}")
+    for parent in out.parents:
+        if (parent / "SHA256SUMS.txt").exists():
+            raise U3ProtocolError(f"Refusing to write beneath sealed evidence directory {parent} containing SHA256SUMS.txt")
+    r24.assert_not_sealed_output_dir(out)
+
+
 def assert_writable_output_dir(out_dir: Path, *, allow_cli_resume: bool = False) -> None:
     out = Path(out_dir).resolve()
-    ev = (_REPO_ROOT / "docs" / "evidence").resolve()
-    in_evidence_root = False
-    try:
-        rel = out.relative_to(ev)
-        in_evidence_root = True
-    except ValueError:
-        rel = None
-    if rel is not None and rel.parts:
-        top = rel.parts[0]
-        if top.startswith(SEALED_EVIDENCE_PREFIXES) or top in SEALED_EVIDENCE_EXACT_DIRS:
-            raise U3ProtocolError(f"Refusing to write into sealed evidence directory {out}")
-    r24.assert_not_sealed_output_dir(out)
-    sums_path = out / "SHA256SUMS.txt"
-    if sums_path.exists():
-        if not allow_cli_resume:
-            raise U3ProtocolError(
-                f"Refusing to overwrite append-only directory already containing SHA256SUMS.txt without --resume: {out}"
-            )
-        proto_path = out / "checkpoints" / "protocol.json"
-        if not proto_path.is_file():
-            raise U3ProtocolError(
-                f"Refusing --resume into sealed non-CLI bundle containing SHA256SUMS.txt without checkpoints/protocol.json: {out}"
-            )
-        if in_evidence_root:
-            sum_json = out / "u3_cli_summary.json"
-            if sum_json.is_file():
-                try:
-                    prev_sum = read_json_checkpoint(sum_json)
-                except Exception:  # noqa: BLE001
-                    prev_sum = {}
-                if prev_sum.get("status") == "completed":
-                    raise U3ProtocolError(
-                        f"Refusing --resume into completed sealed docs/evidence bundle {out}"
-                    )
+    _assert_unsealed_ancestors(out)
+    if (out / "SHA256SUMS.txt").exists():
+        if allow_cli_resume and not (out / "checkpoints" / "protocol.json").is_file():
+            raise U3ProtocolError(f"Sealed directory {out} contains SHA256SUMS.txt without checkpoints/protocol.json")
+        raise U3ProtocolError(f"Refusing to overwrite append-only directory {out} containing SHA256SUMS.txt")
+
+
+def _cli_resume_is_read_only(out: Path, resume: bool) -> bool:
+    """A finished CLI run outside the evidence archive can be verified in place."""
+    if (
+        resume
+        and (out / "SHA256SUMS.txt").is_file()
+        and not out.is_relative_to((_REPO_ROOT / "docs" / "evidence").resolve())
+        and (out / "checkpoints" / "protocol.json").is_file()
+        and (out / "u3_cli_summary.json").is_file()
+    ):
+        _assert_unsealed_ancestors(out)
+        return True
+    assert_writable_output_dir(out, allow_cli_resume=resume)
+    return False
 
 
 def _summarize_stream(spec: LineageSpec, stream: dict[str, Any], ev: dict[str, Any]) -> dict[str, Any]:
@@ -3406,6 +3409,31 @@ class U3JournaledProposer(u2r.U2JournaledProposer):
             generation_context=True,
         )
 
+        self._unresolved_calls: dict[tuple[str, str, int, str, str], ProposerCallReceipt] = {}
+        for call in self.call_receipts:
+            self._track_call_outcome(call)
+
+    def _track_call_outcome(self, call: ProposerCallReceipt) -> None:
+        key = (call.run_id, call.evidence_id, call.step_index, call.observation_digest, call.base_theory_sha256)
+        if call.status == "ok" and not _receipt_has_unknown_usage(call):
+            self._unresolved_calls.pop(key, None)
+        else:
+            self._unresolved_calls[key] = call
+            # A failure after an older success must be retried, even if the bridge cached that older response.
+            replay_key = (call.evidence_id, call.base_theory_sha256)
+            completed = self._completed_calls.get(replay_key)
+            if completed is not None and completed.call_seq < call.call_seq:
+                del self._completed_calls[replay_key]
+
+    def raise_if_unresolved_failure(self) -> None:
+        if self._unresolved_calls:
+            call = next(iter(self._unresolved_calls.values()))
+            raise InfraExecutionPausedError(
+                f"Unresolved {call.status} for {call.evidence_id} at step {call.step_index}",
+                call,
+                call.attempt_receipts[-1] if call.attempt_receipts else None,
+            )
+
     def __call__(self, public_state: Any, obs: WorldObservation, diagnosis: Any, blanket: Any = None) -> list[Any]:
         base_sha = str(public_state.theory_sha256())
         if (obs.evidence_id, base_sha) in self._completed_calls:
@@ -3427,11 +3455,13 @@ class U3JournaledProposer(u2r.U2JournaledProposer):
 
         if len(self.call_receipts) >= self.max_logical_calls:
             self.budget_exhaustion = "logical_calls"
+            self.raise_if_unresolved_failure()
             return []
 
         ledger = u2r._u2_cost_ledger([r.to_dict() for r in self.call_receipts])
         if int(ledger["scope1_v2_known_tenths"]) >= round(self.soft_scope1_v2_cap * 10.0):
             self.budget_exhaustion = "soft_scope1_v2_cap"
+            self.raise_if_unresolved_failure()
             return []
 
         self._intent = {
@@ -3463,6 +3493,7 @@ class U3JournaledProposer(u2r.U2JournaledProposer):
                 if finalized and self.call_receipts:
                     rec = self.call_receipts[-1]
                     self.journal.save_call(rec.call_seq, rec.to_dict())
+                    self._track_call_outcome(rec)
                     post_ledger = u2r._u2_cost_ledger([r.to_dict() for r in self.call_receipts])
                     if int(post_ledger["scope1_v2_known_tenths"]) > round(self.soft_scope1_v2_cap * 10.0):
                         self.soft_cap_overshoot_units = round(
@@ -3483,23 +3514,18 @@ def _load_verified_completed_stream_cache(
     arm: str,
     protocol: dict[str, Any],
 ) -> dict[str, Any] | None:
-    """Strictly verify any completed-result cache against `(lineage_id, arm, manifest_digest, S_G checkpoint, trajectory_digest)` (`P0-04`)."""
+    """Verify cache identity and sealed holdout scores, then return the restored chain's result."""
     if not ckpt.exists():
         return None
     saved = read_json_checkpoint(ckpt)
     if not isinstance(saved, dict) or saved.get("status") != "completed":
         return None
     ctx = StreamContext(transport=str(protocol.get("transport_mode", "mock")), protocol=protocol, out_dir=out_dir)
-    dec_dig = _stream_decision_config_digest(spec, arm, ctx)
-    chain = _load_and_verify_stream_generation_chain(out_dir, spec=spec, arm=arm, decision_config_digest=dec_dig)
-    if chain is None or len(chain[0]) != spec.generations + 1:
+    stream = load_persisted_stream(out_dir, spec, arm, ctx)
+    if stream is None:
         raise U3ProtocolError(
             f"Completed-result cache {ckpt} has missing or incomplete S_0..S_{spec.generations} generation chain"
         )
-    _states, chain_traj, chain_gates, _chain_costs, expected_final_sha = chain
-    expected_traj_digest = hashlib.sha256(
-        json.dumps([chain_traj, chain_gates], sort_keys=True, default=str).encode("utf-8")
-    ).hexdigest()
     expected_manifest_dig = _manifest_scientific_digest(protocol)
 
     rd = saved.get("result_data")
@@ -3515,11 +3541,21 @@ def _load_verified_completed_stream_cache(
         )
     if saved.get("manifest_digest") != expected_manifest_dig:
         raise U3ProtocolError(f"Manifest digest mismatch in completed-result cache {ckpt}")
-    if saved.get("final_checkpoint_sha256") != expected_final_sha:
+    if saved.get("final_checkpoint_sha256") != stream["final_checkpoint_sha256"]:
         raise U3ProtocolError(f"Final S_G checkpoint digest mismatch in completed-result cache {ckpt}")
-    if rd.get("trajectory_digest") != expected_traj_digest:
+    if rd.get("trajectory_digest") != stream["trajectory_digest"]:
         raise U3ProtocolError(f"Trajectory digest mismatch in completed-result cache {ckpt}")
-    return rd
+
+    evaluation = evaluate_stream(spec, stream, budget_vector=protocol.get("budget_vector"))
+    cached_y = rd.get("Y_terminal")
+    y = evaluation["Y_terminal"]
+    if type(cached_y) not in (int, float) or not (y - 1e-9 <= cached_y <= y + 1e-9):
+        raise U3ProtocolError(f"Y_terminal mismatch in completed-result cache {ckpt}")
+    for field in ("holdout_curve", "terminal_holdout_details"):
+        # Compare the persisted JSON representation, including types (false is not a zero error count).
+        if json.dumps(rd.get(field), sort_keys=True) != json.dumps(evaluation[field], sort_keys=True):
+            raise U3ProtocolError(f"{field} mismatch in completed-result cache {ckpt}")
+    return _summarize_stream(spec, stream, evaluation)
 
 
 def _cli_job(job: tuple[str, int, str, dict[str, Any], str, int | None]) -> dict[str, Any]:
@@ -3535,6 +3571,7 @@ def _cli_job(job: tuple[str, int, str, dict[str, Any], str, int | None]) -> dict
         )
         if cached_rd is not None:
             return cached_rd
+        assert_writable_output_dir(out_dir)
         stream = run_arm_stream(spec, arm, ctx)
         row: dict[str, Any] = {"lineage_id": spec.lineage_id, "arm": arm, "status": stream["status"], "costs": stream["costs"]}
         final_ckpt_sha = ""
@@ -3574,11 +3611,7 @@ def _cli_diagnostic_job(job: tuple[str, int, dict[str, Any], str, int | None]) -
         stream_11 = load_persisted_stream(out_dir, spec, "11_UnifiedCoEvolution", ctx)
         if stream_11 is None:
             return {"lineage_id": spec.lineage_id, "status": "incomplete_diagnostics", "reason": "missing_completed_11_stream"}
-        dec_dig_11 = _stream_decision_config_digest(spec, "11_UnifiedCoEvolution", ctx)
-        chain_11 = _load_and_verify_stream_generation_chain(
-            out_dir, spec=spec, arm="11_UnifiedCoEvolution", decision_config_digest=dec_dig_11
-        )
-        expected_11_sha = str(chain_11[4]) if chain_11 is not None else ""
+        expected_11_sha = stream_11["final_checkpoint_sha256"]
         expected_manifest_dig = _manifest_scientific_digest(protocol)
 
         diag_ckpt = out_dir / "checkpoints" / "diagnostics" / f"{spec.lineage_id}__diagnostics.json"
@@ -3596,6 +3629,7 @@ def _cli_diagnostic_job(job: tuple[str, int, dict[str, Any], str, int | None]) -
                     raise U3ProtocolError(f"Swapped or mismatched diagnostic cache rejected at {diag_ckpt}")
                 return rd
 
+        assert_writable_output_dir(out_dir)
         stream_01 = load_persisted_stream(out_dir, spec, "01_PolicyEvolution", ctx)
         actual_obs = _stream_actual_observations(stream_11)
         os_res = one_shot_batch(spec, actual_observations=actual_obs, ctx=ctx)
@@ -3760,8 +3794,9 @@ def run_cli_suite(
 ) -> dict[str, Any]:
     TrackA.require()
     out_dir = Path(out_dir).resolve()
-    assert_writable_output_dir(out_dir, allow_cli_resume=bool(resume))
-    out_dir.mkdir(parents=True, exist_ok=True)
+    read_only = _cli_resume_is_read_only(out_dir, resume)
+    if not read_only:
+        out_dir.mkdir(parents=True, exist_ok=True)
     specs = build_suite(suite, n_lineages, generations=generations, lineage_indices=lineage_indices)
     expected_lids = [s.lineage_id for s in specs]
     manifest = build_protocol_manifest(
@@ -3795,12 +3830,22 @@ def run_cli_suite(
     max_patches_cfg = int(bv["max_patches"])
     receipts: list[dict[str, Any]] = []
     ops = (*r24._LIVE_BASE_OPS, "InventOperator")
+
+    def journal_calls(key: str) -> list[dict[str, Any]]:
+        if read_only:
+            calls_dir = out_dir / "checkpoints" / key
+            calls = [read_json_checkpoint(path) for path in sorted(calls_dir.glob("c*.json"))]
+            if any("in_flight" in call for call in calls):
+                raise U3ProtocolError(f"Incomplete call journal in sealed CLI run: {calls_dir}")
+            return calls
+        journal = U3EpisodeJournal(out_dir, key, max_patches=max_patches_cfg)
+        with _generation_schema_for_recovery():
+            return journal.saved_calls(ops, True)
+
     for s in specs:
         for arm in U3_ARMS:
             for g in range(s.generations):
-                journal = U3EpisodeJournal(out_dir, f"{s.lineage_id}__{arm}__g{g}", max_patches=max_patches_cfg)
-                with _generation_schema_for_recovery():
-                    calls = journal.saved_calls(ops, True)
+                calls = journal_calls(f"{s.lineage_id}__{arm}__g{g}")
                 receipts.extend({**c, "lineage_id": s.lineage_id, "arm_label": arm, "generation_index": g} for c in calls)
     total = u2r._u2_cost_ledger(receipts)
     by_arm = {a: u2r._u2_cost_ledger(c for c in receipts if c["arm_label"] == a) for a in U3_ARMS}
@@ -3829,9 +3874,7 @@ def run_cli_suite(
         diagnostics_summary = {r["lineage_id"]: r for r in diag_rows}
         for s in subset_specs:
             for d_tag, d_gen in (("one_shot_batch", 0), ("withdrawal_redisc", s.generations - 1)):
-                j_diag = U3EpisodeJournal(out_dir, f"diag__{s.lineage_id}__{d_tag}__g{d_gen}", max_patches=max_patches_cfg)
-                with _generation_schema_for_recovery():
-                    d_calls = j_diag.saved_calls(ops, True)
+                d_calls = journal_calls(f"diag__{s.lineage_id}__{d_tag}__g{d_gen}")
                 diag_receipts.extend(
                     {**c, "lineage_id": s.lineage_id, "diagnostic_kind": d_tag, "generation_index": d_gen}
                     for c in d_calls
@@ -3899,6 +3942,8 @@ def run_cli_suite(
     }
     if any(str(r.get("status", "")).startswith("paused_unknown_usage") for r in rows):
         overall_status = "paused_unknown_usage"
+    elif any(r.get("status") == "paused_cli_failure" for r in rows):
+        overall_status = "paused_cli_failure"
     elif len(done) < len(rows):
         overall_status = "paused"
     elif invalid_terminal_streams:
@@ -3942,6 +3987,9 @@ def run_cli_suite(
         "streams": rows,
     }
     sum_path = out_dir / "u3_cli_summary.json"
+    if read_only:
+        summary["generated_at_utc"] = read_json_checkpoint(sum_path)["generated_at_utc"]
+        return summary
     md_path = out_dir / "u3_cli_report.md"
     write_json_checkpoint(sum_path, summary, base=sum_path, indent=2, allow_nan=False)
     md_path.write_text(render_cli_markdown(summary), encoding="utf-8")
@@ -3951,6 +3999,9 @@ def run_cli_suite(
         diag_jsonl = out_dir / "u3_cli_diagnostic_call_receipts.jsonl"
         diag_jsonl.write_text("".join(u2r._json_line(r) for r in diag_receipts), encoding="utf-8")
         extra_tracked.append(diag_jsonl)
+    # An interrupted CLI run still needs to write its next generation on resume.
+    if overall_status.startswith("paused") or overall_status.startswith("incomplete"):
+        return summary
     tracked = [
         sum_path,
         md_path,
@@ -4488,8 +4539,8 @@ def main(argv: list[str] | None = None) -> None:
     if out is None:
         raise SystemExit("live_32cli requires --output-dir")
     out = Path(out).resolve()
-    assert_writable_output_dir(out, allow_cli_resume=bool(args.resume))
-    out.mkdir(parents=True, exist_ok=True)
+    if not _cli_resume_is_read_only(out, bool(args.resume)):
+        out.mkdir(parents=True, exist_ok=True)
     fd = os.open(out, os.O_RDONLY | os.O_DIRECTORY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

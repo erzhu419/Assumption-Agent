@@ -355,6 +355,7 @@ def test_dynamic_32cli_pool_no_16_core_cap_and_upfront_skip(tmp_path: Path, monk
     spec0 = u3.build_lineage("confirmation", 0, generations=1)
     ctx0 = u3.StreamContext(transport="mock", protocol=proto, out_dir=tmp_path)
     manifest_dig = u3._manifest_scientific_digest(proto)
+    expected_cached_rows = []
     for arm in u3.U3_ARMS:
         lid = spec0.lineage_id
         dec_dig = u3._stream_decision_config_digest(spec0, arm, ctx0)
@@ -371,7 +372,10 @@ def test_dynamic_32cli_pool_no_16_core_cap_and_upfront_skip(tmp_path: Path, monk
             decision_config_digest=dec_dig, theory=h1, policy=pi0, trajectory=[], gates=[], costs=costs1,
         )
         empty_traj_dig = hashlib.sha256(json.dumps([[], []], sort_keys=True).encode("utf-8")).hexdigest()
-        rd = {"lineage_id": lid, "arm": arm, "status": "completed", "trajectory_digest": empty_traj_dig, "from_pool": False}
+        stream = u3.load_persisted_stream(tmp_path, spec0, arm, ctx0)
+        assert stream is not None
+        rd = u3._summarize_stream(spec0, stream, u3.evaluate_stream(spec0, stream))
+        expected_cached_rows.append(rd)
         (ckpt_dir / f"{lid}__{arm}.json").write_text(
             json.dumps(
                 {
@@ -393,7 +397,59 @@ def test_dynamic_32cli_pool_no_16_core_cap_and_upfront_skip(tmp_path: Path, monk
     assert captured_workers == [32] and captured_workers[0] > 16
     assert len(executed_keys) == 32
     assert all(not k.startswith("u3conf_00__") for k in executed_keys)
-    assert sum(1 for r in rows if not r["from_pool"]) == 4
+    assert [r for r in rows if not r.get("from_pool")] == expected_cached_rows
+
+
+def test_u321c_p1_03_source_code_digest_covers_u2_cost_policy_and_os_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "source"
+    for rel in u3.CORE_SOURCE_FILES:
+        dest = source / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(_REPO_ROOT / rel, dest)
+    monkeypatch.setattr(u3, "_REPO_ROOT", source)
+    out = tmp_path / "run"
+    options = dict(suite="zero_token", transport="mock", model="test", reasoning_effort="high", workers=8)
+    protocol = u3.build_protocol_manifest(u3.build_suite("zero_token", 1, generations=1), **options)
+    u3.write_json_checkpoint(out / "checkpoints" / "protocol.json", protocol)
+    for rel in (
+        "scripts/run_u2_wormhole_concept_validation.py",
+        "src/hegel_machine/cognition/cost_policy.py",
+        "src/hegel_machine/cognition/m11_os_isolation.py",
+    ):
+        path = source / rel
+        original = path.read_bytes()
+        path.write_bytes(original + b"\n# source drift\n")
+        assert u3.source_code_digest() != protocol["source_code_digest"]
+        with pytest.raises(u3.U3ProtocolError, match="mismatch.*source_code_digest"):
+            u3.run_cli_suite(out_dir=out, n_lineages=1, generations=1, resume=True, **options)
+        path.write_bytes(original)
+        assert u3.source_code_digest() == protocol["source_code_digest"]
+
+
+def test_u321c_p1_11_sealed_ancestor_dir_child_output_rejected(tmp_path: Path) -> None:
+    sealed = _REPO_ROOT / "docs" / "evidence" / "m11_0_to_m11_2_zero_token_20261129"
+    assert (sealed / "SHA256SUMS.txt").is_file()
+    link = tmp_path / "ancestor"
+    link.symlink_to(sealed, target_is_directory=True)
+    for parent in (sealed, link):
+        for resume in (False, True):
+            with pytest.raises(u3.U3ProtocolError, match="SHA256SUMS.txt"):
+                u3.assert_writable_output_dir(parent / "new_child" / "run", allow_cli_resume=resume)
+    # A child's own CLI protocol cannot exempt it from a parent seal outside docs/evidence.
+    local = tmp_path / "bundle"
+    child = local / "nested" / "run"
+    u3.write_json_checkpoint(child / "checkpoints" / "protocol.json", {"transport_mode": "mock"})
+    (local / "SHA256SUMS.txt").touch()
+    with pytest.raises(u3.U3ProtocolError, match="SHA256SUMS.txt"):
+        u3.run_cli_suite(out_dir=child, suite="zero_token", transport="mock", model="test",
+                         reasoning_effort="high", workers=8, resume=True)
+    (local / "SHA256SUMS.txt").unlink()
+    u3.assert_writable_output_dir(child, allow_cli_resume=True)
+    (child / "SHA256SUMS.txt").touch()
+    with pytest.raises(u3.U3ProtocolError, match="SHA256SUMS.txt"):
+        u3.assert_writable_output_dir(child, allow_cli_resume=True)
 
 
 def test_factorial_inference_estimand() -> None:
@@ -701,6 +757,23 @@ def test_p1_05_decision_time_features_promotion_pi_discrimination_and_funnel() -
     assert do_h["applicable"] is True and "policy_updated_differently" in do_h
 
 
+def test_u321c_p1_05_matched_state_divergence_stops_counting_after_pre_state_split() -> None:
+    spec = u3.build_lineage("zero_token", 0, generations=3)
+    stream = u3.run_arm_stream(spec, "01_PolicyEvolution")
+    theory, evolved = stream["states"][2]
+    swap = u3.matched_policy_swap_diagnostic(spec, theory, evolved, generation_index=2)
+    assert swap["status"] == "completed"
+    assert sum(
+        a != b for a, b in zip(swap["selected_meta_actions_evolved"], swap["selected_meta_actions_baseline"])
+    ) == 5
+    # The third choice changes the theory. The last two choices start on different branches.
+    assert swap["matched_state_policy_divergences"] == 3
+    assert swap["post_divergence_branch_steps"] == 2
+
+    control = u3.matched_policy_swap_diagnostic(spec, theory, evolved, evolved, generation_index=2)
+    assert control["matched_state_policy_divergences"] == control["post_divergence_branch_steps"] == 0
+
+
 @_needs_track_a
 def test_p1_07_and_p1_08_mock_cli_live_counterfactuals_and_manifest_budgets(tmp_path: Path) -> None:
     # 1. `P1-08`: Manifest `budget_vector` hard call cap + soft Scope-1 v2 cap overshoot disclosure + hierarchical query caps
@@ -854,12 +927,65 @@ def test_mock_32cli_conservation_and_fail_closed_resume(tmp_path: Path) -> None:
         u3.run_cli_suite(**kw, resume=False)
     again = u3.run_cli_suite(**kw, resume=True)
     assert again["cost"]["total"]["call_count"] == s["cost"]["total"]["call_count"]
+    assert again["factorial"] == s["factorial"]
+    assert again["generated_at_utc"] == s["generated_at_utc"]
+    assert _sums_ok(out) >= 4
     proto = out / "checkpoints" / "protocol.json"
     data = json.loads(proto.read_text())
     data["prompt_schema_digest"] = "0" * 64
     proto.write_text(json.dumps(data))
     with pytest.raises(u3.U3ProtocolError, match="mismatch"):
         u3.run_cli_suite(**kw, resume=True)
+
+
+def test_u321c_p0_04_tampered_cached_terminal_score_rejected_on_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "mock"
+    options = dict(out_dir=out, transport="mock", suite="zero_token", n_lineages=1, generations=1,
+                   workers=8, model="gpt-6.2-sol", reasoning_effort="high")
+    first = u3.run_cli_suite(**options, resume=False)
+    assert first["status"] == "completed" and first["factorial"]["primary_inference_valid"]
+    spec = u3.build_lineage("zero_token", 0, generations=1)
+    arm = "11_UnifiedCoEvolution"
+    path = out / "checkpoints" / f"{spec.lineage_id}__{arm}.json"
+    saved = json.loads(path.read_bytes())
+    original = saved["result_data"]
+    receipts = (out / "u3_cli_call_receipts.jsonl").read_bytes()
+    summary_file = out / "u3_cli_summary.json"
+    summary_bytes = summary_file.read_bytes()
+    monkeypatch.setattr(u3, "_cli_job", lambda *_: pytest.fail("a completed resume scheduled proposal work"))
+
+    # Change only the two evaluation fields. Keep all original identity and digest headers.
+    saved["result_data"] = {**original, "Y_terminal": 0.999999, "terminal_holdout_details": {}}
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    with pytest.raises(u3.U3ProtocolError, match="Y_terminal mismatch"):
+        u3.run_cli_suite(**options, resume=True)
+    assert summary_file.read_bytes() == summary_bytes
+
+    def verified_row() -> dict[str, Any]:
+        path.write_text(json.dumps(saved), encoding="utf-8")
+        row = u3._load_verified_completed_stream_cache(path, out_dir=out, spec=spec, arm=arm, protocol=first["protocol"])
+        assert row is not None
+        return row
+
+    for field, value in (
+        ("holdout_curve", [0.999999] * len(original["holdout_curve"])),
+        ("terminal_holdout_details", {}),
+        ("terminal_holdout_details", {k: v for k, v in original["terminal_holdout_details"].items() if k != "engine_error_count"}),
+        ("terminal_holdout_details", {**original["terminal_holdout_details"], "engine_error_count": 1}),
+    ):
+        saved["result_data"] = {**original, field: value}
+        with pytest.raises(u3.U3ProtocolError, match=field):
+            verified_row()
+    saved["result_data"] = {**original, "Y_terminal": original["Y_terminal"] + 1e-10, "n_steps": -1}
+    row = verified_row()
+    assert row["Y_terminal"] == original["Y_terminal"] and row["n_steps"] == original["n_steps"]
+    # The factorial collector also fails closed when presented with an incomplete terminal evaluation.
+    for details in ({}, {"status": "ok"}, {"engine_error_count": 0}):
+        cells, invalid = u3._collect_valid_factorial_cells([{**row, "terminal_holdout_details": details}], [spec.lineage_id])
+        assert arm not in cells[spec.lineage_id] and len(invalid) == 1
+    assert (out / "u3_cli_call_receipts.jsonl").read_bytes() == receipts
 
 
 def test_g4_dev_pilot_monotonic_steps_and_mock_cli_completion(tmp_path: Path) -> None:
@@ -1024,6 +1150,78 @@ def test_u321b_p0_04_crash_recovery_normalizer_result_cache_and_unknown_usage(tm
     assert st_11["status"] == "paused_unknown_usage"
     assert s_unk["status"] == "paused_unknown_usage"
     assert s_unk["factorial"]["primary_inference_valid"] is False
+
+
+@pytest.mark.parametrize(
+    ("configured_cap", "first_success"),
+    [(1, None), (None, None), (1, 1), (2, 2)],
+    ids=["known-failure-one-call", "known-failure-default-cap", "success-at-cap", "successful-retry-at-cap"],
+)
+def test_u321c_p0_07_known_usage_cli_failure_at_budget_cap_stays_paused_on_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configured_cap: int | None, first_success: int | None,
+) -> None:
+    # Inject at the CLI boundary to exercise exit-code classification, usage parsing and the durable journal.
+    def offline_cli(proposer: Any, *, sandbox_dir: Path, stdin_payload: str) -> Any:
+        success = first_success is not None and proposer._call_seq >= first_success
+        return bridge._CliAttemptOutput(
+            returncode=0 if success else 2,
+            stdout=json.dumps({"type": "turn.completed", "usage": {"input_tokens": 12, "cached_input_tokens": 2, "output_tokens": 3}}),
+            stderr="" if success else "injected CLI exit 2",
+            response=json.dumps({"scientific_rationale": "offline", "patches": []}) if success else None,
+            bwrap_kernel_isolated=True,
+        )
+
+    monkeypatch.setattr(bridge.IsolatedGPTTheoryProposer, "_invoke_codex_sandbox", offline_cli)
+    budget = {"max_retries_per_call": 0}
+    if configured_cap is not None:
+        budget["max_logical_calls_per_generation_stream"] = configured_cap
+    cap = u3.resolve_budget_vector(budget)["max_logical_calls_per_generation_stream"]
+    kw = dict(
+        out_dir=tmp_path, transport="live", suite="zero_token", n_lineages=1, generations=1,
+        workers=8, model="gpt-6.2-sol", reasoning_effort="high", budget_vector=budget,
+    )
+
+    def assert_paused(summary: dict[str, Any]) -> None:
+        assert summary["status"] == "paused_cli_failure"
+        assert summary["factorial"]["primary_inference_valid"] is False
+        assert all(row["status"] == "paused_cli_failure" for row in summary["streams"])
+        assert not list((tmp_path / "checkpoints" / "generations").glob("*__S1.json"))
+
+    summary = u3.run_cli_suite(**kw, resume=False)
+    if first_success != 1:
+        assert_paused(summary)
+        # A replay can finish without invoking the proposer for the old step. It must still pause.
+        spec = u3.build_lineage("zero_token", 0, generations=1)
+        _, cost = u3.run_generation_explore(
+            u3.TrackA.new_state(spec.lineage_id, 0), u3.TrackA.initial_policy(), spec, 0,
+            u3.StreamContext(transport="live", protocol=summary["protocol"], out_dir=tmp_path),
+            "11_UnifiedCoEvolution", observations=[],
+        )
+        assert cost["status"] == "paused_cli_failure"
+
+    for _ in range(1, cap):
+        summary = u3.run_cli_suite(**kw, resume=True)
+        if first_success is None:
+            assert_paused(summary)
+
+    receipt_path = tmp_path / "u3_cli_call_receipts.jsonl"
+    before_resume = receipt_path.read_bytes()
+    calls = [json.loads(line) for line in before_resume.splitlines()]
+    assert len(calls) == cap * len(u3.U3_ARMS)
+    for call in calls:
+        assert call["usage_known"] is True and call["usage_unknown_attempt_count"] == 0
+        ok = first_success is not None and call["call_seq"] >= first_success
+        assert call["status"] == ("ok" if ok else "cli_error")
+        assert call["attempt_receipts"][-1]["returncode"] == (0 if ok else 2)
+
+    resumed = u3.run_cli_suite(**kw, resume=True)
+    assert receipt_path.read_bytes() == before_resume
+    if first_success is None:
+        assert_paused(resumed)
+    else:
+        assert summary["status"] == resumed["status"] == "completed"
+        assert resumed["factorial"]["primary_inference_valid"] is True
+        assert len(list((tmp_path / "checkpoints" / "generations").glob("*__S1.json"))) == len(u3.U3_ARMS)
 
 
 @_needs_track_a
