@@ -1,0 +1,231 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "2d7657a888194f5299e04e7642bbcfea",
+  "run_id": "367d6e8d0d617247",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_367d6e8d0d617247_c0001_bm2re8s_",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2d7657a888194f5299e04e7642bbcfea",
+      "attempt_uuid": "a3e57d3ca1dc4bdeb2e6f1ade3f75b8b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "569fd4d28bb4bce1e0357ba0aee4a1b3324beb1caa8d2b95d76bf68a4a6e7dfa",
+      "known_usage": {
+        "input_tokens": 10583,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2954,
+        "scope1_v2_cost_units": 15141.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15141.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "db8bfcb6946bdbcba5005dac87c5cff7f62f9b6f72edeec1868f2926f92be654",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9b3360ceb03bf75a4010c6c90c761d405b0a47c65bcbf4da1696e098c8d586df",
+  "mode": "live",
+  "prompt_tokens": 10583,
+  "uncached_prompt_tokens": 2519,
+  "cached_tokens": 8064,
+  "completion_tokens": 2954,
+  "total_tokens": 13537,
+  "proxy_v1_u_025c_1o": 7489,
+  "proxy_v2_u_010c_4o": 15141,
+  "scope1_v2_cost_units": 15141.4,
+  "wall_ms": 72554.79,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations show a smooth, sublinear response to f_0 with no apparent systematic dependence on f_1. The candidates compare a simple polynomial approximation with saturating alternatives; all approach zero as f_0 approaches zero. Their extrapolations differ and require further testing.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*f_0 + B*f_0**2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is approximately quadratic in f_0 and independent of f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_0, changing f_1 does not systematically change the response.",
+          "regime": "Within the observed feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*f_0 + B*f_0**2 + C*f_0**3",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic response in f_0 captures the observed smooth curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response follows a smooth cubic curve without systematic dependence on f_1.",
+          "regime": "Within the observed feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1 - exp(-k1*f_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a saturating exponential in f_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite plateau as f_0 increases.",
+          "regime": "Above the observed f_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*f_0/(1 + k1*f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational response captures smooth saturation in f_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response grows sublinearly and approaches a finite plateau.",
+          "regime": "Above the observed f_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "569fd4d28bb4bce1e0357ba0aee4a1b3324beb1caa8d2b95d76bf68a4a6e7dfa",
+  "started_at_utc": "2026-12-01T23:21:54.626524+00:00",
+  "ended_at_utc": "2026-12-01T23:23:04.071755+00:00"
+}

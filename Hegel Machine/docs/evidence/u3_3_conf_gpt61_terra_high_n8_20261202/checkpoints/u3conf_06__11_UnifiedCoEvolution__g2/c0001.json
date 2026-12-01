@@ -1,0 +1,225 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "32cbbbbc6dc0443d85dd6494dcf24646",
+  "run_id": "765c814aa6c47798",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "4cc87101e616fce907c23da4ae663242f72a4b3b9a5262d348e52465a1abbf26",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_765c814aa6c47798_c0001_k7jiw3nj",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "32cbbbbc6dc0443d85dd6494dcf24646",
+      "attempt_uuid": "34a6698a34704a41b92c50adb20becb0",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_04",
+      "base_theory_sha256": "4cc87101e616fce907c23da4ae663242f72a4b3b9a5262d348e52465a1abbf26",
+      "request_sha256": "b7e70f2b9198132a743138a5d04673e318af03a7c243d17d8a9d969fdc1a8367",
+      "known_usage": {
+        "input_tokens": 15996,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1439,
+        "scope1_v2_cost_units": 14494.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14494.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "894a2e15271cd1cdd091323e173d24248ad97d5a0dd6079991b173ccb88f84ad",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "497d88aadfe849a008a34756f4f853dc31459627b2ab0bb3744c8a1687aa0f34",
+  "mode": "live",
+  "prompt_tokens": 15996,
+  "uncached_prompt_tokens": 7932,
+  "cached_tokens": 8064,
+  "completion_tokens": 1439,
+  "total_tokens": 17435,
+  "proxy_v1_u_025c_1o": 11387,
+  "proxy_v2_u_010c_4o": 14494,
+  "scope1_v2_cost_units": 14494.4,
+  "wall_ms": 37832.34,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current observations show a saturating dependence on k_a with a substantial k_b-dependent amplitude, so the existing one-input donor alone is not qualitatively sufficient. The first candidate reuses the established concept with an interaction; the second tests a simpler independent exponential. The historical candidates address unresolved domains using domain-specific adaptations of the established concept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4cc87101e616fce907c23da4ae663242f72a4b3b9a5262d348e52465a1abbf26",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b) * c_01(s * k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a saturating function of k_a whose amplitude depends linearly on k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as k_a approaches zero, and its dependence on k_b grows with the saturating response.",
+          "regime": "Small positive k_a across varying k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4cc87101e616fce907c23da4ae663242f72a4b3b9a5262d348e52465a1abbf26",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b) * (1 - exp(-k1 * k_a))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An independently fitted saturating response has an amplitude that depends linearly on k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed k_b, the response approaches a finite plateau as k_a increases.",
+          "regime": "Large positive k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4cc87101e616fce907c23da4ae663242f72a4b3b9a5262d348e52465a1abbf26",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 response is an offset adaptation of the established saturation concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a nonzero baseline as m_0 approaches zero and is insensitive to m_1.",
+          "regime": "Small positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4cc87101e616fce907c23da4ae663242f72a4b3b9a5262d348e52465a1abbf26",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_3 response is a scaled adaptation of the established saturation concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as p_1 approaches zero and is insensitive to p_0.",
+          "regime": "Small positive p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b7e70f2b9198132a743138a5d04673e318af03a7c243d17d8a9d969fdc1a8367",
+  "started_at_utc": "2026-12-01T23:06:02.492566+00:00",
+  "ended_at_utc": "2026-12-01T23:06:38.762799+00:00"
+}

@@ -1,0 +1,275 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "c0ee6890a1da40458664438c09693253",
+  "run_id": "87a42879dd71300c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_87a42879dd71300c_c0002_dsfrh0b4",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c0ee6890a1da40458664438c09693253",
+      "attempt_uuid": "d6e6037cb15d48ebb58aa9d3d0b35b81",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f32e77792f3ded878f3bda014499d501180027ed78e96a82443884e59205211a",
+      "known_usage": {
+        "input_tokens": 18090,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2384,
+        "scope1_v2_cost_units": 20368.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20368.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f0e0e2d0267972f6d6755a60af6ec9b34765bda193fcfd23153d5ab3f9e47362",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_02__00_Frozen__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 18090,
+  "uncached_prompt_tokens": 10026,
+  "cached_tokens": 8064,
+  "completion_tokens": 2384,
+  "total_tokens": 20474,
+  "proxy_v1_u_025c_1o": 14426,
+  "proxy_v2_u_010c_4o": 20368,
+  "scope1_v2_cost_units": 20368.4,
+  "wall_ms": 50618.66,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has no active donor node. Its observations suggest a response that rises with m_0 at low values but is lower in the high-m_0 query, while larger m_1 generally attenuates the response. The candidates test complementary smooth forms against both batches; the offset form is included only as a less parsimonious alternative. No shared concept is asserted without an established cross-domain match.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A*tanh(k1*m_0)+B*m_0)/(1+k2*m_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating, slowly declining response to m_0 is attenuated by m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as m_0 approaches zero and decreases with m_1 for positive attenuation.",
+          "regime": "Nonnegative m_0 and m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*m_0))*exp(-k2*m_0)/(1+k3*m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ],
+        "k3": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponentially saturating response is attenuated by m_1 and may decline at large m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response initially increases from zero, then can decline at sufficiently large m_0.",
+          "regime": "Nonnegative m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*m_0/(1+k1*m_0+k2*m_0**2+k3*m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ],
+        "k3": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational response captures saturation, high-driver decline, and attenuation by m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_1, the response rises approximately linearly near zero and eventually declines if the quadratic denominator coefficient is positive.",
+          "regime": "Nonnegative m_0 and m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A*tanh(k1*m_0)+B*m_0+c0)/(1+k2*m_1)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating and declining response with an offset is attenuated by m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_0, the response decreases with m_1 when the fitted attenuation and numerator are positive.",
+          "regime": "Nonnegative m_0 and m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f32e77792f3ded878f3bda014499d501180027ed78e96a82443884e59205211a",
+  "started_at_utc": "2026-12-01T23:14:41.857159+00:00",
+  "ended_at_utc": "2026-12-01T23:15:30.947794+00:00"
+}

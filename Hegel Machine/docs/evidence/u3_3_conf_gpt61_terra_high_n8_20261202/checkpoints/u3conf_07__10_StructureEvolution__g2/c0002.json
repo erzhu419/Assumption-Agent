@@ -1,0 +1,200 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "24545dc32d9d481887ce0cb9a6217343",
+  "run_id": "5dabc66490e4c018",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5dabc66490e4c018_c0002_o30zbkly",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "24545dc32d9d481887ce0cb9a6217343",
+      "attempt_uuid": "3aad111ea67744c7b8fc5a6a6f248058",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_04",
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "request_sha256": "1c54ef51cfb3e8f7c202427c5cdb6321a45eebbfa88388338496c1cfaa5f720e",
+      "known_usage": {
+        "input_tokens": 16249,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3440,
+        "scope1_v2_cost_units": 22751.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22751.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "165267b7b4f4757e7c482d44443f5b4dc8464a6e7547a316d7643d08fe8900ea",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1bea3269628650629e47a6c75d1c206f53aa8f084008924aa0eac94c7ace1f81",
+  "mode": "live",
+  "prompt_tokens": 16249,
+  "uncached_prompt_tokens": 8185,
+  "cached_tokens": 8064,
+  "completion_tokens": 3440,
+  "total_tokens": 19689,
+  "proxy_v1_u_025c_1o": 13641,
+  "proxy_v2_u_010c_4o": 22751,
+  "scope1_v2_cost_units": 22751.4,
+  "wall_ms": 69756.52,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 observations show a response to s_1 that depends strongly on s_0, including a small response at near-zero s_0. The first two candidates test smooth gated-interaction explanations with alternative baseline shapes. The historical dom_2 and dom_3 trajectories are qualitatively compatible with adaptations of the validated unimodal concept, but require host verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * (1 - exp(-k2 * s_0)) + B * s_0**2 * s_1 / (1 + k1 * s_0**2)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a saturating driver effect with a driver-gated interaction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The influence of s_1 approaches zero as s_0 approaches zero.",
+          "regime": "Small s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * c_01(k2 * s_0) + B * s_0**2 * s_1 / (1 + k1 * s_0**2)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established unimodal concept supplies the baseline, with a saturating driver-gated interaction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The interaction with s_1 diminishes quadratically near zero s_0.",
+          "regime": "Small s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_0_33"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 response may share the established unimodal mechanism.",
+      "falsifiable_predictions": [],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_1_32"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The sparse dom_3 response may be a sign-reversed adaptation of the established unimodal mechanism.",
+      "falsifiable_predictions": [],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1c54ef51cfb3e8f7c202427c5cdb6321a45eebbfa88388338496c1cfaa5f720e",
+  "started_at_utc": "2026-12-01T23:19:35.408838+00:00",
+  "ended_at_utc": "2026-12-01T23:20:42.029718+00:00"
+}

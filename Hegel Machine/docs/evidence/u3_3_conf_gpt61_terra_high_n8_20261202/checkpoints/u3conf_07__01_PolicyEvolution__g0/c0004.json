@@ -1,0 +1,183 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "75b4de02dca34432bccd101b9945c722",
+  "run_id": "cb9d8046c82e876e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "8a17cd93b5e45cfd97d87158b5c78400bfb74647f1990e496a0c875364f101ba",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cb9d8046c82e876e_c0004_t4scbywi",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "75b4de02dca34432bccd101b9945c722",
+      "attempt_uuid": "0bbfa67a926642fab0e75b5dbdce10ca",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_01",
+      "base_theory_sha256": "8a17cd93b5e45cfd97d87158b5c78400bfb74647f1990e496a0c875364f101ba",
+      "request_sha256": "39c2d6d3bcb6b65c36b5848d89a05ca19ec2b4c10edd9ade4a48b070d5f2466a",
+      "known_usage": {
+        "input_tokens": 12313,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1406,
+        "scope1_v2_cost_units": 10679.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10679.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ec18e4a53dbb375498b044776d3e2c59d166e1b4f65278a3581c31488defa9b2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3d50ef1f798fae071ea729e23dcb32debc4ebffea59d244490db1c5382404eec",
+  "mode": "live",
+  "prompt_tokens": 12313,
+  "uncached_prompt_tokens": 4249,
+  "cached_tokens": 8064,
+  "completion_tokens": 1406,
+  "total_tokens": 13719,
+  "proxy_v1_u_025c_1o": 7671,
+  "proxy_v2_u_010c_4o": 10679,
+  "scope1_v2_cost_units": 10679.4,
+  "wall_ms": 32044.96,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain rises with w_q and its active-query observations indicate a later decline, qualitatively resembling the existing damped-saturation law. Its negative response near zero motivates an alternative with a fitted baseline. An additive w_p term is a further test of whether the second observed feature contributes.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8a17cd93b5e45cfd97d87158b5c78400bfb74647f1990e496a0c875364f101ba",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain may share the existing damped-saturation mechanism.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises and eventually declines as the driver increases.",
+          "regime": "Across the observed driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8a17cd93b5e45cfd97d87158b5c78400bfb74647f1990e496a0c875364f101ba",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * w_q)) * exp(-k2 * w_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a damped saturation law with a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline near zero and eventually declines after a peak.",
+          "regime": "Nonnegative w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8a17cd93b5e45cfd97d87158b5c78400bfb74647f1990e496a0c875364f101ba",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * w_q)) * exp(-k2 * w_q) + B * w_p + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A damped saturation response has a baseline and an additive dependence on w_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed w_q, changing w_p changes the response linearly; the w_q contribution rises and then declines.",
+          "regime": "Nonnegative w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "39c2d6d3bcb6b65c36b5848d89a05ca19ec2b4c10edd9ade4a48b070d5f2466a",
+  "started_at_utc": "2026-12-01T23:31:37.287847+00:00",
+  "ended_at_utc": "2026-12-01T23:32:07.713212+00:00"
+}

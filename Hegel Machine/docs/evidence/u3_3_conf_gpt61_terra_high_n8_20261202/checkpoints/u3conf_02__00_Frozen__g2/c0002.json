@@ -1,0 +1,250 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "935420908f024a37b1841c4464a6ae46",
+  "run_id": "2c4af1e0e715b6a7",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2c4af1e0e715b6a7_c0002_uecbd8ha",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "935420908f024a37b1841c4464a6ae46",
+      "attempt_uuid": "85b19343c10d44be869ecae03c8dd3bc",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9d3dcf005b1425f0d47c8e064aeed9bfa6da6dce2e57838a9ec257e2b99d19cc",
+      "known_usage": {
+        "input_tokens": 15257,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2954,
+        "scope1_v2_cost_units": 19815.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19815.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dcdf74699648355902d46cebed0264ddd7bebce349552c264a070b3cf9b78356",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_02__00_Frozen__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "06cde3e8e3050e961595289ab34b3d1dbfa78d4d2434f0b9d0068cdf6ab18254",
+  "mode": "live",
+  "prompt_tokens": 15257,
+  "uncached_prompt_tokens": 7193,
+  "cached_tokens": 8064,
+  "completion_tokens": 2954,
+  "total_tokens": 18211,
+  "proxy_v1_u_025c_1o": 12163,
+  "proxy_v2_u_010c_4o": 19815,
+  "scope1_v2_cost_units": 19815.4,
+  "wall_ms": 60733.21,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current observations show a rising response in q_m and a q_n effect that strengthens with q_m. Smooth saturating interactions can be tested against both the current batch and the more extreme historical queries. No active donor or reusable concept is available, and the historical summaries alone do not establish that the other domains share this two-input law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*tanh(k1*q_m) + B*q_n*tanh(k2*q_m)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both the baseline response and the q_n modulation saturate smoothly with q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed q_n, the response approaches a finite plateau as q_m increases.",
+          "regime": "q_m above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*tanh(k1*q_m) + B*q_n*tanh(k2*q_m) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating two-component response has a fitted baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted offset as q_m approaches zero, independently of q_n.",
+          "regime": "q_m near zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*(1-exp(-k1*q_m)) + B*q_n*(1-exp(-k2*q_m)) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline and q_n-dependent responses follow exponential saturation curves.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed q_n, the response converges exponentially toward a plateau as q_m increases.",
+          "regime": "q_m above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*tanh(k1*q_m) + B*q_n*tanh(k2*q_m) + C*q_n + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response is accompanied by a q_n-dependent offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At q_m near zero, any remaining dependence on q_n is linear.",
+          "regime": "q_m near zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9d3dcf005b1425f0d47c8e064aeed9bfa6da6dce2e57838a9ec257e2b99d19cc",
+  "started_at_utc": "2026-12-01T23:11:36.487283+00:00",
+  "ended_at_utc": "2026-12-01T23:12:34.093228+00:00"
+}

@@ -1,0 +1,229 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "157a715fe5cb468abb7df4c744cd4c0d",
+  "run_id": "1f04746d53974847",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1f04746d53974847_c0002_vxb8lq7u",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "157a715fe5cb468abb7df4c744cd4c0d",
+      "attempt_uuid": "7ba183e907364e3ab11d75d1a5b2cabf",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "98deed53a7219788392da32bbaa1cd0f030a1bcd82e85b44fd262b4606558ebe",
+      "known_usage": {
+        "input_tokens": 13581,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2499,
+        "scope1_v2_cost_units": 16319.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16319.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9da5db114fc6dce56e730e3daf388cb19b41bb23d370bc09ef98b3f508fedc4f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "277ecdf1a2b1a19d120cd4fc323fdf303d7c25711dc6a945577a4839159f1777",
+  "mode": "live",
+  "prompt_tokens": 13581,
+  "uncached_prompt_tokens": 5517,
+  "cached_tokens": 8064,
+  "completion_tokens": 2499,
+  "total_tokens": 16080,
+  "proxy_v1_u_025c_1o": 10032,
+  "proxy_v2_u_010c_4o": 16319,
+  "scope1_v2_cost_units": 16319.4,
+  "wall_ms": 52166.55,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current response rises rapidly, peaks, and is lower in the high-s_0 intervention batch. These alternatives test smooth unimodal mechanisms against both batches without assuming a dependence on s_1. The historical domains show qualitatively similar shapes, but their shared functional form remains unverified.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * tanh(k1 * s_0) + B * s_0 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": -10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a saturating odd component plus a linear trend and offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response eventually declines if the fitted linear trend is negative.",
+          "regime": "s_0 beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * s_0 * exp(-k1 * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": -10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a unimodal exponential law with an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks near the reciprocal of the fitted decay rate, then decreases.",
+          "regime": "positive s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0)) + B * s_0 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": -10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential saturation component competes with a linear trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a linear decline if the fitted trend is negative.",
+          "regime": "large positive s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * sin(k1 * s_0) + B * s_0 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": -10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sinusoidal component and linear trend account for the observed peak and decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After the first peak, the response follows a sinusoidal departure from its linear trend.",
+          "regime": "s_0 beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "98deed53a7219788392da32bbaa1cd0f030a1bcd82e85b44fd262b4606558ebe",
+  "started_at_utc": "2026-12-01T22:58:13.880165+00:00",
+  "ended_at_utc": "2026-12-01T22:59:02.971275+00:00"
+}

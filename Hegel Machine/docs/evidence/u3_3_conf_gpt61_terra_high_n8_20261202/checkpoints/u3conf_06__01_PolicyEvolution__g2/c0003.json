@@ -1,0 +1,255 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "a07ef983ac504c3c921ce012fafd5ae7",
+  "run_id": "4a432a7ef255e8f4",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4a432a7ef255e8f4_c0003_hjlmw2px",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a07ef983ac504c3c921ce012fafd5ae7",
+      "attempt_uuid": "ab17e7c2c5454a1ca790c6806ebece8e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_05",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ad8171e6156a4bda1b64a710414939dc00c9b19f44e916c45c0606d81f575516",
+      "known_usage": {
+        "input_tokens": 15671,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2892,
+        "scope1_v2_cost_units": 19981.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19981.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "eaa1065d032a6457bec5bb00f3740697d320c19ded9b4dbc184f6034167c8b57",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b1bf5a1c24824c8bd8e5ce00cb2b9946fcba9942a8768542ab8ebd25028289d0",
+  "mode": "live",
+  "prompt_tokens": 15671,
+  "uncached_prompt_tokens": 7607,
+  "cached_tokens": 8064,
+  "completion_tokens": 2892,
+  "total_tokens": 18563,
+  "proxy_v1_u_025c_1o": 12515,
+  "proxy_v2_u_010c_4o": 19981,
+  "scope1_v2_cost_units": 19981.4,
+  "wall_ms": 62318.01,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "No active node or donor is available for the new domain. The current observations suggest that h_1 and h_2 jointly affect the response, while the small sample does not identify a unique interaction. The candidates therefore test progressively more flexible saturating and interaction forms without assuming that the unresolved historical domains share the same law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * h_2) * tanh(k1 * h_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a saturating function of h_1 whose amplitude depends on h_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as h_1 approaches zero and saturates with increasing h_1 at fixed h_2.",
+          "regime": "Fixed h_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * tanh(k1 * h_1) + B * h_1 * h_2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a saturating h_1 effect with an h_1\u2013h_2 interaction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed h_1, the response varies linearly with h_2; both contributions vanish at h_1 equal to zero.",
+          "regime": "Fixed h_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * tanh(k1 * h_1) + B * h_2 + C * h_1 * h_2 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating h_1 response and an h_1-dependent h_2 effect may coexist with an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed h_1, the response is affine in h_2; its h_2 sensitivity changes with h_1.",
+          "regime": "Independent variation of h_1 and h_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * tanh(k1 * h_1) + B * tanh(k2 * h_2) + C * tanh(k1 * h_1) * tanh(k2 * h_2) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ],
+        "k2": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two positive drivers may each contribute through a saturating response and their interaction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed h_2, the response approaches a finite limit as h_1 increases.",
+          "regime": "Large h_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ad8171e6156a4bda1b64a710414939dc00c9b19f44e916c45c0606d81f575516",
+  "started_at_utc": "2026-12-01T22:57:05.454666+00:00",
+  "ended_at_utc": "2026-12-01T22:58:04.752344+00:00"
+}

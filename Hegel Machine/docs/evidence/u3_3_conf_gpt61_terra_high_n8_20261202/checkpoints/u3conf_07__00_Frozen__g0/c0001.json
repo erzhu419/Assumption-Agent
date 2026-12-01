@@ -1,0 +1,228 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "5c7bf8cc7bc642a59f37d7ec7953c350",
+  "run_id": "ebef7074a9963dc8",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ebef7074a9963dc8_c0001_nlck0k_c",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5c7bf8cc7bc642a59f37d7ec7953c350",
+      "attempt_uuid": "dd202507b89f4cd59f56cb6fdc89d238",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "619e3bd7217e9f67504418901a620f8c72bd9dbde88d1688db890e4203d46759",
+      "known_usage": {
+        "input_tokens": 10573,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2247,
+        "scope1_v2_cost_units": 12303.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12303.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3799149af116b48090e24f4f33804aedffb67363b3a9ea8d95fefec4555dfa1c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_07__00_Frozen__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1e010cb0b6a0b7456f857a8ec38e0ed84f233b18b9ff3ded8183423ab7fad1f6",
+  "mode": "live",
+  "prompt_tokens": 10573,
+  "uncached_prompt_tokens": 2509,
+  "cached_tokens": 8064,
+  "completion_tokens": 2247,
+  "total_tokens": 12820,
+  "proxy_v1_u_025c_1o": 6772,
+  "proxy_v2_u_010c_4o": 12303,
+  "scope1_v2_cost_units": 12303.4,
+  "wall_ms": 47757.51,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response increases smoothly with r_u while its slope decreases. Variation in r_w does not show an obvious corresponding effect, so the candidates first test parsimonious one-driver saturation laws. The host can determine which, if any, satisfies the observation tolerance.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * r_u))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises toward a saturation level exponentially with r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as r_u approaches zero and levels off at large positive r_u.",
+          "regime": "Positive r_u beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * r_u - k2 * r_u ** 2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a saturating exponential with a quadratic contribution to its exponent.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at r_u = 0 and saturates as positive r_u increases.",
+          "regime": "Positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * r_u)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows an exponential saturation law with a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to a fitted baseline at r_u = 0 and to a finite asymptote at large positive r_u.",
+          "regime": "Positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k1 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a smooth sigmoidal saturation of r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at r_u = 0 and saturates at large positive r_u.",
+          "regime": "Positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "619e3bd7217e9f67504418901a620f8c72bd9dbde88d1688db890e4203d46759",
+  "started_at_utc": "2026-12-01T23:04:06.920373+00:00",
+  "ended_at_utc": "2026-12-01T23:04:51.619331+00:00"
+}

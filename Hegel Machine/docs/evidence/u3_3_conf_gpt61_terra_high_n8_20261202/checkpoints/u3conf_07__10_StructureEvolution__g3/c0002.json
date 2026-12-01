@@ -1,0 +1,258 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "cfb45bf4d2194d8cb8614a125013d533",
+  "run_id": "90adbfbd59d11d79",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_90adbfbd59d11d79_c0002_qpnpf5dc",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cfb45bf4d2194d8cb8614a125013d533",
+      "attempt_uuid": "5215412608a8404ca51c36295b9433d6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_07",
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "request_sha256": "5c42fdf53f418d9df9cea08ca6c4e10cb58db45e7e7f4c4785e0507cca33545f",
+      "known_usage": {
+        "input_tokens": 18464,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1775,
+        "scope1_v2_cost_units": 18306.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18306.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c8d120e0e6dbafc7f2dde8f5379ce017765abe9921ba72502d14cfe152e9c0d8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0e120db11d34c6fde9ff383fe1f58aaa26bba3ad60042e8f07011815573a172e",
+  "mode": "live",
+  "prompt_tokens": 18464,
+  "uncached_prompt_tokens": 10400,
+  "cached_tokens": 8064,
+  "completion_tokens": 1775,
+  "total_tokens": 20239,
+  "proxy_v1_u_025c_1o": 14191,
+  "proxy_v2_u_010c_4o": 18306,
+  "scope1_v2_cost_units": 18306.4,
+  "wall_ms": 38542.32,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current response decreases and then recovers as p_0 grows, consistent with the established rise-and-decay concept after a sign change and domain-specific scaling. Differences between rows also suggest a role for p_1. The candidates test interaction and additive alternatives against both the current batch and the historical active-query observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A + B * p_1) * c_01(k1 * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A scaled version of the established rise-and-decay concept, modulated by p_1, explains dom_6.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1, the response follows a scaled rise-and-decay profile; its modulation by p_1 vanishes as p_0 approaches zero.",
+          "regime": "Positive p_0 across the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * p_0) / (1 + k2 * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second input attenuates the established rise-and-decay response through a saturating denominator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_0, increasing p_1 reduces the magnitude of the concept-dependent contribution.",
+          "regime": "Nonnegative p_0 and p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * p_0) + B * p_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established rise-and-decay response combines with an additive effect of p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_0, the response changes linearly with p_1, including near p_0 equal to zero.",
+          "regime": "Observed p_0 and p_1 ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * p_0) * exp(-k2 * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponentially attenuated modulation of the established concept explains the two-input response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_0, the concept-dependent contribution decays exponentially in p_1 toward the offset.",
+          "regime": "Nonnegative p_0 and p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5c42fdf53f418d9df9cea08ca6c4e10cb58db45e7e7f4c4785e0507cca33545f",
+  "started_at_utc": "2026-12-01T23:22:27.442290+00:00",
+  "ended_at_utc": "2026-12-01T23:23:04.432914+00:00"
+}

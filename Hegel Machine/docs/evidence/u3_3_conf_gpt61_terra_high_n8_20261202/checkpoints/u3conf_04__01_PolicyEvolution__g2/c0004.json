@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "5400bdcc1b9d4eb196fefb9a539415cc",
+  "run_id": "31e49aef2f8b4700",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_31e49aef2f8b4700_c0004_962qqvfg",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5400bdcc1b9d4eb196fefb9a539415cc",
+      "attempt_uuid": "6813ae619d1f41e1bb6f7acc9a16a9f5",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_05",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "fd86396cc9a5bc822c5e960d7a390092584ef21ce322980579b4c08294a22908",
+      "known_usage": {
+        "input_tokens": 15591,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1600,
+        "scope1_v2_cost_units": 14733.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14733.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4546ac12145b41a9a3224e183b65839197961b950bf9ecdda1f03e60a950f691",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_04__01_PolicyEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2c7423354d2f1012260e2cfc6ad28d2450dca0aeb424126c0031c64f35323f06",
+  "mode": "live",
+  "prompt_tokens": 15591,
+  "uncached_prompt_tokens": 7527,
+  "cached_tokens": 8064,
+  "completion_tokens": 1600,
+  "total_tokens": 17191,
+  "proxy_v1_u_025c_1o": 11143,
+  "proxy_v2_u_010c_4o": 14733,
+  "scope1_v2_cost_units": 14733.4,
+  "wall_ms": 34925.12,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current observations and the active-query points suggest a response that grows and saturates with w_q while its scale increases with w_r; w_p shows no evident role. The offset-free form is the more parsimonious candidate, with an offset included as an alternative. Both require verification against all nine observed dom_5 points.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * w_r) * (1 - exp(-k1 * w_q))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates with w_q and is scaled affinely by w_r.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as w_q approaches zero and saturates at fixed w_r as w_q increases.",
+          "regime": "Nonnegative w_q at fixed w_r"
+        },
+        {
+          "expected_behavior": "The response varies linearly with w_r at fixed w_q.",
+          "regime": "Fixed w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * w_r) * (1 - exp(-k1 * w_q)) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset may accompany the saturating response scaled by w_r.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a constant offset as w_q approaches zero and saturates at fixed w_r as w_q increases.",
+          "regime": "Nonnegative w_q at fixed w_r"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fd86396cc9a5bc822c5e960d7a390092584ef21ce322980579b4c08294a22908",
+  "started_at_utc": "2026-12-01T23:18:27.676214+00:00",
+  "ended_at_utc": "2026-12-01T23:19:01.060492+00:00"
+}

@@ -1,0 +1,253 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "84ea05c6e6d64b26a1c3dabd8c322b90",
+  "run_id": "514c828063578828",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_514c828063578828_c0002_4os1hvxa",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "84ea05c6e6d64b26a1c3dabd8c322b90",
+      "attempt_uuid": "9943d148c9904aa884be7748bf03b62d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c35ae33a50e25ef413c3ba05e19f095e61e70a25b97d3687f2edf430f21b3f28",
+      "known_usage": {
+        "input_tokens": 10923,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2650,
+        "scope1_v2_cost_units": 14265.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14265.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "eabac9c1f309e5eeb12993ef3f16838cda6233809fcf8dc14a2440f8feb7f871",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7742a944f5a3df5589a65a0254d8d5e4f22d0ea24b0fcc71cb68cfff1d48db91",
+  "mode": "live",
+  "prompt_tokens": 10923,
+  "uncached_prompt_tokens": 2859,
+  "cached_tokens": 8064,
+  "completion_tokens": 2650,
+  "total_tokens": 13573,
+  "proxy_v1_u_025c_1o": 7525,
+  "proxy_v2_u_010c_4o": 14265,
+  "scope1_v2_cost_units": 14265.4,
+  "wall_ms": 55240.41,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations show a smooth, increasing response to m_0 that flattens at larger values, while variation in m_1 does not visibly explain the response. The portfolio tests simple saturation first and then more flexible alternatives; all candidates are subject to verification against the interventional observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates exponentially with m_0; m_1 is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite asymptote as m_0 increases and is unchanged by m_1 at fixed m_0.",
+          "regime": "Large m_0 and interventions on m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0 - k2 * m_0 * m_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a saturating exponential with a driver-dependent rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to a finite asymptote and does not depend on m_1 at fixed m_0.",
+          "regime": "Large m_0 and interventions on m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k1 * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A hyperbolic-tangent saturation law describes the driver response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear near zero and saturates at larger m_0.",
+          "regime": "Small and large m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0 - k2 * m_0 * m_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating exponential with an offset and a driver-dependent rate explains the response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite asymptote and is independent of m_1 at fixed m_0.",
+          "regime": "Large m_0 and interventions on m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c35ae33a50e25ef413c3ba05e19f095e61e70a25b97d3687f2edf430f21b3f28",
+  "started_at_utc": "2026-12-01T22:55:07.191530+00:00",
+  "ended_at_utc": "2026-12-01T22:55:59.399915+00:00"
+}

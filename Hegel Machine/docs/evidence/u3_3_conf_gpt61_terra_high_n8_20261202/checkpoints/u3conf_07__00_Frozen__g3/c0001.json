@@ -1,0 +1,269 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "05d8948e1a90454d945830d43a9fabf5",
+  "run_id": "fdccf85c842c9a36",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fdccf85c842c9a36_c0001_6ct9hro3",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "05d8948e1a90454d945830d43a9fabf5",
+      "attempt_uuid": "b7d012924a754ef79bb95e0c3b5e326f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "1163f2fd714e07b48696f8303497e8f36c7f48a3039105afc90775082694ce59",
+      "known_usage": {
+        "input_tokens": 18191,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2819,
+        "scope1_v2_cost_units": 22209.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22209.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dd9a9bbd79774cf7fedd34f6edcbb16b352dfbda56ea4b558f0777ef0cb39dd7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_07__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0e120db11d34c6fde9ff383fe1f58aaa26bba3ad60042e8f07011815573a172e",
+  "mode": "live",
+  "prompt_tokens": 18191,
+  "uncached_prompt_tokens": 10127,
+  "cached_tokens": 8064,
+  "completion_tokens": 2819,
+  "total_tokens": 21010,
+  "proxy_v1_u_025c_1o": 14962,
+  "proxy_v2_u_010c_4o": 22209,
+  "scope1_v2_cost_units": 22209.4,
+  "wall_ms": 64273.77,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has no active node or eligible donor. Its six observations suggest effects of both features, but do not identify a unique functional form. The candidates test additive curved effects against a coupled alternative; historical domains remain unresolved rather than being assumed to share this law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*log1p(k1*p_0)+B*log1p(k2*p_1)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is an additive function of the two positive drivers, with logarithmic curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1, the response changes monotonically with p_0, with a decreasing magnitude of slope.",
+          "regime": "p_0 extended beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*p_0/(1+k1*p_0)+B*p_1/(1+k2*p_1)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The first driver has a saturating effect and the second has an independently saturating effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1, the response approaches a finite limit as p_0 increases.",
+          "regime": "p_0 much larger than the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*log1p(k1*p_0)+B*p_1/(1+k2*p_1)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A logarithmic first-driver effect combines with a saturating second-driver effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_0, the incremental effect of p_1 diminishes as p_1 increases.",
+          "regime": "p_1 extended beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*tanh(k1*p_0+k2*p_1)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          -20.0,
+          20.0
+        ],
+        "k2": [
+          -20.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The drivers interact through a saturating response to their weighted combination.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The effect of changing either driver depends on the level of the other.",
+          "regime": "Independent variation of p_0 and p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1163f2fd714e07b48696f8303497e8f36c7f48a3039105afc90775082694ce59",
+  "started_at_utc": "2026-12-01T23:13:05.057371+00:00",
+  "ended_at_utc": "2026-12-01T23:14:06.242473+00:00"
+}

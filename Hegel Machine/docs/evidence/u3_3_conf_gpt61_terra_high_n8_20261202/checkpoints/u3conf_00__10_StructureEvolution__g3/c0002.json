@@ -1,0 +1,258 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "2ca851cd8119427e97e645ac0c90196d",
+  "run_id": "7092e7c08bc046bf",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "f5c88c5edf0ae40e2c9477bcfeb53455b0c44b1d3f58b868dc38f4d71a4e82e0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7092e7c08bc046bf_c0002_939arsum",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2ca851cd8119427e97e645ac0c90196d",
+      "attempt_uuid": "080415f5b1b74be091aef85b03889441",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "f5c88c5edf0ae40e2c9477bcfeb53455b0c44b1d3f58b868dc38f4d71a4e82e0",
+      "request_sha256": "6473ddef7e3c2f992ab2f3047dee1b2a21408c176da460b9fe3332c08da5ac82",
+      "known_usage": {
+        "input_tokens": 19164,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2286,
+        "scope1_v2_cost_units": 21050.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21050.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "97f3452728de009b41a84c8c9dcdab8c88b9757aa1cc46edccefd07bc058c136",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 19164,
+  "uncached_prompt_tokens": 11100,
+  "cached_tokens": 8064,
+  "completion_tokens": 2286,
+  "total_tokens": 21450,
+  "proxy_v1_u_025c_1o": 15402,
+  "proxy_v2_u_010c_4o": 21050,
+  "scope1_v2_cost_units": 21050.4,
+  "wall_ms": 57820.96,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current observations show a response that increases with h_0 but is strongly suppressed at larger h_1, so the available one-input donor nodes are not directly compatible. The candidates test saturating attenuation, a possible high-dose decline analogous to the extended dom_0 observations, reuse of the established concept, and an offset as a less parsimonious alternative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f5c88c5edf0ae40e2c9477bcfeb53455b0c44b1d3f58b868dc38f4d71a4e82e0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * h_0)) / (1 + k2 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response to h_0 is attenuated by h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as h_0 approaches zero and decreases with h_1 when the fitted attenuation is positive.",
+          "regime": "Nonnegative h_0 and h_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f5c88c5edf0ae40e2c9477bcfeb53455b0c44b1d3f58b868dc38f4d71a4e82e0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * h_0)) * exp(-k3 * h_0) / (1 + k2 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ],
+        "k3": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response with slow high-dose decline is attenuated by h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero and can decline at sufficiently large h_0; increasing h_1 attenuates it.",
+          "regime": "Nonnegative h_0 and h_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f5c88c5edf0ae40e2c9477bcfeb53455b0c44b1d3f58b868dc38f4d71a4e82e0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * h_0) * exp(-k3 * h_0) / (1 + k2 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ],
+        "k3": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established saturating concept is attenuated by h_1 and may decline slowly at large h_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After accounting for attenuation and high-dose decline, the response follows the established saturation concept.",
+          "regime": "Nonnegative h_0 and h_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f5c88c5edf0ae40e2c9477bcfeb53455b0c44b1d3f58b868dc38f4d71a4e82e0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * h_0)) * exp(-k3 * h_0) / (1 + k2 * h_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ],
+        "k3": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response with high-dose decline and an offset is attenuated by h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At zero h_0 the response approaches the fitted offset; increasing h_1 attenuates the remaining response.",
+          "regime": "Nonnegative h_0 and h_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6473ddef7e3c2f992ab2f3047dee1b2a21408c176da460b9fe3332c08da5ac82",
+  "started_at_utc": "2026-12-01T23:01:34.317592+00:00",
+  "ended_at_utc": "2026-12-01T23:02:29.121772+00:00"
+}

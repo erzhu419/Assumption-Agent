@@ -1,0 +1,243 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "956ce984842e441daf3464803da37aba",
+  "run_id": "faf23bb94e5932ef",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_faf23bb94e5932ef_c0002_k_qxoxns",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "956ce984842e441daf3464803da37aba",
+      "attempt_uuid": "b07dbd1061414321bd5770cf74085d2a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c439f9473132f2707669bbb6fd6dd301df4e02381e4b4bacf0ffc245d096912b",
+      "known_usage": {
+        "input_tokens": 10924,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2057,
+        "scope1_v2_cost_units": 11894.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11894.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d4c4e86c9ed5cf2afa211f09fe83797dcaacf3815abcd8488b29e3f5055e9dab",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9b3360ceb03bf75a4010c6c90c761d405b0a47c65bcbf4da1696e098c8d586df",
+  "mode": "live",
+  "prompt_tokens": 10924,
+  "uncached_prompt_tokens": 2860,
+  "cached_tokens": 8064,
+  "completion_tokens": 2057,
+  "total_tokens": 12981,
+  "proxy_v1_u_025c_1o": 6933,
+  "proxy_v2_u_010c_4o": 11894,
+  "scope1_v2_cost_units": 11894.4,
+  "wall_ms": 46885.89,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response rises with f_0 and flattens across the current and historical query ranges, while varying f_1 does not show an evident systematic effect. The candidates test simple saturation laws against the full history, with an offset variant to test the inferred near-zero baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "f_0",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates exponentially with f_0 and does not depend on f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as f_0 approaches zero and approaches a finite plateau at large positive f_0.",
+          "regime": "Nonnegative f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "f_0",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows exponential saturation with a fitted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a fitted baseline near zero and a finite plateau at large positive f_0.",
+          "regime": "Nonnegative f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * f_0 / sqrt(1 + k1 * f_0 * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "f_0",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a smoothly saturating square-root law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear near zero and approaches a finite plateau at large positive f_0.",
+          "regime": "Nonnegative f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k1 * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "f_0",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a hyperbolic-tangent saturation law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear near zero and approaches a finite plateau at large positive f_0.",
+          "regime": "Nonnegative f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c439f9473132f2707669bbb6fd6dd301df4e02381e4b4bacf0ffc245d096912b",
+  "started_at_utc": "2026-12-01T22:56:13.045141+00:00",
+  "ended_at_utc": "2026-12-01T22:56:56.922754+00:00"
+}

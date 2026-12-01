@@ -1,0 +1,181 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "3572411c7f7f413984441fcc5ff1034c",
+  "run_id": "a486d9768bcb4096",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "84b8d48030a604367cda822fd5f52214d62d5bd4cfbde7c73b05f328069656d5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a486d9768bcb4096_c0003_x3uyx58u",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3572411c7f7f413984441fcc5ff1034c",
+      "attempt_uuid": "ae56925b089342c393050b93b89bd52c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_01",
+      "base_theory_sha256": "84b8d48030a604367cda822fd5f52214d62d5bd4cfbde7c73b05f328069656d5",
+      "request_sha256": "741c55e763ff6545d9403a713a19bed72fd83c96cf5c052bd9ff3dd3ccf17048",
+      "known_usage": {
+        "input_tokens": 11965,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1013,
+        "scope1_v2_cost_units": 8759.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8759.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1cdce17468f938ef2cf97e3acc324f3c3d21d4a89970996e623c5e1237eba7fe",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_04__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c4b1707758522bcf525dd2fb5cf0f7af236a776fd8cc8f00b760b0859c71f8ff",
+  "mode": "live",
+  "prompt_tokens": 11965,
+  "uncached_prompt_tokens": 3901,
+  "cached_tokens": 8064,
+  "completion_tokens": 1013,
+  "total_tokens": 12978,
+  "proxy_v1_u_025c_1o": 6930,
+  "proxy_v2_u_010c_4o": 8759,
+  "scope1_v2_cost_units": 8759.4,
+  "wall_ms": 24331.68,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current response varies smoothly and monotonically with u_y while u_x varies irregularly. Its diminishing slope is qualitatively compatible with the existing saturation law, with the opposite response sign accommodated by calibration. Independent saturation models provide alternatives if sharing the donor node is not supported by the full historical verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "84b8d48030a604367cda822fd5f52214d62d5bd4cfbde7c73b05f328069656d5",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_15"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing saturation-plus-linear law can be shared across the two domains with domain-specific calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases with u_y and progressively levels off over the observed range.",
+          "regime": "Observed positive u_y values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "84b8d48030a604367cda822fd5f52214d62d5bd4cfbde7c73b05f328069656d5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * u_y))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "u_y",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a negative exponential saturation driven by u_y.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as u_y approaches zero and levels off as u_y increases.",
+          "regime": "Nonnegative u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "84b8d48030a604367cda822fd5f52214d62d5bd4cfbde7c73b05f328069656d5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * u_y)) + B * u_y",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "u_y",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturation term with a linear correction describes the response to u_y.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero near zero input; at larger inputs any persistent trend is governed by the linear correction.",
+          "regime": "Nonnegative u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "741c55e763ff6545d9403a713a19bed72fd83c96cf5c052bd9ff3dd3ccf17048",
+  "started_at_utc": "2026-12-01T22:48:01.106303+00:00",
+  "ended_at_utc": "2026-12-01T22:48:25.438002+00:00"
+}

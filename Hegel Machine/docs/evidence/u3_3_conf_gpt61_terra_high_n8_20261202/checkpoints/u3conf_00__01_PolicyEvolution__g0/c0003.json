@@ -1,0 +1,182 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "6f4c9fedff6744ad8e59a4e0fa2a4947",
+  "run_id": "7926c92d4db687e3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "117891cf52a554f612e9c40f5a47901136b4d6aa58d6f1fd3aeca4fdf6fe80fe",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7926c92d4db687e3_c0003_zxxj71ij",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6f4c9fedff6744ad8e59a4e0fa2a4947",
+      "attempt_uuid": "175ebba345c54f92905639928f539fe2",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_01",
+      "base_theory_sha256": "117891cf52a554f612e9c40f5a47901136b4d6aa58d6f1fd3aeca4fdf6fe80fe",
+      "request_sha256": "575f6601473a01537bef018e279d9ef14dce98a18fe5177fe510117ff5f9b6f6",
+      "known_usage": {
+        "input_tokens": 12064,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1433,
+        "scope1_v2_cost_units": 10538.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10538.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b28bca436d86ee1fb9403e003e82605dcbb19963f8d40b31640522f0a0ab093b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3f510137adf26a416695c53b3885afb6f81355a09dc727fd0602b2b044f2e846",
+  "mode": "live",
+  "prompt_tokens": 12064,
+  "uncached_prompt_tokens": 4000,
+  "cached_tokens": 8064,
+  "completion_tokens": 1433,
+  "total_tokens": 13497,
+  "proxy_v1_u_025c_1o": 7449,
+  "proxy_v2_u_010c_4o": 10538,
+  "scope1_v2_cost_units": 10538.4,
+  "wall_ms": 32481.04,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response is primarily associated with p_1 and saturates, making the existing domain's law a plausible donor. Independent shifted sigmoid alternatives allow a different baseline or curvature if unification fails historical or current tolerances.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "117891cf52a554f612e9c40f5a47901136b4d6aa58d6f1fd3aeca4fdf6fe80fe",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain may share the donor's saturating response law under domain-specific adaptation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases with p_1 and approaches a finite plateau.",
+          "regime": "Increasing p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "117891cf52a554f612e9c40f5a47901136b4d6aa58d6f1fd3aeca4fdf6fe80fe",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * p_1)) / (1 + k2 * exp(-k1 * p_1)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a shifted saturating sigmoid in p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases toward a finite upper plateau, with curvature determined by the fitted shape.",
+          "regime": "p_1 >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "117891cf52a554f612e9c40f5a47901136b4d6aa58d6f1fd3aeca4fdf6fe80fe",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * tanh(k1 * p_1 + k2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          -10.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted hyperbolic-tangent response provides an alternative smooth saturating law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite plateau and has a single inflection point.",
+          "regime": "Increasing p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "575f6601473a01537bef018e279d9ef14dce98a18fe5177fe510117ff5f9b6f6",
+  "started_at_utc": "2026-12-01T23:06:21.692021+00:00",
+  "ended_at_utc": "2026-12-01T23:06:52.564156+00:00"
+}

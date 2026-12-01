@@ -1,0 +1,226 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "05539a17583d4dc5982107dfecc5f582",
+  "run_id": "07508dfc31e51238",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "552786d40b996b9349c5be09342ca0b5c7ff24a3b8c1318f064c04d0c95526ae",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_07508dfc31e51238_c0003_o59_qmyf",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "05539a17583d4dc5982107dfecc5f582",
+      "attempt_uuid": "67ebb5bdc3794932a21757c58963db8a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_01",
+      "base_theory_sha256": "552786d40b996b9349c5be09342ca0b5c7ff24a3b8c1318f064c04d0c95526ae",
+      "request_sha256": "52098ab3b41d8c2387d1c468072e8e3c40e63a403d4b9a9b5b61a664075e2034",
+      "known_usage": {
+        "input_tokens": 12057,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2059,
+        "scope1_v2_cost_units": 13035.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13035.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7efb25acf4ee912430ddc6a7740612a1c2f03dca277dbf777a7792376691937e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "749b224b9d821611030919d88307ef8ce0b730565514a5fa31b28a79b951ff4e",
+  "mode": "live",
+  "prompt_tokens": 12057,
+  "uncached_prompt_tokens": 3993,
+  "cached_tokens": 8064,
+  "completion_tokens": 2059,
+  "total_tokens": 14116,
+  "proxy_v1_u_025c_1o": 8068,
+  "proxy_v2_u_010c_4o": 13035,
+  "scope1_v2_cost_units": 13035.4,
+  "wall_ms": 46396.3,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain rises smoothly toward saturation as c_1 increases, with no evident dependence on c_0. The existing donor's rising branch is a possible shared explanation, although its eventual decline is not established in the new domain. Independent saturating alternatives allow the host to test whether a simpler domain-specific law explains the observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "552786d40b996b9349c5be09342ca0b5c7ff24a3b8c1318f064c04d0c95526ae",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing peak-response law may also explain the new domain over its rising regime.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response eventually peaks and declines as the driver increases beyond the observed range.",
+          "regime": "c_1 above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "552786d40b996b9349c5be09342ca0b5c7ff24a3b8c1318f064c04d0c95526ae",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * c_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "c_1",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response approaches a finite saturation level exponentially with increasing c_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite plateau without declining.",
+          "regime": "c_1 substantially above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "552786d40b996b9349c5be09342ca0b5c7ff24a3b8c1318f064c04d0c95526ae",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * c_1)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "c_1",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset exponential saturation law describes the response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 near zero driver and a finite plateau at large driver.",
+          "regime": "c_1 near zero and above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "552786d40b996b9349c5be09342ca0b5c7ff24a3b8c1318f064c04d0c95526ae",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * tanh(k1 * c_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "c_1",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating hyperbolic-tangent response with a baseline describes the new domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to a finite plateau as c_1 increases.",
+          "regime": "c_1 above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "52098ab3b41d8c2387d1c468072e8e3c40e63a403d4b9a9b5b61a664075e2034",
+  "started_at_utc": "2026-12-01T23:23:44.193959+00:00",
+  "ended_at_utc": "2026-12-01T23:24:27.410315+00:00"
+}

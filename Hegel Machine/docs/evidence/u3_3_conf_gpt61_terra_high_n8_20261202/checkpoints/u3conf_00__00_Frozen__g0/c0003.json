@@ -1,0 +1,187 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "5e11565eaee0414f8c7b8b0735f44496",
+  "run_id": "5103297d6b653a66",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "b22b573d6faa239e895f7e1aff1e35a5d3d087f20babef4701e9adfae46e8292",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5103297d6b653a66_c0003_850dqb16",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5e11565eaee0414f8c7b8b0735f44496",
+      "attempt_uuid": "61a86f92d12a420091e6177741cf2d55",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_01",
+      "base_theory_sha256": "b22b573d6faa239e895f7e1aff1e35a5d3d087f20babef4701e9adfae46e8292",
+      "request_sha256": "82ff6c33023575270a770f1212b799bae3ae12dc7d75ec45a0e041352642b66a",
+      "known_usage": {
+        "input_tokens": 12077,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1640,
+        "scope1_v2_cost_units": 11379.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11379.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "05381b2dcdce32eca11ffe19af43ba0f640670b042775812ea74e48875964c79",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_00__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3f510137adf26a416695c53b3885afb6f81355a09dc727fd0602b2b044f2e846",
+  "mode": "live",
+  "prompt_tokens": 12077,
+  "uncached_prompt_tokens": 4013,
+  "cached_tokens": 8064,
+  "completion_tokens": 1640,
+  "total_tokens": 13717,
+  "proxy_v1_u_025c_1o": 7669,
+  "proxy_v2_u_010c_4o": 11379,
+  "scope1_v2_cost_units": 11379.4,
+  "wall_ms": 36432.95,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response varies smoothly with p_1 and is qualitatively similar to the saturating donor, while p_0 shows no comparably clear association. The unification candidate tests the shared form first; offset alternatives allow for the low-p_1 behavior if direct reuse fails.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b22b573d6faa239e895f7e1aff1e35a5d3d087f20babef4701e9adfae46e8292",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain may share the donor's saturating response form, with p_1 as its driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases with p_1 and approaches a plateau.",
+          "regime": "Increasing p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b22b573d6faa239e895f7e1aff1e35a5d3d087f20babef4701e9adfae46e8292",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * p_1)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "p_1",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is an offset saturating exponential of p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 near zero driver and A + c0 at large driver values.",
+          "regime": "Nonnegative p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b22b573d6faa239e895f7e1aff1e35a5d3d087f20babef4701e9adfae46e8292",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * p_1 - k2 * p_1**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "p_1",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a saturating exponential with curvature in its exponent and a possible baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 as p_1 approaches zero and to A + c0 at large p_1.",
+          "regime": "Nonnegative p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "82ff6c33023575270a770f1212b799bae3ae12dc7d75ec45a0e041352642b66a",
+  "started_at_utc": "2026-12-01T22:47:59.190784+00:00",
+  "ended_at_utc": "2026-12-01T22:48:34.123060+00:00"
+}

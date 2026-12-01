@@ -1,0 +1,243 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "3effd31516af4096a81ac0c647856d92",
+  "run_id": "9c8d05ea46d5a04f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9c8d05ea46d5a04f_c0002_r6ssyg5l",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3effd31516af4096a81ac0c647856d92",
+      "attempt_uuid": "7ba327de673a4880bc12a3775f29a62a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+      "known_usage": {
+        "input_tokens": 10927,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2745,
+        "scope1_v2_cost_units": 14649.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14649.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d7e44e3a1feb2be47857e63ae2d5d85c449e126bc0f643e43f90595a2544b513",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "824689e51031341fefd791e629c4ca24f888a829bfb9fa5f38865d0bc8a89d4a",
+  "mode": "live",
+  "prompt_tokens": 10927,
+  "uncached_prompt_tokens": 2863,
+  "cached_tokens": 8064,
+  "completion_tokens": 2745,
+  "total_tokens": 13672,
+  "proxy_v1_u_025c_1o": 7624,
+  "proxy_v2_u_010c_4o": 14649,
+  "scope1_v2_cost_units": 14649.4,
+  "wall_ms": 56973.07,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response is primarily associated with n_p, rising at low values and declining in the unresolved high-input observations. The candidates test smooth peaked laws across both batches rather than introducing a regime boundary. Variation in n_q does not show an evident systematic effect in the supplied rows.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p / (1 + k1 * n_p + k2 * n_p ** 2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rational response with a broad peak explains both the observed rise and the high-input decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with the driver, rises to a maximum, and declines at sufficiently large driver values.",
+          "regime": "Nonnegative n_p, with n_q varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p * exp(-k1 * n_p / (1 + k2 * n_p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A driver-proportional response with a saturating attenuation exponent explains the rise and subsequent decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response initially rises approximately linearly and can decline beyond its maximum.",
+          "regime": "Nonnegative n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response multiplied by a declining exponential produces a broad peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero, peaks, and declines as n_p increases.",
+          "regime": "Nonnegative n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p / (1 + k1 * n_p + k2 * n_p ** 2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A flexible rational response allows a nonzero baseline while retaining a broad peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a fitted baseline near zero and exhibits a broad maximum.",
+          "regime": "Nonnegative n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+  "started_at_utc": "2026-12-01T23:06:18.988187+00:00",
+  "ended_at_utc": "2026-12-01T23:07:12.790241+00:00"
+}

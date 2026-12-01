@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "9fcbcd2a73214316a885c3ba1b57800a",
+  "run_id": "470a477aa37fe4f6",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_470a477aa37fe4f6_c0001_nxvqzl45",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9fcbcd2a73214316a885c3ba1b57800a",
+      "attempt_uuid": "1f7c10ebde354a329da29b179d088420",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5e722b6f496f2a4eb5338a002bf9bc52bfe6dbc0285a57b74f30ed1fa4e69b15",
+      "known_usage": {
+        "input_tokens": 17757,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2874,
+        "scope1_v2_cost_units": 21995.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21995.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "90e1dbf739bc973cd1294f07218bc17b77b39e4081c0c74dddcc186959a190b5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_06__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2464fd3820ac3b02472a9218f01d1097d48b2ca2d6c7089fbc71bf77f99250e4",
+  "mode": "live",
+  "prompt_tokens": 17757,
+  "uncached_prompt_tokens": 9693,
+  "cached_tokens": 8064,
+  "completion_tokens": 2874,
+  "total_tokens": 20631,
+  "proxy_v1_u_025c_1o": 14583,
+  "proxy_v2_u_010c_4o": 21995,
+  "scope1_v2_cost_units": 21995.4,
+  "wall_ms": 62264.96,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "No active node or donor exists for the new domain. The candidates test additive saturation, saturation with interaction, a local quadratic approximation, and exponential modulation. The six current observations do not uniquely identify the joint law; the host should fit and verify each candidate.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * tanh(k1 * v_a) + B * v_b + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": -1000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a saturating dependence on v_a with an additive effect of v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_b, the v_a effect approaches a plateau.",
+          "regime": "v_a beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * tanh(k1 * v_a) + B * v_b + C * v_b * tanh(k1 * v_a) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": -1000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The effect of v_b changes with the saturating response to v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The v_b slope changes with v_a and approaches a limiting value.",
+          "regime": "Vary v_b at several fixed values of v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * v_a + B * v_b + C * v_a * v_b + D * v_a ** 2 + E * v_b ** 2 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": -1000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic response surface locally approximates the joint effects of the two variables.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response follows a quadratic surface within and near the observed range.",
+          "regime": "New combinations of v_a and v_b near the observed points"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * tanh(k1 * v_a) * exp(k2 * v_b) + B * v_b + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          -5.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": -1000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating v_a response is modulated exponentially by v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_a, the non-offset response changes exponentially with v_b.",
+          "regime": "Vary v_b at fixed v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5e722b6f496f2a4eb5338a002bf9bc52bfe6dbc0285a57b74f30ed1fa4e69b15",
+  "started_at_utc": "2026-12-01T23:23:05.008251+00:00",
+  "ended_at_utc": "2026-12-01T23:24:04.105197+00:00"
+}

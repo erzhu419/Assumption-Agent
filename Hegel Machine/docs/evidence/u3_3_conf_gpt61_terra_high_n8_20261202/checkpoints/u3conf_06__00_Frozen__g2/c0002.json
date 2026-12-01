@@ -1,0 +1,237 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "b2adf9af25a74562b04dc372148c86eb",
+  "run_id": "779efcccb09cf73c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_779efcccb09cf73c_c0002_hd1cchoi",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b2adf9af25a74562b04dc372148c86eb",
+      "attempt_uuid": "a7a61523dd784de69c687741a4061354",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "657575bfd8810e4afc8019b8cae2ba07f94ab1b4407d0b692b6c8126547d2648",
+      "known_usage": {
+        "input_tokens": 15248,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2805,
+        "scope1_v2_cost_units": 19210.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19210.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "599104bdb765c5e1c03339d5efebfe6d81a9acc21f7b9c80dddd833920ed8661",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_06__00_Frozen__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "497d88aadfe849a008a34756f4f853dc31459627b2ab0bb3744c8a1687aa0f34",
+  "mode": "live",
+  "prompt_tokens": 15248,
+  "uncached_prompt_tokens": 7184,
+  "cached_tokens": 8064,
+  "completion_tokens": 2805,
+  "total_tokens": 18053,
+  "proxy_v1_u_025c_1o": 12005,
+  "proxy_v2_u_010c_4o": 19210,
+  "scope1_v2_cost_units": 19210.4,
+  "wall_ms": 61093.23,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current rows suggest a saturating dependence on k_a whose amplitude grows with k_b. The candidates test a shared saturation scale first, then independent scales, an offset, and curvature. The host must verify each against both the current batch and the held-out active-query observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b) * tanh(k1 * k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a saturating effect of k_a with a k_b effect modulated by the same saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as k_a approaches zero and is affine in k_b at fixed k_a.",
+          "regime": "Small k_a and varied k_b"
+        },
+        {
+          "expected_behavior": "The k_a dependence saturates at fixed k_b.",
+          "regime": "Large positive k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * tanh(k1 * k_a) + B * k_b * tanh(k2 * k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline and k_b sensitivity saturate independently with k_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as k_a approaches zero and remains affine in k_b at fixed k_a.",
+          "regime": "Small k_a and varied k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b) * tanh(k1 * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shared saturation curve with an offset explains the response and its interaction with k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a constant independent of k_b as k_a approaches zero.",
+          "regime": "Small k_a and varied k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b + C * k_b ** 2) * tanh(k1 * k_a)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The k_b interaction can include curvature while its amplitude saturates with k_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response can curve with k_b, while approaching zero as k_a approaches zero.",
+          "regime": "Varied k_b at fixed positive k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "657575bfd8810e4afc8019b8cae2ba07f94ab1b4407d0b692b6c8126547d2648",
+  "started_at_utc": "2026-12-01T23:20:04.417834+00:00",
+  "ended_at_utc": "2026-12-01T23:21:02.404783+00:00"
+}

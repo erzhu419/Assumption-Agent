@@ -1,0 +1,221 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "7dbec5a8af064e71aa5fa316610c720b",
+  "run_id": "310644cd2a61d708",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_310644cd2a61d708_c0002_0rv4f52n",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7dbec5a8af064e71aa5fa316610c720b",
+      "attempt_uuid": "1f6b307b6dca48d2bfa3e9758aad2153",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "e870bf6ae242dfe5cc2c704c18aad785f3ad99e64daedc43d5df942c8a81ca44",
+      "known_usage": {
+        "input_tokens": 14800,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3247,
+        "scope1_v2_cost_units": 20530.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20530.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "31978ff423fb8cffa84160086dca5a02033da75e8ddb14ad11c63d4fb2a6a738",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "99d0ed921329b405824dba3484807cd9bc8cedc1fdc93250a2b6bfa2712d8897",
+  "mode": "live",
+  "prompt_tokens": 14800,
+  "uncached_prompt_tokens": 6736,
+  "cached_tokens": 8064,
+  "completion_tokens": 3247,
+  "total_tokens": 18047,
+  "proxy_v1_u_025c_1o": 11999,
+  "proxy_v2_u_010c_4o": 20530,
+  "scope1_v2_cost_units": 20530.4,
+  "wall_ms": 74629.43,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current data suggest that the effect of r_w grows with r_u rather than adding independently. The high-r_u query is consistent with a broad maximum or slow decline in the common driver response. The first candidate tests a zero baseline; the second permits an offset, and the third tests a different saturation shape. The historical domains show possible saturating responses, but their shared functional form is not sufficiently established to impose a reusable concept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B*r_w)*(1 - exp(-k1*r_u))*exp(-k2*r_u)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_u",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating driver response with a slow high-driver decline is multiplied by an affine response to r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as r_u approaches zero and eventually declines at sufficiently large r_u.",
+          "regime": "Fixed r_w; extrapolation in r_u"
+        },
+        {
+          "expected_behavior": "The response is affine in r_w at fixed r_u.",
+          "regime": "Fixed r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*r_w)*(1 - exp(-k1*r_u))*exp(-k2*r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_u",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating, slowly declining multiplicative response may have a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed r_w, the response approaches a common fitted baseline as r_u approaches zero.",
+          "regime": "Small r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B*r_w)*tanh(k1*r_u)*exp(-k2*r_u)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_u",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A hyperbolic-tangent saturation with slow decline is an alternative shared driver response for both terms.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response initially grows approximately linearly with r_u and eventually declines if k2 is positive.",
+          "regime": "Fixed r_w over an extended r_u range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e870bf6ae242dfe5cc2c704c18aad785f3ad99e64daedc43d5df942c8a81ca44",
+  "started_at_utc": "2026-12-01T23:27:02.507545+00:00",
+  "ended_at_utc": "2026-12-01T23:28:13.987491+00:00"
+}

@@ -1,0 +1,264 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "4676d47b142a407e85078245d1be913e",
+  "run_id": "15350024f034cd50",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_15350024f034cd50_c0001_whgcuxit",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4676d47b142a407e85078245d1be913e",
+      "attempt_uuid": "ddfb4d6d8e9c4b02a4c2f8c1607b695a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "53d61052f0eb29dcd8789e66e8df8d201edfb4b1fde02ecf93fedd31a6a416fc",
+      "known_usage": {
+        "input_tokens": 15353,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3086,
+        "scope1_v2_cost_units": 20439.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20439.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c1d56be77ba5bcbd39b6e9bb0c1aefd7fe212e9328abdfefb9ef20cf96b1f6f7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d425d66138482089f32213c72326465deed1187ee91dbaff2e2a23d9ce5230e5",
+  "mode": "live",
+  "prompt_tokens": 15353,
+  "uncached_prompt_tokens": 7289,
+  "cached_tokens": 8064,
+  "completion_tokens": 3086,
+  "total_tokens": 18439,
+  "proxy_v1_u_025c_1o": 12391,
+  "proxy_v2_u_010c_4o": 20439,
+  "scope1_v2_cost_units": 20439.4,
+  "wall_ms": 63307.33,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current observations suggest that the effect of p_1 becomes stronger as p_0 increases, while the p_0 contribution grows sublinearly or peaks. The candidates test alternative interaction shapes. Historical domains show potentially related peaked responses, but their available evidence does not establish that they share the current two-variable law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*p_0*exp(-k1*p_0)+B*p_1*(1-exp(-k2*p_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a peaked contribution from p_0 with an interaction that saturates as p_0 increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_0, the response is affine in p_1; its sensitivity to p_1 approaches zero as p_0 approaches zero.",
+          "regime": "Vary p_1 at fixed p_0, including near zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*p_0*exp(-k1*p_0)+B*p_1*(1-exp(-k2*p_0))+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same peaked-driver and saturating-interaction law permits a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a common baseline as p_0 approaches zero, independently of p_1.",
+          "regime": "p_0 near zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*p_0*exp(-k1*p_0)+B*p_1*p_0*exp(-k2*p_0)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both the driver contribution and its interaction with p_1 follow peaked response curves.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The sensitivity to p_1 rises from zero and ultimately declines as p_0 increases.",
+          "regime": "Extend p_0 beyond its observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*p_0*exp(-k1*p_0)+B*p_1*sqrt(p_0)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A peaked driver contribution combines with a square-root interaction in p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_0, sensitivity to p_1 scales with the square root of p_0.",
+          "regime": "Vary p_1 at multiple positive values of p_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "53d61052f0eb29dcd8789e66e8df8d201edfb4b1fde02ecf93fedd31a6a416fc",
+  "started_at_utc": "2026-12-01T22:59:58.108807+00:00",
+  "ended_at_utc": "2026-12-01T23:00:57.756223+00:00"
+}

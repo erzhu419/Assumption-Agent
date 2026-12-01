@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f74ff06ecaf34c65968ee5aa230abf71",
+  "run_id": "63a7ec56cfd4ceb7",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_63a7ec56cfd4ceb7_c0001_il556jh4",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f74ff06ecaf34c65968ee5aa230abf71",
+      "attempt_uuid": "9b6ff11f3196481db3abdb2b8ca401f6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "03c62b79b873324f3c8da612b753191b3e7041534617630952303b457cea00ce",
+      "known_usage": {
+        "input_tokens": 10572,
+        "cached_input_tokens": 0,
+        "output_tokens": 2139,
+        "scope1_v2_cost_units": 19128.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19128.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "081dc6f807b6f9517c32111fbd9c69d0df3ab69dad8202177cb54c819bc87767",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "824689e51031341fefd791e629c4ca24f888a829bfb9fa5f38865d0bc8a89d4a",
+  "mode": "live",
+  "prompt_tokens": 10572,
+  "uncached_prompt_tokens": 10572,
+  "cached_tokens": 0,
+  "completion_tokens": 2139,
+  "total_tokens": 12711,
+  "proxy_v1_u_025c_1o": 12711,
+  "proxy_v2_u_010c_4o": 19128,
+  "scope1_v2_cost_units": 19128.0,
+  "wall_ms": 47838.46,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations rise monotonically with n_p and flatten near two, while n_q varies without an evident corresponding response. The candidates test compact smooth saturation laws without assuming an effect of n_q; their extrapolations and zero-input limits differ.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k1 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates smoothly with n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as n_p approaches zero and saturates at large positive n_p.",
+          "regime": "Nonnegative n_p outside the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k1 * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a saturating hyperbolic tangent with a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 at zero input and A + c0 at large positive input.",
+          "regime": "Nonnegative n_p outside the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p - k2 * n_p * n_p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a saturating exponential with a quadratic input dependence.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at zero input and saturates at large positive input.",
+          "regime": "Nonnegative n_p outside the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k1 * n_p + k2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          100.0
+        ],
+        "k2": [
+          -5.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted hyperbolic tangent describes the saturating response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches A * tanh(k2) at zero input and A at large positive input.",
+          "regime": "Nonnegative n_p outside the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "03c62b79b873324f3c8da612b753191b3e7041534617630952303b457cea00ce",
+  "started_at_utc": "2026-12-01T22:54:39.848880+00:00",
+  "ended_at_utc": "2026-12-01T22:55:24.666932+00:00"
+}

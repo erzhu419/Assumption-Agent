@@ -1,0 +1,261 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "9ffa741c89f74752b8021bf5d0649d94",
+  "run_id": "8cef2af18f978852",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8cef2af18f978852_c0001_qn6maa3y",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9ffa741c89f74752b8021bf5d0649d94",
+      "attempt_uuid": "aa2201eeaf114dbb864fa610afb408a9",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "bda620643b558ebaba50da23bba27845fc0bd901860080550e20ebcee3de0c3a",
+      "known_usage": {
+        "input_tokens": 17759,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2274,
+        "scope1_v2_cost_units": 19597.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19597.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "01e7c2b8f5674fd3c5d0533fb9f44db9f55facd0c07944112f6c723ac3b954f9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_00__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 17759,
+  "uncached_prompt_tokens": 9695,
+  "cached_tokens": 8064,
+  "completion_tokens": 2274,
+  "total_tokens": 20033,
+  "proxy_v1_u_025c_1o": 13985,
+  "proxy_v2_u_010c_4o": 19597,
+  "scope1_v2_cost_units": 19597.4,
+  "wall_ms": 48133.46,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has no active node or donor. Its response generally rises with h_0 and is lower at larger h_1, suggesting a saturating driver with attenuation. The candidates compare multiplicative attenuation, an offset, rational suppression, and an additive alternative. Historical domains remain unresolved; their summarized ranges alone do not establish a shared law with this domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * tanh(k1 * h_0) * exp(-k2 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a saturating function of h_0 attenuated exponentially by h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as h_0 approaches zero and decreases with h_1 when the fitted attenuation is positive.",
+          "regime": "Nonnegative h_0 and h_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * tanh(k1 * h_0) * exp(-k2 * h_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating h_0 response is exponentially attenuated by h_1, with a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed h_1, the response approaches a plateau as h_0 grows; as h_0 approaches zero it approaches the fitted baseline.",
+          "regime": "Nonnegative h_0 and h_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * tanh(k1 * h_0) / (1 + k2 * h_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The h_0 response saturates and is suppressed by a rational function of h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed h_0, the response decreases toward the baseline as h_1 increases.",
+          "regime": "Nonnegative h_0 and h_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * tanh(k1 * h_0) + B * h_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a saturating h_0 effect with an independent h_1 effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing h_1 has the same additive effect at different fixed values of h_0.",
+          "regime": "Observed feature range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bda620643b558ebaba50da23bba27845fc0bd901860080550e20ebcee3de0c3a",
+  "started_at_utc": "2026-12-01T22:54:24.850573+00:00",
+  "ended_at_utc": "2026-12-01T22:55:11.466217+00:00"
+}

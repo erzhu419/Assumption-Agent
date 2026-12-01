@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "33462ca41cd8455b80d000c1bd39bde4",
+  "run_id": "9c8d05ea46d5a04f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "06d93f969a17d73d1dc034820b751a245029ab7639b4c94314992fa172f5dc44",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9c8d05ea46d5a04f_c0003_tru2153z",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "33462ca41cd8455b80d000c1bd39bde4",
+      "attempt_uuid": "9275ec1ba3e0438e8fbf41638e12d431",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "06d93f969a17d73d1dc034820b751a245029ab7639b4c94314992fa172f5dc44",
+      "request_sha256": "d4544542d633524ccd453d04b6d6723836b6f7414fc6b23d03bef7c84f8626d1",
+      "known_usage": {
+        "input_tokens": 11973,
+        "cached_input_tokens": 8064,
+        "output_tokens": 752,
+        "scope1_v2_cost_units": 7723.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7723.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d3cf3953063a4236ccb3c47942312f606c18628b346d868606155b8d31728ce5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 11973,
+  "uncached_prompt_tokens": 3909,
+  "cached_tokens": 8064,
+  "completion_tokens": 752,
+  "total_tokens": 12725,
+  "proxy_v1_u_025c_1o": 6677,
+  "proxy_v2_u_010c_4o": 7723,
+  "scope1_v2_cost_units": 7723.4,
+  "wall_ms": 19483.06,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a saturating response with a broad peak, so the existing form is the first candidate. The new domain's small response at its lowest observed driver also motivates an independent offset alternative if direct reuse fails.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "06d93f969a17d73d1dc034820b751a245029ab7639b4c94314992fa172f5dc44",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain may share the existing saturating-and-declining response form.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a broad maximum and then declines as q_n increases.",
+          "regime": "q_n beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "06d93f969a17d73d1dc034820b751a245029ab7639b4c94314992fa172f5dc44",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * q_n)) * exp(-k2 * q_n) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response with exponential attenuation and an offset describes the new domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 at zero driver and eventually declines toward c0.",
+          "regime": "q_n near zero and well beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d4544542d633524ccd453d04b6d6723836b6f7414fc6b23d03bef7c84f8626d1",
+  "started_at_utc": "2026-12-01T23:07:13.344783+00:00",
+  "ended_at_utc": "2026-12-01T23:07:31.289770+00:00"
+}

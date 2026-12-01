@@ -1,0 +1,221 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "2fcf473ad50546ab9e02c34c46c1be59",
+  "run_id": "15350024f034cd50",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "54f77ba69c5c3d3d69b1ba84dc4be58a7a76513a481ee4dca3d8c048baea3dbf",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_15350024f034cd50_c0005_j79ljdby",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2fcf473ad50546ab9e02c34c46c1be59",
+      "attempt_uuid": "a363d6676b224791bbbd9aa8744c9474",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_06",
+      "base_theory_sha256": "54f77ba69c5c3d3d69b1ba84dc4be58a7a76513a481ee4dca3d8c048baea3dbf",
+      "request_sha256": "dd5fa428ff68e448bb03c92d8014583ea7c63d85cbc921c9eeca96caefa0230d",
+      "known_usage": {
+        "input_tokens": 18265,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1867,
+        "scope1_v2_cost_units": 18475.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18475.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6d4d1230d181645ef1faae34f7123675220a9a863c8e19476948f2bf3e52276a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c400a9f67a645da4804c2fdc1aa0084d89ec354c287741b964e3a130536e276d",
+  "mode": "live",
+  "prompt_tokens": 18265,
+  "uncached_prompt_tokens": 10201,
+  "cached_tokens": 8064,
+  "completion_tokens": 1867,
+  "total_tokens": 20132,
+  "proxy_v1_u_025c_1o": 14084,
+  "proxy_v2_u_010c_4o": 18475,
+  "scope1_v2_cost_units": 18475.4,
+  "wall_ms": 40984.34,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical and current observations form a smooth, single-peaked response to n_p, with little apparent dependence on n_q. The validated concept has the same rise-and-decay structure, so transfer is tested first. The remaining candidates test an explicit scaled concept call and, if its fixed rate ratio is inadequate, independently fitted rise and decay rates.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "54f77ba69c5c3d3d69b1ba84dc4be58a7a76513a481ee4dca3d8c048baea3dbf",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_8"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the validated rise-and-decay mechanism to dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from near zero, reaches a maximum, and declines at larger driver values.",
+          "regime": "Across the observed n_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "54f77ba69c5c3d3d69b1ba84dc4be58a7a76513a481ee4dca3d8c048baea3dbf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(0, k1 * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A scaled instance of the established concept describes the rise and decay in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks at an intermediate n_p and decays toward its fitted baseline.",
+          "regime": "Nonnegative n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "54f77ba69c5c3d3d69b1ba84dc4be58a7a76513a481ee4dca3d8c048baea3dbf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Independent rise and decay rates describe the full dom_0 response curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero near the origin and decays toward zero at large n_p.",
+          "regime": "Nonnegative n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "54f77ba69c5c3d3d69b1ba84dc4be58a7a76513a481ee4dca3d8c048baea3dbf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise-and-decay law has a fitted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline at both zero and sufficiently large n_p.",
+          "regime": "Nonnegative n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dd5fa428ff68e448bb03c92d8014583ea7c63d85cbc921c9eeca96caefa0230d",
+  "started_at_utc": "2026-12-01T23:02:50.870331+00:00",
+  "ended_at_utc": "2026-12-01T23:03:30.345487+00:00"
+}

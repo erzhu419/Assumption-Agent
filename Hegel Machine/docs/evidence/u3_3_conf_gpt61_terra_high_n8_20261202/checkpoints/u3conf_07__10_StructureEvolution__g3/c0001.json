@@ -1,0 +1,262 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "70c00962ff1a4099aa439a7645601ce4",
+  "run_id": "90adbfbd59d11d79",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_90adbfbd59d11d79_c0001_1ni5enlq",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "70c00962ff1a4099aa439a7645601ce4",
+      "attempt_uuid": "b1750fff216b412b80d94838b539af39",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_07",
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "request_sha256": "ad6ecfeae5da034a863b67181d347c44afaa7eb12adce6bed8c6089199f42ef9",
+      "known_usage": {
+        "input_tokens": 18127,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2134,
+        "scope1_v2_cost_units": 19405.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19405.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "76514d2f681f8426eff18bc67747d3ac83b74287cc989c1fde937d9d8295f44e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0e120db11d34c6fde9ff383fe1f58aaa26bba3ad60042e8f07011815573a172e",
+  "mode": "live",
+  "prompt_tokens": 18127,
+  "uncached_prompt_tokens": 10063,
+  "cached_tokens": 8064,
+  "completion_tokens": 2134,
+  "total_tokens": 20261,
+  "proxy_v1_u_025c_1o": 14213,
+  "proxy_v2_u_010c_4o": 19405,
+  "scope1_v2_cost_units": 19405.4,
+  "wall_ms": 45844.1,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current response depends on both observed features, so the existing single-input donor laws are not plainly compatible without modulation. The candidates contrast multiplicative attenuation, additive effects, and reuse of the established rise-and-decay concept. Six observations are insufficient to identify the mechanism uniquely.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) * exp(-k2 * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates with p_0 and is attenuated by p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as p_0 approaches zero; increasing p_1 attenuates its magnitude.",
+          "regime": "p_0 near zero or p_1 varied at fixed p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) + B * p_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response has a saturating p_0 contribution and an additive p_1 contribution.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_0, the response varies linearly with p_1.",
+          "regime": "p_1 varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * p_0) * exp(-k2 * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established response concept is modulated by p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1, the response follows a scaled rise-and-decay curve in p_0.",
+          "regime": "p_0 extended beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) + B * (1 - exp(-k2 * p_1)) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a saturating p_0 effect with a saturating p_1 effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Each contribution approaches a finite limit as its driver increases.",
+          "regime": "Either driver extended beyond its observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ad6ecfeae5da034a863b67181d347c44afaa7eb12adce6bed8c6089199f42ef9",
+  "started_at_utc": "2026-12-01T23:21:43.999852+00:00",
+  "ended_at_utc": "2026-12-01T23:22:26.721953+00:00"
+}

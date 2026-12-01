@@ -1,0 +1,220 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "1dc12b2bfa7348b89afab9fe6be05010",
+  "run_id": "31e49aef2f8b4700",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "db2b55f639b02ebcbfe82f5476a271bf114f6dd70931acc6dbf027c76cacb5bc",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_31e49aef2f8b4700_c0005_rglzduxv",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1dc12b2bfa7348b89afab9fe6be05010",
+      "attempt_uuid": "111a931f144d4e30849931fd09e63a16",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_06",
+      "base_theory_sha256": "db2b55f639b02ebcbfe82f5476a271bf114f6dd70931acc6dbf027c76cacb5bc",
+      "request_sha256": "6bcd2432bb554069c8a163f04951709e3385835882dceba2e3e24358a4b5b88a",
+      "known_usage": {
+        "input_tokens": 16851,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2114,
+        "scope1_v2_cost_units": 18049.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18049.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "073a8cdec9fb6d0dd779478ea7b3d7a612934e5b85560225f96359ee7fbb43d7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_04__01_PolicyEvolution__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "655cecaa973b7d1a20f255387019685fb5277be7c5de735008820a2dbe073840",
+  "mode": "live",
+  "prompt_tokens": 16851,
+  "uncached_prompt_tokens": 8787,
+  "cached_tokens": 8064,
+  "completion_tokens": 2114,
+  "total_tokens": 18965,
+  "proxy_v1_u_025c_1o": 12917,
+  "proxy_v2_u_010c_4o": 18049,
+  "scope1_v2_cost_units": 18049.4,
+  "wall_ms": 47763.0,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor is a candidate for unification, but the extended dom_0 observations show a peak and subsequent decline, unlike a simple monotonic saturation law. The independent alternatives test smooth rise-and-fall mechanisms against both the early and extended driver ranges; each is independent of v_b, consistent with the displayed observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "db2b55f639b02ebcbfe82f5476a271bf114f6dd70931acc6dbf027c76cacb5bc",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_5_7"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The donor's saturation mechanism may also explain dom_0 after domain-specific adaptation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A shared saturation form fits both domains within their historical tolerances.",
+          "regime": "All observed dom_0 and dom_5 batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "db2b55f639b02ebcbfe82f5476a271bf114f6dd70931acc6dbf027c76cacb5bc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a)) + B * v_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises toward saturation and then declines approximately linearly with v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero, reaches a maximum, and declines at larger v_a.",
+          "regime": "Nonnegative v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "db2b55f639b02ebcbfe82f5476a271bf114f6dd70931acc6dbf027c76cacb5bc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a)) * exp(-k2 * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a saturating rise attenuated smoothly at larger v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero, peaks, and eventually decays toward zero.",
+          "regime": "Nonnegative v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "db2b55f639b02ebcbfe82f5476a271bf114f6dd70931acc6dbf027c76cacb5bc",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * v_a / (1 + k1 * v_a + k2 * v_a ** 2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a rational rise-and-fall law in v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear near zero and declines after a single maximum.",
+          "regime": "Nonnegative v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6bcd2432bb554069c8a163f04951709e3385835882dceba2e3e24358a4b5b88a",
+  "started_at_utc": "2026-12-01T23:19:01.736108+00:00",
+  "ended_at_utc": "2026-12-01T23:19:46.357341+00:00"
+}

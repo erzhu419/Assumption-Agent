@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "cd2a3497042c4785adc008e0770e6fa5",
+  "run_id": "8b6e1154ef01eb6e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "e1ba6b9f9919c0194d5690bedf4ca99d4e54e51a04d82253c414e029629bf5d6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8b6e1154ef01eb6e_c0004_m9_3mqew",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cd2a3497042c4785adc008e0770e6fa5",
+      "attempt_uuid": "095e7121eff846f499f88aa97fd78096",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_06",
+      "base_theory_sha256": "e1ba6b9f9919c0194d5690bedf4ca99d4e54e51a04d82253c414e029629bf5d6",
+      "request_sha256": "86a87a09aba872d1aa4f80ed36dad87042179100f611d713ca998e65de746319",
+      "known_usage": {
+        "input_tokens": 17942,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1514,
+        "scope1_v2_cost_units": 16740.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16740.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b32317d4d9938d1244e8c4edeae82314149a35c44e412e578d524af61a3ef715",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "655cecaa973b7d1a20f255387019685fb5277be7c5de735008820a2dbe073840",
+  "mode": "live",
+  "prompt_tokens": 17942,
+  "uncached_prompt_tokens": 9878,
+  "cached_tokens": 8064,
+  "completion_tokens": 1514,
+  "total_tokens": 19456,
+  "proxy_v1_u_025c_1o": 13408,
+  "proxy_v2_u_010c_4o": 16740,
+  "scope1_v2_cost_units": 16740.4,
+  "wall_ms": 34615.2,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The initial dom_0 data are well described by saturation, but the extended observations show a smooth peak and decline that is not explained by the existing saturation concept alone. Exponential attenuation provides a parsimonious smooth extrapolation without a sharp regime boundary; a concept-based alternative preserves the established vocabulary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e1ba6b9f9919c0194d5690bedf4ca99d4e54e51a04d82253c414e029629bf5d6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_22"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a)) * exp(-k2 * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response rises toward saturation while a slower exponential attenuation eventually causes it to decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly.",
+          "regime": "v_a approaches zero"
+        },
+        {
+          "expected_behavior": "The response peaks and then decreases smoothly.",
+          "regime": "v_a extends beyond the initial saturation range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e1ba6b9f9919c0194d5690bedf4ca99d4e54e51a04d82253c414e029629bf5d6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_22"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(k1 * v_a) * exp(-k2 * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established saturation concept is modulated by a slow domain-specific exponential attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The established saturation behavior remains approximately valid before attenuation becomes appreciable.",
+          "regime": "small and intermediate v_a"
+        },
+        {
+          "expected_behavior": "The response decreases as attenuation dominates saturation.",
+          "regime": "large v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e1ba6b9f9919c0194d5690bedf4ca99d4e54e51a04d82253c414e029629bf5d6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_22"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a - k3 * v_a ** 2)) * exp(-k2 * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ],
+        "k3": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response with flexible initial curvature is attenuated exponentially at large driver values.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero, reaches a maximum, and declines.",
+          "regime": "increasing v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "86a87a09aba872d1aa4f80ed36dad87042179100f611d713ca998e65de746319",
+  "started_at_utc": "2026-12-01T23:04:56.006102+00:00",
+  "ended_at_utc": "2026-12-01T23:05:29.110168+00:00"
+}

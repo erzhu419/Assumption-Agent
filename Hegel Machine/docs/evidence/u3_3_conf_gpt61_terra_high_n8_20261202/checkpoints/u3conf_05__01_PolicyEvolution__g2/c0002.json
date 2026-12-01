@@ -1,0 +1,259 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "44d6422b2a4e48c18625fcbbe385a28c",
+  "run_id": "69e3970ff068e5de",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_69e3970ff068e5de_c0002_4rf98gwi",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "44d6422b2a4e48c18625fcbbe385a28c",
+      "attempt_uuid": "e56946074cfe4bb0b784609ffec9ccb9",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "86c5d21e9826854c1862c677bcffc5124d25472b65316267411a87f731526761",
+      "known_usage": {
+        "input_tokens": 15247,
+        "cached_input_tokens": 0,
+        "output_tokens": 3636,
+        "scope1_v2_cost_units": 29791.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29791.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d6430146b4bdc071ed4c882253c067383bc57391cd45567760c4fab238df07d1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a184c8d8584b7c7ce4371ab7d66b097bed1fea2beff0fd75b4879f9085dd734",
+  "mode": "live",
+  "prompt_tokens": 15247,
+  "uncached_prompt_tokens": 15247,
+  "cached_tokens": 0,
+  "completion_tokens": 3636,
+  "total_tokens": 18883,
+  "proxy_v1_u_025c_1o": 18883,
+  "proxy_v2_u_010c_4o": 29791,
+  "scope1_v2_cost_units": 29791.0,
+  "wall_ms": 76711.53,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has no active node or eligible donor. Its observations show a curved dependence on u_x and a substantial dependence on u_y, including in the historical active query. The candidates test additive and interacting smooth explanations without assuming that the unresolved patterns in other domains share this form.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*sin(k1*u_x) + B*u_y**2 + C*u_y + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": -100
+        },
+        {
+          "field": "u_x",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a curved dependence on u_x with a nonlinear contribution from u_y.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed u_x, the response varies quadratically with u_y.",
+          "regime": "Across the observed u_y range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*sin(k1*u_x) + B*u_y*sin(k1*u_x) + C*u_y + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": -100
+        },
+        {
+          "field": "u_x",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The effect of u_y is modulated by the curved u_x response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to u_y changes smoothly with u_x.",
+          "regime": "At fixed u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*sin(k1*u_x) + B*u_y**2 + C*u_y + D*u_x*u_y + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": -100
+        },
+        {
+          "field": "u_x",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A curved u_x response and nonlinear u_y contribution include a cross-feature interaction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The effect of u_y depends on both its magnitude and u_x.",
+          "regime": "Across both observed feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*sin(k1*u_x) + B*abs(u_y)**k2 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ],
+        "k2": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": -100
+        },
+        {
+          "field": "u_x",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a curved u_x term with a fitted power-law dependence on u_y.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The u_y contribution follows a single power law over the observed positive range.",
+          "regime": "For positive u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "86c5d21e9826854c1862c677bcffc5124d25472b65316267411a87f731526761",
+  "started_at_utc": "2026-12-01T23:07:24.174136+00:00",
+  "ended_at_utc": "2026-12-01T23:08:37.847630+00:00"
+}

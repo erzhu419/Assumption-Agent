@@ -1,0 +1,145 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "51e7d37af52c41889b3877e2076ce1ea",
+  "run_id": "8e953bcd038a12e3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_09",
+  "step_index": 9,
+  "domain": "dom_7",
+  "base_theory_sha256": "924b8f4ea35c658de094132493dadbcd9d671f1962076933f43ee8966fa55fa9",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8e953bcd038a12e3_c0003_o2e813tf",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "51e7d37af52c41889b3877e2076ce1ea",
+      "attempt_uuid": "e5bab73887d24ffaac40d2131680b95c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_09",
+      "base_theory_sha256": "924b8f4ea35c658de094132493dadbcd9d671f1962076933f43ee8966fa55fa9",
+      "request_sha256": "decdb9d3d8a83f48a9c9fe9e5de6f68fe8acaa37de9fed7d530c7064d7f046af",
+      "known_usage": {
+        "input_tokens": 19930,
+        "cached_input_tokens": 8064,
+        "output_tokens": 686,
+        "scope1_v2_cost_units": 15416.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15416.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "108b0830af13db4147f85badfb3a6def88dada9ce1b069241a9c784fa98058e9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_05__00_Frozen__g3/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d6a6679abc167312f734b9ea89033589ad08295985883f35d6b3dd6eb1706950",
+  "mode": "live",
+  "prompt_tokens": 19930,
+  "uncached_prompt_tokens": 11866,
+  "cached_tokens": 8064,
+  "completion_tokens": 686,
+  "total_tokens": 20616,
+  "proxy_v1_u_025c_1o": 14568,
+  "proxy_v2_u_010c_4o": 15416,
+  "scope1_v2_cost_units": 15416.4,
+  "wall_ms": 17902.85,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new observations show repeated sign changes and approximately constant-amplitude oscillations. A sine law also has the near-zero linear limit observed in the earlier batch. The baseline-free model is listed first; the offset alternative tests whether a baseline is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "924b8f4ea35c658de094132493dadbcd9d671f1962076933f43ee8966fa55fa9",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_1"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_7 response follows a sinusoidal law whose near-zero limit explains the earlier linear fit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly, with slope A*k1.",
+          "regime": "c_0 near zero"
+        },
+        {
+          "expected_behavior": "The response oscillates with amplitude A and period 2*pi/k1, independently of c_1.",
+          "regime": "Extended c_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "924b8f4ea35c658de094132493dadbcd9d671f1962076933f43ee8966fa55fa9",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_1"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * c_0) + c1",
+      "linear_parameters": [
+        "A",
+        "c1"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sinusoidal law with a fitted baseline explains dom_7 if the response does not pass exactly through zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c1 and is locally linear in c_0.",
+          "regime": "c_0 near zero"
+        },
+        {
+          "expected_behavior": "The response oscillates around c1 independently of c_1.",
+          "regime": "Extended c_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "decdb9d3d8a83f48a9c9fe9e5de6f68fe8acaa37de9fed7d530c7064d7f046af",
+  "started_at_utc": "2026-12-01T23:35:00.394040+00:00",
+  "ended_at_utc": "2026-12-01T23:35:16.714992+00:00"
+}

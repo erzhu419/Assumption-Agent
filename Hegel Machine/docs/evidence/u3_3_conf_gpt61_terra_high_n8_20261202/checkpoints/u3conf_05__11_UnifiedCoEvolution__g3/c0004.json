@@ -1,0 +1,145 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "9e98be148bb4435a9ad3fc52fe1c601a",
+  "run_id": "327447977d1473cf",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_09",
+  "step_index": 9,
+  "domain": "dom_7",
+  "base_theory_sha256": "954d818c1510e9c0263c1ba10817d62bd3bd067fa047eaa00348a22ea34946e6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_327447977d1473cf_c0004_x4kyb58e",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9e98be148bb4435a9ad3fc52fe1c601a",
+      "attempt_uuid": "6a7bd135bcf94da796d0fa93b4215548",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_09",
+      "base_theory_sha256": "954d818c1510e9c0263c1ba10817d62bd3bd067fa047eaa00348a22ea34946e6",
+      "request_sha256": "3070ae48ef28a0188dec82a5aca261b1e18ee2f749ccba221785059f4f1dd4ae",
+      "known_usage": {
+        "input_tokens": 20540,
+        "cached_input_tokens": 8064,
+        "output_tokens": 763,
+        "scope1_v2_cost_units": 16334.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16334.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "07262b99ba85fcfa04b1c4a1e77f5fcf53a7420dc677fc17d4b16c6bcf3c1249",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g3/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d6a6679abc167312f734b9ea89033589ad08295985883f35d6b3dd6eb1706950",
+  "mode": "live",
+  "prompt_tokens": 20540,
+  "uncached_prompt_tokens": 12476,
+  "cached_tokens": 8064,
+  "completion_tokens": 763,
+  "total_tokens": 21303,
+  "proxy_v1_u_025c_1o": 15255,
+  "proxy_v2_u_010c_4o": 16334,
+  "scope1_v2_cost_units": 16334.4,
+  "wall_ms": 23069.11,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier observations lie close to zero, where a sine wave is approximately linear. The extended observations show alternating peaks and troughs consistent with a single smooth oscillation; the second feature does not visibly explain their pattern. The offset candidate tests whether a nonzero baseline is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "954d818c1510e9c0263c1ba10817d62bd3bd067fa047eaa00348a22ea34946e6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_34"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sinusoidal response generalizes the near-origin linear relationship across the extended driver range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly, with slope A times k1.",
+          "regime": "c_0 near zero"
+        },
+        {
+          "expected_behavior": "The response continues to oscillate with constant amplitude and period.",
+          "regime": "c_0 beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "954d818c1510e9c0263c1ba10817d62bd3bd067fa047eaa00348a22ea34946e6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_34"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * c_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sinusoidal response with an independently fitted baseline generalizes the earlier linear approximation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 as c_0 approaches zero.",
+          "regime": "c_0 near zero"
+        },
+        {
+          "expected_behavior": "The response oscillates around c0 with constant amplitude.",
+          "regime": "c_0 beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3070ae48ef28a0188dec82a5aca261b1e18ee2f749ccba221785059f4f1dd4ae",
+  "started_at_utc": "2026-12-01T23:21:33.715403+00:00",
+  "ended_at_utc": "2026-12-01T23:21:55.220384+00:00"
+}

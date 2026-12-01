@@ -1,0 +1,246 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "e4e9733154454eb6b9a34ab418fb3dc9",
+  "run_id": "08e7c9e9936d93bf",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_08e7c9e9936d93bf_c0002_76teogx5",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e4e9733154454eb6b9a34ab418fb3dc9",
+      "attempt_uuid": "24bb46f898ce4f44b9816dda3fe0e372",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "d772555b1c75f2e956e987744e08f6dbcb791e1d6c0330f2042e0808fb754d20",
+      "known_usage": {
+        "input_tokens": 13580,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2881,
+        "scope1_v2_cost_units": 17846.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17846.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e4ac305cf9af1bcd763cb952e1827a821114f099f0424501ee2359150620d80a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_07__00_Frozen__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "865676c6c8bac382390e28ef07b031e83ae3fef2914209e9fcf6dc712c625df8",
+  "mode": "live",
+  "prompt_tokens": 13580,
+  "uncached_prompt_tokens": 5516,
+  "cached_tokens": 8064,
+  "completion_tokens": 2881,
+  "total_tokens": 16461,
+  "proxy_v1_u_025c_1o": 10413,
+  "proxy_v2_u_010c_4o": 17846,
+  "scope1_v2_cost_units": 17846.4,
+  "wall_ms": 62606.57,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "All three domains show a rising response that flattens or declines at larger driver values. A shared saturating exponential plus domain-specific linear trend and offset is a testable smooth explanation of those shapes, including the high-driver queries; the host must verify it against every historical batch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating exponential response with a linear trend is a reusable candidate for the three domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The saturating component approaches a constant as its input increases.",
+          "regime": "Large positive input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_saturating_response",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_saturating_response(k1 * r_u) + B * r_u + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_u",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response combines a saturating rise with a domain-specific linear trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted law explains both the initial rise and the high-driver observations.",
+          "regime": "Observed r_u range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_saturating_response(k1 * w_q) + B * w_q + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "w_q",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response follows the same saturating component with domain-specific scaling and trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted law explains both the low-driver observations and the high-driver intervention.",
+          "regime": "Observed w_q range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_saturating_response(k1 * n_p) + B * n_p + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 response rises and then declines as a saturating component is offset by a linear trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted law explains the observed peak and the decline at larger n_p.",
+          "regime": "Observed n_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d772555b1c75f2e956e987744e08f6dbcb791e1d6c0330f2042e0808fb754d20",
+  "started_at_utc": "2026-12-01T23:07:18.614271+00:00",
+  "ended_at_utc": "2026-12-01T23:08:18.187699+00:00"
+}

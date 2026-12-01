@@ -1,0 +1,169 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "21e5d3a696714e979e5d33d592d3f88f",
+  "run_id": "5f97b1dbea802865",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5f97b1dbea802865_c0001_spmr73sy",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "21e5d3a696714e979e5d33d592d3f88f",
+      "attempt_uuid": "dc3a0a1b3bd0485aa4bd15fc7210127c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "728044ea574927453dff14eef05e71f1918d9bc22da27682d0912b2a71c97bbe",
+      "known_usage": {
+        "input_tokens": 12792,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1990,
+        "scope1_v2_cost_units": 13494.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13494.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "33f40bf6f0d5b025f6550cb0eb25e13814ff23d309ebec8bddeb078067f81392",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81a9499e5c137a8c822a3e5e64985e50f359bc3e54fc875fc7b302760556bc72",
+  "mode": "live",
+  "prompt_tokens": 12792,
+  "uncached_prompt_tokens": 4728,
+  "cached_tokens": 8064,
+  "completion_tokens": 1990,
+  "total_tokens": 14782,
+  "proxy_v1_u_025c_1o": 8734,
+  "proxy_v2_u_010c_4o": 13494,
+  "scope1_v2_cost_units": 13494.4,
+  "wall_ms": 45187.41,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current response decreases smoothly toward a minimum while g_b varies without an apparent corresponding effect. A phase-shifted sinusoid is a compact candidate; the offset variant tests whether an additional baseline is needed. The unresolved historical domains do not provide enough evidence to establish a shared form.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * sin(k1 * g_a + k2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ],
+        "k2": [
+          -3.2,
+          3.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": -10
+        },
+        {
+          "field": "g_a",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response in dom_2 follows a phase-shifted sinusoid of g_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a minimum and then rises as g_a increases beyond the observed range.",
+          "regime": "g_a above 1.18"
+        },
+        {
+          "expected_behavior": "Changing g_b at fixed g_a does not systematically change the response.",
+          "regime": "Observed g_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * sin(k1 * g_a + k2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ],
+        "k2": [
+          -3.2,
+          3.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": -10
+        },
+        {
+          "field": "g_a",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a sinusoid of g_a with an independent vertical offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a turning point and subsequently reverses direction.",
+          "regime": "g_a above 1.18"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "728044ea574927453dff14eef05e71f1918d9bc22da27682d0912b2a71c97bbe",
+  "started_at_utc": "2026-12-01T23:03:28.732389+00:00",
+  "ended_at_utc": "2026-12-01T23:04:12.406498+00:00"
+}

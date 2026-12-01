@@ -1,0 +1,257 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "9d711953a3e446e683505757cf85745c",
+  "run_id": "779efcccb09cf73c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_779efcccb09cf73c_c0001_6pbzgci4",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9d711953a3e446e683505757cf85745c",
+      "attempt_uuid": "fda8cf27d99f4f7eac842c45de2d5085",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "335f71b82f2b9e70c182084b51bedeb6390ad66d225147039ec61b79f41f029e",
+      "known_usage": {
+        "input_tokens": 14909,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2432,
+        "scope1_v2_cost_units": 17379.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17379.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4fd0857a7baf3b9f98c0cb65ef6f7555288dae28348f6947f72f174a94702dd8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_06__00_Frozen__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "497d88aadfe849a008a34756f4f853dc31459627b2ab0bb3744c8a1687aa0f34",
+  "mode": "live",
+  "prompt_tokens": 14909,
+  "uncached_prompt_tokens": 6845,
+  "cached_tokens": 8064,
+  "completion_tokens": 2432,
+  "total_tokens": 17341,
+  "proxy_v1_u_025c_1o": 11293,
+  "proxy_v2_u_010c_4o": 17379,
+  "scope1_v2_cost_units": 17379.4,
+  "wall_ms": 53625.51,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current data suggest a saturating dependence on k_a, with the effect of k_b increasing from near zero as k_a increases. The candidates test a shared saturation rate, independent saturation rates, an exponential alternative, and an offset. Historical domains also show saturation, but their relationship to this two-feature interaction is not established by the available evidence.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b) * tanh(k1 * k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": -100
+        },
+        {
+          "field": "k_a",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a saturating function of k_a whose amplitude varies linearly with k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as k_a approaches zero and saturates at fixed k_b as k_a increases.",
+          "regime": "Near zero and beyond the observed k_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * tanh(k1 * k_a) + B * k_b * tanh(k2 * k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": -100
+        },
+        {
+          "field": "k_a",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline and k_b-dependent contributions saturate at independently fitted rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both contributions vanish at zero k_a, but their relative magnitude may change with k_a.",
+          "regime": "Variation in k_a at fixed k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b) * (1 - exp(-k1 * k_a))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "k_a",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential saturation with k_b-dependent amplitude explains the response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed k_b the response approaches a finite asymptote as k_a increases.",
+          "regime": "Beyond the observed positive k_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * tanh(k1 * k_a) + B * k_b * tanh(k2 * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": -100
+        },
+        {
+          "field": "k_a",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating interaction plus an independently fitted offset captures departures from zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted offset as k_a approaches zero, independently of k_b.",
+          "regime": "Near zero k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "335f71b82f2b9e70c182084b51bedeb6390ad66d225147039ec61b79f41f029e",
+  "started_at_utc": "2026-12-01T23:19:12.051291+00:00",
+  "ended_at_utc": "2026-12-01T23:20:04.084104+00:00"
+}

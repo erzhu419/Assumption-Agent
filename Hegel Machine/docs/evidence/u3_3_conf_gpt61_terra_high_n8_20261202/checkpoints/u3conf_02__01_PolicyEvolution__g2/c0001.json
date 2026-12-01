@@ -1,0 +1,231 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "457c2d3464f845d69a140d6becc1db95",
+  "run_id": "2844867511a42990",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2844867511a42990_c0001_37qsmoo8",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "457c2d3464f845d69a140d6becc1db95",
+      "attempt_uuid": "d14b20fed47745ac99a99ff13ba1ee38",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "4099bbb17f4a20e18ce830f39fdd8c1d9f997324fd7128701ce367c0653d73b0",
+      "known_usage": {
+        "input_tokens": 14900,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3251,
+        "scope1_v2_cost_units": 20646.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20646.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5143341ebf9326646b339bfe8a722de8c51eab903133592db1101f4d389219fd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "06cde3e8e3050e961595289ab34b3d1dbfa78d4d2434f0b9d0068cdf6ab18254",
+  "mode": "live",
+  "prompt_tokens": 14900,
+  "uncached_prompt_tokens": 6836,
+  "cached_tokens": 8064,
+  "completion_tokens": 3251,
+  "total_tokens": 18151,
+  "proxy_v1_u_025c_1o": 12103,
+  "proxy_v2_u_010c_4o": 20646,
+  "scope1_v2_cost_units": 20646.4,
+  "wall_ms": 69707.11,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has no active node or compatible donor. Its response rises with both features, with the apparent effect of q_n changing with q_m. The candidates test saturating and polynomial interaction forms without assuming that the unresolved historical domains share this two-feature law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * tanh(k1 * q_m) + B * q_n + C * q_m * q_n",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a saturating q_m contribution with a q_n interaction that grows with q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed q_m, the response is affine in q_n; its q_n sensitivity increases linearly with q_m.",
+          "regime": "Within the observed feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * tanh(k1 * q_m) + B * q_n + C * q_m * q_n + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating interaction model may also require a response offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed q_m, the response is affine in q_n; its q_n sensitivity increases linearly with q_m.",
+          "regime": "Within the observed feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * tanh(k1 * q_m) + B * q_n * tanh(k2 * q_m) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both the baseline and the q_n sensitivity saturate with q_m, potentially at different rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The q_n sensitivity approaches a finite limit as q_m increases and vanishes as q_m approaches zero.",
+          "regime": "Increasing q_m at fixed q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * q_m + B * q_m ** 2 + C * q_n + D * q_m * q_n + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic baseline with an affine interaction provides a local alternative to saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed q_n, the response is quadratic in q_m over the observed range.",
+          "regime": "Within the observed feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4099bbb17f4a20e18ce830f39fdd8c1d9f997324fd7128701ce367c0653d73b0",
+  "started_at_utc": "2026-12-01T22:50:07.094445+00:00",
+  "ended_at_utc": "2026-12-01T22:51:13.802884+00:00"
+}

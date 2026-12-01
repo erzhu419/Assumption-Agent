@@ -1,0 +1,242 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "4f2664010d73448685aac181612ee75e",
+  "run_id": "6434263a2c683644",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "81ba78558c951e4587f88fc96927387b4fccaa9a7cd1470dc88f9f8820c8dca1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6434263a2c683644_c0004_6fasde2z",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4f2664010d73448685aac181612ee75e",
+      "attempt_uuid": "c5a20ff3712e47328515ce7f453e8178",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_06",
+      "base_theory_sha256": "81ba78558c951e4587f88fc96927387b4fccaa9a7cd1470dc88f9f8820c8dca1",
+      "request_sha256": "125ccd3d50b8982c77e731e153d9835511e78c65b01afe88b3f63ddb5dc553e5",
+      "known_usage": {
+        "input_tokens": 16951,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1725,
+        "scope1_v2_cost_units": 16593.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16593.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "36ec7a119f1b5d31cdfba2a18027f33ba2552549e86498f6e2435256589ceae5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_03__00_Frozen__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f6552901361737174ffa783594784d6c40c443461bf8b673e6073228c54a0317",
+  "mode": "live",
+  "prompt_tokens": 16951,
+  "uncached_prompt_tokens": 8887,
+  "cached_tokens": 8064,
+  "completion_tokens": 1725,
+  "total_tokens": 18676,
+  "proxy_v1_u_025c_1o": 12628,
+  "proxy_v2_u_010c_4o": 16593,
+  "scope1_v2_cost_units": 16593.4,
+  "wall_ms": 38701.38,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 observations rise rapidly from near zero, while the current observations decline over a much larger driver range. A saturating activation multiplied by exponential attenuation accounts for both regimes without using b_v, whose variation does not visibly track the response. The similar rises and turnovers in other unresolved domains motivate testing the same response shape as a reusable concept; the offset alternative tests whether a nonzero baseline is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "81ba78558c951e4587f88fc96927387b4fccaa9a7cd1470dc88f9f8820c8dca1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u)) * exp(-k2 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero and subsequently decays as b_u increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as b_u approaches zero, reaches one peak, and decays toward zero at large b_u.",
+          "regime": "Nonnegative b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "81ba78558c951e4587f88fc96927387b4fccaa9a7cd1470dc88f9f8820c8dca1",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating activation multiplied by exponential attenuation is a reusable response shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive input scales, the response first rises and then declines.",
+          "regime": "Both inputs increase proportionally from zero"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_activation_attenuation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "activation_attenuation"
+    },
+    {
+      "base_theory_sha256": "81ba78558c951e4587f88fc96927387b4fccaa9a7cd1470dc88f9f8820c8dca1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_activation_attenuation(k1 * b_u, k2 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response follows activation and attenuation with domain-specific rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has a single peak and tends toward zero at both ends of the nonnegative driver range.",
+          "regime": "Nonnegative b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "activation_attenuation"
+    },
+    {
+      "base_theory_sha256": "81ba78558c951e4587f88fc96927387b4fccaa9a7cd1470dc88f9f8820c8dca1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u)) * exp(-k2 * b_u) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a baseline with saturating activation and exponential attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a common baseline at zero and at very large b_u, with an intermediate peak.",
+          "regime": "Nonnegative b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "125ccd3d50b8982c77e731e153d9835511e78c65b01afe88b3f63ddb5dc553e5",
+  "started_at_utc": "2026-12-01T23:01:54.945896+00:00",
+  "ended_at_utc": "2026-12-01T23:02:32.141472+00:00"
+}

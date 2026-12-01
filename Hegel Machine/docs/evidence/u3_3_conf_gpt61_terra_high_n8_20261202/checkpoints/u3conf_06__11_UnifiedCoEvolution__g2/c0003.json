@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "cee9ff925e734571ba65e767d53082a9",
+  "run_id": "765c814aa6c47798",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "2c44ba182c327c9c4af9d1e2a062a2341a1d4f74c11e226a5804011b19874c9b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_765c814aa6c47798_c0003_tf5pi6uh",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cee9ff925e734571ba65e767d53082a9",
+      "attempt_uuid": "f06089066dc6497e840813596ee3c772",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_06",
+      "base_theory_sha256": "2c44ba182c327c9c4af9d1e2a062a2341a1d4f74c11e226a5804011b19874c9b",
+      "request_sha256": "c51d6a26dfbdd7bbbf6b9539abb0b3f0bae8dd2b96a459c7d5af5f096d3fc0fc",
+      "known_usage": {
+        "input_tokens": 18397,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1579,
+        "scope1_v2_cost_units": 17455.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17455.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ac1017fe5b1bf69c1e0ddda9bf41c3a1bcf3cdcf08f8222b3f82e58dea49b33f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9f7a2b888ac565e8c62c755f9ad4253deb44bdd0872e836383fbc7f60f013667",
+  "mode": "live",
+  "prompt_tokens": 18397,
+  "uncached_prompt_tokens": 10333,
+  "cached_tokens": 8064,
+  "completion_tokens": 1579,
+  "total_tokens": 19976,
+  "proxy_v1_u_025c_1o": 13928,
+  "proxy_v2_u_010c_4o": 17455,
+  "scope1_v2_cost_units": 17455.4,
+  "wall_ms": 34685.14,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new dom_0 observations extend the driver range beyond the earlier saturation regime and show a smooth decline largely independent of q_n. Slow attenuation of a saturating response can explain both the early rise and the later downturn without imposing a sharp boundary. The alternatives test reuse of the established concept, an additive opposing trend, and a possible baseline; the host must reverify each against the full history.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2c44ba182c327c9c4af9d1e2a062a2341a1d4f74c11e226a5804011b19874c9b",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_30"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * q_m)) * exp(-k2 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response rises toward saturation while a slower attenuation eventually makes it decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero and is approximately linear in q_m.",
+          "regime": "q_m near zero"
+        },
+        {
+          "expected_behavior": "The response reaches a broad maximum and then declines.",
+          "regime": "q_m beyond the historical saturation range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2c44ba182c327c9c4af9d1e2a062a2341a1d4f74c11e226a5804011b19874c9b",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_30"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(k1 * q_m) * exp(-k2 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established saturation concept is modified by slow multiplicative attenuation in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response initially follows the established saturation shape, but declines at sufficiently large q_m.",
+          "regime": "Across the observed q_m range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2c44ba182c327c9c4af9d1e2a062a2341a1d4f74c11e226a5804011b19874c9b",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_30"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(k1 * q_m) + B * q_m",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear opposing contribution modifies the established saturation response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After saturation, the response changes approximately linearly with q_m.",
+          "regime": "Large observed q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2c44ba182c327c9c4af9d1e2a062a2341a1d4f74c11e226a5804011b19874c9b",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_30"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * q_m)) * exp(-k2 * q_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating and attenuating response permits a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a fitted baseline as q_m approaches zero and declines after its maximum.",
+          "regime": "Near zero and beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c51d6a26dfbdd7bbbf6b9539abb0b3f0bae8dd2b96a459c7d5af5f096d3fc0fc",
+  "started_at_utc": "2026-12-01T23:07:03.947797+00:00",
+  "ended_at_utc": "2026-12-01T23:07:37.094865+00:00"
+}

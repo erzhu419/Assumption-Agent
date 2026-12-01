@@ -1,0 +1,236 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "4e824ef08aa94078aac5169b9d2b6dcd",
+  "run_id": "2c4af1e0e715b6a7",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2c4af1e0e715b6a7_c0004_91zqb721",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4e824ef08aa94078aac5169b9d2b6dcd",
+      "attempt_uuid": "8180d3f5900d4e199db5ccc58213ba2f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_05",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "07b50693d1a5c6f70cd34a93928e6af06c5dc5d03e69b2239c2704e253f8ef76",
+      "known_usage": {
+        "input_tokens": 16043,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2052,
+        "scope1_v2_cost_units": 16993.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16993.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7f0af317237ea9b64494cfd14e97770749e19fe1f57841ac49277932c9f518ca",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_02__00_Frozen__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bc26cb60f2174f396b0d0f3f545b94eef6b7e869a7b50417fce5813ba1431197",
+  "mode": "live",
+  "prompt_tokens": 16043,
+  "uncached_prompt_tokens": 7979,
+  "cached_tokens": 8064,
+  "completion_tokens": 2052,
+  "total_tokens": 18095,
+  "proxy_v1_u_025c_1o": 12047,
+  "proxy_v2_u_010c_4o": 16993,
+  "scope1_v2_cost_units": 16993.4,
+  "wall_ms": 43726.22,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current and historical query observations show a strong k_c-dependent response that grows with k_b, while k_a shows no evident systematic role. Saturating interactions are plausible in light of the leveling behavior visible in other domains, but no shared node or concept has yet been validated. The candidates therefore test alternative saturation forms directly against all available dom_5 observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B*k_c)*tanh(k1*k_b) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a saturating function of k_b whose amplitude varies linearly with k_c.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed k_c, the response approaches a plateau as k_b increases.",
+          "regime": "Large positive k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B*k_c)*(1 - exp(-k1*k_b)) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows exponential saturation in k_b with an amplitude modulated by k_c.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a k_c-dependent plateau exponentially.",
+          "regime": "Large positive k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A*tanh(k1*k_b) + B*k_c*tanh(k2*k_b) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline and k_c-dependent components saturate at potentially different rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both components approach finite plateaus, but their rates of saturation may differ.",
+          "regime": "Increasing positive k_b at several fixed k_c values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B*k_c)*tanh(k1*k_b) + C*k_c + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A direct k_c contribution accompanies a saturating interaction between k_b and k_c.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Near zero k_b, the response retains a linear dependence on k_c.",
+          "regime": "k_b approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "07b50693d1a5c6f70cd34a93928e6af06c5dc5d03e69b2239c2704e253f8ef76",
+  "started_at_utc": "2026-12-01T23:13:13.294412+00:00",
+  "ended_at_utc": "2026-12-01T23:13:55.473662+00:00"
+}

@@ -1,0 +1,219 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "34fa589ed48e4ac4a4731a609fccb86f",
+  "run_id": "caa6697dedcef2ab",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "0393a65670264778b73dab01d5ae6c3a836e197659ff525621a35a2b8167dd5d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_caa6697dedcef2ab_c0004_i8q_6koo",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "34fa589ed48e4ac4a4731a609fccb86f",
+      "attempt_uuid": "3942806968e54573a491fb7c693e474e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_06",
+      "base_theory_sha256": "0393a65670264778b73dab01d5ae6c3a836e197659ff525621a35a2b8167dd5d",
+      "request_sha256": "cb4018086b5ef6c81b19b71c782c8067631f6ff9b0f3a725565ed8248b80543b",
+      "known_usage": {
+        "input_tokens": 16874,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1616,
+        "scope1_v2_cost_units": 16080.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16080.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "427419c925e8ac99fd0db74f48be5dfb9d4529b8f0af884257be05c61119c2b2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "533200278e1d2210b5ba56b50d5d76bd303b662ecb2d53b01b4744f10e5c2257",
+  "mode": "live",
+  "prompt_tokens": 16874,
+  "uncached_prompt_tokens": 8810,
+  "cached_tokens": 8064,
+  "completion_tokens": 1616,
+  "total_tokens": 18490,
+  "proxy_v1_u_025c_1o": 12442,
+  "proxy_v2_u_010c_4o": 16080,
+  "scope1_v2_cost_units": 16080.4,
+  "wall_ms": 36430.41,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended driver range reveals a smooth peak and decline that the existing saturating exponential cannot capture. The candidates preserve the earlier rise while testing attenuation or opposing trends, with an offset included only in the more general alternative. The historical observations from other domains do not yet establish a shared law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0393a65670264778b73dab01d5ae6c3a836e197659ff525621a35a2b8167dd5d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_4"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*m_0))*exp(-k2*m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero and then gradually declines through multiplicative attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has a broad maximum and eventually declines toward zero.",
+          "regime": "m_0 above the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0393a65670264778b73dab01d5ae6c3a836e197659ff525621a35a2b8167dd5d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_4"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*m_0))-B*m_0**2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response is opposed by a quadratic decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After saturation, the response declines increasingly rapidly.",
+          "regime": "m_0 above the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0393a65670264778b73dab01d5ae6c3a836e197659ff525621a35a2b8167dd5d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_4"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*m_0))-B*m_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response is opposed by a linear decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a linearly declining trend at large driver values.",
+          "regime": "large m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0393a65670264778b73dab01d5ae6c3a836e197659ff525621a35a2b8167dd5d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_4"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*m_0))*exp(-k2*m_0)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response with an offset undergoes multiplicative attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted offset at zero driver and again at very large driver values.",
+          "regime": "m_0 near zero or well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "cb4018086b5ef6c81b19b71c782c8067631f6ff9b0f3a725565ed8248b80543b",
+  "started_at_utc": "2026-12-01T23:12:06.386748+00:00",
+  "ended_at_utc": "2026-12-01T23:12:41.228931+00:00"
+}

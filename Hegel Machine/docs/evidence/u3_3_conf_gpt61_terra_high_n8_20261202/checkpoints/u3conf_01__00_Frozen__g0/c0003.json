@@ -1,0 +1,181 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "b76c86561ef04ae0976ab9600149d4a1",
+  "run_id": "b936e54b6de2fc67",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "e6c01721bb055a9893203180e8469fc1947c8c46bd4b9631078c64a84906c241",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b936e54b6de2fc67_c0003_3yhwlivj",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b76c86561ef04ae0976ab9600149d4a1",
+      "attempt_uuid": "2aef0e680b8b439f854d2baeb8ff5fec",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "e6c01721bb055a9893203180e8469fc1947c8c46bd4b9631078c64a84906c241",
+      "request_sha256": "dcccf06ae4051955613dc3e5129be7dfbd331e1d17664f330172ec3d6953c09e",
+      "known_usage": {
+        "input_tokens": 11973,
+        "cached_input_tokens": 8064,
+        "output_tokens": 999,
+        "scope1_v2_cost_units": 8711.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8711.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c1734839bcaf4ab0c9d0f5f424273f9cc564ca6cd72ac6119ceadc7d383ea64e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_01__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 11973,
+  "uncached_prompt_tokens": 3909,
+  "cached_tokens": 8064,
+  "completion_tokens": 999,
+  "total_tokens": 12972,
+  "proxy_v1_u_025c_1o": 6924,
+  "proxy_v2_u_010c_4o": 8711,
+  "scope1_v2_cost_units": 8711.4,
+  "wall_ms": 23529.48,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a rising response followed by a peak or decline, making the existing attenuated saturation law a plausible donor. The new domain's low-driver values also warrant testing an offset if the shared or zero-baseline form cannot meet tolerance.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e6c01721bb055a9893203180e8469fc1947c8c46bd4b9631078c64a84906c241",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain may share the donor's saturating response with attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises and eventually declines as q_n increases.",
+          "regime": "Beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e6c01721bb055a9893203180e8469fc1947c8c46bd4b9631078c64a84906c241",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * q_n)) * exp(-k2 * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response with exponential attenuation explains the rise and peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as q_n approaches zero and declines beyond its peak.",
+          "regime": "Near zero and beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e6c01721bb055a9893203180e8469fc1947c8c46bd4b9631078c64a84906c241",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * q_n)) * exp(-k2 * q_n) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset saturating and attenuating response explains the low-driver intercept as well as the peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a fitted baseline as q_n approaches zero and declines beyond its peak.",
+          "regime": "Near zero and beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dcccf06ae4051955613dc3e5129be7dfbd331e1d17664f330172ec3d6953c09e",
+  "started_at_utc": "2026-12-01T23:18:30.286429+00:00",
+  "ended_at_utc": "2026-12-01T23:18:52.275063+00:00"
+}

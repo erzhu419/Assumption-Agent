@@ -1,0 +1,162 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "2ccf67e7e6bb4ba88d4cda6613c57b55",
+  "run_id": "0632c4edf04bcee6",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0632c4edf04bcee6_c0002_n71hn0d6",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2ccf67e7e6bb4ba88d4cda6613c57b55",
+      "attempt_uuid": "a3ce1baf9fc84d529498d4c1f2565bf9",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f0cc4ea26107a60ca7126fbb2ff9ce9f966d218c573b8b16cc0538654c69596b",
+      "known_usage": {
+        "input_tokens": 13138,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2132,
+        "scope1_v2_cost_units": 14408.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14408.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "64f6c56c3f68eaf5779d9920b698fb1c4529bf33076c8a1f46395e9b3df2bb03",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_05__00_Frozen__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81a9499e5c137a8c822a3e5e64985e50f359bc3e54fc875fc7b302760556bc72",
+  "mode": "live",
+  "prompt_tokens": 13138,
+  "uncached_prompt_tokens": 5074,
+  "cached_tokens": 8064,
+  "completion_tokens": 2132,
+  "total_tokens": 15270,
+  "proxy_v1_u_025c_1o": 9222,
+  "proxy_v2_u_010c_4o": 14408,
+  "scope1_v2_cost_units": 14408.4,
+  "wall_ms": 45907.82,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current response decreases with a progressively smaller slope, while the high-g_a query shows a reversal. An exponential relaxation plus drift captures both regimes without a sharp boundary; a rational relaxation is a competing smooth alternative. The observed variation in g_b does not visibly track the response.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * exp(-k * g_a) + B * g_a + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_a",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows an exponential relaxation with a linear drift in g_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response initially decreases, reaches a minimum, and then increases as the linear drift dominates.",
+          "regime": "Across and beyond the observed g_a range"
+        },
+        {
+          "expected_behavior": "At fixed g_a, changing g_b has no systematic effect.",
+          "regime": "Matched g_a values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A / (1 + k * g_a) + B * g_a + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_a",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a saturating rational curve with a linear drift in g_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a minimum and subsequently increases as the linear term dominates.",
+          "regime": "At sufficiently large g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f0cc4ea26107a60ca7126fbb2ff9ce9f966d218c573b8b16cc0538654c69596b",
+  "started_at_utc": "2026-12-01T23:27:46.550640+00:00",
+  "ended_at_utc": "2026-12-01T23:28:29.285438+00:00"
+}

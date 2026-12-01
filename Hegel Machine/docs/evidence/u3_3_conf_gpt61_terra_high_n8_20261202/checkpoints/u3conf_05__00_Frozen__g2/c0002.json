@@ -1,0 +1,216 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "801417d4d5b54933b8f9d67ee609c16e",
+  "run_id": "36e7055ea9807877",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_36e7055ea9807877_c0002_ndpggvsw",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "801417d4d5b54933b8f9d67ee609c16e",
+      "attempt_uuid": "c9a4234b6f0e4b2c9bc435269a90b609",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "06bfe61d958fa239a6a3a8b0d79219cf96ec3d68b6d5fe3d6b591a88c0091eec",
+      "known_usage": {
+        "input_tokens": 15234,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3307,
+        "scope1_v2_cost_units": 21204.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21204.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5ce5d08822ae5e8d6fe2fa9cd22bc39651bc039db7747c3053e498f9da7203fa",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_05__00_Frozen__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a184c8d8584b7c7ce4371ab7d66b097bed1fea2beff0fd75b4879f9085dd734",
+  "mode": "live",
+  "prompt_tokens": 15234,
+  "uncached_prompt_tokens": 7170,
+  "cached_tokens": 8064,
+  "completion_tokens": 3307,
+  "total_tokens": 18541,
+  "proxy_v1_u_025c_1o": 12493,
+  "proxy_v2_u_010c_4o": 21204,
+  "scope1_v2_cost_units": 21204.4,
+  "wall_ms": 67498.03,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has no active node or compatible donor. Its response depends on both features, while the high-u_x query rules out a simple linear driver effect. These candidates test smooth nonlinear driver and interaction structures against both the current batch and the historical query; their adequacy remains subject to host verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*sin(k1*u_x) + B*u_y*sin(k2*u_x) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": -10
+        },
+        {
+          "field": "u_x",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a nonlinear function of u_x with a u_y-modulated nonlinear contribution.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response varies sinusoidally with u_x, with the effect of u_y depending on u_x.",
+          "regime": "Across the observed u_x and u_y ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*sin(k1*u_x) + B*sin(k2*u_x*u_y) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": -10
+        },
+        {
+          "field": "u_x",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a nonlinear driver term with a nonlinear interaction between the two features.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The interaction depends on the product of the two features rather than linearly on u_y.",
+          "regime": "Especially at large u_x*u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*sin(k1*u_x) + B*u_x*u_y + C*u_x**2*u_y + D*u_x**3*u_y + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": -10
+        },
+        {
+          "field": "u_x",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response has a nonlinear driver contribution and a smoothly varying interaction coefficient.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed u_x, the response is affine in u_y; its slope changes smoothly with u_x.",
+          "regime": "Across the observed feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "06bfe61d958fa239a6a3a8b0d79219cf96ec3d68b6d5fe3d6b591a88c0091eec",
+  "started_at_utc": "2026-12-01T23:30:12.522349+00:00",
+  "ended_at_utc": "2026-12-01T23:31:16.834768+00:00"
+}

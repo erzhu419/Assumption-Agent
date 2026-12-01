@@ -1,0 +1,181 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "9fd6463317c8404c9fbf5243f3c5818b",
+  "run_id": "ef43b3c8fb38ccc0",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ef43b3c8fb38ccc0_c0002_tmzmqwrt",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9fd6463317c8404c9fbf5243f3c5818b",
+      "attempt_uuid": "add4694be66c43d0bb08c5268a791a2b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_03",
+      "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+      "request_sha256": "d1a1aa878ee419834a3427e10e74063202ec0b6a81c623da69c94340d21f1397",
+      "known_usage": {
+        "input_tokens": 13857,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2424,
+        "scope1_v2_cost_units": 16295.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16295.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "53eece191c68535e189a1556b43ac4b5c6d7228ed1f256381b1063d357b374aa",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1570d0d4bd17601a9b72885006f4f35568207fa35491bd05b974060c9ef6a01f",
+  "mode": "live",
+  "prompt_tokens": 13857,
+  "uncached_prompt_tokens": 5793,
+  "cached_tokens": 8064,
+  "completion_tokens": 2424,
+  "total_tokens": 16281,
+  "proxy_v1_u_025c_1o": 10233,
+  "proxy_v2_u_010c_4o": 16295,
+  "scope1_v2_cost_units": 16295.4,
+  "wall_ms": 51028.22,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current response is monotonic and saturating in g_b, while g_a varies without an apparent corresponding trend. The existing rational saturation is a plausible donor, but an exponential saturation provides a distinct fallback if the donor cannot meet tolerance. The offset variant tests whether the apparent near-zero baseline is necessary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_2_2"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing saturating mechanism may transfer to dom_3 with domain-specific calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response follows the donor's saturating form after calibration.",
+          "regime": "Across the observed g_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * (1 - exp(-k1 * g_b))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_b",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_3 response approaches a finite limit exponentially with g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as g_b approaches zero and saturates at large positive g_b.",
+          "regime": "Nonnegative g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * g_b))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_b",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential saturation with an offset accounts for a possible nonzero baseline in dom_3.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to a fitted baseline at zero and a finite asymptote at large positive g_b.",
+          "regime": "Nonnegative g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d1a1aa878ee419834a3427e10e74063202ec0b6a81c623da69c94340d21f1397",
+  "started_at_utc": "2026-12-01T23:08:43.813478+00:00",
+  "ended_at_utc": "2026-12-01T23:09:31.793171+00:00"
+}

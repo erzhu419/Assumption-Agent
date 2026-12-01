@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "1e4f2b8a0dc84d609af1605926a9f679",
+  "run_id": "4b49a097c4c4ac04",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "d74cd37280c420149070dd3141adc096b9a8623564850b43e62253adefcbe5d3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4b49a097c4c4ac04_c0003_7ho10le4",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1e4f2b8a0dc84d609af1605926a9f679",
+      "attempt_uuid": "51f5158e37794faa9a0dd64bfc6dcfdd",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_01",
+      "base_theory_sha256": "d74cd37280c420149070dd3141adc096b9a8623564850b43e62253adefcbe5d3",
+      "request_sha256": "f09756e32150023797c8d19b001f6f19f81294a0dea38ef684b1a2ba6640e281",
+      "known_usage": {
+        "input_tokens": 11972,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1852,
+        "scope1_v2_cost_units": 12122.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12122.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e7751dac7eed02a6c5ecbdf9843eb765e856350a935c0bd632c9372da12ded19",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7298d65afcaf7532c3f5364b7b48f4ea6edc8017b04652de033ec7c75f30fc1e",
+  "mode": "live",
+  "prompt_tokens": 11972,
+  "uncached_prompt_tokens": 3908,
+  "cached_tokens": 8064,
+  "completion_tokens": 1852,
+  "total_tokens": 13824,
+  "proxy_v1_u_025c_1o": 7776,
+  "proxy_v2_u_010c_4o": 12122,
+  "scope1_v2_cost_units": 12122.4,
+  "wall_ms": 46403.36,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain's response is strongly associated with k_b rather than k_a. Its near-zero response at a positive k_b suggests an offset not present in the existing donor expression. The first candidate tests simple saturation; the second allows the attenuation mechanism seen in the earlier domain while retaining a domain-specific offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d74cd37280c420149070dd3141adc096b9a8623564850b43e62253adefcbe5d3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*k_b))+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a saturating exponential with an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with k_b and approaches a plateau; variation in k_a has no independent effect.",
+          "regime": "Positive k_b beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d74cd37280c420149070dd3141adc096b9a8623564850b43e62253adefcbe5d3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*k_b))*exp(-k2*k_b)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturation with exponential attenuation and an offset explains the response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If attenuation is positive, the response eventually reaches a maximum and declines; k_a has no independent effect.",
+          "regime": "Positive k_b beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f09756e32150023797c8d19b001f6f19f81294a0dea38ef684b1a2ba6640e281",
+  "started_at_utc": "2026-12-01T23:15:28.442623+00:00",
+  "ended_at_utc": "2026-12-01T23:16:11.687205+00:00"
+}

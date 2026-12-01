@@ -1,0 +1,241 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f747e9b1ca014f86ab968459711b5ed9",
+  "run_id": "31220803dac7efb5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_31220803dac7efb5_c0001_6m7ik3b6",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f747e9b1ca014f86ab968459711b5ed9",
+      "attempt_uuid": "07491e5ab8b94ef8a30411ff42749663",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "34163140fde2f3e1de01ae35b84ff55c9df6872ff0bdad8694821ad077c0f685",
+      "known_usage": {
+        "input_tokens": 17746,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1751,
+        "scope1_v2_cost_units": 17492.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17492.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3732ae8f8248d271dc10b7e65f1001e758c2324d45ce367305beb731963f9cdd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 17746,
+  "uncached_prompt_tokens": 9682,
+  "cached_tokens": 8064,
+  "completion_tokens": 1751,
+  "total_tokens": 19497,
+  "proxy_v1_u_025c_1o": 13449,
+  "proxy_v2_u_010c_4o": 17492,
+  "scope1_v2_cost_units": 17492.4,
+  "wall_ms": 40687.09,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has no active node or donor. Its observations suggest a concave increasing dependence on m_0 and a negative contribution from m_1. The candidates compare a parsimonious logarithmic form with saturation, adjustable curvature, and a local quadratic alternative. The other domains' unresolved histories do not establish a shared two-input law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * log1p(m_0) + B * m_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response increases logarithmically with m_0 and decreases approximately linearly with m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_1, the response increases with a diminishing slope as m_0 increases.",
+          "regime": "m_0 >= 0"
+        },
+        {
+          "expected_behavior": "At fixed m_0, changes in m_1 produce an approximately constant response change per unit.",
+          "regime": "Observed m_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) + B * m_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The m_0 contribution saturates exponentially, with an additive linear m_1 contribution.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_1, the response approaches a finite plateau as m_0 grows.",
+          "regime": "Large positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * log1p(k1 * m_0) + B * m_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A scaled logarithmic response to m_0 and a linear response to m_1 describe the observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is concave in m_0 when the fitted amplitude is positive, with an adjustable curvature scale.",
+          "regime": "m_0 >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * m_0 + B * m_0 ** 2 + C * m_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic response in m_0 with a linear m_1 contribution approximates the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to m_0 changes linearly with m_0.",
+          "regime": "Observed m_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "34163140fde2f3e1de01ae35b84ff55c9df6872ff0bdad8694821ad077c0f685",
+  "started_at_utc": "2026-12-01T22:53:18.996234+00:00",
+  "ended_at_utc": "2026-12-01T22:53:58.201198+00:00"
+}

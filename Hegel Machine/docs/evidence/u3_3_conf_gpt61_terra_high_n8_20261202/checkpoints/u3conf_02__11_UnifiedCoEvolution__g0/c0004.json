@@ -1,0 +1,141 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "636d304c5886437eb996f159787c4230",
+  "run_id": "faf23bb94e5932ef",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "12e9ec41702fb1c18fc6c535c7ee4a1e6a959d3fbff17974fc7e7d3ab4a783ca",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_faf23bb94e5932ef_c0004_e1b32_3h",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "636d304c5886437eb996f159787c4230",
+      "attempt_uuid": "1abbd2037666411fa7c9f36b3714232a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_01",
+      "base_theory_sha256": "12e9ec41702fb1c18fc6c535c7ee4a1e6a959d3fbff17974fc7e7d3ab4a783ca",
+      "request_sha256": "c1109ed3a8677276917d8fe9fc5a84e6723089672a431ff1bbbe3b56aafe4f93",
+      "known_usage": {
+        "input_tokens": 12372,
+        "cached_input_tokens": 8064,
+        "output_tokens": 989,
+        "scope1_v2_cost_units": 9070.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9070.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3d9deb2f7feda6f470294e1536ab52723675ec96aea525905d61a9725eba4499",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "12f1e2392737906c8e234a1b7f8d967fd042c90e9f79d82dc3066946cf0bfee3",
+  "mode": "live",
+  "prompt_tokens": 12372,
+  "uncached_prompt_tokens": 4308,
+  "cached_tokens": 8064,
+  "completion_tokens": 989,
+  "total_tokens": 13361,
+  "proxy_v1_u_025c_1o": 7313,
+  "proxy_v2_u_010c_4o": 9070,
+  "scope1_v2_cost_units": 9070.4,
+  "wall_ms": 26502.36,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show saturation, motivating a donor-unification candidate. The near-zero intervention in dom_1 indicates a nonzero baseline, so an independently fitted offset saturation law is also proposed in case the donor cannot accommodate it.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "12e9ec41702fb1c18fc6c535c7ee4a1e6a959d3fbff17974fc7e7d3ab4a783ca",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain may share the donor's saturating response form after cross-domain adaptation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite limiting value as r_w increases.",
+          "regime": "r_w above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "12e9ec41702fb1c18fc6c535c7ee4a1e6a959d3fbff17974fc7e7d3ab4a783ca",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * r_w)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "r_w",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response decreases exponentially toward a finite limit with r_w, with a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 as r_w approaches zero and approaches c0 + A at large r_w.",
+          "regime": "r_w near zero and above the observed range"
+        },
+        {
+          "expected_behavior": "Changing r_u at fixed r_w does not systematically change the response.",
+          "regime": "Controlled variation of r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c1109ed3a8677276917d8fe9fc5a84e6723089672a431ff1bbbe3b56aafe4f93",
+  "started_at_utc": "2026-12-01T22:57:27.367519+00:00",
+  "ended_at_utc": "2026-12-01T22:57:53.869898+00:00"
+}

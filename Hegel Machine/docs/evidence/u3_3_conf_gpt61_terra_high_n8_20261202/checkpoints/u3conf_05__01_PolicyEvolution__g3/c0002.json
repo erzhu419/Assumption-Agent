@@ -1,0 +1,261 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "13ce4de63bed473b9ad460dd509757d0",
+  "run_id": "eca8cfb044fade00",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_eca8cfb044fade00_c0002__hta0ciy",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "13ce4de63bed473b9ad460dd509757d0",
+      "attempt_uuid": "da13b5e4572b44a48a6c6811a68ab0fe",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f095082b2df470fd3111cb443d05e19e6a804125811b6969dd301e0178a7bd6b",
+      "known_usage": {
+        "input_tokens": 18028,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2648,
+        "scope1_v2_cost_units": 21362.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21362.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "58ff18cb65688c5c6d19dede7343c5e67c4281421b24eb9e6349ee36932a87c0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4caf4e18d05527dd34a927a80dd7c005864cbcdc32887f7836dfdd5d1f7396db",
+  "mode": "live",
+  "prompt_tokens": 18028,
+  "uncached_prompt_tokens": 9964,
+  "cached_tokens": 8064,
+  "completion_tokens": 2648,
+  "total_tokens": 20676,
+  "proxy_v1_u_025c_1o": 14628,
+  "proxy_v2_u_010c_4o": 21362,
+  "scope1_v2_cost_units": 21362.4,
+  "wall_ms": 59920.08,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "No active donor or domain node exists. The candidates test smooth unimodal responses and alternative ways b_v may affect them, including the extended b_u range in the active-query observations. Their parameters require fitting and verification against both batches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*b_u*exp(-k1*b_u)/(1+k2*b_v)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a unimodal dependence on b_u with suppression by b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed b_v, the response rises and then falls as b_u increases.",
+          "regime": "Nonnegative b_u"
+        },
+        {
+          "expected_behavior": "At fixed b_u, increasing b_v suppresses the response when the fitted amplitude is positive.",
+          "regime": "Observed positive b_v range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*b_u))*exp(-k2*b_u)/(1+k3*b_v)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ],
+        "k3": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating, subsequently declining b_u response is attenuated by b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed b_v, the response eventually declines toward the offset as b_u increases.",
+          "regime": "Large positive b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*b_u))*exp(-k2*b_u-k3*b_v)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ],
+        "k3": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The b_u response is unimodal, with exponential attenuation by b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed b_u, the response approaches the offset as b_v increases.",
+          "regime": "Large positive b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*b_u*exp(-k1*b_u)+B/(1+k2*b_v)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two features contribute separate nonlinear components to the response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The effect of changing b_v is independent of b_u.",
+          "regime": "Within the observed feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f095082b2df470fd3111cb443d05e19e6a804125811b6969dd301e0178a7bd6b",
+  "started_at_utc": "2026-12-01T23:12:17.720427+00:00",
+  "ended_at_utc": "2026-12-01T23:13:14.502058+00:00"
+}

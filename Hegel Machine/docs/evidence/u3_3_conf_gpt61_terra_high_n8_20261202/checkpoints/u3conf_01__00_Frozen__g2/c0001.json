@@ -1,0 +1,200 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "5ab5485f6371408ea829c6e5e90a3c16",
+  "run_id": "52b387ab032a0f3f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_52b387ab032a0f3f_c0001_55h7ogl7",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5ab5485f6371408ea829c6e5e90a3c16",
+      "attempt_uuid": "b321603d8e7f4b55bc45a74588a02d94",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ff12970a09235b0ea8c494d78d2cc568f433be1268f3522ae25f1f1138cb459b",
+      "known_usage": {
+        "input_tokens": 14913,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3014,
+        "scope1_v2_cost_units": 19711.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19711.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "295c3dbf46626c69459dae100770fe567083653ca51a4d8882d6408d3f03c555",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_01__00_Frozen__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d425d66138482089f32213c72326465deed1187ee91dbaff2e2a23d9ce5230e5",
+  "mode": "live",
+  "prompt_tokens": 14913,
+  "uncached_prompt_tokens": 6849,
+  "cached_tokens": 8064,
+  "completion_tokens": 3014,
+  "total_tokens": 17927,
+  "proxy_v1_u_025c_1o": 11879,
+  "proxy_v2_u_010c_4o": 19711,
+  "scope1_v2_cost_units": 19711.4,
+  "wall_ms": 64480.93,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current observations suggest a nonlinear response to p_0 whose magnitude also depends on p_1. The candidates test progressively less restrictive saturating interactions. Historical domains have no active donor nodes, and their summaries alone do not establish a shared two-feature law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * (1 - exp(-k1 * p_0))) * (1 + k2 * p_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          -20.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response to p_0 is scaled by p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1, the response approaches a finite limit as p_0 increases.",
+          "regime": "p_0 above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A + B * p_1 + C * exp(-k1 * p_0) + D * p_1 * exp(-k1 * p_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline and p_1 sensitivity share a saturation rate but have independently fitted amplitudes and offsets.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1, the response approaches a finite limit as p_0 increases.",
+          "regime": "p_0 above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A + B * p_1 + C * exp(-k1 * p_0) + D * p_1 * exp(-k2 * p_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline and p_1 sensitivity can saturate at different rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The p_1 slope changes smoothly with p_0 and approaches a finite limit.",
+          "regime": "p_0 above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ff12970a09235b0ea8c494d78d2cc568f433be1268f3522ae25f1f1138cb459b",
+  "started_at_utc": "2026-12-01T23:20:21.156579+00:00",
+  "ended_at_utc": "2026-12-01T23:21:22.472292+00:00"
+}

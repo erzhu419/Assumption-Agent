@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "8b0629aa2c694e4b97b1162ef062c5d9",
+  "run_id": "514c828063578828",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "dc1b5a47a15ef5a41edb23e9675e63db7b440ae6dd411af3790d411a0d8b8637",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_514c828063578828_c0004_otufbrpv",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8b0629aa2c694e4b97b1162ef062c5d9",
+      "attempt_uuid": "b42a26e8a7ad4cceb8ae2a9dfa52b232",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_01",
+      "base_theory_sha256": "dc1b5a47a15ef5a41edb23e9675e63db7b440ae6dd411af3790d411a0d8b8637",
+      "request_sha256": "f642c2c797e323298fae7b3dfce3c8f2960d9b06069e4d77f83307cce6fae9e0",
+      "known_usage": {
+        "input_tokens": 12354,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1054,
+        "scope1_v2_cost_units": 9312.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9312.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f08b34f7b19dfd40b2c9fbd2c09f04233117b5dab351bfd68cd31ce4e63c2e00",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3f510137adf26a416695c53b3885afb6f81355a09dc727fd0602b2b044f2e846",
+  "mode": "live",
+  "prompt_tokens": 12354,
+  "uncached_prompt_tokens": 4290,
+  "cached_tokens": 8064,
+  "completion_tokens": 1054,
+  "total_tokens": 13408,
+  "proxy_v1_u_025c_1o": 7360,
+  "proxy_v2_u_010c_4o": 9312,
+  "scope1_v2_cost_units": 9312.4,
+  "wall_ms": 30319.5,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response varies smoothly with p_1 and approaches saturation, while the observed p_0 variation shows no comparable systematic effect. The negative response at small positive p_1 calls for an offset, unlike the existing zero-origin donor law. The quadratic-rate alternative allows additional curvature if the simpler exponential fails historical verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "dc1b5a47a15ef5a41edb23e9675e63db7b440ae6dd411af3790d411a0d8b8637",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * p_1)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is an offset saturating exponential of p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 as p_1 approaches zero and approaches A + c0 at large p_1.",
+          "regime": "Nonnegative p_1"
+        },
+        {
+          "expected_behavior": "Changing p_0 while holding p_1 fixed does not change the response.",
+          "regime": "Observed driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "dc1b5a47a15ef5a41edb23e9675e63db7b440ae6dd411af3790d411a0d8b8637",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * p_1 - k2 * p_1 * p_1)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is an offset saturating exponential with a driver-dependent rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 near zero and A + c0 at large p_1.",
+          "regime": "Nonnegative p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f642c2c797e323298fae7b3dfce3c8f2960d9b06069e4d77f83307cce6fae9e0",
+  "started_at_utc": "2026-12-01T22:56:13.872821+00:00",
+  "ended_at_utc": "2026-12-01T22:56:42.679192+00:00"
+}

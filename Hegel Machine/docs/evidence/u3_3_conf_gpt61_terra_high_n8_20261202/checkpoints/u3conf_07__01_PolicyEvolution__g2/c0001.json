@@ -1,0 +1,188 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "739f50dcd170421ba702c0ad82e48c24",
+  "run_id": "482fc5c37079a7be",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_482fc5c37079a7be_c0001_odmxj9gy",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "739f50dcd170421ba702c0ad82e48c24",
+      "attempt_uuid": "66729dbed9754af08310d32b8d0fa8ef",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5457398dfdd689d12cf52bf5b8968cdf124da4682ee0b7993ae09c20bd1bf1bb",
+      "known_usage": {
+        "input_tokens": 14896,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2533,
+        "scope1_v2_cost_units": 17770.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17770.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "57df1ca5edfbaadbcc98eb74465e6756e87520350b240c2971bcdeec493c1356",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1bea3269628650629e47a6c75d1c206f53aa8f084008924aa0eac94c7ace1f81",
+  "mode": "live",
+  "prompt_tokens": 14896,
+  "uncached_prompt_tokens": 6832,
+  "cached_tokens": 8064,
+  "completion_tokens": 2533,
+  "total_tokens": 17429,
+  "proxy_v1_u_025c_1o": 11381,
+  "proxy_v2_u_010c_4o": 17770,
+  "scope1_v2_cost_units": 17770.4,
+  "wall_ms": 53357.44,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has no active node or donor. Its response rises with s_0 and also varies with s_1, with evidence that the effect of s_1 depends on s_0. The first two candidates test compact saturating and sinusoidal forms; the third is a flexible smooth alternative. The unresolved historical domains suggest curved driver responses, but their available previews do not establish a shared law for this two-feature domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0)) + B * s_1 + C * s_0 * s_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response to s_0 combines with an s_0-dependent contribution from s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed s_0, the response varies linearly with s_1, with a slope that changes linearly with s_0.",
+          "regime": "Independent variation of s_1 at fixed s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * sin(k1 * s_0) + B * s_1 + C * s_0 * s_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sinusoidal response to s_0 combines with an s_0-dependent linear response to s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removing the fitted s_1 contribution, the response follows a sinusoidal curve in s_0.",
+          "regime": "Variation of s_0 at fixed s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * s_0 + B * s_0 ** 2 + C * s_0 ** 3 + D * s_1 + E * s_0 * s_1 + F * s_0 ** 2 * s_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "F",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth polynomial response captures curvature in s_0 and its interaction with s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed s_0, the response is linear in s_1; its slope is quadratic in s_0.",
+          "regime": "Independent variation of s_1 across the observed s_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5457398dfdd689d12cf52bf5b8968cdf124da4682ee0b7993ae09c20bd1bf1bb",
+  "started_at_utc": "2026-12-01T23:33:00.652012+00:00",
+  "ended_at_utc": "2026-12-01T23:33:50.834007+00:00"
+}

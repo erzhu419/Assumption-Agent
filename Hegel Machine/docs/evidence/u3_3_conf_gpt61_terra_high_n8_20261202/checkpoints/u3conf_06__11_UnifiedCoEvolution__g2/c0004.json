@@ -1,0 +1,187 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "fdd9ead2fa3d409788cf3425597698a8",
+  "run_id": "765c814aa6c47798",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "2c44ba182c327c9c4af9d1e2a062a2341a1d4f74c11e226a5804011b19874c9b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_765c814aa6c47798_c0004_adteur3a",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fdd9ead2fa3d409788cf3425597698a8",
+      "attempt_uuid": "87c0e5b87b3b4d57952d096824528277",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_06",
+      "base_theory_sha256": "2c44ba182c327c9c4af9d1e2a062a2341a1d4f74c11e226a5804011b19874c9b",
+      "request_sha256": "5d053fba852f53d6ea93121337d6ca134ddeb87afe519344f0be46d2ebfef9da",
+      "known_usage": {
+        "input_tokens": 18737,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1465,
+        "scope1_v2_cost_units": 17339.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17339.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "aa91d9f84bee229147b440b9224a189b3d7909bdf98409c1b6a5c665056ec347",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9f7a2b888ac565e8c62c755f9ad4253deb44bdd0872e836383fbc7f60f013667",
+  "mode": "live",
+  "prompt_tokens": 18737,
+  "uncached_prompt_tokens": 10673,
+  "cached_tokens": 8064,
+  "completion_tokens": 1465,
+  "total_tokens": 20202,
+  "proxy_v1_u_025c_1o": 14154,
+  "proxy_v2_u_010c_4o": 17339,
+  "scope1_v2_cost_units": 17339.4,
+  "wall_ms": 32909.84,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The early dom_0 data rise from near zero, while the extended-range observations show a smooth decline that continues in the historical active query. A saturating rise multiplied by slow decay can explain both regimes without introducing a sharp boundary. The alternatives test reuse of the established concept and a possible baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2c44ba182c327c9c4af9d1e2a062a2341a1d4f74c11e226a5804011b19874c9b",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_30"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * q_m)) * exp(-k2 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          1e-05,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response rises from zero and then decays smoothly at large q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as q_m approaches zero, reaches a maximum, and subsequently decreases.",
+          "regime": "Nonnegative q_m, including values beyond the previously observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2c44ba182c327c9c4af9d1e2a062a2341a1d4f74c11e226a5804011b19874c9b",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_30"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(k1 * q_m) * exp(-k2 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          1e-05,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established saturation concept is modulated by a domain-specific exponential decay.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response initially follows the established saturating shape, but decreases at sufficiently large q_m.",
+          "regime": "Nonnegative q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2c44ba182c327c9c4af9d1e2a062a2341a1d4f74c11e226a5804011b19874c9b",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_30"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * q_m)) * exp(-k2 * q_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          1e-05,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response with exponential decay may also have a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a fitted baseline near zero and after sufficiently large q_m, with a maximum between them.",
+          "regime": "Nonnegative q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5d053fba852f53d6ea93121337d6ca134ddeb87afe519344f0be46d2ebfef9da",
+  "started_at_utc": "2026-12-01T23:07:38.480643+00:00",
+  "ended_at_utc": "2026-12-01T23:08:09.895426+00:00"
+}

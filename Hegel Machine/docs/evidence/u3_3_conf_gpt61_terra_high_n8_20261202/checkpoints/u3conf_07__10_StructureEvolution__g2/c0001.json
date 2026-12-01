@@ -1,0 +1,237 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f692e756e1a14153a869a2bdc7812ecd",
+  "run_id": "5dabc66490e4c018",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5dabc66490e4c018_c0001_s06unabg",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f692e756e1a14153a869a2bdc7812ecd",
+      "attempt_uuid": "1f89c09eef5e47568ff26a6b20bd0bdb",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_04",
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "request_sha256": "b5252e1d21289f6c4327af5fa57843f1f841e4c909e6d955b4a2d8b2da744705",
+      "known_usage": {
+        "input_tokens": 15909,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2621,
+        "scope1_v2_cost_units": 19135.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19135.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "374b0fa8868ef7d7f80f8cfd498f1424ffa1ed8e9b57941b461944aea98bb8a6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1bea3269628650629e47a6c75d1c206f53aa8f084008924aa0eac94c7ace1f81",
+  "mode": "live",
+  "prompt_tokens": 15909,
+  "uncached_prompt_tokens": 7845,
+  "cached_tokens": 8064,
+  "completion_tokens": 2621,
+  "total_tokens": 18530,
+  "proxy_v1_u_025c_1o": 12482,
+  "proxy_v2_u_010c_4o": 19135,
+  "scope1_v2_cost_units": 19135.4,
+  "wall_ms": 54596.55,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current response varies substantially with both inputs, so a direct one-input donor unification is not qualitatively compatible. The candidates reuse the validated c_01 vocabulary for the s_0 dependence while testing alternative forms for the s_1 interaction. The host must fit and verify each candidate; none is asserted to have passed tolerance.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*c_01(s_0) + B*s_1*c_01(s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "s_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows the established saturating-decaying concept, modulated by the second input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The effect of s_1 is proportional to c_01(s_0) and vanishes as s_0 approaches zero.",
+          "regime": "Vary s_1 at fixed s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*c_01(s_0) + B*s_1*(1-exp(-k1*s_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "s_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established concept governs the baseline, while the effect of s_1 rises saturatingly with s_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The sensitivity to s_1 approaches zero near s_0 = 0 and saturates at larger s_0.",
+          "regime": "Vary s_1 across the observed s_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*c_01(k1*s_0) + B*s_1*c_01(k1*s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "s_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An input-scaled version of the established concept is modulated by s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed s_0, the response is affine in s_1, with a sensitivity shaped by the scaled concept.",
+          "regime": "Vary s_1 at fixed s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4809350d7cf2c48e4eba3f4596a5797aaa5d8fcd09fce6b01de232277f24ca4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*c_01(s_0) + B*s_1 + C*s_0*s_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "s_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established concept supplies the baseline, with an affine interaction between the two inputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The sensitivity to s_1 changes linearly with s_0.",
+          "regime": "Vary s_1 at several fixed values of s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b5252e1d21289f6c4327af5fa57843f1f841e4c909e6d955b4a2d8b2da744705",
+  "started_at_utc": "2026-12-01T23:18:41.665666+00:00",
+  "ended_at_utc": "2026-12-01T23:19:34.713190+00:00"
+}

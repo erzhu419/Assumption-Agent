@@ -1,0 +1,266 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "59cf28cc650a47a9858efed2f4026e94",
+  "run_id": "fdccf85c842c9a36",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fdccf85c842c9a36_c0002_ssn9i8lf",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "59cf28cc650a47a9858efed2f4026e94",
+      "attempt_uuid": "fe5451aaef9c4ceeaabfa4ac15a1d460",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "be4d0ecce6e0d6e45635d8574d0ddd23a9204320c13f12b3116a1791bdfdf940",
+      "known_usage": {
+        "input_tokens": 18524,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2728,
+        "scope1_v2_cost_units": 22178.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22178.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7e8a6c8d4fedd371515322a8037f7abed15051f6e8326beff11367bcd9e09c44",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_07__00_Frozen__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0e120db11d34c6fde9ff383fe1f58aaa26bba3ad60042e8f07011815573a172e",
+  "mode": "live",
+  "prompt_tokens": 18524,
+  "uncached_prompt_tokens": 10460,
+  "cached_tokens": 8064,
+  "completion_tokens": 2728,
+  "total_tokens": 21252,
+  "proxy_v1_u_025c_1o": 15204,
+  "proxy_v2_u_010c_4o": 22178,
+  "scope1_v2_cost_units": 22178.4,
+  "wall_ms": 59218.07,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has no active node or donor. Its response becomes more negative as p_0 initially increases, but returns toward the baseline at larger p_0; p_1 appears to modulate the effect. The candidates compare simple smooth attenuation mechanisms across both the current batch and the active-query observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * p_0 * exp(-k1 * p_0) / (1 + k2 * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a damped driver effect attenuated by the second feature, with a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline as p_0 approaches zero and returns toward it at sufficiently large p_0.",
+          "regime": "Small and large p_0"
+        },
+        {
+          "expected_behavior": "At fixed positive p_0, increasing p_1 attenuates the magnitude of the driver effect.",
+          "regime": "Variation in p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * p_0 * exp(-k1 * p_0 - k2 * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both features exponentially attenuate the driver response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The driver effect vanishes near zero and decays at large p_0; increasing p_1 suppresses its magnitude.",
+          "regime": "Positive p_0 and p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * p_0 / ((1 + k1 * p_0 ** 2) * (1 + k2 * p_1)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response has a rationally peaked dependence on the driver and attenuation by the second feature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The driver contribution initially grows and ultimately decreases, while increasing p_1 attenuates it.",
+          "regime": "Positive p_0 and p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A + B * p_1) * p_0 * exp(-k1 * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second feature modulates the amplitude of a damped driver response approximately linearly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_0, response varies linearly with p_1; its sensitivity vanishes as p_0 approaches zero.",
+          "regime": "Variation in p_1 at fixed p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "be4d0ecce6e0d6e45635d8574d0ddd23a9204320c13f12b3116a1791bdfdf940",
+  "started_at_utc": "2026-12-01T23:14:06.744577+00:00",
+  "ended_at_utc": "2026-12-01T23:15:04.419458+00:00"
+}

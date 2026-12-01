@@ -1,0 +1,225 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d5cee1943b8f468188f8d042838ed688",
+  "run_id": "87a42879dd71300c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_87a42879dd71300c_c0001_jmysb_ko",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d5cee1943b8f468188f8d042838ed688",
+      "attempt_uuid": "b0802e5026d84f51b66180b68933536a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "d4bbe8d5d88ea274b37703cf2825e6cb2ec9d47f4fc7bf92f2e4608c6f5fbf76",
+      "known_usage": {
+        "input_tokens": 17746,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2251,
+        "scope1_v2_cost_units": 19492.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19492.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d4383babd402df2f4077004e059d1ad191564f602de134e66df0b9e2f5e86256",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_02__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 17746,
+  "uncached_prompt_tokens": 9682,
+  "cached_tokens": 8064,
+  "completion_tokens": 2251,
+  "total_tokens": 19997,
+  "proxy_v1_u_025c_1o": 13949,
+  "proxy_v2_u_010c_4o": 19492,
+  "scope1_v2_cost_units": 19492.4,
+  "wall_ms": 48914.76,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has no active node or donor. Both features vary across its six observations, so additive, nonlinear, and interacting explanations are proposed as competing hypotheses. The quadratic candidate is a flexible local fallback, not evidence of a global law. Historical domains remain unresolved; their summarized observations do not establish a shared two-input law with this domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * log1p(m_0) + B * m_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a logarithmic effect of m_0 with an additive effect of m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_1, the response changes logarithmically with m_0.",
+          "regime": "Nonnegative m_0 within and beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * log1p(k1 * m_0) + B * exp(-k2 * m_1) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two inputs have independently scaled logarithmic and exponential effects.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_0, the m_1 contribution approaches zero as m_1 increases.",
+          "regime": "Increasing nonnegative m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * log1p(k1 * m_0) + B * m_1 + C * m_0 * m_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The inputs interact, with the effect of m_0 modulated by m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to m_0 depends on m_1.",
+          "regime": "Independent variation of m_0 and m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * m_0 + B * m_1 + C * m_0 * m_1 + D * m_0 ** 2 + E * m_1 ** 2 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic response surface provides a local approximation to the two-input relationship.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response follows a quadratic surface, including a possible interaction between the inputs.",
+          "regime": "Near the observed input range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d4bbe8d5d88ea274b37703cf2825e6cb2ec9d47f4fc7bf92f2e4608c6f5fbf76",
+  "started_at_utc": "2026-12-01T23:13:55.813376+00:00",
+  "ended_at_utc": "2026-12-01T23:14:41.643250+00:00"
+}

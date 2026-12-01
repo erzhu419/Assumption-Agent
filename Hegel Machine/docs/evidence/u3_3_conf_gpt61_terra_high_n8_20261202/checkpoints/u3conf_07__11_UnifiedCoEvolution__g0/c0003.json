@@ -1,0 +1,195 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "bfb7ba07ab7240f9870a9114f8861ef4",
+  "run_id": "c9a720ade1d2df7b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "dd6240ad072cd0bb36ffa9fa3939f89f3dddda4d7da80fa889fc4de935028a2e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c9a720ade1d2df7b_c0003_6r7agwet",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bfb7ba07ab7240f9870a9114f8861ef4",
+      "attempt_uuid": "7e764527d1494b40a0acff6b7de7a9d6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_01",
+      "base_theory_sha256": "dd6240ad072cd0bb36ffa9fa3939f89f3dddda4d7da80fa889fc4de935028a2e",
+      "request_sha256": "db42dcf350dec293d99305cc56f606265c3a5750d91324cf35362ccbb8e37eba",
+      "known_usage": {
+        "input_tokens": 11989,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1457,
+        "scope1_v2_cost_units": 10559.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10559.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f155de3f0115d4e13e76e8b373a2b49df3c0cf652c1d93800fc6686716e8cfb7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3d50ef1f798fae071ea729e23dcb32debc4ebffea59d244490db1c5382404eec",
+  "mode": "live",
+  "prompt_tokens": 11989,
+  "uncached_prompt_tokens": 3925,
+  "cached_tokens": 8064,
+  "completion_tokens": 1457,
+  "total_tokens": 13446,
+  "proxy_v1_u_025c_1o": 7398,
+  "proxy_v2_u_010c_4o": 10559,
+  "scope1_v2_cost_units": 10559.4,
+  "wall_ms": 32479.15,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current response depends primarily on w_q and rises with diminishing slope. Its low-w_q behavior is inconsistent with the donor node's zero-baseline rise under its positive denominator constraints, so independent offset-bearing laws are proposed. The existing dom_0 explanation is left unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "dd6240ad072cd0bb36ffa9fa3939f89f3dddda4d7da80fa889fc4de935028a2e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * exp(-k1 * w_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1e-06,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "w_q",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response approaches a plateau exponentially as w_q increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with diminishing slope toward a finite plateau.",
+          "regime": "Increasing w_q beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "dd6240ad072cd0bb36ffa9fa3939f89f3dddda4d7da80fa889fc4de935028a2e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * w_q / (1 + k1 * w_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1e-06,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "w_q",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a saturating rational curve with a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite asymptote as w_q increases.",
+          "regime": "Increasing w_q beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "dd6240ad072cd0bb36ffa9fa3939f89f3dddda4d7da80fa889fc4de935028a2e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * w_q + B * w_q ** 2 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "w_q",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic approximation captures the observed concave response over the measured range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response follows a parabola rather than approaching a finite plateau.",
+          "regime": "w_q beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "db42dcf350dec293d99305cc56f606265c3a5750d91324cf35362ccbb8e37eba",
+  "started_at_utc": "2026-12-01T22:54:58.124773+00:00",
+  "ended_at_utc": "2026-12-01T22:55:29.101345+00:00"
+}

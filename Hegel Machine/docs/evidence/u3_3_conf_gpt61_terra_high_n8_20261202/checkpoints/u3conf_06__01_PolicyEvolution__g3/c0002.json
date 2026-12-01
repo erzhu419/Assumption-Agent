@@ -1,0 +1,261 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "8387c435a9f2496ab091a47001c6d319",
+  "run_id": "52867c725c99ea5b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_52867c725c99ea5b_c0002_x7djgec4",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8387c435a9f2496ab091a47001c6d319",
+      "attempt_uuid": "e9367761033247d7b753c536084084a0",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "30b089d7f0177eed114a00a3b16b131b54f581375e11ba95dd689287899570c1",
+      "known_usage": {
+        "input_tokens": 18100,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2566,
+        "scope1_v2_cost_units": 21106.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21106.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bca7db2f831b3327b2027de699b4ab51cf3ca866812f3da791d3723dad505945",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2464fd3820ac3b02472a9218f01d1097d48b2ca2d6c7089fbc71bf77f99250e4",
+  "mode": "live",
+  "prompt_tokens": 18100,
+  "uncached_prompt_tokens": 10036,
+  "cached_tokens": 8064,
+  "completion_tokens": 2566,
+  "total_tokens": 20666,
+  "proxy_v1_u_025c_1o": 14618,
+  "proxy_v2_u_010c_4o": 21106,
+  "scope1_v2_cost_units": 21106.4,
+  "wall_ms": 56355.53,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has no active node or donor. Its observations vary with both features, while the extended-range points suggest that at least one effect may saturate. The candidates test alternative smooth additive responses against both the current batch and the historical active query. A baseline is retained because the response near the origin is not observed. Historical domains have unresolved debt but do not establish a sufficiently specific shared two-feature law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*tanh(k1*v_a)+B*tanh(k2*v_b)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines saturating effects of both observed features with a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_b, the response approaches a finite limit as v_a increases; at fixed v_a, it likewise approaches a finite limit as v_b increases.",
+          "regime": "Values beyond the observed positive feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*tanh(k1*v_a)+B*tanh(k2*v_b)+C*v_a+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response has two saturating components and a possible gradual drift in v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_b, the response eventually follows the fitted linear drift in v_a after its saturating component levels off.",
+          "regime": "Large positive v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*tanh(k1*v_a)+B*log1p(k2*v_b)+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The v_a effect saturates while the v_b effect follows a logarithmic response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_a, the response changes approximately logarithmically with sufficiently large v_b.",
+          "regime": "Large positive v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*tanh(k1*v_a)+B*(1-exp(-k2*v_b))+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The v_a effect saturates while the v_b effect follows a saturating exponential.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_a, the response approaches its large-v_b limit exponentially.",
+          "regime": "Large positive v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "30b089d7f0177eed114a00a3b16b131b54f581375e11ba95dd689287899570c1",
+  "started_at_utc": "2026-12-01T23:00:07.802120+00:00",
+  "ended_at_utc": "2026-12-01T23:01:00.497741+00:00"
+}

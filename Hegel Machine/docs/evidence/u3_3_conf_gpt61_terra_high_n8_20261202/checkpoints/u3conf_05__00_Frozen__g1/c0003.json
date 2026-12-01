@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "abf639bf1d134ac6b66102401ed3713a",
+  "run_id": "0632c4edf04bcee6",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "fa933422c06ddc75071629db92f28ed811695a66ccecfd2c2b167b1d8e0a4b6d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0632c4edf04bcee6_c0003_56uk40fr",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "abf639bf1d134ac6b66102401ed3713a",
+      "attempt_uuid": "f840e39ae2d64355b6a8559cb54c5b6d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_03",
+      "base_theory_sha256": "fa933422c06ddc75071629db92f28ed811695a66ccecfd2c2b167b1d8e0a4b6d",
+      "request_sha256": "d63b114a4bbe749d6d2091e79780154287c5017edca7c7ce70851a71bd2cb764",
+      "known_usage": {
+        "input_tokens": 13880,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1829,
+        "scope1_v2_cost_units": 13938.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13938.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5b6c2c3dea969a3af71f66abacffeb6617fb76b759b608cc947bd84c89d34b53",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_05__00_Frozen__g1/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "acdc640316e74bf8083b4d14d8c7cb9dd10a5c266f32dcd7359a28ecb7915ea2",
+  "mode": "live",
+  "prompt_tokens": 13880,
+  "uncached_prompt_tokens": 5816,
+  "cached_tokens": 8064,
+  "completion_tokens": 1829,
+  "total_tokens": 15709,
+  "proxy_v1_u_025c_1o": 9661,
+  "proxy_v2_u_010c_4o": 13938,
+  "scope1_v2_cost_units": 13938.4,
+  "wall_ms": 39595.66,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current response rises smoothly with v_b, while the historical domains show curved responses to their respective drivers. An exponential with linear drift is a plausible shared family, but reuse of the existing donor is unverified. The independent specializations test a simpler saturating law for the current domain and candidate laws for the unresolved historical domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "fa933422c06ddc75071629db92f28ed811695a66ccecfd2c2b167b1d8e0a4b6d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_9"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing exponential-relaxation and drift form may also describe the current domain after domain-specific calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A recalibrated exponential-drift law explains the current response within tolerance.",
+          "regime": "The observed v_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "fa933422c06ddc75071629db92f28ed811695a66ccecfd2c2b167b1d8e0a4b6d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * (1 - exp(-k * v_b))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The current response rises toward a saturation level with v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite plateau as v_b increases and approaches zero as v_b approaches zero.",
+          "regime": "Nonnegative v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "fa933422c06ddc75071629db92f28ed811695a66ccecfd2c2b167b1d8e0a4b6d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * p_0)) + B * p_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response combines saturating growth with a linear drift in p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A single smooth curve explains both the initial rise and the high-p_0 intervention batch.",
+          "regime": "The historical p_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "fa933422c06ddc75071629db92f28ed811695a66ccecfd2c2b167b1d8e0a4b6d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * exp(-k * k_b) + B * k_b + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "k_b",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response follows a saturating exponential with an offset and possible linear drift in k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response follows a smooth curve in k_b without requiring dependence on k_a.",
+          "regime": "The historical k_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d63b114a4bbe749d6d2091e79780154287c5017edca7c7ce70851a71bd2cb764",
+  "started_at_utc": "2026-12-01T23:28:29.871082+00:00",
+  "ended_at_utc": "2026-12-01T23:29:07.837640+00:00"
+}

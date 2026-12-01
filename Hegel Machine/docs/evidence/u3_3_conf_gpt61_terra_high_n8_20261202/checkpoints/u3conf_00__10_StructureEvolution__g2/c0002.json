@@ -1,0 +1,250 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "ae1008f29b29414c80655188cbd91355",
+  "run_id": "0bd23659e9fe68bc",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "9f04ee9b1970e4b586a0c7380633cc911ff43708b57738c1e47dc784b09e4f9f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0bd23659e9fe68bc_c0002_ybvjezs1",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ae1008f29b29414c80655188cbd91355",
+      "attempt_uuid": "adf7efeef9664ef4823264192a4b7292",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_04",
+      "base_theory_sha256": "9f04ee9b1970e4b586a0c7380633cc911ff43708b57738c1e47dc784b09e4f9f",
+      "request_sha256": "1b6703df93e991bd53bb4f0e8b006c581a8aa5eb22a3bbd5c3869afa7d80491f",
+      "known_usage": {
+        "input_tokens": 16285,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2388,
+        "scope1_v2_cost_units": 18579.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18579.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "92c3ee24a2bbd4ab4b8d1a02069ec53bcf61d4c1c843f30524a90c5cf758991e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "30d9a0fda841b50e7e9872126590d6631e6130523437e5a64afb2d6aed3fb5cb",
+  "mode": "live",
+  "prompt_tokens": 16285,
+  "uncached_prompt_tokens": 8221,
+  "cached_tokens": 8064,
+  "completion_tokens": 2388,
+  "total_tokens": 18673,
+  "proxy_v1_u_025c_1o": 12625,
+  "proxy_v2_u_010c_4o": 18579,
+  "scope1_v2_cost_units": 18579.4,
+  "wall_ms": 52851.48,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain varies with both inputs, unlike the established single-driver domains, so a modulated two-input law is tested rather than a direct donor transfer. The unresolved historical domains exhibit negative saturating responses compatible with scaled and shifted reuse of c_01; their proposed fits remain subject to verification against all their historical observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9f04ee9b1970e4b586a0c7380633cc911ff43708b57738c1e47dc784b09e4f9f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(s * v_a) + B * v_b + C * v_a * v_b + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_a",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a saturating contribution from v_a with a v_b effect modulated by v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_a, the response is affine in v_b, with a slope that changes linearly with v_a.",
+          "regime": "Vary v_b at several fixed values of v_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "9f04ee9b1970e4b586a0c7380633cc911ff43708b57738c1e47dc784b09e4f9f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(s * v_a) + B * v_b + C * c_01(s * v_a) * v_b + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_a",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The v_b effect is modulated by the same saturating mechanism that governs v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The v_b slope approaches a finite limit as v_a increases.",
+          "regime": "Vary v_b at fixed, progressively larger v_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "9f04ee9b1970e4b586a0c7380633cc911ff43708b57738c1e47dc784b09e4f9f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "k_a",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The negative response in dom_2 is an affine adaptation of the established saturation concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases toward a finite asymptote as k_a increases and is insensitive to k_b.",
+          "regime": "Extend k_a beyond its historical range while varying k_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "9f04ee9b1970e4b586a0c7380633cc911ff43708b57738c1e47dc784b09e4f9f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_b",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The negative response in dom_3 is an affine adaptation of the established saturation concept driven by g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite negative asymptote as g_b increases and is insensitive to g_a.",
+          "regime": "Extend g_b beyond its observed range while varying g_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1b6703df93e991bd53bb4f0e8b006c581a8aa5eb22a3bbd5c3869afa7d80491f",
+  "started_at_utc": "2026-12-01T22:57:54.303284+00:00",
+  "ended_at_utc": "2026-12-01T22:58:45.591840+00:00"
+}

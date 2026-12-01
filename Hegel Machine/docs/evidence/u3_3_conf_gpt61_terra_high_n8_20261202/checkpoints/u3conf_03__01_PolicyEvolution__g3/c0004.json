@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "f46c150431a341aa886eda1cffbe260e",
+  "run_id": "7519a553e3947d42",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_09",
+  "step_index": 9,
+  "domain": "dom_7",
+  "base_theory_sha256": "a177aed07971e6cc9765729e7a5dd0fa3f146b2594dc50a74e613bb219b990de",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7519a553e3947d42_c0004_20i8zxdl",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f46c150431a341aa886eda1cffbe260e",
+      "attempt_uuid": "f695d520f2a944639e7b3386e6860399",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_09",
+      "base_theory_sha256": "a177aed07971e6cc9765729e7a5dd0fa3f146b2594dc50a74e613bb219b990de",
+      "request_sha256": "9a602122d143673159026814be1c0578ed6feea6c17c76537ddef0467de83240",
+      "known_usage": {
+        "input_tokens": 19992,
+        "cached_input_tokens": 8064,
+        "output_tokens": 739,
+        "scope1_v2_cost_units": 15690.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15690.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "777a145ae7e104d6b9eb0eaa138ed489f9ab1028a1f0d3a6591d6910dd8137c8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g3/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3159ca2d901142e864b930a78aa6bef62817b0f8b10649cbee94c5af886edece",
+  "mode": "live",
+  "prompt_tokens": 19992,
+  "uncached_prompt_tokens": 11928,
+  "cached_tokens": 8064,
+  "completion_tokens": 739,
+  "total_tokens": 20731,
+  "proxy_v1_u_025c_1o": 14683,
+  "proxy_v2_u_010c_4o": 15690,
+  "scope1_v2_cost_units": 15690.4,
+  "wall_ms": 23310.31,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current data show repeated sign changes and similar positive and negative extrema, while the earlier observations near zero follow an approximately linear slope. A sine law accounts for both regimes without a sharp boundary. The baseline-free form is listed first because the historical near-zero observations are consistent with a zero intercept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a177aed07971e6cc9765729e7a5dd0fa3f146b2594dc50a74e613bb219b990de",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_10"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a sinusoidal function of q_m; the earlier linear fit is its small-q_m limit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response oscillates around zero with approximately constant amplitude, independently of q_n.",
+          "regime": "Across the observed q_m range and beyond"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a177aed07971e6cc9765729e7a5dd0fa3f146b2594dc50a74e613bb219b990de",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_10"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * q_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sinusoidal response with a fitted baseline explains both batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response oscillates around a constant baseline and approaches that baseline as q_m approaches zero.",
+          "regime": "Across the observed q_m range and near zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9a602122d143673159026814be1c0578ed6feea6c17c76537ddef0467de83240",
+  "started_at_utc": "2026-12-01T23:32:16.929976+00:00",
+  "ended_at_utc": "2026-12-01T23:32:38.662777+00:00"
+}

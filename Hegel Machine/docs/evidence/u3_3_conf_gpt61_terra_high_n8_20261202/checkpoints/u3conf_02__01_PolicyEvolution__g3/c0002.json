@@ -1,0 +1,246 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "e77a767b21d6455ab573b6f342a383e4",
+  "run_id": "31220803dac7efb5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_31220803dac7efb5_c0002_wnunifr5",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e77a767b21d6455ab573b6f342a383e4",
+      "attempt_uuid": "ded5e4400cc94e8dab321bb32eb25501",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f45b8ab5c509227031f073d4b201c1624d76b903bab8a7ecd7d41d14e1bbd8ba",
+      "known_usage": {
+        "input_tokens": 18079,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3045,
+        "scope1_v2_cost_units": 23001.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23001.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "080674ce5c847c9164f68735a5a728d4ad0cba9ffbdbc6cc9386a20d9b446662",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 18079,
+  "uncached_prompt_tokens": 10015,
+  "cached_tokens": 8064,
+  "completion_tokens": 3045,
+  "total_tokens": 21124,
+  "proxy_v1_u_025c_1o": 15076,
+  "proxy_v2_u_010c_4o": 23001,
+  "scope1_v2_cost_units": 23001.4,
+  "wall_ms": 65292.45,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "No active donor or current-domain theory is available. The observations show an increasing response at moderate m_0, lower responses at large m_0, and substantial variation with m_1. The candidates test a saturating-and-declining driver law, alternative m_1 dependence, and interactions. The historical domains have no active theories, and their summaries alone do not establish a shared law with dom_6.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) + B * m_0 + C * m_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a saturating, eventually declining effect of m_0 with an additive effect of m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_1, the response approaches a maximum and then declines if the fitted linear m_0 coefficient is negative.",
+          "regime": "Extending m_0 beyond the observed range"
+        },
+        {
+          "expected_behavior": "At fixed m_0, response differences are proportional to differences in m_1.",
+          "regime": "Varying m_1 at fixed m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) + B * m_0 + C * log1p(m_1) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating effect of m_0 and a potentially nonlinear effect of m_1 jointly determine the response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_0, the m_1 effect follows a saturating logarithmic curve.",
+          "regime": "Varying m_1 over an extended positive range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) + B * m_0 + C * m_1 + D * m_0 * m_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The effect of m_1 changes with m_0 while the m_0 response saturates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to m_1 changes linearly with m_0.",
+          "regime": "Varying m_1 at several fixed values of m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) + B * m_0 + C * m_1 + D * m_1 ** 2 + E * m_0 * m_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a smooth interaction between a saturating m_0 effect and a curved m_1 effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The effect of m_1 can curve and vary with m_0; held-out measurements can distinguish this from an additive law.",
+          "regime": "Independent variation of both features"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f45b8ab5c509227031f073d4b201c1624d76b903bab8a7ecd7d41d14e1bbd8ba",
+  "started_at_utc": "2026-12-01T22:53:58.369711+00:00",
+  "ended_at_utc": "2026-12-01T22:55:00.670533+00:00"
+}

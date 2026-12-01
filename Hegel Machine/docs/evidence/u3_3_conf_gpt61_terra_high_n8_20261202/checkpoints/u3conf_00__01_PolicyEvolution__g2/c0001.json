@@ -1,0 +1,209 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "bf59e2dbf3c040a4899e14104bebe6ef",
+  "run_id": "caa6697dedcef2ab",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_caa6697dedcef2ab_c0001_6k0_wy9p",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bf59e2dbf3c040a4899e14104bebe6ef",
+      "attempt_uuid": "5879f94f72a14d9f88764c814f481b27",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c269e46418cd68f118138190a1a14d905b05ed32c758b66c86dd8b79e52cbd14",
+      "known_usage": {
+        "input_tokens": 14905,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2235,
+        "scope1_v2_cost_units": 16587.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16587.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "38f100c31c86ff2bb594d2e4b39a121f72f243818f9e115ede80de4ca7916c2b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "30d9a0fda841b50e7e9872126590d6631e6130523437e5a64afb2d6aed3fb5cb",
+  "mode": "live",
+  "prompt_tokens": 14905,
+  "uncached_prompt_tokens": 6841,
+  "cached_tokens": 8064,
+  "completion_tokens": 2235,
+  "total_tokens": 17140,
+  "proxy_v1_u_025c_1o": 11092,
+  "proxy_v2_u_010c_4o": 16587,
+  "scope1_v2_cost_units": 16587.4,
+  "wall_ms": 47467.93,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current observations suggest a saturating dependence on v_a and a v_b effect that strengthens with v_a. Exponential and hyperbolic-tangent baselines are competing smooth hypotheses. The historical dom_0 preview independently suggests exponential saturation, but its full history must be verified by the host.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*(1-exp(-k1*v_a))+B*v_b+C*v_a*v_b+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_a",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a saturating effect of v_a with an effect of v_b that varies linearly with v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_b, the saturating component approaches a plateau as v_a increases; the interaction contribution remains linear in v_a.",
+          "regime": "Increasing v_a"
+        },
+        {
+          "expected_behavior": "The response is affine in v_b, with a slope that changes linearly with v_a.",
+          "regime": "Varying v_b at fixed v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*tanh(k1*v_a)+B*v_b+C*v_a*v_b+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_a",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A hyperbolic-tangent saturation provides an alternative smooth baseline with the same interaction structure.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The v_b slope is affine in v_a, while the baseline saturates as v_a increases.",
+          "regime": "Varying both features"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*m_0))+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_0 observations may follow a saturating exponential response to m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite plateau and is independent of m_1.",
+          "regime": "Increasing m_0 across the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c269e46418cd68f118138190a1a14d905b05ed32c758b66c86dd8b79e52cbd14",
+  "started_at_utc": "2026-12-01T23:09:32.656765+00:00",
+  "ended_at_utc": "2026-12-01T23:10:18.562638+00:00"
+}

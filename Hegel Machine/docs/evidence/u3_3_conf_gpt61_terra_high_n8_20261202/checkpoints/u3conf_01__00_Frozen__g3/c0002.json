@@ -1,0 +1,278 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "6a421d29b8a44437b68d1cd2a83b8820",
+  "run_id": "a7f5964c6821d638",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a7f5964c6821d638_c0002_27ixhfx2",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6a421d29b8a44437b68d1cd2a83b8820",
+      "attempt_uuid": "067ee8ac43c94c619ffa0e4082e92d7f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "d72b0df0c297e98973adf50100afdece0adad71e2f8fe9db4a99af5f363242c9",
+      "known_usage": {
+        "input_tokens": 18032,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2503,
+        "scope1_v2_cost_units": 20786.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20786.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "80aa235d1d73d9e2134bebbf4e61649b0d2441a5c205841d961fb8e2d753bc21",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_01__00_Frozen__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7827b3279002d073a5e7e8df9ccc5d96441188c8ead2c432860b38ab47911c45",
+  "mode": "live",
+  "prompt_tokens": 18032,
+  "uncached_prompt_tokens": 9968,
+  "cached_tokens": 8064,
+  "completion_tokens": 2503,
+  "total_tokens": 20535,
+  "proxy_v1_u_025c_1o": 14487,
+  "proxy_v2_u_010c_4o": 20786,
+  "scope1_v2_cost_units": 20786.4,
+  "wall_ms": 55090.34,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 observations show a smooth rise followed by a long decline. The current domain may share that qualitative response shape, while its variation with g_b suggests a second, attenuating factor. Exponential and rational attenuation, with and without a baseline, are competing hypotheses; all must be checked against the active-query observations as well as the current batch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * g_a)) * exp(-k2 * g_a - k3 * g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ],
+        "k3": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises and then decays with g_a, with multiplicative attenuation by g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_b, the response approaches zero as g_a approaches zero, rises to a maximum, and then decreases.",
+          "regime": "Nonnegative g_a"
+        },
+        {
+          "expected_behavior": "At fixed g_a, increasing g_b reduces the response exponentially.",
+          "regime": "Observed g_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * g_a)) * exp(-k2 * g_a - k3 * g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ],
+        "k3": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise-and-decay response has a fitted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_b, the response approaches the fitted baseline as g_a approaches zero.",
+          "regime": "Small nonnegative g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * g_a)) * exp(-k2 * g_a) / (1 + k3 * g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ],
+        "k3": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a rise-and-decay law with rational attenuation by g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_a, the reciprocal response is affine in g_b.",
+          "regime": "Nonnegative g_a and g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * g_a)) * exp(-k2 * g_a) / (1 + k3 * g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ],
+        "k3": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a rise-and-decay law with rational attenuation and a fitted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_a, the reciprocal response after baseline subtraction is affine in g_b.",
+          "regime": "Nonnegative g_a and g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d72b0df0c297e98973adf50100afdece0adad71e2f8fe9db4a99af5f363242c9",
+  "started_at_utc": "2026-12-01T23:29:57.299699+00:00",
+  "ended_at_utc": "2026-12-01T23:30:50.792814+00:00"
+}

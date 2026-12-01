@@ -1,0 +1,231 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "ed7aade68f5a4616a8986fccd7aa319d",
+  "run_id": "77aa2e40e8ed5103",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "dc10abde90a5bcb7d2d0a196100a55df79cebe702b49231846598967f87b4150",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_77aa2e40e8ed5103_c0002_b_r98e9k",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ed7aade68f5a4616a8986fccd7aa319d",
+      "attempt_uuid": "9f64b2da9eba441080c082de45659f45",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_04",
+      "base_theory_sha256": "dc10abde90a5bcb7d2d0a196100a55df79cebe702b49231846598967f87b4150",
+      "request_sha256": "63a1edd7d4d2fb658d124bc715e923b7c7c1af148bd7933b0028bbaa54ffec77",
+      "known_usage": {
+        "input_tokens": 16271,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2869,
+        "scope1_v2_cost_units": 20489.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20489.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a81910012b93ff7628d42d5e36c5ebe0b6d7ae736cadf92e1e9929d36011e6b4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d425d66138482089f32213c72326465deed1187ee91dbaff2e2a23d9ce5230e5",
+  "mode": "live",
+  "prompt_tokens": 16271,
+  "uncached_prompt_tokens": 8207,
+  "cached_tokens": 8064,
+  "completion_tokens": 2869,
+  "total_tokens": 19140,
+  "proxy_v1_u_025c_1o": 13092,
+  "proxy_v2_u_010c_4o": 20489,
+  "scope1_v2_cost_units": 20489.4,
+  "wall_ms": 59266.38,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 data vary with both features, so a direct univariate donor transfer is not qualitatively sufficient. The leading candidate reuses the established c_01 shape while allowing p_1 to modulate its amplitude; the near-zero active query motivates testing an offset as well as the more parsimonious zero-baseline alternative. Separate historical candidates test whether c_01 also resolves the univariate patterns in dom_2 and dom_3.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "dc10abde90a5bcb7d2d0a196100a55df79cebe702b49231846598967f87b4150",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(k1 * p_0) + B * p_1 * c_01(k1 * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 response is a scaled c_01 response to p_0, modulated affinely by p_1, with a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The effect of p_1 varies in proportion to the c_01 response to p_0.",
+          "regime": "Vary p_1 at fixed p_0"
+        },
+        {
+          "expected_behavior": "The response approaches the fitted baseline independently of p_1.",
+          "regime": "p_0 approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "dc10abde90a5bcb7d2d0a196100a55df79cebe702b49231846598967f87b4150",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(k1 * p_0) + B * p_1 * c_01(k1 * p_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 response follows a p_1-modulated c_01 response without an independent baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for all finite p_1.",
+          "regime": "p_0 approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "dc10abde90a5bcb7d2d0a196100a55df79cebe702b49231846598967f87b4150",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 observations are an affine adaptation of c_01 driven by s_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response follows the same rise-and-decay shape as c_01 after input and output scaling.",
+          "regime": "Across the observed s_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "dc10abde90a5bcb7d2d0a196100a55df79cebe702b49231846598967f87b4150",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * m_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_3 observations may share the c_01 rise-and-decay form with a negative output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response eventually turns upward after reaching a minimum as m_1 increases.",
+          "regime": "m_1 beyond the observed rising branch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "63a1edd7d4d2fb658d124bc715e923b7c7c1af148bd7933b0028bbaa54ffec77",
+  "started_at_utc": "2026-12-01T22:50:27.840698+00:00",
+  "ended_at_utc": "2026-12-01T22:51:25.598810+00:00"
+}

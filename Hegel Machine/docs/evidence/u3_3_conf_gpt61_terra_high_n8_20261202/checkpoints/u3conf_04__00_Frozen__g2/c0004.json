@@ -1,0 +1,239 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "69ed099c5e654a3681e20141f34b6c21",
+  "run_id": "f545f51445d88b91",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f545f51445d88b91_c0004_y0k2l1rr",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "69ed099c5e654a3681e20141f34b6c21",
+      "attempt_uuid": "b5a9f32708054156ac8e1ed597ea14a3",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_05",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5cd47449f4692d87c6e5d475c8e0ffd1b010e5b2c402c416677d0b5329b15c32",
+      "known_usage": {
+        "input_tokens": 16032,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3121,
+        "scope1_v2_cost_units": 21258.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21258.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ea07f21a19a6cc6f1952ef9fab467718bc0af0d2b280ce600088aa9fbaf4f23d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_04__00_Frozen__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2c7423354d2f1012260e2cfc6ad28d2450dca0aeb424126c0031c64f35323f06",
+  "mode": "live",
+  "prompt_tokens": 16032,
+  "uncached_prompt_tokens": 7968,
+  "cached_tokens": 8064,
+  "completion_tokens": 3121,
+  "total_tokens": 19153,
+  "proxy_v1_u_025c_1o": 13105,
+  "proxy_v2_u_010c_4o": 21258,
+  "scope1_v2_cost_units": 21258.4,
+  "wall_ms": 63623.73,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has no active donor or existing node. The data suggest a saturating response to w_q modulated by w_r, while the apparent effect of w_p is not established. The candidates test increasingly flexible smooth interactions, including an offset only in the most general form; the host must check them against both the current observations and the active-query history.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B*w_r)*tanh(k1*w_q)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": -100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a saturating function of w_q whose amplitude varies linearly with w_r.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as w_q approaches zero and saturates with increasing w_q at fixed w_r.",
+          "regime": "Fixed w_r"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A*tanh(k1*w_q) + B*w_r*tanh(k2*w_q)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": -100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline and w_r-dependent responses saturate at potentially different rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as w_q approaches zero; the effect of w_r changes smoothly with w_q.",
+          "regime": "Varying w_q at fixed w_r"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B*w_r + C*w_r**2)*tanh(k1*w_q)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": -100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturated amplitude has a quadratic dependence on w_r.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed w_q, the response varies quadratically with w_r.",
+          "regime": "Varying w_r at fixed w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A*tanh(k1*w_q) + B*w_r*tanh(k2*w_q) + C*w_r**2*tanh(k2*w_q) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": -100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a saturating w_q contribution with a smooth interaction between w_q and w_r and an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The interaction changes smoothly with w_q and vanishes as w_q approaches zero.",
+          "regime": "Fixed w_r near w_q = 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5cd47449f4692d87c6e5d475c8e0ffd1b010e5b2c402c416677d0b5329b15c32",
+  "started_at_utc": "2026-12-01T22:52:13.424036+00:00",
+  "ended_at_utc": "2026-12-01T22:53:13.497453+00:00"
+}

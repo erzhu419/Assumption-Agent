@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "2310ca7f7329446fad76012dd2a375a5",
+  "run_id": "6434263a2c683644",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "81ba78558c951e4587f88fc96927387b4fccaa9a7cd1470dc88f9f8820c8dca1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6434263a2c683644_c0005_12z7tbu8",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2310ca7f7329446fad76012dd2a375a5",
+      "attempt_uuid": "709ef06e1e904d43b59041d56a8d40bc",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_06",
+      "base_theory_sha256": "81ba78558c951e4587f88fc96927387b4fccaa9a7cd1470dc88f9f8820c8dca1",
+      "request_sha256": "323512e3f2162f0326cc6831d5fb19fabf8c338802ea3e343e8085a557a22cd5",
+      "known_usage": {
+        "input_tokens": 17288,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1784,
+        "scope1_v2_cost_units": 17166.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17166.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "25e5dab6e4fff0ff3a02664805dfa63e264c222a63dcdf49363c6cf0241fd7a6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_03__00_Frozen__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f6552901361737174ffa783594784d6c40c443461bf8b673e6073228c54a0317",
+  "mode": "live",
+  "prompt_tokens": 17288,
+  "uncached_prompt_tokens": 9224,
+  "cached_tokens": 8064,
+  "completion_tokens": 1784,
+  "total_tokens": 19072,
+  "proxy_v1_u_025c_1o": 13024,
+  "proxy_v2_u_010c_4o": 17166,
+  "scope1_v2_cost_units": 17166.4,
+  "wall_ms": 38578.53,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The early dom_0 observations rise rapidly, while the current observations decline smoothly; the b_v intervention supports excluding b_v. A saturating rise multiplied by exponential decay explains both regimes with a single smooth law. The other unresolved domains show similar rising and flattening behavior, making a reusable rise-and-decay concept plausible, though their limited ranges do not establish a common decay shape.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "81ba78558c951e4587f88fc96927387b4fccaa9a7cd1470dc88f9f8820c8dca1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u)) * exp(-k2 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero and then decays as b_u increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as b_u approaches zero and declines toward zero at large b_u.",
+          "regime": "Small and large nonnegative b_u"
+        },
+        {
+          "expected_behavior": "Changing b_v at fixed b_u has no systematic effect.",
+          "regime": "Interventions on b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "81ba78558c951e4587f88fc96927387b4fccaa9a7cd1470dc88f9f8820c8dca1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u)) * exp(-k2 * b_u) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a rise-and-decay law with a possible baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline at both small and very large b_u.",
+          "regime": "Limits of nonnegative b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "81ba78558c951e4587f88fc96927387b4fccaa9a7cd1470dc88f9f8820c8dca1",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable rise-and-decay response may describe the unimodal domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response rises from zero, peaks, and then decays.",
+          "regime": "Nonnegative input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-k2 * __a0)",
+        "parameter_names": [
+          "k2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k2": [
+            0.001,
+            20.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay"
+    },
+    {
+      "base_theory_sha256": "81ba78558c951e4587f88fc96927387b4fccaa9a7cd1470dc88f9f8820c8dca1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(k1 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response is a scaled rise-and-decay response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is independent of b_v and declines after its peak.",
+          "regime": "Observed b_u range and interventions on b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "323512e3f2162f0326cc6831d5fb19fabf8c338802ea3e343e8085a557a22cd5",
+  "started_at_utc": "2026-12-01T23:02:33.569073+00:00",
+  "ended_at_utc": "2026-12-01T23:03:10.642002+00:00"
+}

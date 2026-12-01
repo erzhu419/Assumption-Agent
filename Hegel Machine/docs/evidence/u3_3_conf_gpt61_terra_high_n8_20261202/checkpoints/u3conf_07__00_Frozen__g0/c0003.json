@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "ac8fac696310495285820efb6b9e2a2d",
+  "run_id": "ebef7074a9963dc8",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "681f4a0c61dd004c4e81e11e7b488277233c24b6cabececd701c6ee92de2bd35",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ebef7074a9963dc8_c0003_q4k0s7rn",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ac8fac696310495285820efb6b9e2a2d",
+      "attempt_uuid": "dd4300c1a2bb4272ba7d06f8c4b0da99",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_01",
+      "base_theory_sha256": "681f4a0c61dd004c4e81e11e7b488277233c24b6cabececd701c6ee92de2bd35",
+      "request_sha256": "c9f9e44c7a82cee64ee4cbfcf3892b49dc193ff52143d31e1c06cdfbd73d285d",
+      "known_usage": {
+        "input_tokens": 11963,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1162,
+        "scope1_v2_cost_units": 9353.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9353.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9828afb96e8afc47c050aa08dc79bd9406b070b5f5c4d54563ae3810ce12929d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_07__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3d50ef1f798fae071ea729e23dcb32debc4ebffea59d244490db1c5382404eec",
+  "mode": "live",
+  "prompt_tokens": 11963,
+  "uncached_prompt_tokens": 3899,
+  "cached_tokens": 8064,
+  "completion_tokens": 1162,
+  "total_tokens": 13125,
+  "proxy_v1_u_025c_1o": 7077,
+  "proxy_v2_u_010c_4o": 9353,
+  "scope1_v2_cost_units": 9353.4,
+  "wall_ms": 30671.51,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response primarily tracks w_q and is concave over the sampled range. The donor provides a qualitatively compatible saturating mechanism, while the low-w_q observations also motivate testing an offset. The plateau and damped alternatives make distinct extrapolations; historical observations remain subject to host verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "681f4a0c61dd004c4e81e11e7b488277233c24b6cabececd701c6ee92de2bd35",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain may share the donor's damped saturating response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises at low driver values and eventually declines.",
+          "regime": "Increasing w_q beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "681f4a0c61dd004c4e81e11e7b488277233c24b6cabececd701c6ee92de2bd35",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*w_q))+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a saturating function of w_q with an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite plateau.",
+          "regime": "Increasing w_q beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "681f4a0c61dd004c4e81e11e7b488277233c24b6cabececd701c6ee92de2bd35",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*w_q))*exp(-k2*w_q)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is an offset, exponentially damped saturating function of w_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response eventually declines toward its offset if damping is positive.",
+          "regime": "Increasing w_q beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c9f9e44c7a82cee64ee4cbfcf3892b49dc193ff52143d31e1c06cdfbd73d285d",
+  "started_at_utc": "2026-12-01T23:05:35.067708+00:00",
+  "ended_at_utc": "2026-12-01T23:06:04.226081+00:00"
+}

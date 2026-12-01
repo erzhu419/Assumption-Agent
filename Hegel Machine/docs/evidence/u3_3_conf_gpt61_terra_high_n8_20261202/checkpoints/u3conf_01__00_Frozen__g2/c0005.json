@@ -1,0 +1,159 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "21c2c8da13ce4caaa76b83c895d3901e",
+  "run_id": "52b387ab032a0f3f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "d3dae3483147a24b5e3f9a198929f8de825219037c106227de3debc8f86d91af",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_52b387ab032a0f3f_c0005_6w5m8uqd",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "21c2c8da13ce4caaa76b83c895d3901e",
+      "attempt_uuid": "390a9895fef243bd8be5f5f722563485",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_06",
+      "base_theory_sha256": "d3dae3483147a24b5e3f9a198929f8de825219037c106227de3debc8f86d91af",
+      "request_sha256": "7dcb0b79d1bd1ea95aec256034787469e639e03a6344768660c3cc9834608182",
+      "known_usage": {
+        "input_tokens": 17230,
+        "cached_input_tokens": 0,
+        "output_tokens": 1355,
+        "scope1_v2_cost_units": 22650.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22650.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2da8d57188bc8937b82d7d71c73fb03529c8e84919a223890b1b95db0f085fc4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_01__00_Frozen__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c400a9f67a645da4804c2fdc1aa0084d89ec354c287741b964e3a130536e276d",
+  "mode": "live",
+  "prompt_tokens": 17230,
+  "uncached_prompt_tokens": 17230,
+  "cached_tokens": 0,
+  "completion_tokens": 1355,
+  "total_tokens": 18585,
+  "proxy_v1_u_025c_1o": 18585,
+  "proxy_v2_u_010c_4o": 22650,
+  "scope1_v2_cost_units": 22650.0,
+  "wall_ms": 33574.67,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The early dom_0 observations rise from near zero, while the extended range shows a smooth decline. A saturating rise multiplied by exponential decay captures both regimes with one law. The intervention previews suggest little dependence on n_q. The active dom_5 polynomial has different qualitative behavior and is not a compelling donor.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d3dae3483147a24b5e3f9a198929f8de825219037c106227de3debc8f86d91af",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * exp(-k1 * n_p) * (1 - exp(-k2 * n_p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response rises from zero and then decays as n_p increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as n_p approaches zero, rises to a maximum, and subsequently decays.",
+          "regime": "Across the observed n_p range"
+        },
+        {
+          "expected_behavior": "Changing n_q at fixed n_p has no systematic effect.",
+          "regime": "Interventions on n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d3dae3483147a24b5e3f9a198929f8de825219037c106227de3debc8f86d91af",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * exp(-k1 * n_p) * (1 - exp(-k2 * n_p)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A decaying saturating response with a baseline explains the dom_0 history.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline at both zero and large n_p, with an intermediate peak.",
+          "regime": "Nonnegative n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7dcb0b79d1bd1ea95aec256034787469e639e03a6344768660c3cc9834608182",
+  "started_at_utc": "2026-12-01T23:28:41.466779+00:00",
+  "ended_at_utc": "2026-12-01T23:29:13.412348+00:00"
+}

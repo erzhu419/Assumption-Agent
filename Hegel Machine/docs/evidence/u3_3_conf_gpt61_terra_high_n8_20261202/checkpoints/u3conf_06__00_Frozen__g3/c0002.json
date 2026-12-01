@@ -1,0 +1,251 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "f3d1104541ee4905907916ec9661ab94",
+  "run_id": "470a477aa37fe4f6",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_470a477aa37fe4f6_c0002_q0z1344h",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f3d1104541ee4905907916ec9661ab94",
+      "attempt_uuid": "a2994e9f4e0647d2a47f2a2173cc4778",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "0c232931f298ac7b31c10d0a5c98b3c7b1759d270777121c9f55289094c15ad3",
+      "known_usage": {
+        "input_tokens": 18097,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3788,
+        "scope1_v2_cost_units": 25991.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25991.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "40fce3a67ad7e221d27eed7702cff48991c656662b441de63f15e2b1f0120a43",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_06__00_Frozen__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2464fd3820ac3b02472a9218f01d1097d48b2ca2d6c7089fbc71bf77f99250e4",
+  "mode": "live",
+  "prompt_tokens": 18097,
+  "uncached_prompt_tokens": 10033,
+  "cached_tokens": 8064,
+  "completion_tokens": 3788,
+  "total_tokens": 21885,
+  "proxy_v1_u_025c_1o": 15837,
+  "proxy_v2_u_010c_4o": 25991,
+  "scope1_v2_cost_units": 25991.4,
+  "wall_ms": 79601.76,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has no active node or eligible donor. Its observations suggest a negative response whose dependence on both inputs is nonlinear, but the available rows do not identify a unique mechanism. The candidates compare saturating interaction, additive saturation, rational attenuation, and a slower large-v_a trend; each must also be checked against the active-query observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(1 - exp(-k1 * v_a)) * (A + B * (1 - exp(-k2 * v_b)))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a saturating function of v_a modulated by v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The magnitude approaches zero as v_a approaches zero, and the v_b dependence weakens at large v_b.",
+          "regime": "Nonnegative v_a and v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a)) + B * (1 - exp(-k2 * v_b)) + C * (1 - exp(-k1 * v_a)) * (1 - exp(-k2 * v_b)) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both inputs contribute saturating effects, with an interaction and an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The effect of each input approaches a finite limit as that input increases.",
+          "regime": "Large positive input values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a)) / (1 + k2 * v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating v_a response is attenuated by a rational function of v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive v_a, the response approaches the fitted offset as v_b becomes large.",
+          "regime": "Large positive v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a)) + B * (1 - exp(-k2 * v_b)) + C * (1 - exp(-k1 * v_a)) * (1 - exp(-k2 * v_b)) + D * v_a + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating interaction may coexist with a slower linear dependence on v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After the saturating components level off, any remaining trend in v_a is approximately linear.",
+          "regime": "Large positive v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0c232931f298ac7b31c10d0a5c98b3c7b1759d270777121c9f55289094c15ad3",
+  "started_at_utc": "2026-12-01T23:24:04.373357+00:00",
+  "ended_at_utc": "2026-12-01T23:25:19.270554+00:00"
+}

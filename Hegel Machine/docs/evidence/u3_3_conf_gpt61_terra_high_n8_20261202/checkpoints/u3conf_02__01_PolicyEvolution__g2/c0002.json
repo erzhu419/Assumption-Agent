@@ -1,0 +1,179 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "870d0ae9b3ba456992f978ea9e970334",
+  "run_id": "2844867511a42990",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "e6bca417c1e47f1eb9c5f859f83404b6a92e06a212680e50026ce921d5f3e363",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2844867511a42990_c0002_rv8hwix_",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "870d0ae9b3ba456992f978ea9e970334",
+      "attempt_uuid": "ec1134b118584220aa12ffd06042f0df",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_05",
+      "base_theory_sha256": "e6bca417c1e47f1eb9c5f859f83404b6a92e06a212680e50026ce921d5f3e363",
+      "request_sha256": "efeea212a1f8e7720b8836e2024d2d7a7c0daefb5b3250d0f82e030ee2d199f3",
+      "known_usage": {
+        "input_tokens": 15706,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1134,
+        "scope1_v2_cost_units": 12984.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12984.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "47cba48337f690a69530cc111fcf1fcecff40929326ab7d0d9b771e6c26a975e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bc26cb60f2174f396b0d0f3f545b94eef6b7e869a7b50417fce5813ba1431197",
+  "mode": "live",
+  "prompt_tokens": 15706,
+  "uncached_prompt_tokens": 7642,
+  "cached_tokens": 8064,
+  "completion_tokens": 1134,
+  "total_tokens": 16840,
+  "proxy_v1_u_025c_1o": 10792,
+  "proxy_v2_u_010c_4o": 12984,
+  "scope1_v2_cost_units": 12984.4,
+  "wall_ms": 28747.36,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current responses are qualitatively consistent with the existing dom_4 saturating interaction when k_b corresponds to q_m and k_c to q_n; the six current rows do not establish an independent effect of k_a. Unification is therefore proposed first, followed by independently fitted common-rate and separate-rate alternatives.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e6bca417c1e47f1eb9c5f859f83404b6a92e06a212680e50026ce921d5f3e363",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_4"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing saturating interaction law also describes dom_5, with k_b as the driver and k_c as the interacting feature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses saturate with increasing k_b, and the saturated response increases with k_c.",
+          "regime": "Larger k_b values at several fixed k_c values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e6bca417c1e47f1eb9c5f859f83404b6a92e06a212680e50026ce921d5f3e363",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * k_c) * tanh(k1 * k_b) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline and k_c sensitivity saturate with k_b at a common rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed k_c, the response approaches a finite plateau as k_b increases.",
+          "regime": "k_b beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e6bca417c1e47f1eb9c5f859f83404b6a92e06a212680e50026ce921d5f3e363",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * tanh(k1 * k_b) + B * k_c * tanh(k2 * k_b) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline and k_c sensitivity saturate with k_b at potentially different rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The effect of k_c grows from near zero and approaches a finite plateau as k_b increases.",
+          "regime": "Vary k_c at several fixed values of k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "efeea212a1f8e7720b8836e2024d2d7a7c0daefb5b3250d0f82e030ee2d199f3",
+  "started_at_utc": "2026-12-01T22:51:15.338045+00:00",
+  "ended_at_utc": "2026-12-01T22:51:42.580229+00:00"
+}

@@ -1,0 +1,215 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "e89c4137809c4977ad4b494af72a4977",
+  "run_id": "69e3970ff068e5de",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "438fe2196a5eee83e88f3d1b9a9b6587d3da731154dff3ae136da9c70d56aad5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_69e3970ff068e5de_c0004_4fgp6z1s",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e89c4137809c4977ad4b494af72a4977",
+      "attempt_uuid": "a4cc7373248c4496bc281b13b5f783b4",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_06",
+      "base_theory_sha256": "438fe2196a5eee83e88f3d1b9a9b6587d3da731154dff3ae136da9c70d56aad5",
+      "request_sha256": "48b0f4c2897420f24d75474800e739cf70c0aa1bf563b73085245884b0f70660",
+      "known_usage": {
+        "input_tokens": 16868,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2002,
+        "scope1_v2_cost_units": 17618.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17618.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "96b7f025c6fc531f4db329a0454c8d25040bed855669aea407de0b33c4c5b98e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "59f58c97e5bec5b51e9f4f43d3637af5dfa6757d52d34aece789f8595f4f5cdd",
+  "mode": "live",
+  "prompt_tokens": 16868,
+  "uncached_prompt_tokens": 8804,
+  "cached_tokens": 8064,
+  "completion_tokens": 2002,
+  "total_tokens": 18870,
+  "proxy_v1_u_025c_1o": 12822,
+  "proxy_v2_u_010c_4o": 17618,
+  "scope1_v2_cost_units": 17618.4,
+  "wall_ms": 45668.05,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_0 observations rise from near zero, whereas the current extended-range observations decline. A difference of exponentials provides a single smooth rise-and-decay law across both regimes. The observed variation in p_1 does not visibly explain the response, and the saturating donor law is not qualitatively compatible with the extended decline. The offset and independent-amplitude alternatives test whether the zero-origin constraint is warranted.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "438fe2196a5eee83e88f3d1b9a9b6587d3da731154dff3ae136da9c70d56aad5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(exp(-k1*p_0)-exp(-k2*p_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is the difference of two exponential decays in p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as p_0 approaches zero, rises to a peak, and subsequently decays.",
+          "regime": "Nonnegative p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "438fe2196a5eee83e88f3d1b9a9b6587d3da731154dff3ae136da9c70d56aad5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(exp(-k1*p_0)-exp(-k2*p_0))+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A baseline offsets a response governed by the difference of two exponential decays.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline at both zero and sufficiently large p_0.",
+          "regime": "Nonnegative p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "438fe2196a5eee83e88f3d1b9a9b6587d3da731154dff3ae136da9c70d56aad5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*exp(-k1*p_0)-B*exp(-k2*p_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two exponential components with independently fitted amplitudes determine the response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero at sufficiently large p_0, while its value at zero is fitted independently.",
+          "regime": "Nonnegative p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "48b0f4c2897420f24d75474800e739cf70c0aa1bf563b73085245884b0f70660",
+  "started_at_utc": "2026-12-01T23:09:28.587156+00:00",
+  "ended_at_utc": "2026-12-01T23:10:12.693146+00:00"
+}

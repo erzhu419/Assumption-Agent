@@ -1,0 +1,187 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "c8487fd6ada245539c2c8848b963f3ad",
+  "run_id": "caa6697dedcef2ab",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "0393a65670264778b73dab01d5ae6c3a836e197659ff525621a35a2b8167dd5d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_caa6697dedcef2ab_c0005_geqg2qdh",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c8487fd6ada245539c2c8848b963f3ad",
+      "attempt_uuid": "acd82edb3a4042b5890cdfad2f834808",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_06",
+      "base_theory_sha256": "0393a65670264778b73dab01d5ae6c3a836e197659ff525621a35a2b8167dd5d",
+      "request_sha256": "2afbbaaa67c539dec7201ab266fde9c45b93a99c4974c233e7504749729a7695",
+      "known_usage": {
+        "input_tokens": 17216,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1233,
+        "scope1_v2_cost_units": 14890.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14890.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8ad0388992e5a6053a69a8ec2d86412e0af310c515d59cc87c993b80994ae42a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "533200278e1d2210b5ba56b50d5d76bd303b662ecb2d53b01b4744f10e5c2257",
+  "mode": "live",
+  "prompt_tokens": 17216,
+  "uncached_prompt_tokens": 9152,
+  "cached_tokens": 8064,
+  "completion_tokens": 1233,
+  "total_tokens": 18449,
+  "proxy_v1_u_025c_1o": 12401,
+  "proxy_v2_u_010c_4o": 14890,
+  "scope1_v2_cost_units": 14890.4,
+  "wall_ms": 30868.28,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical response rises rapidly from near zero, while the extended observations show a smooth peak followed by a decline. Saturating growth combined with attenuation can explain both regimes without a sharp boundary. The candidates distinguish exponential from rational attenuation and test whether a baseline is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0393a65670264778b73dab01d5ae6c3a836e197659ff525621a35a2b8167dd5d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_4"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*m_0))*exp(-k2*m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero and then gradually decays at large m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as m_0 approaches zero, reaches a maximum, and subsequently decreases.",
+          "regime": "Nonnegative m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0393a65670264778b73dab01d5ae6c3a836e197659ff525621a35a2b8167dd5d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_4"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*m_0))*exp(-k2*m_0)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A baseline-offset response rises and then gradually decays at large m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 near zero and tends toward c0 at sufficiently large m_0.",
+          "regime": "Nonnegative m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0393a65670264778b73dab01d5ae6c3a836e197659ff525621a35a2b8167dd5d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_4"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*m_0))/(1+k2*m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates initially but is attenuated by a growing denominator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks and then decreases approximately inversely with m_0 at large m_0.",
+          "regime": "Large positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2afbbaaa67c539dec7201ab266fde9c45b93a99c4974c233e7504749729a7695",
+  "started_at_utc": "2026-12-01T23:12:41.644659+00:00",
+  "ended_at_utc": "2026-12-01T23:13:10.962749+00:00"
+}

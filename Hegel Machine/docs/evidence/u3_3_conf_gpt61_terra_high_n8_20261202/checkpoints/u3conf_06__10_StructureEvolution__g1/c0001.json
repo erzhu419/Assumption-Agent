@@ -1,0 +1,172 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "3a36f512cfa8416dbd57b9d48b17709a",
+  "run_id": "d6969c43946100ef",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "473c40743b75f8033ad2afc8cac0ab540836b574f06c70eccddd19839cfcdc6e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d6969c43946100ef_c0001_aqsdfb7n",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3a36f512cfa8416dbd57b9d48b17709a",
+      "attempt_uuid": "874a89afed894e9ab71556f7b73278ef",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_02",
+      "base_theory_sha256": "473c40743b75f8033ad2afc8cac0ab540836b574f06c70eccddd19839cfcdc6e",
+      "request_sha256": "25b83e4855022d6594bad4f274228effd6b40fb0c7527f2ca805c517e60db610",
+      "known_usage": {
+        "input_tokens": 13834,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1025,
+        "scope1_v2_cost_units": 10676.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10676.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b5f1a5b0e4e286033845ba52896d82ea9c41fb3030ca5ed080f9ed5e4f5037d0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "282c02a9bcaf814177dd43f75fe4dec0425f369c343c4fbf6a510ef18ecf0866",
+  "mode": "live",
+  "prompt_tokens": 13834,
+  "uncached_prompt_tokens": 5770,
+  "cached_tokens": 8064,
+  "completion_tokens": 1025,
+  "total_tokens": 14859,
+  "proxy_v1_u_025c_1o": 8811,
+  "proxy_v2_u_010c_4o": 10676,
+  "scope1_v2_cost_units": 10676.4,
+  "wall_ms": 27435.84,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current response rises smoothly and saturates with m_0, while variation in m_1 shows no apparent effect. This is qualitatively compatible with the validated c_01 law. An offset is retained in the explicit alternatives because extrapolation toward zero does not clearly pass through the origin.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "473c40743b75f8033ad2afc8cac0ab540836b574f06c70eccddd19839cfcdc6e",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response in dom_2 is an affine adaptation of the validated saturating law in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with m_0 and approaches a finite plateau, independently of m_1.",
+          "regime": "Increasing m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "473c40743b75f8033ad2afc8cac0ab540836b574f06c70eccddd19839cfcdc6e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated concept transfers to dom_2 with domain-specific input scale, output scale, and offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 as m_0 approaches zero and saturates at larger m_0.",
+          "regime": "Nonnegative m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "473c40743b75f8033ad2afc8cac0ab540836b574f06c70eccddd19839cfcdc6e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential saturation with an offset explains dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 near zero and A + c0 at large m_0.",
+          "regime": "Nonnegative m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "25b83e4855022d6594bad4f274228effd6b40fb0c7527f2ca805c517e60db610",
+  "started_at_utc": "2026-12-01T23:27:39.541270+00:00",
+  "ended_at_utc": "2026-12-01T23:28:05.394210+00:00"
+}

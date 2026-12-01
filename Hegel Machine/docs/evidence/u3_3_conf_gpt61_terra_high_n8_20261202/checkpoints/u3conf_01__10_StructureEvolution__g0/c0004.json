@@ -1,0 +1,146 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "ed3c0998c96146c4b01b1cd70958088b",
+  "run_id": "7e112e03c736cdb6",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "c1bc9492074303f0dd12da6bd55e505d451d8a4b1137e36a85bae863135b3d12",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7e112e03c736cdb6_c0004_8co29nc2",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ed3c0998c96146c4b01b1cd70958088b",
+      "attempt_uuid": "4ad5cac707aa46278870acabe9b13d58",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "c1bc9492074303f0dd12da6bd55e505d451d8a4b1137e36a85bae863135b3d12",
+      "request_sha256": "f5cf9802bb0e50e125ce42e45b1e9e65a6f4568fa63b4f102267d3e7312352f6",
+      "known_usage": {
+        "input_tokens": 12326,
+        "cached_input_tokens": 0,
+        "output_tokens": 773,
+        "scope1_v2_cost_units": 15418.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15418.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2c61e80782e3a7fb36300693b3030e4620d4f5046ed620e51e2a5bf2c2759fa8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 12326,
+  "uncached_prompt_tokens": 12326,
+  "cached_tokens": 0,
+  "completion_tokens": 773,
+  "total_tokens": 13099,
+  "proxy_v1_u_025c_1o": 13099,
+  "proxy_v2_u_010c_4o": 15418,
+  "scope1_v2_cost_units": 15418.0,
+  "wall_ms": 20395.88,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains exhibit a rise followed by attenuation, making the existing law a plausible donor. The negative response near zero in the new domain motivates an independent alternative with a fitted baseline; q_m shows no clear systematic relationship with the response.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c1bc9492074303f0dd12da6bd55e505d451d8a4b1137e36a85bae863135b3d12",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing rise-and-attenuation law may also explain the new domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises and eventually declines as the driver increases.",
+          "regime": "Increasing q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c1bc9492074303f0dd12da6bd55e505d451d8a4b1137e36a85bae863135b3d12",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*q_n))*exp(-k2*q_n)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "q_n",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a saturating rise with exponential attenuation and a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline.",
+          "regime": "q_n approaches zero"
+        },
+        {
+          "expected_behavior": "The response eventually declines toward the fitted baseline.",
+          "regime": "q_n increases beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f5cf9802bb0e50e125ce42e45b1e9e65a6f4568fa63b4f102267d3e7312352f6",
+  "started_at_utc": "2026-12-01T22:48:38.240982+00:00",
+  "ended_at_utc": "2026-12-01T22:48:57.126763+00:00"
+}

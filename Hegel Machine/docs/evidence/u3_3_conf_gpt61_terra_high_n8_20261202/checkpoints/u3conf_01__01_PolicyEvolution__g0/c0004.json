@@ -1,0 +1,183 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "5385bc3ca78a4a56a262dee1ac2dcb4d",
+  "run_id": "63a7ec56cfd4ceb7",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "badce43955df463e6661d3d119da6c1917d6039332ebe115f8fdbe8e8cee0ec3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_63a7ec56cfd4ceb7_c0004_nb37_p0o",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5385bc3ca78a4a56a262dee1ac2dcb4d",
+      "attempt_uuid": "bfff304f741e424e88894bc7f1d07a8f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "badce43955df463e6661d3d119da6c1917d6039332ebe115f8fdbe8e8cee0ec3",
+      "request_sha256": "8af4f6a0264bf77589943da0b0cdb623a739ca3b402afa9fd3c1d4368fa76b32",
+      "known_usage": {
+        "input_tokens": 12365,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1746,
+        "scope1_v2_cost_units": 12091.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12091.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4964641433a666d6b2d5aa3b0908b0f351378b1ca014daba679d2ecc0368a8be",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 12365,
+  "uncached_prompt_tokens": 4301,
+  "cached_tokens": 8064,
+  "completion_tokens": 1746,
+  "total_tokens": 14111,
+  "proxy_v1_u_025c_1o": 8063,
+  "proxy_v2_u_010c_4o": 12091,
+  "scope1_v2_cost_units": 12091.4,
+  "wall_ms": 37939.3,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a rise followed by a turnover, making the existing rational law a plausible donor. The near-zero dom_1 observations indicate a nonzero baseline, so the independent alternatives include an offset and use q_n rather than the scattered q_m feature. The host can test each candidate against the intervention observations and all historical tolerances.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "badce43955df463e6661d3d119da6c1917d6039332ebe115f8fdbe8e8cee0ec3",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing unimodal rational response may also describe dom_1 under domain-specific calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises at low q_n, reaches a maximum, and declines at higher q_n.",
+          "regime": "Extending q_n beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "badce43955df463e6661d3d119da6c1917d6039332ebe115f8fdbe8e8cee0ec3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * q_n)) + B * q_n + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response with a linear decline and baseline describes dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 near zero and eventually declines if B is negative.",
+          "regime": "Low and high q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "badce43955df463e6661d3d119da6c1917d6039332ebe115f8fdbe8e8cee0ec3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * q_n / (1 + k1 * q_n + k2 * q_n**2 + k3 * q_n**3) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ],
+        "k3": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A baseline-shifted rational response captures the rise and eventual decline in dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 near zero and can decline after a maximum.",
+          "regime": "Low and high q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8af4f6a0264bf77589943da0b0cdb623a739ca3b402afa9fd3c1d4368fa76b32",
+  "started_at_utc": "2026-12-01T22:56:43.958090+00:00",
+  "ended_at_utc": "2026-12-01T22:57:20.402261+00:00"
+}

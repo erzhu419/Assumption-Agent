@@ -1,0 +1,255 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "1c3742296942472a8d2519e67501521c",
+  "run_id": "482fc5c37079a7be",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_482fc5c37079a7be_c0004_3p5fgh1_",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1c3742296942472a8d2519e67501521c",
+      "attempt_uuid": "110961df09d14ce28cb1511c886d3da4",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_05",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "83b76aa00a06ec108d24a075d135677ebaa98b108ad2399c7720d60dcf63810b",
+      "known_usage": {
+        "input_tokens": 16033,
+        "cached_input_tokens": 8064,
+        "output_tokens": 3772,
+        "scope1_v2_cost_units": 23863.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23863.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "17e843b7b2de2edfdf07c3042d0c8ef48b940965f63dff2e4754b8ea182c8f23",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b19d368bc213582d71b894f123e1de91626a7e330d631b8e3e1b87d835614215",
+  "mode": "live",
+  "prompt_tokens": 16033,
+  "uncached_prompt_tokens": 7969,
+  "cached_tokens": 8064,
+  "completion_tokens": 3772,
+  "total_tokens": 19805,
+  "proxy_v1_u_025c_1o": 13757,
+  "proxy_v2_u_010c_4o": 23863,
+  "scope1_v2_cost_units": 23863.4,
+  "wall_ms": 78082.23,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has no active node or donor. The active-query rows vary g_a while extending g_b, so these candidates exclude g_a and are intended to be checked against both batches. The portfolio compares an affine interaction with smooth saturating and oscillatory alternatives; no shared cross-domain law is assumed without a compatible validated node.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A*g_b + B*g_c + C*g_b*g_c + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": -1000000
+        },
+        {
+          "field": "g_b",
+          "op": "<=",
+          "value": 1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is an affine combination of the two drivers and their interaction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The effect of g_c changes linearly with g_b; g_a has no independent effect.",
+          "regime": "Vary g_c at fixed g_b and independently vary g_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A*tanh(k1*g_b) + B*g_c*tanh(k2*g_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": -1000000
+        },
+        {
+          "field": "g_b",
+          "op": "<=",
+          "value": 1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both the baseline response and sensitivity to g_c saturate smoothly with g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At large positive g_b, the baseline and the slope with respect to g_c approach finite limits.",
+          "regime": "Increase g_b beyond the observed range at several fixed values of g_c."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A*tanh(k1*g_b) + B*g_c*tanh(k2*g_b) + C*g_c + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": -1000000
+        },
+        {
+          "field": "g_b",
+          "op": "<=",
+          "value": 1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating baseline and interaction effects may coexist with an offset and direct g_c response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The g_c slope changes smoothly with g_b and approaches a finite limiting value.",
+          "regime": "Measure the g_c response at low and high g_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A*sin(k1*g_b) + B*g_c + C*g_b*g_c + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": -1000000
+        },
+        {
+          "field": "g_b",
+          "op": "<=",
+          "value": 1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A nonlinear g_b response combines with direct and interaction contributions from g_c.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The baseline response oscillates with g_b while the g_c slope varies linearly with g_b.",
+          "regime": "Extend g_b beyond the observed range and vary g_c independently."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "83b76aa00a06ec108d24a075d135677ebaa98b108ad2399c7720d60dcf63810b",
+  "started_at_utc": "2026-12-01T23:36:01.865261+00:00",
+  "ended_at_utc": "2026-12-01T23:37:15.158747+00:00"
+}

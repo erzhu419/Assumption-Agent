@@ -1,0 +1,251 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6f54751ee5d649a8b118a5059b1fedd4",
+  "run_id": "912357300821e300",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_912357300821e300_c0001_25b4clza",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6f54751ee5d649a8b118a5059b1fedd4",
+      "attempt_uuid": "9490bec79ad34bd5bf1986b3a6da83aa",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "27c513d52df05fc1aa4517cba8cf2122340edb85968d72e4d1b536c6540be38e",
+      "known_usage": {
+        "input_tokens": 17734,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2251,
+        "scope1_v2_cost_units": 19480.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19480.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "837eb69ad743df63c599fedf8ec62d319e71f06ddba7529c5a6e74084fc59a4c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0e120db11d34c6fde9ff383fe1f58aaa26bba3ad60042e8f07011815573a172e",
+  "mode": "live",
+  "prompt_tokens": 17734,
+  "uncached_prompt_tokens": 9670,
+  "cached_tokens": 8064,
+  "completion_tokens": 2251,
+  "total_tokens": 19985,
+  "proxy_v1_u_025c_1o": 13937,
+  "proxy_v2_u_010c_4o": 19480,
+  "scope1_v2_cost_units": 19480.4,
+  "wall_ms": 50146.88,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has no active node or donor. Its six observations suggest a decreasing, potentially saturating dependence on p_0 and an increasing dependence on p_1. The portfolio tests simple smooth forms before a flexible local quadratic; the small sample does not establish either mechanism or extrapolation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) + B * p_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a saturating effect of p_0 with an additive effect of p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The marginal effect of p_0 decreases in magnitude as p_0 increases.",
+          "regime": "Larger p_0 at fixed p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * p_0 / (1 + k1 * p_0) + B * p_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a rationally saturating effect of p_0 with an additive effect of p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The p_0 contribution approaches a finite limit.",
+          "regime": "Large positive p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) + B * (1 - exp(-k2 * p_1)) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both feature effects saturate smoothly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The effect of each feature weakens as that feature becomes large.",
+          "regime": "Large positive p_0 or p_1 with the other feature fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * p_0 + B * p_1 + C * p_0 * p_0 + D * p_0 * p_1 + E * p_1 * p_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic response surface approximates the observed two-feature dependence.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Local curvature and the cross-feature interaction follow a quadratic surface.",
+          "regime": "Held-out points near the observed feature range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "27c513d52df05fc1aa4517cba8cf2122340edb85968d72e4d1b536c6540be38e",
+  "started_at_utc": "2026-12-01T23:37:16.210025+00:00",
+  "ended_at_utc": "2026-12-01T23:38:04.767512+00:00"
+}

@@ -1,0 +1,242 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "2c55273df43146aeabb615ec4b9a6843",
+  "run_id": "31e49aef2f8b4700",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_31e49aef2f8b4700_c0002_idq5ridd",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2c55273df43146aeabb615ec4b9a6843",
+      "attempt_uuid": "7b45a126ba3d4e249a701e57e311e95b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "291c51735d470a1169bb928be5241c6eb260f3ad809f8bbb39c2309b532d462d",
+      "known_usage": {
+        "input_tokens": 14803,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2948,
+        "scope1_v2_cost_units": 19337.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19337.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ec6901bb06b0e0d7470c988565d65e8970bc630cc0faff76f8ba7f99b8e5cc4b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_04__01_PolicyEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7a33e5d00cc28209a59aa75f81da55e747e21e08a1cb5464e2dc9ef832ee417f",
+  "mode": "live",
+  "prompt_tokens": 14803,
+  "uncached_prompt_tokens": 6739,
+  "cached_tokens": 8064,
+  "completion_tokens": 2948,
+  "total_tokens": 17751,
+  "proxy_v1_u_025c_1o": 11703,
+  "proxy_v2_u_010c_4o": 19337,
+  "scope1_v2_cost_units": 19337.4,
+  "wall_ms": 60635.57,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current observations show a rising response in c_0 and a c_1 effect that grows with c_0. The active-query observations extend both features to larger values, motivating saturating alternatives rather than a purely bilinear extrapolation. The separate-rate candidates test whether baseline and interaction saturation differ; the offset candidate tests the near-zero limit. Other domains show possible saturation, but their public previews do not establish the same two-input interaction.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * c_1) * tanh(k1 * c_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a saturating function of c_0 whose amplitude changes linearly with c_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as c_0 approaches zero, and its dependence on c_1 saturates as c_0 increases.",
+          "regime": "Small and large positive c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * tanh(k1 * c_0) + B * c_1 * tanh(k2 * c_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline and c_1-dependent response have independently saturating dependences on c_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both the baseline response and the slope with respect to c_1 approach finite limits as c_0 increases.",
+          "regime": "Large positive c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) + B * c_1 * (1 - exp(-k2 * c_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline and c_1-dependent response follow independent exponential saturation curves.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed c_1, the response approaches a finite asymptote with increasing c_0.",
+          "regime": "Large positive c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * tanh(k1 * c_0) + B * c_1 * tanh(k2 * c_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Independent saturating baseline and interaction terms may be accompanied by a nonzero offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted offset as c_0 approaches zero, independently of c_1.",
+          "regime": "Near-zero c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "291c51735d470a1169bb928be5241c6eb260f3ad809f8bbb39c2309b532d462d",
+  "started_at_utc": "2026-12-01T23:16:40.729595+00:00",
+  "ended_at_utc": "2026-12-01T23:17:38.272208+00:00"
+}

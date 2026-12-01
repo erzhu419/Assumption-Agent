@@ -1,0 +1,195 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "20f654f3a15845ee8e7b2d1be18fd45c",
+  "run_id": "c4351d4baca20f42",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c4351d4baca20f42_c0002_zyds69v3",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "20f654f3a15845ee8e7b2d1be18fd45c",
+      "attempt_uuid": "b8b9227fb66048f1b7bd6a0547c967fe",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "410248a1cc6a9fc82ae1727dbe1271bf634d28c5c14875a69ce988fecee0a2d3",
+      "known_usage": {
+        "input_tokens": 15692,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1963,
+        "scope1_v2_cost_units": 16286.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16286.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6d72fbf6741c293b048b4e97c69b1a9ee4485a670e24c4539e245b5ffbe19b06",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_07__00_Frozen__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1bea3269628650629e47a6c75d1c206f53aa8f084008924aa0eac94c7ace1f81",
+  "mode": "live",
+  "prompt_tokens": 15692,
+  "uncached_prompt_tokens": 7628,
+  "cached_tokens": 8064,
+  "completion_tokens": 1963,
+  "total_tokens": 17655,
+  "proxy_v1_u_025c_1o": 11607,
+  "proxy_v2_u_010c_4o": 16286,
+  "scope1_v2_cost_units": 16286.4,
+  "wall_ms": 44617.46,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current observations indicate a nonlinear, peaked dependence on s_0 and a response to s_1 that changes with s_0. The candidates test a sinusoidal driver response, with and without an offset, against a nonoscillatory peaked alternative. Each includes the extended-range active-query observations in the intended verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*sin(k1*s_0) + B*s_1 + C*s_0*s_1",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a peaked driver response with a driver-dependent effect of the second feature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed s_0, the response changes linearly with s_1, with a slope that varies linearly with s_0.",
+          "regime": "Independent variation of s_1 at several fixed values of s_0"
+        },
+        {
+          "expected_behavior": "At fixed s_1, the driver-dependent component eventually turns downward.",
+          "regime": "s_0 beyond the initial observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*sin(k1*s_0) + B*s_1 + C*s_0*s_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A peaked driver response and driver-dependent second-feature effect may also require a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed s_0, the response is affine in s_1, with a slope that varies linearly with s_0.",
+          "regime": "Independent variation of s_1 at several fixed values of s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*s_0*exp(-k1*s_0) + B*s_1 + C*s_0*s_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The driver contribution may instead rise and decay without oscillation, alongside a driver-dependent effect of s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The driver-only contribution approaches zero at large positive s_0 rather than oscillating.",
+          "regime": "Large s_0 with s_1 held at zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "410248a1cc6a9fc82ae1727dbe1271bf634d28c5c14875a69ce988fecee0a2d3",
+  "started_at_utc": "2026-12-01T23:10:24.981801+00:00",
+  "ended_at_utc": "2026-12-01T23:11:06.532900+00:00"
+}

@@ -1,0 +1,253 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "41bd24ad70da474e8e9d8402c35788de",
+  "run_id": "c4351d4baca20f42",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c4351d4baca20f42_c0004_70lkc1k7",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "41bd24ad70da474e8e9d8402c35788de",
+      "attempt_uuid": "3938191f0ea34385a9aca12852cd426e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_05",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "3413711ab507ca46c61aaa52b99167c046c5b876448acaeef32d2ced4597c9f7",
+      "known_usage": {
+        "input_tokens": 16480,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2907,
+        "scope1_v2_cost_units": 20850.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20850.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "91c464eac3543095fb15f2b618f337d8bbce8f469c8d9b39ef90e8c995f72c58",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt61_terra_high_n8_20261202/raw_events/u3conf_07__00_Frozen__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b19d368bc213582d71b894f123e1de91626a7e330d631b8e3e1b87d835614215",
+  "mode": "live",
+  "prompt_tokens": 16480,
+  "uncached_prompt_tokens": 8416,
+  "cached_tokens": 8064,
+  "completion_tokens": 2907,
+  "total_tokens": 19387,
+  "proxy_v1_u_025c_1o": 13339,
+  "proxy_v2_u_010c_4o": 20850,
+  "scope1_v2_cost_units": 20850.4,
+  "wall_ms": 64235.93,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current and active-query rows suggest that g_b controls a saturating response whose magnitude increases with g_c; g_a appears less influential. The candidates test alternative saturation shapes and allow the host to verify them against all nine domain observations. The historical domains remain unresolved, and their summaries alone do not establish that they share this interaction.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B*g_c)*tanh(k1*g_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_b",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates with g_b, with an amplitude that varies linearly with g_c.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_c, the response approaches zero as g_b approaches zero and approaches a g_c-dependent plateau at large positive g_b.",
+          "regime": "Positive g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B*g_c)*(1 - exp(-k1*g_b))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_b",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows an exponential saturation in g_b with a g_c-dependent amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a plateau exponentially as g_b increases at fixed g_c.",
+          "regime": "Positive g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A*tanh(k1*g_b) + B*g_c*tanh(k2*g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_b",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response and a g_c-dependent response can have different characteristic scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both components approach finite plateaus, but their rates of saturation may differ.",
+          "regime": "Positive g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B*g_c)*tanh(k1*g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_b",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating shared response is modulated by g_c and may have a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_c, the response tends to the baseline as g_b approaches zero.",
+          "regime": "Positive g_b near zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3413711ab507ca46c61aaa52b99167c046c5b876448acaeef32d2ced4597c9f7",
+  "started_at_utc": "2026-12-01T23:12:03.611356+00:00",
+  "ended_at_utc": "2026-12-01T23:13:04.708838+00:00"
+}
