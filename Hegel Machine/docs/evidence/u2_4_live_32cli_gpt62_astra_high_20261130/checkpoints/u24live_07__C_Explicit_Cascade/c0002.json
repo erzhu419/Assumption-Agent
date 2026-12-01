@@ -1,0 +1,185 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "9641e57461214c97ae414dc8012904c8",
+  "run_id": "1ddb1fdeb15923b6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "4621df7608424afe664b5f46f7ec5565dbfe92f2d52d5a3c7b1996cac8f2672b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1ddb1fdeb15923b6_c0002__14rjo0_",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9641e57461214c97ae414dc8012904c8",
+      "attempt_uuid": "79589c0420714a8584736d8d6e064232",
+      "attempt_index": 1,
+      "evidence_id": "u24live_07_obs_01",
+      "base_theory_sha256": "4621df7608424afe664b5f46f7ec5565dbfe92f2d52d5a3c7b1996cac8f2672b",
+      "request_sha256": "7afb6a2c266b6d2c3b5c9a0ed4c07dbe398333383fa7eb0c56c52426fed0d3cd",
+      "known_usage": {
+        "input_tokens": 11862,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1053,
+        "scope1_v2_cost_units": 8470.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8470.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9544a11bc355c8076b006603b674f35b535fe8757ac57d7c745c92dce9c4f8c4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_07__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "92244f92d832ab65d7df9c590d85dfce6110a50c49911c1fd375896dee67d8ed",
+  "mode": "live",
+  "prompt_tokens": 11862,
+  "uncached_prompt_tokens": 3414,
+  "cached_tokens": 8448,
+  "completion_tokens": 1053,
+  "total_tokens": 12915,
+  "proxy_v1_u_025c_1o": 6579,
+  "proxy_v2_u_010c_4o": 8470,
+  "scope1_v2_cost_units": 8470.8,
+  "wall_ms": 70411.77,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1 the response tracks k_b despite fluctuations in k_a. Its gap to the apparent plateau near -3.815 falls from about 3.45 at k_b = 0.158 to 1.62 at 1.013 and 0.15 at 2.042, consistent with exponential decay in k_b squared. That is the shape already validated in dom_0, but the small-k_b observations suggest a negative baseline rather than zero. Direct transfer is the simplest test; affine output adaptation preserves the shared shape without forcing a common baseline or plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4621df7608424afe664b5f46f7ec5565dbfe92f2d52d5a3c7b1996cac8f2672b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 saturation law transfers to dom_1 with k_b as the driver and a reversed response direction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If rescaling alone suffices, the response tends to zero quadratically. A persistent nonzero baseline rejects this transfer.",
+          "regime": "k_b approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4621df7608424afe664b5f46f7ec5565dbfe92f2d52d5a3c7b1996cac8f2672b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_sq_sat(k1 * k_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains follow the same squared-input saturation curve, with domain-specific response amplitude, driver scale, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to a negative baseline c0 with zero slope; its leading departure from c0 is proportional to k_b squared.",
+          "regime": "Small positive k_b"
+        },
+        {
+          "expected_behavior": "The response tends to c0 + A. Before noise dominates, the log of the absolute gap to that plateau is linear in k_b squared.",
+          "regime": "Approach to the dom_1 plateau"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sq_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-(__a0**2))",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4621df7608424afe664b5f46f7ec5565dbfe92f2d52d5a3c7b1996cac8f2672b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * exp(-k1 * k_b**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A dom_1-specific alternative models the response as a plateau plus a gap that decays exponentially in k_b squared, without changing dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The absolute gap to the plateau shrinks by the same factor for each equal increment, regardless of k_a.",
+          "regime": "Equal increments of k_b squared while the plateau gap exceeds noise"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7afb6a2c266b6d2c3b5c9a0ed4c07dbe398333383fa7eb0c56c52426fed0d3cd",
+  "started_at_utc": "2026-11-30T16:29:24.557073+00:00",
+  "ended_at_utc": "2026-11-30T16:30:33.207304+00:00"
+}

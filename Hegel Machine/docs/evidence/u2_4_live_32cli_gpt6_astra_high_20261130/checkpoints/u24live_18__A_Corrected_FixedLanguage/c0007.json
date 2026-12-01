@@ -1,0 +1,208 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "dec265ddb5874037a4ee7e2fe9e09b43",
+  "run_id": "2b4e8a13ba6a4835",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "7f9853269818dc2a66409137148c38fdd8807c8297c1725be29e3001133e2d20",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2b4e8a13ba6a4835_c0007_7f9t59di",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dec265ddb5874037a4ee7e2fe9e09b43",
+      "attempt_uuid": "40707cfa3bc7465da651a1931806bd6f",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_06",
+      "base_theory_sha256": "7f9853269818dc2a66409137148c38fdd8807c8297c1725be29e3001133e2d20",
+      "request_sha256": "841a75afaf3cf0b1d5c01e8e70da4da409a532ce89f70dcf263e650802ec85a2",
+      "known_usage": {
+        "input_tokens": 14276,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1684,
+        "scope1_v2_cost_units": 14330.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14330.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3ba7466cf9ea3f0d237f93e40439e48575988d200c4a4c4abc7de5a5d0055760",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_18__A_Corrected_FixedLanguage/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d11ae7feec57098e41c42c5aef395b8a6d793cfa4b3a98ba65340e54b5f29a0f",
+  "mode": "live",
+  "prompt_tokens": 14276,
+  "uncached_prompt_tokens": 6852,
+  "cached_tokens": 7424,
+  "completion_tokens": 1684,
+  "total_tokens": 15960,
+  "proxy_v1_u_025c_1o": 10392,
+  "proxy_v2_u_010c_4o": 14330,
+  "scope1_v2_cost_units": 14330.4,
+  "wall_ms": 46969.61,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The driver extends from a historical maximum of 0.92 to 5.8, revealing a systematic decline incompatible with positive monotone saturation. Smooth attenuation can be weak over the historical range yet dominate at larger inputs; no sharp boundary is evidenced. Near-zero observations support testing a zero baseline first, with an offset alternative retained. The candidates distinguish exponential from rational tails and require joint historical verification. Existing cross-domain links do not establish shared attenuation outside their narrow observed ranges.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7f9853269818dc2a66409137148c38fdd8807c8297c1725be29e3001133e2d20",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-B*k_a))*exp(-C*k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "C"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          1e-06,
+          20.0
+        ],
+        "C": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation of a saturating response can explain the historical rise and the newly observed decline with one smooth law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A*B.",
+          "regime": "k_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response declines smoothly and eventually has approximately constant negative logarithmic slope.",
+          "regime": "k_a exceeds the observed turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7f9853269818dc2a66409137148c38fdd8807c8297c1725be29e3001133e2d20",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-B*k_a))/(1+C*k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "C"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          1e-06,
+          20.0
+        ],
+        "C": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Input-dependent rational inhibition is an alternative smooth explanation of saturation followed by decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A*B.",
+          "regime": "k_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "For positive C, the response eventually declines inversely with k_a rather than exponentially.",
+          "regime": "k_a substantially exceeds the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7f9853269818dc2a66409137148c38fdd8807c8297c1725be29e3001133e2d20",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-B*k_a))*exp(-C*k_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "C"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          1e-06,
+          20.0
+        ],
+        "C": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A baseline-adjusted attenuated saturation law allows a nonzero limiting response if required by historical verification.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0.",
+          "regime": "k_a approaches zero"
+        },
+        {
+          "expected_behavior": "For positive C, the response eventually approaches c0 from above.",
+          "regime": "k_a becomes large"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "841a75afaf3cf0b1d5c01e8e70da4da409a532ce89f70dcf263e650802ec85a2",
+  "started_at_utc": "2026-11-30T17:47:52.672008+00:00",
+  "ended_at_utc": "2026-11-30T17:48:38.471142+00:00"
+}

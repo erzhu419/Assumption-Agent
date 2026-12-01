@@ -1,0 +1,169 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "3b1d9ff7664c4f888792ac883ac973be",
+  "run_id": "9890ec4ebb88fe5f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "71f439f49fa06ee395f17fb476f505a5774eb36f4371b803c8d2e5bd4c167e8e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9890ec4ebb88fe5f_c0005_6_phmw3k",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3b1d9ff7664c4f888792ac883ac973be",
+      "attempt_uuid": "e38fa33097744ac8a65fa4289b789432",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_04",
+      "base_theory_sha256": "71f439f49fa06ee395f17fb476f505a5774eb36f4371b803c8d2e5bd4c167e8e",
+      "request_sha256": "0c4f7a718d94e6de52d1f06868fdd085c427b137407a9a177ceeac1834924c44",
+      "known_usage": {
+        "input_tokens": 14795,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1599,
+        "scope1_v2_cost_units": 13703.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13703.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "92aa5d071be3e78444e662192b7912f8ede95ac13dd3d22b4352e3cf07479dfa",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_13__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ccb1493296c6806cb2a03b75308ae2e235fcd5c8e4c9817af47f1f4745e32561",
+  "mode": "live",
+  "prompt_tokens": 14795,
+  "uncached_prompt_tokens": 6475,
+  "cached_tokens": 8320,
+  "completion_tokens": 1599,
+  "total_tokens": 16394,
+  "proxy_v1_u_025c_1o": 10154,
+  "proxy_v2_u_010c_4o": 13703,
+  "scope1_v2_cost_units": 13703.0,
+  "wall_ms": 38234.45,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the five new rows, dividing the validated saturation curve evaluated at p_0 by the observed response gives values that are nearly affine and increasing in p_1. This supports reciprocal modulation: the one-input donors omit that dependence, while the two-input donors increase rather than decrease with their modulator. The small response at the lowest p_0 is consistent with quadratic onset without an additive offset. Both candidates leave the validated historical domains unchanged; the second tests whether the shared curve needs a domain-specific input scale.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "71f439f49fa06ee395f17fb476f505a5774eb36f4371b803c8d2e5bd4c167e8e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(p_0) / (1 + k1 * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Domain dom_4 reuses the validated quadratic saturation curve with a reciprocal affine dependence on p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1, the response vanishes quadratically as p_0 approaches zero and flattens toward a plateau at large p_0.",
+          "regime": "Sweep p_0 at fixed nonnegative p_1."
+        },
+        {
+          "expected_behavior": "The response decreases with p_1, and its reciprocal is affine in p_1.",
+          "regime": "Sweep p_1 at fixed positive p_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "71f439f49fa06ee395f17fb476f505a5774eb36f4371b803c8d2e5bd4c167e8e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(k2 * p_0) / (1 + k1 * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same reciprocal modulation applies, but dom_4 may have a different driver scale for the onset of saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After normalizing each curve by its plateau, the curves coincide. The half-saturation point is independent of p_1 but may differ from the unscaled c_01 curve.",
+          "regime": "Sweep p_0 across the rising and saturating ranges at several fixed p_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0c4f7a718d94e6de52d1f06868fdd085c427b137407a9a177ceeac1834924c44",
+  "started_at_utc": "2026-11-30T17:31:21.859174+00:00",
+  "ended_at_utc": "2026-11-30T17:31:59.138374+00:00"
+}

@@ -1,0 +1,211 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "8d316f934de84184915a1007b901fae2",
+  "run_id": "232f1ea698e550a9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "96404f974fe0f454991f61832953ef2afd65e0a1600405f932bd511119a7ddd0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_232f1ea698e550a9_c0007_prkq89lm",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8d316f934de84184915a1007b901fae2",
+      "attempt_uuid": "2577129f481b4c40925ff9665aa3be22",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_06",
+      "base_theory_sha256": "96404f974fe0f454991f61832953ef2afd65e0a1600405f932bd511119a7ddd0",
+      "request_sha256": "2d3a2a9b551f163a1ba8c603ea45ee99b1c81652d357a8d2898a3679fe8020d2",
+      "known_usage": {
+        "input_tokens": 15325,
+        "cached_input_tokens": 0,
+        "output_tokens": 1905,
+        "scope1_v2_cost_units": 22945.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22945.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "810cecfc009df2e5ea112b2faae174264b12aed85da26beb180e3779193cbc58",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_19__D_Full_Dialectical_Retrospective/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81af993bc846f0377d2cdefd5af71dbb2fe28348eb348dd175f30006d56bdc0b",
+  "mode": "live",
+  "prompt_tokens": 15325,
+  "uncached_prompt_tokens": 15325,
+  "cached_tokens": 0,
+  "completion_tokens": 1905,
+  "total_tokens": 17230,
+  "proxy_v1_u_025c_1o": 17230,
+  "proxy_v2_u_010c_4o": 22945,
+  "scope1_v2_cost_units": 22945.0,
+  "wall_ms": 68168.8,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0 the response rises to 2.149 at s_0 = 0.92, then falls at every sampled step from 2.798 at 3.2 to 2.586 at 5.8. A monotone saturation cannot explain both branches, but no observation requires a discontinuity. The first two candidates reuse the validated two-input law without changing other domains. The shared-concept revision makes a stronger, testable prediction: the turnover should transfer to other domains. Their driver ranges end at or below 0.9, so they have not tested it. The unresolved dom_2 batch varies n_q and is not, by itself, evidence for a turnover in n_p.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "96404f974fe0f454991f61832953ef2afd65e0a1600405f932bd511119a7ddd0",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_attenuated_sat(s_0, k1 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, s_0 drives both saturation and weaker attenuation; the saturation rate is unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a single maximum and begins declining before s_0 reaches 3.2.",
+          "regime": "Unsampled interval 0.92 < s_0 < 3.2"
+        },
+        {
+          "expected_behavior": "The response stays positive and eventually falls inversely with s_0.",
+          "regime": "Large positive s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "96404f974fe0f454991f61832953ef2afd65e0a1600405f932bd511119a7ddd0",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_attenuated_sat(k1 * s_0, k2 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same reciprocal attenuation law holds if the two input roles need independent scales in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero with a finite positive slope; the rise and subsequent turnover must fit with one pair of input scales.",
+          "regime": "From s_0 near zero through the unsampled turnover"
+        },
+        {
+          "expected_behavior": "Once the saturation numerator is nearly constant, reciprocal response becomes nearly linear in s_0.",
+          "regime": "Beyond the observed declining branch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "96404f974fe0f454991f61832953ef2afd65e0a1600405f932bd511119a7ddd0",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(s_0)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, attenuation is exponential and belongs to the shared saturation response itself, rather than to a dom_0 input mapping.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Log response approaches a straight line with negative slope, rather than the flattening log slope of reciprocal attenuation.",
+          "regime": "dom_0 at s_0 well above 5.8"
+        },
+        {
+          "expected_behavior": "After the existing output scaling, dom_1 exhibits a maximum at the same numerical driver value as dom_0 and then declines.",
+          "regime": "Extend h_1 in dom_1 across the dom_0 turnover"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0)) * exp(-p2 * __a0)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.0,
+            10.0
+          ],
+          "p1": [
+            0.05,
+            5.0
+          ],
+          "p2": [
+            0.0,
+            1.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2d3a2a9b551f163a1ba8c603ea45ee99b1c81652d357a8d2898a3679fe8020d2",
+  "started_at_utc": "2026-11-30T17:01:59.958543+00:00",
+  "ended_at_utc": "2026-11-30T17:03:06.456867+00:00"
+}

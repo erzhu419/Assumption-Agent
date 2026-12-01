@@ -1,0 +1,244 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "9973126956ba46a6aecdbfc8d85a9ec5",
+  "run_id": "9d7d19e95ab79f26",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "288f30dd1a8a0caa72a3d53f549494bb9cfc240ac59cb38d42bb0b8f23e6f2e3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9d7d19e95ab79f26_c0005_gdf8ccya",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9973126956ba46a6aecdbfc8d85a9ec5",
+      "attempt_uuid": "0a87a4f22c59423e8542e337ece20bbb",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_04",
+      "base_theory_sha256": "288f30dd1a8a0caa72a3d53f549494bb9cfc240ac59cb38d42bb0b8f23e6f2e3",
+      "request_sha256": "8764d0da1958685a7f46a48787c7fa5c4efee72b20ec9e4b78a32b26e41ad546",
+      "known_usage": {
+        "input_tokens": 13769,
+        "cached_input_tokens": 7936,
+        "output_tokens": 3334,
+        "scope1_v2_cost_units": 19962.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19962.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "08317fb5fde9220470a3d3822c093ce3dca1f405527f8c153d12254e96dbe4b1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_12__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "171831178da5b9dd6a19ddd2920ac3081ce16be260ac2b1507213a45d0e95f23",
+  "mode": "live",
+  "prompt_tokens": 13769,
+  "uncached_prompt_tokens": 5833,
+  "cached_tokens": 7936,
+  "completion_tokens": 3334,
+  "total_tokens": 17103,
+  "proxy_v1_u_025c_1o": 11151,
+  "proxy_v2_u_010c_4o": 19962,
+  "scope1_v2_cost_units": 19962.6,
+  "wall_ms": 102230.11,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Reuse c_01 without changing its historically validated dependents. Current response-to-concept ratios suggest contextual attenuation; historical dom_2 ratios suggest affine amplification. Both preserve zero response at zero driver and decay at large driver. The offset alternative tests an unidentified baseline rather than assuming it. All proposed transfers require host verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "288f30dd1a8a0caa72a3d53f549494bb9cfc240ac59cb38d42bb0b8f23e6f2e3",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_3"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test transfer of the established rise-and-decay response to the sparsely observed new domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A transferred response must explain all five observations within tolerance.",
+          "regime": "Observed dom_4 feature range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "288f30dd1a8a0caa72a3d53f549494bb9cfc240ac59cb38d42bb0b8f23e6f2e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(v_a) / (1 + k1 * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established response is attenuated by a positive contextual denominator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as v_a approaches zero and retains the established rise-and-decay shape at fixed v_b.",
+          "regime": "Nonnegative v_a at fixed v_b"
+        },
+        {
+          "expected_behavior": "Increasing v_b decreases the response when k1 is positive.",
+          "regime": "Fixed positive v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "288f30dd1a8a0caa72a3d53f549494bb9cfc240ac59cb38d42bb0b8f23e6f2e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(v_a) / (1 + k1 * v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a baseline only if contextual attenuation without an offset fails verification.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 both as v_a approaches zero and as v_a becomes large.",
+          "regime": "Fixed nonnegative v_b"
+        },
+        {
+          "expected_behavior": "The response above baseline decreases with increasing v_b.",
+          "regime": "Fixed positive v_a and positive k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "288f30dd1a8a0caa72a3d53f549494bb9cfc240ac59cb38d42bb0b8f23e6f2e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * h_1) * c_01(h_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Resolve the historical dom_2 explanation gap using affine contextual amplification of the existing reusable response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed h_0, response increases affinely with h_1.",
+          "regime": "Observed nonnegative h_1 range"
+        },
+        {
+          "expected_behavior": "Dividing response by A + B * h_1 recovers c_01(h_0), including its turnover and decay.",
+          "regime": "All historical dom_2 observations"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8764d0da1958685a7f46a48787c7fa5c4efee72b20ec9e4b78a32b26e41ad546",
+  "started_at_utc": "2026-11-30T17:46:52.256319+00:00",
+  "ended_at_utc": "2026-11-30T17:48:31.071400+00:00"
+}

@@ -1,0 +1,195 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "602648d09cf04a61b735d45125f6cc12",
+  "run_id": "21c3a4f725fbad4a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "fc61cf9c8e244bb6df29536bf1e51346a51e4799d0e1b4fd97ba888eb16008df",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_21c3a4f725fbad4a_c0003_as9uus4f",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "602648d09cf04a61b735d45125f6cc12",
+      "attempt_uuid": "e9af2d48e310436eaeb4cd2b4db1ff1f",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_02",
+      "base_theory_sha256": "fc61cf9c8e244bb6df29536bf1e51346a51e4799d0e1b4fd97ba888eb16008df",
+      "request_sha256": "41a36217845ff565b6740109b4a655807db8e1ed3fd16eba7579fd499785f8b3",
+      "known_usage": {
+        "input_tokens": 13488,
+        "cached_input_tokens": 0,
+        "output_tokens": 2118,
+        "scope1_v2_cost_units": 21960.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21960.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5117a48b5026c72226fb4a6355ec0aa192216d66cccb62b9df7f71e13c2dab4e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_15__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "327180d24c3c82e4854d62ef0b65018db9d52331ec8652def1d2e0826b8f7771",
+  "mode": "live",
+  "prompt_tokens": 13488,
+  "uncached_prompt_tokens": 13488,
+  "cached_tokens": 0,
+  "completion_tokens": 2118,
+  "total_tokens": 15606,
+  "proxy_v1_u_025c_1o": 15606,
+  "proxy_v2_u_010c_4o": 21960,
+  "scope1_v2_cost_units": 21960.0,
+  "wall_ms": 50463.71,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, dividing the measured response by the validated c_01 pulse evaluated at n_p gives a ratio close to proportional to 1 + n_q across both the rising and falling portions of the pulse. A direct donor transfer would miss this second-input dependence. The candidates retain the validated pulse and leave both historical domain fits unchanged. The one-coefficient law is the simplest; the two-coefficient variant tests whether the normalized gain is too restrictive, and the composed operator makes the same modulation reusable.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "fc61cf9c8e244bb6df29536bf1e51346a51e4799d0e1b4fd97ba888eb16008df",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 + n_q) * c_01(n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated pulse shape transfers to dom_2, where n_q multiplies its amplitude through the normalized gain 1 + n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_p, y is proportional to 1 + n_q. Dividing by 1 + n_q collapses the observations onto a single scaled c_01 curve.",
+          "regime": "Within the observed n_p and n_q ranges"
+        },
+        {
+          "expected_behavior": "The response approaches zero at fixed n_q, without an additive baseline.",
+          "regime": "n_p approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "fc61cf9c8e244bb6df29536bf1e51346a51e4799d0e1b4fd97ba888eb16008df",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * n_q) * c_01(n_p)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline pulse amplitude and its sensitivity to n_q can be fitted independently without changing the validated pulse shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response y / c_01(n_p) follows the same affine function of n_q at every positive n_p.",
+          "regime": "Across the rise and decay of the pulse"
+        },
+        {
+          "expected_behavior": "The n_q = 0 response remains a scaled c_01 pulse rather than a constant offset.",
+          "regime": "n_q approaches zero at fixed positive n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "fc61cf9c8e244bb6df29536bf1e51346a51e4799d0e1b4fd97ba888eb16008df",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_gain_modulated_pulse(n_p, n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable gain-modulated pulse composes c_01 with a second input; zero modulation recovers the pulse already validated in dom_0 and dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing the modulation input changes peak height but not peak location or the decay rate.",
+          "regime": "Pulse-driver sweeps at different fixed modulation levels within the observed range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_modulated_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "41a36217845ff565b6740109b4a655807db8e1ed3fd16eba7579fd499785f8b3",
+  "started_at_utc": "2026-11-30T17:30:44.250448+00:00",
+  "ended_at_utc": "2026-11-30T17:31:32.816351+00:00"
+}

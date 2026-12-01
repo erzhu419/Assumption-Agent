@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "bfebfeb303d944d28e15171b774ae4c2",
+  "run_id": "c2f8e6fb650f6514",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c2f8e6fb650f6514_c0001_moykm7qv",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bfebfeb303d944d28e15171b774ae4c2",
+      "attempt_uuid": "37381cced59e4690b09c3c68b2c0077b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "e15c9ec0eb887296f13ab03138b0a814f0984d2030590bb0c4943622fe01e7d8",
+      "known_usage": {
+        "input_tokens": 10713,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1132,
+        "scope1_v2_cost_units": 7753.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7753.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a2553743261d9be8df21b3f6f376711b856aec749d6ece8e4d86a25da111a23f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_08__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c4b283abba92a4bbd04896fbea0c899fac6da4ebc895f8fa89f790eb2c157f0d",
+  "mode": "live",
+  "prompt_tokens": 10713,
+  "uncached_prompt_tokens": 2393,
+  "cached_tokens": 8320,
+  "completion_tokens": 1132,
+  "total_tokens": 11845,
+  "proxy_v1_u_025c_1o": 5605,
+  "proxy_v2_u_010c_4o": 7753,
+  "scope1_v2_cost_units": 7753.0,
+  "wall_ms": 32470.62,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first batch in dom_0 shows a smooth rise with diminishing slope across the full observed range of v_a, despite sizable changes in v_b. Inverse-square-root saturation gives both a near-linear onset and a gradual high-end approach to the plateau. The zero-offset form comes first; the offset variant tests whether that extrapolation is warranted.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * k * v_a / sqrt(1 + (k * v_a)**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth saturation curve in v_a accounts for the steep initial rise and the slow approach to a plateau, without requiring v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and initially grows in proportion to v_a.",
+          "regime": "v_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response increases toward A, with the remaining gap decreasing in proportion to 1/v_a**2.",
+          "regime": "k * v_a is much greater than one"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * k * v_a / sqrt(1 + (k * v_a)**2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation curve can accommodate a nonzero baseline if the zero-origin model leaves a systematic residual.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0, which can be tested directly because the observed batch does not reach zero.",
+          "regime": "v_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A with an inverse-square gap.",
+          "regime": "k * v_a is much greater than one"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e15c9ec0eb887296f13ab03138b0a814f0984d2030590bb0c4943622fe01e7d8",
+  "started_at_utc": "2026-11-30T17:28:28.070476+00:00",
+  "ended_at_utc": "2026-11-30T17:28:59.530237+00:00"
+}

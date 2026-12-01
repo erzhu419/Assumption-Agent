@@ -1,0 +1,159 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "2f7dd4802a704ecaac9327def45a3bce",
+  "run_id": "99f748ca47dab316",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "94c38240101cee7a2c52668912233c635045e6e3f10c5c67d73fd8ecfac9e36d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_99f748ca47dab316_c0005_rt_appe1",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2f7dd4802a704ecaac9327def45a3bce",
+      "attempt_uuid": "c732dc86443c481dbf7c43354c25bf09",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_04",
+      "base_theory_sha256": "94c38240101cee7a2c52668912233c635045e6e3f10c5c67d73fd8ecfac9e36d",
+      "request_sha256": "9cbb974339d3383161563b38f911f3c85937e044b5d5dff1dd2c4946c1b367fa",
+      "known_usage": {
+        "input_tokens": 13377,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1024,
+        "scope1_v2_cost_units": 10330.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10330.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6a41651af7fa56175e09e955ad115c751d4cfe69767282d61db8a98d3568d53d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_16__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f68f26943f6dcfeb2f6f87ad92042ca615aa2b0ffa9382552d0aa72f12b88a7c",
+  "mode": "live",
+  "prompt_tokens": 13377,
+  "uncached_prompt_tokens": 5441,
+  "cached_tokens": 7936,
+  "completion_tokens": 1024,
+  "total_tokens": 14401,
+  "proxy_v1_u_025c_1o": 8449,
+  "proxy_v2_u_010c_4o": 10330,
+  "scope1_v2_cost_units": 10330.6,
+  "wall_ms": 32304.33,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Historical dom_2 observations fixed h_1 at zero; the new batch varies it while retaining the previous h_0 range. Suppression relative to the validated saturation curve is consistent with a reciprocal-affine factor in h_1. This smooth extension preserves the historical limiting case and leaves other domains and c_01 unchanged. The zero-baseline form is preferred; an offset is offered only as a fallback.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "94c38240101cee7a2c52668912233c635045e6e3f10c5c67d73fd8ecfac9e36d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_27"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(h_0) / (1 + k * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared saturating response is smoothly attenuated by h_1 through divisive inhibition.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Recovers the historical scaled saturation law exactly.",
+          "regime": "h_1 = 0"
+        },
+        {
+          "expected_behavior": "Response decreases with h_1; reciprocal response is affine in h_1.",
+          "regime": "Fixed positive h_0"
+        },
+        {
+          "expected_behavior": "Response approaches zero.",
+          "regime": "h_0 approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "94c38240101cee7a2c52668912233c635045e6e3f10c5c67d73fd8ecfac9e36d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_27"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(h_0) / (1 + k * h_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Divisive inhibition with an optional additive measurement baseline explains both batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Retains the historical saturation shape with an estimated baseline.",
+          "regime": "h_1 = 0"
+        },
+        {
+          "expected_behavior": "Response approaches c0.",
+          "regime": "h_0 approaches zero or h_1 becomes large with k > 0"
+        },
+        {
+          "expected_behavior": "Reciprocal baseline-subtracted response is affine in h_1.",
+          "regime": "Fixed positive h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9cbb974339d3383161563b38f911f3c85937e044b5d5dff1dd2c4946c1b367fa",
+  "started_at_utc": "2026-11-30T17:45:03.821195+00:00",
+  "ended_at_utc": "2026-11-30T17:45:35.087919+00:00"
+}

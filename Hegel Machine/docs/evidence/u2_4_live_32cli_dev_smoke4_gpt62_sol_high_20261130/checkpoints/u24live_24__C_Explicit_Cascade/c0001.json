@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "29d28eb7a6c94945a0b60d6d00726b22",
+  "run_id": "7a30cbd8766b00b2",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_24_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7a30cbd8766b00b2_c0001_dipziuvw",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "29d28eb7a6c94945a0b60d6d00726b22",
+      "attempt_uuid": "1780b51e2dbc4a98b7ae4fab593c4932",
+      "attempt_index": 1,
+      "evidence_id": "u24live_24_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ab6b1d5e881f897ceb7f162293518b58d07c5d2a51b583d2a378cab32efd0e46",
+      "known_usage": {
+        "input_tokens": 10711,
+        "cached_input_tokens": 0,
+        "output_tokens": 3632,
+        "scope1_v2_cost_units": 25239.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25239.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "749045f0cb69afc54a7184e319a6dd731f1661bfe4cbc76791309c7e428df1fa",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_dev_smoke4_gpt62_sol_high_20261130/raw_events/u24live_24__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "88471e84e942c697e7859d7e8b646e9c321f2b519ce7c529a0946fed2a705214",
+  "mode": "live",
+  "prompt_tokens": 10711,
+  "uncached_prompt_tokens": 10711,
+  "cached_tokens": 0,
+  "completion_tokens": 3632,
+  "total_tokens": 14343,
+  "proxy_v1_u_025c_1o": 14343,
+  "proxy_v2_u_010c_4o": 25239,
+  "scope1_v2_cost_units": 25239.0,
+  "wall_ms": 95353.54,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch for dom_0, with no active donor. The response rises nearly linearly at small w_p, peaks near w_p = 1.35, then declines smoothly. Variation in w_q does not visibly disrupt this trend. Start with a zero-baseline rise-and-decay law, then test whether an offset earns its extra parameter. The rational alternative captures a similar peak but makes a distinct prediction at larger w_p, where measurements could distinguish algebraic from exponential decay.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * w_p)) * exp(-b * w_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "b"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          5.0
+        ],
+        "b": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise and exponential attenuation explain the single peak without a baseline offset or a contribution from w_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly with a positive slope.",
+          "regime": "w_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to decline, and its logarithm approaches a straight line in w_p.",
+          "regime": "w_p well above the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k * w_p)) * exp(-b * w_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "b"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          5.0
+        ],
+        "b": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise and decay may occur above a constant baseline; the observed range does not directly measure that baseline at either endpoint.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to the fitted baseline c0 rather than necessarily to zero.",
+          "regime": "w_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches the same baseline c0, with exponential decay of the excess above it.",
+          "regime": "w_p well above the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p / (1 + k1 * w_p + k2 * w_p**2 + k3 * w_p**3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ],
+        "k3": [
+          0.001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear rise opposed by a cubic denominator is an alternative single-peak law with a slower, algebraic tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises linearly from zero and turns over exactly once for positive w_p.",
+          "regime": "From zero through the peak"
+        },
+        {
+          "expected_behavior": "The response ultimately decays as the inverse square of w_p, rather than exponentially.",
+          "regime": "w_p large enough for the cubic denominator term to dominate"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ab6b1d5e881f897ceb7f162293518b58d07c5d2a51b583d2a378cab32efd0e46",
+  "started_at_utc": "2026-11-30T15:13:38.644537+00:00",
+  "ended_at_utc": "2026-11-30T15:15:11.965362+00:00"
+}

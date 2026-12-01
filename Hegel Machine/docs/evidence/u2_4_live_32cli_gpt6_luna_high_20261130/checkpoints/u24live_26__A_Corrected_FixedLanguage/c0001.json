@@ -1,0 +1,112 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "7981308143cb4193b3b23bdc52f37ea9",
+  "run_id": "e1f35855c69478c7",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_26_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e1f35855c69478c7_c0001_0mg4cg8n",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7981308143cb4193b3b23bdc52f37ea9",
+      "attempt_uuid": "a4b7c82f6df14a6d86ae57a7053d14f9",
+      "attempt_index": 1,
+      "evidence_id": "u24live_26_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "20cbf201bd4306114fbedf951da067d97f041ca05c0b0edf1a7c43ae4c69dc53",
+      "known_usage": {
+        "input_tokens": 9843,
+        "cached_input_tokens": 7424,
+        "output_tokens": 998,
+        "scope1_v2_cost_units": 7153.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7153.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "66733a36d20888b6a6ec8287ed06bba88bac0e7a5187ca29769f2316bf0ff0f5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_26__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1b7b4d70b6faaefd1e4100400d5e8118594b294a9dac66891e91e81c4a8d9d0c",
+  "mode": "live",
+  "prompt_tokens": 9843,
+  "uncached_prompt_tokens": 2419,
+  "cached_tokens": 7424,
+  "completion_tokens": 998,
+  "total_tokens": 10841,
+  "proxy_v1_u_025c_1o": 5273,
+  "proxy_v2_u_010c_4o": 7153,
+  "scope1_v2_cost_units": 7153.4,
+  "wall_ms": 23568.55,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response increases monotonically and levels off, with values consistent with a saturating exponential that tends to zero at h_0=0. A single affine amplitude and positive nonlinear rate capture this parsimoniously; the scattered h_1 values show no evident systematic relationship to the response.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*h_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises approximately exponentially from zero and saturates as h_0 increases; h_1 is not needed to explain the observed pattern.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As h_0 approaches zero from above, the predicted response approaches zero.",
+          "regime": "h_0 near 0"
+        },
+        {
+          "expected_behavior": "The predicted response approaches A and its increase per unit h_0 diminishes.",
+          "regime": "large h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "20cbf201bd4306114fbedf951da067d97f041ca05c0b0edf1a7c43ae4c69dc53",
+  "started_at_utc": "2026-11-30T17:23:26.987831+00:00",
+  "ended_at_utc": "2026-11-30T17:23:50.556396+00:00"
+}

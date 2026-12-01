@@ -1,0 +1,211 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "1c5cf6ec80004a9cbf70a31920fd7120",
+  "run_id": "03396a42379f5d7b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "2faa036cf251594055548304ecf2ef1b73ba459be68c53e8a94022b2145e587e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_03396a42379f5d7b_c0005_vbg95cix",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1c5cf6ec80004a9cbf70a31920fd7120",
+      "attempt_uuid": "f92ec63c32014cd2b7841617040f106a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_04",
+      "base_theory_sha256": "2faa036cf251594055548304ecf2ef1b73ba459be68c53e8a94022b2145e587e",
+      "request_sha256": "4f6afedd076202ceb5a82307b14711ff7d6586737a6da89e2797c7d46666fedd",
+      "known_usage": {
+        "input_tokens": 15571,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5521,
+        "scope1_v2_cost_units": 30167.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 30167.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c9b5d82fdf14315de7dee20cadd66f48cc21b355817d2abfe25ff77015e4487d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_22__D_Full_Dialectical_Retrospective/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fce83e5b2fbc43d0ad4e2a63aed5c44968877a240ae8dce1a510ac9bdbdfa9ab",
+  "mode": "live",
+  "prompt_tokens": 15571,
+  "uncached_prompt_tokens": 7251,
+  "cached_tokens": 8320,
+  "completion_tokens": 5521,
+  "total_tokens": 21092,
+  "proxy_v1_u_025c_1o": 14852,
+  "proxy_v2_u_010c_4o": 30167,
+  "scope1_v2_cost_units": 30167.0,
+  "wall_ms": 142538.25,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_0 data show an approximately proportional response at small h_0. The extended batch reveals a broad peak followed by a smooth decline, so the gap between batches does not justify a sharp regime boundary. The ratio h_0/y grows slowly in the earlier data and much faster past the peak, motivating the two smooth attenuation laws. The other domains have not sampled comparable driver ranges, so their existing explanations are left unchanged; the proposed dom_0-to-dom_1 transfer remains unverified.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2faa036cf251594055548304ecf2ef1b73ba459be68c53e8a94022b2145e587e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 * exp(-K * h_0) / (1 + B * h_0 + C * h_0**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "C",
+        "K"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          4.0
+        ],
+        "C": [
+          0.0,
+          3.0
+        ],
+        "K": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One smooth response explains both dom_0 batches: it is nearly linear at small h_0, peaks near h_0 = 1.2, and then declines. A quadratic denominator and exponential attenuation account for the curvature without using h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A as h_0 approaches zero from above.",
+          "regime": "Positive h_0 below the historical range"
+        },
+        {
+          "expected_behavior": "The response continues to decline, and the logarithmic slope approaches -K as h_0 increases.",
+          "regime": "h_0 beyond the observed upper limit"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2faa036cf251594055548304ecf2ef1b73ba459be68c53e8a94022b2145e587e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 / (1 + B * h_0 + C * h_0**2 + D * h_0**4)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "C",
+        "D"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          4.0
+        ],
+        "C": [
+          0.0,
+          3.0
+        ],
+        "D": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth rational response is an alternative to exponential attenuation. The quartic term is negligible in the initial batch but can govern the decline at large h_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises smoothly from the earlier near-linear regime toward a single broad maximum, with no jump.",
+          "regime": "The gap between the two sampled h_0 ranges"
+        },
+        {
+          "expected_behavior": "If D is positive, the far tail approaches an inverse-cube decline rather than an exponential decline.",
+          "regime": "Positive h_0 well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2faa036cf251594055548304ecf2ef1b73ba459be68c53e8a94022b2145e587e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 * exp(-K * h_0) / (1 + B * h_0 + C * h_0**2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "C",
+        "K"
+      ],
+      "parameter_constraints": {
+        "c0": [
+          -0.1,
+          0.1
+        ],
+        "B": [
+          0.0,
+          4.0
+        ],
+        "C": [
+          0.0,
+          3.0
+        ],
+        "K": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a constant baseline only as a fallback: neither the small positive h_0 observations nor the declining tail directly measures the baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at h_0 = 0 equals c0. If the fit resolves c0 away from zero, the far tail approaches that same baseline.",
+          "regime": "h_0 at zero and well beyond the observed upper limit"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4f6afedd076202ceb5a82307b14711ff7d6586737a6da89e2797c7d46666fedd",
+  "started_at_utc": "2026-11-30T17:36:12.668002+00:00",
+  "ended_at_utc": "2026-11-30T17:38:30.314284+00:00"
+}

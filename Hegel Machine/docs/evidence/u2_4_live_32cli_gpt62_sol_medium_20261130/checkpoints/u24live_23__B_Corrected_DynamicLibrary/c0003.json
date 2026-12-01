@@ -1,0 +1,248 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "c240d5175a4645449ab44e526546a652",
+  "run_id": "fbaf61aef98128c1",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fbaf61aef98128c1_c0003_ewrutgt9",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c240d5175a4645449ab44e526546a652",
+      "attempt_uuid": "43d274fbaa2c44b08fcd8ba7d6b26790",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_02",
+      "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+      "request_sha256": "d3832a5bd6eb598ba7ba6b81b5e74b01b78a4ca44765ae89d2abfe669ca0530c",
+      "known_usage": {
+        "input_tokens": 12253,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4144,
+        "scope1_v2_cost_units": 21341.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21341.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fcca84c261e73889aa92ef31797c67f319dda2191172e20ca8ac3c3f3aa1f09b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_23__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b9eba5b62d042e7bde58c4bbe0daa10fdcd228327ddfce8ae422d654f02212f1",
+  "mode": "live",
+  "prompt_tokens": 12253,
+  "uncached_prompt_tokens": 3933,
+  "cached_tokens": 8320,
+  "completion_tokens": 4144,
+  "total_tokens": 16397,
+  "proxy_v1_u_025c_1o": 10157,
+  "proxy_v2_u_010c_4o": 21341,
+  "scope1_v2_cost_units": 21341.0,
+  "wall_ms": 90913.89,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, responses at nearby p_0 values differ systematically with p_1, and the separation grows as p_0 increases. Neither historical single-driver linear node captures that interaction. The simplest candidate models p_1 as a gain on p_0; the rational form also captures the decline in response per unit p_0 at comparable p_1. The data do not reach zero, so the offset variant tests the baseline separately. The earlier domains show mild curvature over narrow driver ranges, consistent with but not sufficient to establish the same saturation law; their validated nodes are left unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "p_0 * (A + B * p_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, p_1 changes the gain on p_0 rather than adding a response independent of p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing p_1 has a larger effect at larger p_0, and that effect vanishes at p_0 = 0.",
+          "regime": "Vary p_1 at several fixed values of p_0."
+        },
+        {
+          "expected_behavior": "The response remains proportional to p_0 at fixed p_1.",
+          "regime": "Extend the p_0 range while holding p_1 fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * p_1) * p_0 / (1 + k1 * p_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine gain in p_1 multiplies a rational response in p_0, explaining why the gain-adjusted response per unit p_0 falls as p_0 grows.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1 within the observed range, the response rises sublinearly and tends toward a finite plateau.",
+          "regime": "Extend p_0 above its observed maximum at fixed p_1."
+        },
+        {
+          "expected_behavior": "Responses at different p_1 values converge to zero.",
+          "regime": "Measure at or near p_0 = 0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + (A + B * p_1) * p_0 / (1 + k1 * p_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common baseline may remain when the p_0-driven response shuts off; measurements nearer zero can distinguish this from the zero-baseline model.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same fitted baseline at all p_1 levels.",
+          "regime": "Measure at several p_1 levels with p_0 close to zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * p_1) * c_rational_drive(k1 * p_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable rational saturation operator is nearly linear at small inputs. It can represent dom_2 with a p_1-dependent gain and may represent the earlier domains with constant gains, without changing their current nodes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the operator transfers, the response bends below the current linear extrapolation and follows the same saturation curve after domain-specific input and output rescaling.",
+          "regime": "Extend g_a in dom_0 or f_1 in dom_1 beyond the observed range."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rational_drive",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d3832a5bd6eb598ba7ba6b81b5e74b01b78a4ca44765ae89d2abfe669ca0530c",
+  "started_at_utc": "2026-11-30T17:35:04.905294+00:00",
+  "ended_at_utc": "2026-11-30T17:36:33.022667+00:00"
+}

@@ -1,0 +1,191 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "1421a90285c542ab8c52254a187d8b0a",
+  "run_id": "eaf2336121e8503b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "3b1a553e520e68b8702a33e4bb9adf8f9d983f88a73c4ddff85b50e6607060ed",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_eaf2336121e8503b_c0003_4pwhus_4",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1421a90285c542ab8c52254a187d8b0a",
+      "attempt_uuid": "d39ece52556e49bb99b89bbba4869963",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_02",
+      "base_theory_sha256": "3b1a553e520e68b8702a33e4bb9adf8f9d983f88a73c4ddff85b50e6607060ed",
+      "request_sha256": "d0bd99638709cc0fd87dc95df0b9f51d179ffe00d3d310f2aab5a64a3776f582",
+      "known_usage": {
+        "input_tokens": 13490,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1323,
+        "scope1_v2_cost_units": 11178.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11178.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9766e8e311152de03829eca7f5b7587bb15a287b3ad81600f5d66b5690a981f1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_15__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "327180d24c3c82e4854d62ef0b65018db9d52331ec8652def1d2e0826b8f7771",
+  "mode": "live",
+  "prompt_tokens": 13490,
+  "uncached_prompt_tokens": 5042,
+  "cached_tokens": 8448,
+  "completion_tokens": 1323,
+  "total_tokens": 14813,
+  "proxy_v1_u_025c_1o": 8477,
+  "proxy_v2_u_010c_4o": 11178,
+  "scope1_v2_cost_units": 11178.8,
+  "wall_ms": 81542.66,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, y / [(1 + n_q) * c_01(n_p)] is about 1.15 on the initial rise, near the peak, and at the largest observed n_p. This supports a single fitted gain with no additive offset. A donor curve alone misses the variation with n_q; reusing c_01 as a factor preserves both validated historical mappings.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3b1a553e520e68b8702a33e4bb9adf8f9d983f88a73c4ddff85b50e6607060ed",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 + n_q) * c_01(n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, n_p sets the response shape and 1 + n_q multiplies its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response ratio equals the ratio of the corresponding 1 + n_q values.",
+          "regime": "Fixed positive n_p, varying n_q"
+        },
+        {
+          "expected_behavior": "The response approaches zero for every fixed finite n_q.",
+          "regime": "n_p approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3b1a553e520e68b8702a33e4bb9adf8f9d983f88a73c4ddff85b50e6607060ed",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_modulated_pulse(n_p, n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same product can be encoded as a reusable two-input concept without changing c_01 or its historical applications.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Dividing the response by 1 + n_q yields the same scaled c_01 curve in both sweeps, with its peak at the same n_p.",
+          "regime": "Sweeps of n_p at two distinct positive n_q values"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_modulated_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + __a1) * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3b1a553e520e68b8702a33e4bb9adf8f9d983f88a73c4ddff85b50e6607060ed",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * n_q) * c_01(n_p)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gain may be affine in n_q without requiring its intercept and slope to be equal.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response y / c_01(n_p) lies on one straight line against n_q, independent of n_p.",
+          "regime": "Positive n_p on both sides of the response peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d0bd99638709cc0fd87dc95df0b9f51d179ffe00d3d310f2aab5a64a3776f582",
+  "started_at_utc": "2026-11-30T16:58:27.086629+00:00",
+  "ended_at_utc": "2026-11-30T16:59:46.649074+00:00"
+}

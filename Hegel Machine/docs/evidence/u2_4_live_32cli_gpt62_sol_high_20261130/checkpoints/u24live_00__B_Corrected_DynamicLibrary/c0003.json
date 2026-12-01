@@ -1,0 +1,99 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "a68d490d8e6e4273a429941b22bb35c8",
+  "run_id": "2f81a6419dd39755",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "391b5190a474f90f62dc6ac581f3b22e721d54afd8c2b4d28cf9a2456156ad1a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2f81a6419dd39755_c0003_pjx9c8w6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a68d490d8e6e4273a429941b22bb35c8",
+      "attempt_uuid": "49419b0aff104dd38bf510521b0543b7",
+      "attempt_index": 1,
+      "evidence_id": "u24live_00_obs_01",
+      "base_theory_sha256": "391b5190a474f90f62dc6ac581f3b22e721d54afd8c2b4d28cf9a2456156ad1a",
+      "request_sha256": "d5c0db54390c5f4f343eda490a8f53f341a56636e634df853d039eac6011a832",
+      "known_usage": {
+        "input_tokens": 12039,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1016,
+        "scope1_v2_cost_units": 8615.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8615.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ce326c64b68e82ad5ac1253d62534c63c08835e31ed7313b9a8eda880083c8f6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_00__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fb845ce7fd70056237ef948fb7e02fdf2253ed3fafde34d8af4ebb995d6457b7",
+  "mode": "live",
+  "prompt_tokens": 12039,
+  "uncached_prompt_tokens": 3719,
+  "cached_tokens": 8320,
+  "completion_tokens": 1016,
+  "total_tokens": 13055,
+  "proxy_v1_u_025c_1o": 6815,
+  "proxy_v2_u_010c_4o": 8615,
+  "scope1_v2_cost_units": 8615.0,
+  "wall_ms": 36620.12,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 trough in b_v mirrors the dom_0 peak in m_0. The reported affine match has RMSE 0.040986, just below the dom_1 tolerance of 0.045. That supports testing a shared law before adding a separate one, but the match is provisional until both batches pass re-verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "391b5190a474f90f62dc6ac581f3b22e721d54afd8c2b4d28cf9a2456156ad1a",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the dom_0 turnover law with b_v as the driver in dom_1. Test whether affine calibration accounts for the reversed response without a b_u term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The dom_1 response decreases to a single minimum near b_v = 1.4, then increases across the rest of the observed range.",
+          "regime": "A sweep of b_v across the observed range with b_u held fixed"
+        },
+        {
+          "expected_behavior": "Changing b_u produces no systematic shift in the response.",
+          "regime": "Repeated measurements at fixed b_v and varied b_u"
+        },
+        {
+          "expected_behavior": "The dom_0 historical batch still meets its original RMSE tolerance of 0.042.",
+          "regime": "Historical replay after unification"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d5c0db54390c5f4f343eda490a8f53f341a56636e634df853d039eac6011a832",
+  "started_at_utc": "2026-11-30T15:48:25.173530+00:00",
+  "ended_at_utc": "2026-11-30T15:49:00.413470+00:00"
+}

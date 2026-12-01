@@ -1,0 +1,104 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "7b0ec6f1177847b49c3e4dd1cebbf504",
+  "run_id": "8a446e03cb75431d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_29_obs_02",
+  "step_index": 2,
+  "domain": "dom_1",
+  "base_theory_sha256": "086499d5e25ba134f713e2b32c837bfe28e99f844f59914521d0d9b1354aab1e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8a446e03cb75431d_c0003_o528fzqy",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7b0ec6f1177847b49c3e4dd1cebbf504",
+      "attempt_uuid": "344e9c89350a46819f72e2f6bdd1afe2",
+      "attempt_index": 1,
+      "evidence_id": "u24live_29_obs_02",
+      "base_theory_sha256": "086499d5e25ba134f713e2b32c837bfe28e99f844f59914521d0d9b1354aab1e",
+      "request_sha256": "96a060b1d82528f2e23fd3133405b4b93df3b13f1f1c9ba63e3c0e055591800d",
+      "known_usage": {
+        "input_tokens": 11505,
+        "cached_input_tokens": 7424,
+        "output_tokens": 955,
+        "scope1_v2_cost_units": 8643.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8643.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1bc71d3f62dda0c2c770ca5eced20d6f3b47c323d08653a4cef2b7593f7c7cd6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_29__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "30695c1f245ffbf3ce4507c416db510acf5b0df88bf1dd518579d651ef64bd41",
+  "mode": "live",
+  "prompt_tokens": 11505,
+  "uncached_prompt_tokens": 4081,
+  "cached_tokens": 7424,
+  "completion_tokens": 955,
+  "total_tokens": 12460,
+  "proxy_v1_u_025c_1o": 6892,
+  "proxy_v2_u_010c_4o": 8643,
+  "scope1_v2_cost_units": 8643.4,
+  "wall_ms": 26887.88,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain has no active nodes, and its response rises with v_b while flattening toward an apparent plateau near 3.4. The existing dom_0 mechanisms are piecewise linear and do not appear qualitatively compatible with this saturating trend. A zero-at-zero exponential saturation is a compact symbolic candidate; the host can fit its parameters and verify it against the current observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "086499d5e25ba134f713e2b32c837bfe28e99f844f59914521d0d9b1354aab1e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-B*v_b))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating response in dom_1 driven by v_b; v_a has no effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Predicted output increases with v_b and approaches a finite asymptote; changing v_a at fixed v_b does not change the prediction.",
+          "regime": "For v_b >= 0, including values beyond the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "96a060b1d82528f2e23fd3133405b4b93df3b13f1f1c9ba63e3c0e055591800d",
+  "started_at_utc": "2026-11-30T17:25:43.985095+00:00",
+  "ended_at_utc": "2026-11-30T17:26:10.872989+00:00"
+}

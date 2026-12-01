@@ -1,0 +1,170 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "384a5bc87a9547949e9c0817d1a09b3d",
+  "run_id": "e986626e24dfb3fd",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "835e29fe0572a0961ee91b9da84982438a00534f142e8620b0d2370b0d4588f4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e986626e24dfb3fd_c0006_491brbaw",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "384a5bc87a9547949e9c0817d1a09b3d",
+      "attempt_uuid": "c850c337dfde44a8bb8ea6e49046d9e3",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_04",
+      "base_theory_sha256": "835e29fe0572a0961ee91b9da84982438a00534f142e8620b0d2370b0d4588f4",
+      "request_sha256": "83eb2d67f10ee895b24e35ed5d32a3f396678f7748b4b765a45cb66b089be333",
+      "known_usage": {
+        "input_tokens": 14369,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1630,
+        "scope1_v2_cost_units": 13285.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13285.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4eb804126080fee5cb297e0a4e53cbba49d2945dd1bc0c9ed43f80e717f2129f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_10__C_Explicit_Cascade/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4d711aad0a3c50d59f15ce86697ffb43fcec4d2b7c0c2bc891640ab97e5555b6",
+  "mode": "live",
+  "prompt_tokens": 14369,
+  "uncached_prompt_tokens": 5921,
+  "cached_tokens": 8448,
+  "completion_tokens": 1630,
+  "total_tokens": 15999,
+  "proxy_v1_u_025c_1o": 9663,
+  "proxy_v2_u_010c_4o": 13285,
+  "scope1_v2_cost_units": 13285.8,
+  "wall_ms": 163037.33,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing out c_01 separates driver saturation from modulation. In the dom_2 preview, the remaining gain rises with w_q, as in dom_3. In dom_4 it falls: y/c_01(f_0) drops from about 0.96 at f_1 = 0.3 to 0.46 at f_1 = 2.0. Multiplying these ratios by the existing affine gain at a fixed reference input gives nearly the same value across all five rows. This favors reciprocal modulation over direct unification with dom_3. A free denominator slope tests whether the gain shape itself transfers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "835e29fe0572a0961ee91b9da84982438a00534f142e8620b0d2370b0d4588f4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_affine_gain(w_p, w_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, w_p drives saturation and w_q increases its amplitude through the existing affine-gain concept. Only the output scale needs fitting.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed w_p, doubling the increment in w_q doubles the increment in predicted response.",
+          "regime": "Within the observed w_q range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "835e29fe0572a0961ee91b9da84982438a00534f142e8620b0d2370b0d4588f4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(f_0) / c_affine_gain(1, f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, f_0 drives the same saturation, but f_1 divides the response by the known affine gain rather than multiplying it.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "y * c_affine_gain(1, f_1) / c_01(f_0) is constant across rows, up to measurement noise.",
+          "regime": "Positive f_0 across the observed f_1 range"
+        },
+        {
+          "expected_behavior": "The response approaches zero quadratically, with no additive baseline.",
+          "regime": "f_0 approaching zero at fixed f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "835e29fe0572a0961ee91b9da84982438a00534f142e8620b0d2370b0d4588f4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(f_0) / (1 + k1 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reciprocal affine gain may explain dom_4 even if its relative slope differs from that in dom_3.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "c_01(f_0) / y is affine in f_1, with the same slope at low and high f_0.",
+          "regime": "Positive f_0 and positive response"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "83eb2d67f10ee895b24e35ed5d32a3f396678f7748b4b765a45cb66b089be333",
+  "started_at_utc": "2026-11-30T16:53:10.609328+00:00",
+  "ended_at_utc": "2026-11-30T16:55:49.606346+00:00"
+}

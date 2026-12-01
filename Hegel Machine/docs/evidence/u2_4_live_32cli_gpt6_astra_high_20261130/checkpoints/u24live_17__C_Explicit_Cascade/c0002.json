@@ -1,0 +1,193 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "23a8441727564d32a1b88a5e58d6faa1",
+  "run_id": "3d353d8a94ba7a0c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "73e69e0df60dd7c1c514cee4dad98d710c28b4c540c3201450b0d9a93ad16b57",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3d353d8a94ba7a0c_c0002_zbi3vb5c",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "23a8441727564d32a1b88a5e58d6faa1",
+      "attempt_uuid": "86c3316c98674738b05c884094d86d70",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_01",
+      "base_theory_sha256": "73e69e0df60dd7c1c514cee4dad98d710c28b4c540c3201450b0d9a93ad16b57",
+      "request_sha256": "0b5c9cfd48aced9e4ff8a7c8fe912d8faf3c1a97d813195477cde4d0a05fb74b",
+      "known_usage": {
+        "input_tokens": 10100,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1362,
+        "scope1_v2_cost_units": 8405.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8405.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6924e59edfda3588f109634dc922692de7a8db6f0cb311fbf9c4297bc0cf71e2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_17__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d27f4367bf3127a9a150f3da5362c643918f91d55aa87bf9bc7c3bea5a1f8dcf",
+  "mode": "live",
+  "prompt_tokens": 10100,
+  "uncached_prompt_tokens": 2164,
+  "cached_tokens": 7936,
+  "completion_tokens": 1362,
+  "total_tokens": 11462,
+  "proxy_v1_u_025c_1o": 5510,
+  "proxy_v2_u_010c_4o": 8405,
+  "scope1_v2_cost_units": 8405.6,
+  "wall_ms": 41517.34,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both batches show smooth diminishing increments, not a sharp boundary. Saturation can explain the earlier approximate linear fit as a limited-range approximation. The zero-baseline forms are parsimonious and consistent with the smallest observed responses; the offset candidate tests that assumption. All candidates require joint historical verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "73e69e0df60dd7c1c514cee4dad98d710c28b4c540c3201450b0d9a93ad16b57",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * u_x))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth exponential saturation law explains both the earlier near-linear regime and the new declining slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero with finite initial slope A*k1.",
+          "regime": "u_x approaches zero"
+        },
+        {
+          "expected_behavior": "Response approaches A and its slope decays exponentially.",
+          "regime": "u_x exceeds the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "73e69e0df60dd7c1c514cee4dad98d710c28b4c540c3201450b0d9a93ad16b57",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x / (1 + k1 * u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Rational saturation is a complementary two-parameter explanation of the full history.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero with initial slope A.",
+          "regime": "u_x approaches zero"
+        },
+        {
+          "expected_behavior": "Response approaches A/k1 algebraically rather than exponentially.",
+          "regime": "u_x substantially exceeds the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "73e69e0df60dd7c1c514cee4dad98d710c28b4c540c3201450b0d9a93ad16b57",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * u_x)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation with a fitted baseline relaxes the unobserved zero-response assumption.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches c0.",
+          "regime": "u_x approaches zero"
+        },
+        {
+          "expected_behavior": "Response approaches A+c0 with exponentially declining slope.",
+          "regime": "u_x exceeds the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0b5c9cfd48aced9e4ff8a7c8fe912d8faf3c1a97d813195477cde4d0a05fb74b",
+  "started_at_utc": "2026-11-30T17:45:59.389308+00:00",
+  "ended_at_utc": "2026-11-30T17:46:39.871283+00:00"
+}

@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b38469167c9043b6a063a7395d82e86d",
+  "run_id": "a2afad845ee8eab3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_27_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a2afad845ee8eab3_c0001_stjanfgx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b38469167c9043b6a063a7395d82e86d",
+      "attempt_uuid": "64b8162e2acd49d899b1ce92a72aa4da",
+      "attempt_index": 1,
+      "evidence_id": "u24live_27_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "b99d39aa40d358ec6a0b67b4719ab56df076703a7b6da3fdff9f0df532cf3958",
+      "known_usage": {
+        "input_tokens": 10705,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4443,
+        "scope1_v2_cost_units": 20989.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20989.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2e108d6a0d35354dc98907ca77b8b1038abf5444ded05700ebae3e32ae8902ce",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_27__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "924e470451cbddfc362f731431ab67b7ceaf04eb29fd0b2c7373178435419ee4",
+  "mode": "live",
+  "prompt_tokens": 10705,
+  "uncached_prompt_tokens": 2385,
+  "cached_tokens": 8320,
+  "completion_tokens": 4443,
+  "total_tokens": 15148,
+  "proxy_v1_u_025c_1o": 8908,
+  "proxy_v2_u_010c_4o": 20989,
+  "scope1_v2_cost_units": 20989.0,
+  "wall_ms": 110887.27,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the first batch, the response rises steeply with g_a, peaks near 1.4\u20131.5, and then declines smoothly. The downward branch is close to exponential, while g_b varies in sign without an evident systematic effect. The difference of two exponentials captures both branches without a boundary. The smallest observed g_a is above zero, so a constant baseline remains a testable alternative rather than a required term.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (exp(k1 * g_a) - exp(k2 * g_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          -0.7,
+          -0.01
+        ],
+        "k2": [
+          -5.0,
+          -0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A difference of two decaying exponentials accounts for the rapid rise, broad peak, and slower decline using g_a alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly.",
+          "regime": "g_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "There is a single maximum near g_a = 1.4\u20131.5, followed by a decline that approaches exponential decay.",
+          "regime": "g_a spans the peak and extends beyond the observed range"
+        },
+        {
+          "expected_behavior": "Changing g_b does not systematically shift the response.",
+          "regime": "g_b varies at fixed g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (exp(k1 * g_a) - exp(k2 * g_a))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          -0.7,
+          -0.01
+        ],
+        "k2": [
+          -5.0,
+          -0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same two-rate response allows a constant baseline if the zero-baseline law leaves a systematic residual.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The near-zero response and the far-tail limit converge to the same fitted baseline.",
+          "regime": "g_a approaches zero or extends far beyond the observed upper end"
+        },
+        {
+          "expected_behavior": "After subtracting the fitted baseline, the logarithm of the positive tail becomes approximately linear in g_a.",
+          "regime": "g_a lies well past the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b99d39aa40d358ec6a0b67b4719ab56df076703a7b6da3fdff9f0df532cf3958",
+  "started_at_utc": "2026-11-30T15:49:35.216765+00:00",
+  "ended_at_utc": "2026-11-30T15:51:23.946769+00:00"
+}

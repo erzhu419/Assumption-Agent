@@ -1,0 +1,185 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "13e2ee6f79f74a14bb30a0a1559c75b0",
+  "run_id": "dcf3d6e7b11ce541",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_dcf3d6e7b11ce541_c0001_w1ld3t6z",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "13e2ee6f79f74a14bb30a0a1559c75b0",
+      "attempt_uuid": "eadf5cac34754059a69a9ce01b2b2356",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ec145b1c1e106564bd15b1f0547ce4239c040e45b44549618b4340bc3976a0a9",
+      "known_usage": {
+        "input_tokens": 9710,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1145,
+        "scope1_v2_cost_units": 6802.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6802.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "644ba8af1ece526de05e6e8be67ef6de7a8995e2acdb7e9454bcdfa549ca675b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_16__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "36214ddfdf389dec6c9c1c19a66f8176617f98d23325c139b830d2a830ae8918",
+  "mode": "live",
+  "prompt_tokens": 9710,
+  "uncached_prompt_tokens": 1390,
+  "cached_tokens": 8320,
+  "completion_tokens": 1145,
+  "total_tokens": 10855,
+  "proxy_v1_u_025c_1o": 4615,
+  "proxy_v2_u_010c_4o": 6802,
+  "scope1_v2_cost_units": 6802.0,
+  "wall_ms": 30221.56,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no prior batch or donor node. The response rises throughout the observed range, but equal driver steps yield progressively smaller gains. The near-zero trend is consistent with a zero intercept, although zero was not measured. The proportional baseline tests whether curvature is needed at the stated tolerance; the quadratic and saturating alternatives capture that curvature but predict different behavior beyond the observed range.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional law is the simplest baseline over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in c_0 produce equal increases in y, and y approaches zero as c_0 approaches zero.",
+          "regime": "Nonnegative c_0, including near zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_0 - B * c_0 ** 2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative quadratic correction captures the shrinking increments without introducing an intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For equally spaced c_0 values, the response increments decrease by a constant amount when B is positive.",
+          "regime": "A repeat sweep over the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * c_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation explains the shrinking increments while keeping the response increasing at larger driver values.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive increments have an approximately constant ratio below one for equally spaced inputs, and y approaches a finite plateau without turning downward.",
+          "regime": "Equal-step sweeps extending above the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ec145b1c1e106564bd15b1f0547ce4239c040e45b44549618b4340bc3976a0a9",
+  "started_at_utc": "2026-11-30T17:31:24.126390+00:00",
+  "ended_at_utc": "2026-11-30T17:31:53.392677+00:00"
+}

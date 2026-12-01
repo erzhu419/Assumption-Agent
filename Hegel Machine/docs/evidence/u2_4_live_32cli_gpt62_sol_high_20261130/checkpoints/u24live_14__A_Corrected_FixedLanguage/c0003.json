@@ -1,0 +1,157 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "67396218d62a4e569588bfe2e67031a4",
+  "run_id": "1dfe4b62f59a180b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "8826a911fd200f1b51f32ae80f99987c9e876f6e210334b924bdede5cfe38a0c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1dfe4b62f59a180b_c0003_jvd7l6j_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "67396218d62a4e569588bfe2e67031a4",
+      "attempt_uuid": "f4993438283a4664888eb51f1d17d213",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_02",
+      "base_theory_sha256": "8826a911fd200f1b51f32ae80f99987c9e876f6e210334b924bdede5cfe38a0c",
+      "request_sha256": "12b337b34d8af82e8c8872ba3f74d0f32f0197aafca17c94d8986c6458cb7262",
+      "known_usage": {
+        "input_tokens": 12698,
+        "cached_input_tokens": 0,
+        "output_tokens": 1391,
+        "scope1_v2_cost_units": 18262.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18262.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2a67413447efde0d6dfbde376661a3f82cdb5dc93c8ee30da019accb970397ea",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_14__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "acdb0caa089c1cc41802f9d723034939850c91e99b89051d7f14ccc64c6cc2c6",
+  "mode": "live",
+  "prompt_tokens": 12698,
+  "uncached_prompt_tokens": 12698,
+  "cached_tokens": 0,
+  "completion_tokens": 1391,
+  "total_tokens": 14089,
+  "proxy_v1_u_025c_1o": 14089,
+  "proxy_v2_u_010c_4o": 18262,
+  "scope1_v2_cost_units": 18262.0,
+  "wall_ms": 36175.72,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near m_0=3.05, two observations with nearly identical m_0 values differ in response by about 3 as m_1 changes, ruling out direct reuse of the one-driver donor law. Across dom_2, dividing the response by the donor-shaped saturation factor for m_0 gives an approximately affine relation in m_1. This supports a smooth amplitude modulation rather than a regime split. Both candidates let the host fit the saturation scale independently and leave the validated earlier branches unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8826a911fd200f1b51f32ae80f99987c9e876f6e210334b924bdede5cfe38a0c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A+B*m_1)*m_0/sqrt(m_0**2+k1**2)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, m_0 drives the same type of saturation seen in the earlier domains, but m_1 changes the plateau height linearly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_1, the response tends to zero and is approximately proportional to m_0.",
+          "regime": "m_0 near zero"
+        },
+        {
+          "expected_behavior": "At fixed positive m_0, equal increments in m_1 produce equal increments in the response. The size of those increments grows with m_0 and then levels off.",
+          "regime": "Vary m_1 at several fixed positive m_0 values"
+        },
+        {
+          "expected_behavior": "At fixed m_1, the response approaches A+B*m_1 from below over the observed m_1 range.",
+          "regime": "m_0 well above k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8826a911fd200f1b51f32ae80f99987c9e876f6e210334b924bdede5cfe38a0c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0+(A+B*m_1)*m_0/sqrt(m_0**2+k1**2)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether a common additive baseline improves the amplitude-modulated saturation law enough to justify one extra parameter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different m_1 values converge to the same fitted baseline c0. If that baseline is indistinguishable from zero, prefer the simpler law.",
+          "regime": "m_0 near zero"
+        },
+        {
+          "expected_behavior": "Plateau heights follow c0+A+B*m_1, so differences between plateaus remain proportional to differences in m_1.",
+          "regime": "m_0 well above k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "12b337b34d8af82e8c8872ba3f74d0f32f0197aafca17c94d8986c6458cb7262",
+  "started_at_utc": "2026-11-30T15:32:25.767500+00:00",
+  "ended_at_utc": "2026-11-30T15:33:01.943242+00:00"
+}

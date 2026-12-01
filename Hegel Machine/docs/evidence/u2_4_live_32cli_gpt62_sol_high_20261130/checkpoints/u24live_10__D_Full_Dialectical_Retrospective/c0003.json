@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "286e22dbe53c4eb8a62e082065e5c685",
+  "run_id": "a989e02c8f0c577d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "9ddbda92023df1fb2f9cb43cedddf0b8876078805e9d2a8bee02daa1704ed3b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a989e02c8f0c577d_c0003_pd_95y19",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "286e22dbe53c4eb8a62e082065e5c685",
+      "attempt_uuid": "17a2196b81f04a819c6e0647ece0a78e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_02",
+      "base_theory_sha256": "9ddbda92023df1fb2f9cb43cedddf0b8876078805e9d2a8bee02daa1704ed3b2",
+      "request_sha256": "2ea5cda492982a1d9a9eb4476cc5684e6b7d630bda1888041ede6e6f97d398ae",
+      "known_usage": {
+        "input_tokens": 13444,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2808,
+        "scope1_v2_cost_units": 17188.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17188.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b41ba20137eab5e5ef7249b71f9447141c559efacb9eee457808364b423b1d5b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_10__D_Full_Dialectical_Retrospective/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "dfd660e49718f805ccf56768f61beaac695d9ad82e383c85c1225e3b3f6f678a",
+  "mode": "live",
+  "prompt_tokens": 13444,
+  "uncached_prompt_tokens": 5124,
+  "cached_tokens": 8320,
+  "completion_tokens": 2808,
+  "total_tokens": 16252,
+  "proxy_v1_u_025c_1o": 10012,
+  "proxy_v2_u_010c_4o": 17188,
+  "scope1_v2_cost_units": 17188.0,
+  "wall_ms": 71235.4,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response is small at the lowest w_p values and remains strongly dependent on w_q after the w_p response nearly saturates. The large-w_p rows are consistent with a plateau that rises approximately linearly with w_q. This supports reusing c_01 as the response shape, but not transferring either one-driver node unchanged. The first candidate tests exact shape transfer, the second relaxes the shared rate, and the third expresses the first candidate's interaction as a reusable composition. All leave the validated historical explanations unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9ddbda92023df1fb2f9cb43cedddf0b8876078805e9d2a8bee02daa1704ed3b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * w_q) * c_01(w_p)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second feature modulates the amplitude of the validated saturation curve without changing its rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed w_q, the response tends to zero quadratically, with no additive baseline.",
+          "regime": "w_p near zero"
+        },
+        {
+          "expected_behavior": "The plateau rises affinely with w_q, while the w_p needed to reach a fixed fraction of the plateau stays the same.",
+          "regime": "w_p across the rise and into saturation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9ddbda92023df1fb2f9cb43cedddf0b8876078805e9d2a8bee02daa1704ed3b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * w_q) * (1 - exp(-k1 * w_p ** 2))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same quadratic-exponential saturation form holds, but dom_2 may have its own saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After dividing by the fitted amplitude, rows at different w_q follow one curve. A systematic shift from c_01 would favor a domain-specific rate.",
+          "regime": "Intermediate w_p at different w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9ddbda92023df1fb2f9cb43cedddf0b8876078805e9d2a8bee02daa1704ed3b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(w_p) + B * c_modulated_sat(w_p, w_q)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The interaction is a reusable multiplicative correction to c_01; the existing one-driver domains do not require that correction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response difference is proportional to the change in w_q, with a proportionality factor that vanishes near w_p = 0 and approaches a constant at large w_p.",
+          "regime": "Vary w_q at fixed w_p, from the initial rise to saturation"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_modulated_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a1 * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2ea5cda492982a1d9a9eb4476cc5684e6b7d630bda1888041ede6e6f97d398ae",
+  "started_at_utc": "2026-11-30T15:26:07.696154+00:00",
+  "ended_at_utc": "2026-11-30T15:27:17.569246+00:00"
+}

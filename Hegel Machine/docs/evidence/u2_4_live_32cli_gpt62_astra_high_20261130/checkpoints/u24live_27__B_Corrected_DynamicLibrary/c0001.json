@@ -1,0 +1,204 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "9354db8c0af6427491e7edf9850b10cb",
+  "run_id": "a9881ee8a00fef11",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_27_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a9881ee8a00fef11_c0001_dp5fak6j",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9354db8c0af6427491e7edf9850b10cb",
+      "attempt_uuid": "229858e74f9a40cb80882ab40c556485",
+      "attempt_index": 1,
+      "evidence_id": "u24live_27_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "b99d39aa40d358ec6a0b67b4719ab56df076703a7b6da3fdff9f0df532cf3958",
+      "known_usage": {
+        "input_tokens": 10709,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2563,
+        "scope1_v2_cost_units": 13357.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13357.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "31e5a5c8c6280b47aa0a1eb4b187839ee39d3c95b597f87a06b6cd26ab46da97",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_27__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "924e470451cbddfc362f731431ab67b7ceaf04eb29fd0b2c7373178435419ee4",
+  "mode": "live",
+  "prompt_tokens": 10709,
+  "uncached_prompt_tokens": 2261,
+  "cached_tokens": 8448,
+  "completion_tokens": 2563,
+  "total_tokens": 13272,
+  "proxy_v1_u_025c_1o": 6936,
+  "proxy_v2_u_010c_4o": 13357,
+  "scope1_v2_cost_units": 13357.8,
+  "wall_ms": 84570.86,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises from 0.63 at g_a = 0.14 to a broad peak near g_a = 1.4\u20131.5, then falls to 1.70 at g_a = 3.74. This pattern persists as g_b changes sign. In the upper range, the response loses roughly the same fraction over equal increments of g_a, favoring exponential decay after the initial rise saturates. The rational alternative tests whether that apparent decay is instead an inverse-power tail. Neither endpoint baseline is directly observed, so the offset is tested separately.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*g_a))*exp(-k2*g_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating growth multiplied by exponential decay explains the peak using g_a alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A*k1.",
+          "regime": "g_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response keeps decreasing, with its fractional decay rate approaching k2.",
+          "regime": "g_a increases well beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*g_a/(1+k1*g_a+k2*g_a**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic denominator offers an alternative explanation for the turnover, with a slower tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "g_a/y follows a quadratic in g_a, and y peaks at g_a = 1/sqrt(k2).",
+          "regime": "Positive g_a across the measured range"
+        },
+        {
+          "expected_behavior": "g_a*y approaches A/k2 rather than zero.",
+          "regime": "Large positive g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*g_a))*exp(-k2*g_a)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise and decay may occur above a constant background rather than a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at zero and its far-tail limit coincide at c0.",
+          "regime": "Measurements near zero and far beyond the observed range of g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b99d39aa40d358ec6a0b67b4719ab56df076703a7b6da3fdff9f0df532cf3958",
+  "started_at_utc": "2026-11-30T17:03:12.400586+00:00",
+  "ended_at_utc": "2026-11-30T17:04:34.467444+00:00"
+}

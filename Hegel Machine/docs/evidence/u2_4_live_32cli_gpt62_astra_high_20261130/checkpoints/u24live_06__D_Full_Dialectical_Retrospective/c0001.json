@@ -1,0 +1,179 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "c3b3189b1f92488d89879b0fade77784",
+  "run_id": "d027ff1e8dd26f3b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_06_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d027ff1e8dd26f3b_c0001_lqmhilq0",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c3b3189b1f92488d89879b0fade77784",
+      "attempt_uuid": "3f3683b8909143dd9ec23b257aef0325",
+      "attempt_index": 1,
+      "evidence_id": "u24live_06_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "dcf450451811927854113e6672232b833bc1a4d18d765bc2a6c2a6583a80c5a4",
+      "known_usage": {
+        "input_tokens": 10821,
+        "cached_input_tokens": 0,
+        "output_tokens": 1429,
+        "scope1_v2_cost_units": 16537.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16537.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b03cdc19ff126cbb4ebea943cd87f30fc9ded3ed8a1db8048f5ef32876dcb14e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_06__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "edb8994207e475cbbf4e5929746d7ac157f4a325309dd3ea03c1a666dbec8d7c",
+  "mode": "live",
+  "prompt_tokens": 10821,
+  "uncached_prompt_tokens": 10821,
+  "cached_tokens": 0,
+  "completion_tokens": 1429,
+  "total_tokens": 12250,
+  "proxy_v1_u_025c_1o": 12250,
+  "proxy_v2_u_010c_4o": 16537,
+  "scope1_v2_cost_units": 16537.0,
+  "wall_ms": 88818.44,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The ratio y*sqrt(1+q_m**2)/q_m is about 3.37 at q_m values near 0.29, 1.02, 2.09 and 3.78 despite changes in q_n. Its near constancy supports the one-parameter law across both the steep rise and the flattening tail. The alternatives test a free bend scale and a baseline offset separately; neither requires a regime split.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*q_m/sqrt(1+q_m**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is proportional to q_m normalized by sqrt(1 + q_m**2), with no offset or q_n term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A.",
+          "regime": "q_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A from below, with the gap decreasing as 1/q_m**2.",
+          "regime": "Large positive q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*q_m/sqrt(k1**2+q_m**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation law holds, but the scale of q_m at which the response bends is free.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response equals A/sqrt(2), independent of q_n.",
+          "regime": "q_m equals k1"
+        },
+        {
+          "expected_behavior": "The response is approximately linear with slope A/k1.",
+          "regime": "q_m much smaller than k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*q_m/sqrt(1+q_m**2)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline may shift the normalized response without changing its curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response equals c0.",
+          "regime": "q_m equals zero"
+        },
+        {
+          "expected_behavior": "The response approaches c0+A, so the rise from baseline to plateau is A.",
+          "regime": "Large positive q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dcf450451811927854113e6672232b833bc1a4d18d765bc2a6c2a6583a80c5a4",
+  "started_at_utc": "2026-11-30T16:25:19.457541+00:00",
+  "ended_at_utc": "2026-11-30T16:26:46.457348+00:00"
+}

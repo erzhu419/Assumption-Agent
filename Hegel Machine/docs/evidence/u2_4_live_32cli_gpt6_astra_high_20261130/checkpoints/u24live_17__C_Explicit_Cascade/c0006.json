@@ -1,0 +1,158 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "874c871f715f4dd6ad7e231756785b1b",
+  "run_id": "3d353d8a94ba7a0c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_05",
+  "step_index": 5,
+  "domain": "dom_3",
+  "base_theory_sha256": "6cb443ca9bc2071ccb30fe8e6c6ca14e79fab527410d4f959117adc52c6566d1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3d353d8a94ba7a0c_c0006_095oql2q",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "874c871f715f4dd6ad7e231756785b1b",
+      "attempt_uuid": "e1604cc8906740918b589714d25a90b5",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_05",
+      "base_theory_sha256": "6cb443ca9bc2071ccb30fe8e6c6ca14e79fab527410d4f959117adc52c6566d1",
+      "request_sha256": "bae891ce04b963f7503f828a0a6512454f7099ebb2785e306c1bcbb5b45a949c",
+      "known_usage": {
+        "input_tokens": 13729,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1792,
+        "scope1_v2_cost_units": 13754.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13754.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dd510aed6bc10b1ab862331f796d3885d39025770428e701ee76cec3d0ac390f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_17__C_Explicit_Cascade/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cbc16250d4184fc32d83400d93b5392eef4fb5ed46aee8e9004c4133792c8dd",
+  "mode": "live",
+  "prompt_tokens": 13729,
+  "uncached_prompt_tokens": 5793,
+  "cached_tokens": 7936,
+  "completion_tokens": 1792,
+  "total_tokens": 15521,
+  "proxy_v1_u_025c_1o": 9569,
+  "proxy_v2_u_010c_4o": 13754,
+  "scope1_v2_cost_units": 13754.6,
+  "wall_ms": 64450.59,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The unresolved dom_2 responses are consistent with saturation multiplied by reciprocal inhibition, while its earlier observations all had zero inhibitor. The five dom_3 observations support the same shape under f_1/f_2 mapping and output rescaling. Test inexpensive unification first; the reusable inhibitory extension addresses why the existing donor alone is insufficient. Preserve c_01 and its validated dom_0/dom_1 dependents unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6cb443ca9bc2071ccb30fe8e6c6ca14e79fab527410d4f959117adc52c6566d1",
+      "operation": "Unify",
+      "target_node_ids": [
+        "inst_dom_2_27"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_2 mechanism to dom_3, testing the driver mapping g_a to f_1 and inhibitor mapping g_b to f_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response increases with f_1, decreases with f_2, and is independent of f_0.",
+          "regime": "Vary features independently."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6cb443ca9bc2071ccb30fe8e6c6ca14e79fab527410d4f959117adc52c6566d1",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "inst_dom_2_27"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_inhibited(g_a, g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Generalize the dom_2 donor with reusable reciprocal inhibition of its established saturating response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The law reduces exactly to an output-scaled c_01(g_a), preserving the earlier batch.",
+          "regime": "g_b = 0"
+        },
+        {
+          "expected_behavior": "Response decreases smoothly; reciprocal response is affine in g_b at fixed positive g_a.",
+          "regime": "Increasing nonnegative g_b"
+        },
+        {
+          "expected_behavior": "Response tends to zero without an additive offset.",
+          "regime": "g_a approaches zero"
+        },
+        {
+          "expected_behavior": "The same inhibited saturation shape explains dom_3 using f_1 as driver and f_2 as inhibitor, with a domain-specific output scale.",
+          "regime": "Cross-domain transfer"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_inhibited",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) / (1 + k1 * __a1)",
+        "parameter_names": [
+          "k1"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.0,
+            10.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bae891ce04b963f7503f828a0a6512454f7099ebb2785e306c1bcbb5b45a949c",
+  "started_at_utc": "2026-11-30T17:47:37.153685+00:00",
+  "ended_at_utc": "2026-11-30T17:48:39.303990+00:00"
+}

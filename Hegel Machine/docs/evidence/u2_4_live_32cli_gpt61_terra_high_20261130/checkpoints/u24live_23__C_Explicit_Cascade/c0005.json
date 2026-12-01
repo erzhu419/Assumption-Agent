@@ -1,0 +1,179 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "e181624a296149edbfb4c2977baf14dc",
+  "run_id": "f44b81c5a26a6add",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "4a0a45aaf1b9349b778a5fe3a4f40aabf7d050f156a45d9f108f3c7382d04e8b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f44b81c5a26a6add_c0005_kc7g67f3",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e181624a296149edbfb4c2977baf14dc",
+      "attempt_uuid": "66a7a548c7614eb4bf3e0c4e239f9baa",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_04",
+      "base_theory_sha256": "4a0a45aaf1b9349b778a5fe3a4f40aabf7d050f156a45d9f108f3c7382d04e8b",
+      "request_sha256": "422e9850f28ef811c4832971f593067e528016a5aefc8e6bc9f0c1ea9d555962",
+      "known_usage": {
+        "input_tokens": 14657,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2477,
+        "scope1_v2_cost_units": 17307.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17307.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8e95b852dd9abd21b98d4348d742ddbcee75bb80e9ee08dba3237a05ff30bcd3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_23__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ff8c7516b9926e82dd5d82b4646d5188cf80a9472fc01d947393355b3128489b",
+  "mode": "live",
+  "prompt_tokens": 14657,
+  "uncached_prompt_tokens": 6593,
+  "cached_tokens": 8064,
+  "completion_tokens": 2477,
+  "total_tokens": 17134,
+  "proxy_v1_u_025c_1o": 11086,
+  "proxy_v2_u_010c_4o": 17307,
+  "scope1_v2_cost_units": 17307.4,
+  "wall_ms": 61154.22,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response initially grows nearly linearly, peaks near g_a = 1.5, and decreases smoothly thereafter. A saturating denominator raised to a power can capture both the early limiting behavior and the extended turnover without a sharp regime boundary. The fitted-exponent and offset variants provide progressively more flexible alternatives.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4a0a45aaf1b9349b778a5fe3a4f40aabf7d050f156a45d9f108f3c7382d04e8b",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a / (1 + k1 * g_a)**3",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth turnover law generalizes the low-range linear mechanism.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear near zero, reaches a maximum, and then decreases.",
+          "regime": "Increasing positive g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4a0a45aaf1b9349b778a5fe3a4f40aabf7d050f156a45d9f108f3c7382d04e8b",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a / (1 + k1 * g_a)**k2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          1.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth turnover law with a fitted exponent generalizes the low-range linear mechanism.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear near zero and declines after a single maximum if the fitted exponent exceeds one.",
+          "regime": "Increasing positive g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "4a0a45aaf1b9349b778a5fe3a4f40aabf7d050f156a45d9f108f3c7382d04e8b",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a / (1 + k1 * g_a)**k2 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          1.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A turnover law with an offset allows a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline as g_a approaches zero.",
+          "regime": "Small positive g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "422e9850f28ef811c4832971f593067e528016a5aefc8e6bc9f0c1ea9d555962",
+  "started_at_utc": "2026-11-30T17:12:52.936575+00:00",
+  "ended_at_utc": "2026-11-30T17:13:52.187044+00:00"
+}

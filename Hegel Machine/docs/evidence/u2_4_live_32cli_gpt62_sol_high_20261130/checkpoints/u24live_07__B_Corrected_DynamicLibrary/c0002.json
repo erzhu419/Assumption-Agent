@@ -1,0 +1,185 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "8d53a05846c749f4aefddcae77808b3f",
+  "run_id": "1ee2ce1a1cfa8064",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "ef3d8c50cb847333ce063ab8470a8a56ce4da99a396d6b8bd89b04b81430c9d5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1ee2ce1a1cfa8064_c0002_7sxwoni0",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8d53a05846c749f4aefddcae77808b3f",
+      "attempt_uuid": "13fe0c63784543efbedafb8ff8714599",
+      "attempt_index": 1,
+      "evidence_id": "u24live_07_obs_01",
+      "base_theory_sha256": "ef3d8c50cb847333ce063ab8470a8a56ce4da99a396d6b8bd89b04b81430c9d5",
+      "request_sha256": "8b220d0e4a20867e6b7e9ba37cf46b4aeb86c01fdc8f0fea1dd800cd67df57af",
+      "known_usage": {
+        "input_tokens": 11871,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2116,
+        "scope1_v2_cost_units": 12847.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12847.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b306f63d77876c63607842f7ae0937f478f4e4ac072f5b8eeb2c0b0ebc29ae57",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_07__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "92244f92d832ab65d7df9c590d85dfce6110a50c49911c1fd375896dee67d8ed",
+  "mode": "live",
+  "prompt_tokens": 11871,
+  "uncached_prompt_tokens": 3551,
+  "cached_tokens": 8320,
+  "completion_tokens": 2116,
+  "total_tokens": 13987,
+  "proxy_v1_u_025c_1o": 7747,
+  "proxy_v2_u_010c_4o": 12847,
+  "scope1_v2_cost_units": 12847.0,
+  "wall_ms": 73119.16,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1, the gap to the lower plateau shrinks approximately exponentially in k_b squared, at a rate close to that of the validated dom_0 law. The lowest k_b rows support a negative baseline rather than a zero intercept, and the data do not require a k_a term. Test donor reuse first, retain an explicit offset law if reuse cannot accommodate the shift, and test whether a reusable operator captures the shared shape without changing either domain's fit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ef3d8c50cb847333ce063ab8470a8a56ce4da99a396d6b8bd89b04b81430c9d5",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the donor law transfers after identifying the corresponding driver and recalibrating the output.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After affine output calibration, the fractional distance from the plateau decays exponentially with k_b squared at a rate consistent with the donor.",
+          "regime": "Across the observed k_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "ef3d8c50cb847333ce063ab8470a8a56ce4da99a396d6b8bd89b04b81430c9d5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k * k_b**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic-exponential saturation law with a free baseline explains dom_1 without changing the validated dom_0 law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to a nonzero negative baseline, with the leading departure from that baseline proportional to k_b squared.",
+          "regime": "k_b approaching zero"
+        },
+        {
+          "expected_behavior": "The response approaches a lower plateau, with no systematic dependence on k_a at fixed k_b.",
+          "regime": "Large k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "ef3d8c50cb847333ce063ab8470a8a56ce4da99a396d6b8bd89b04b81430c9d5",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_quadratic_saturation(k1 * k_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains are consistent with one normalized saturation operator: dom_0 uses r_u with no baseline term, while dom_1 uses k_b with a negative amplitude and a free baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After domain-specific output normalization and positive driver rescaling, both domains follow the same curve from quadratic onset to saturation.",
+          "regime": "Matched rescaled driver values across dom_0 and dom_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_quadratic_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-(__a0**2))",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8b220d0e4a20867e6b7e9ba37cf46b4aeb86c01fdc8f0fea1dd800cd67df57af",
+  "started_at_utc": "2026-11-30T15:22:31.913391+00:00",
+  "ended_at_utc": "2026-11-30T15:23:43.436443+00:00"
+}

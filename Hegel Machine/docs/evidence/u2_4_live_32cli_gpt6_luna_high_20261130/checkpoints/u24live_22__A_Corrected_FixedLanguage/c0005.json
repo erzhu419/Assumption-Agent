@@ -1,0 +1,145 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "c4fc57754b8342d695850629b6477caa",
+  "run_id": "419259c8508f11d5",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "3076223894e08450e1c57425077e48bcbe27a4d31ae72b7fd8f5b36b9084ab2d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_419259c8508f11d5_c0005_m7c8q8x_",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c4fc57754b8342d695850629b6477caa",
+      "attempt_uuid": "0f9760b095ed469b8468c264f076d6ef",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_04",
+      "base_theory_sha256": "3076223894e08450e1c57425077e48bcbe27a4d31ae72b7fd8f5b36b9084ab2d",
+      "request_sha256": "ec497fcf3dc3f14b33e275584b4bb2683393861624adcae0dc9ae291c9674fc5",
+      "known_usage": {
+        "input_tokens": 13345,
+        "cached_input_tokens": 7424,
+        "output_tokens": 3304,
+        "scope1_v2_cost_units": 19879.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19879.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ebdbad45e233b4ca68bb3724bc431f6df78ef4b831d7e36947d0b04dd2f81936",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_22__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fce83e5b2fbc43d0ad4e2a63aed5c44968877a240ae8dce1a510ac9bdbdfa9ab",
+  "mode": "live",
+  "prompt_tokens": 13345,
+  "uncached_prompt_tokens": 5921,
+  "cached_tokens": 7424,
+  "completion_tokens": 3304,
+  "total_tokens": 16649,
+  "proxy_v1_u_025c_1o": 11081,
+  "proxy_v2_u_010c_4o": 19879,
+  "scope1_v2_cost_units": 19879.4,
+  "wall_ms": 66609.75,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current batch extends dom_0 to large h_0 and sharply contradicts the existing linear mechanism. The observed response rises from near zero at small h_0, peaks around h_0 of order one, then declines; a stretched-exponential peaked law can express that behavior while allowing the earlier low-h_0 batch to be its approximately linear limiting regime. h_1 varies around zero without an evident systematic effect. The offset-free form is the parsimonious first candidate; an offset is included only as a fallback if necessary to satisfy all historical rows.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3076223894e08450e1c57425077e48bcbe27a4d31ae72b7fd8f5b36b9084ab2d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 * exp(-k * (h_0 ** p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.001,
+          10.0
+        ],
+        "p": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single peaked response in dom_0: the output rises approximately linearly at small h_0 and decays at larger h_0; h_1 is zero-mean scatter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As h_0 approaches zero from above, the modeled output approaches zero; it rises to a peak and then decays for sufficiently large h_0.",
+          "regime": "Across the historical and current dom_0 range, including h_0 near 0 and up to about 5.9."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3076223894e08450e1c57425077e48bcbe27a4d31ae72b7fd8f5b36b9084ab2d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 * exp(-k * (h_0 ** p)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.001,
+          10.0
+        ],
+        "p": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Offset-extended peaked response in dom_0, allowing a small nonzero asymptote if required by the full history.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 at h_0 near zero, peaks, and decays toward c0 at large h_0.",
+          "regime": "Across the historical and current dom_0 range, including h_0 near 0 and up to about 5.9."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ec497fcf3dc3f14b33e275584b4bb2683393861624adcae0dc9ae291c9674fc5",
+  "started_at_utc": "2026-11-30T17:23:10.798705+00:00",
+  "ended_at_utc": "2026-11-30T17:24:15.816693+00:00"
+}

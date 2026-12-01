@@ -1,0 +1,222 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "9ab5772a85064f86ab11a8cd99e1d483",
+  "run_id": "dab1e3312bbc4313",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "6fe385ef68f7f69ff93d7ca5cca8497f7a19b2ded197de90c8eb790acd8992f6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_dab1e3312bbc4313_c0005_xw_rcvl1",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9ab5772a85064f86ab11a8cd99e1d483",
+      "attempt_uuid": "ddcf81cfa5294900aa4fb28e51350bfc",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_04",
+      "base_theory_sha256": "6fe385ef68f7f69ff93d7ca5cca8497f7a19b2ded197de90c8eb790acd8992f6",
+      "request_sha256": "f17a6f8b3150e68b4765be89d549a940785251ad4e7b0f3d4b25b41947f17f8a",
+      "known_usage": {
+        "input_tokens": 14843,
+        "cached_input_tokens": 8320,
+        "output_tokens": 8498,
+        "scope1_v2_cost_units": 41347.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 41347.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "749ced201a8cfd3ac333595fe9e59b916f3284a9252eb33490a08e1e860dd509",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_22__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fce83e5b2fbc43d0ad4e2a63aed5c44968877a240ae8dce1a510ac9bdbdfa9ab",
+  "mode": "live",
+  "prompt_tokens": 14843,
+  "uncached_prompt_tokens": 6523,
+  "cached_tokens": 8320,
+  "completion_tokens": 8498,
+  "total_tokens": 23341,
+  "proxy_v1_u_025c_1o": 17101,
+  "proxy_v2_u_010c_4o": 41347,
+  "scope1_v2_cost_units": 41347.0,
+  "wall_ms": 202374.66,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 batch samples the rising, nearly linear onset, while the new batch resolves a smooth maximum and decline. The gap between batches is not evidence of a sharp boundary. The small-h_0 observations are consistent with a zero intercept, and the new curve shows no clear dependence on h_1. The candidates preserve that onset and differ mainly in how the response declines. Dom_1 has not sampled a wide enough range to test for the same turnover, and the validated explanations in dom_2 and dom_3 are left unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6fe385ef68f7f69ff93d7ca5cca8497f7a19b2ded197de90c8eb790acd8992f6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 / (1 + B * h_0)**K",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "K"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.01,
+          2.0
+        ],
+        "K": [
+          1.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth law explains the near-linear response at small h_0, the peak near 1.25, and the subsequent decline without using h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope as h_0 approaches zero.",
+          "regime": "Small positive h_0"
+        },
+        {
+          "expected_behavior": "The response has one maximum and then declines with a power-law tail.",
+          "regime": "Beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6fe385ef68f7f69ff93d7ca5cca8497f7a19b2ded197de90c8eb790acd8992f6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 * exp(-K * h_0) / (1 + B * h_0 + C * h_0**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "C",
+        "K"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          4.0
+        ],
+        "C": [
+          0.0,
+          4.0
+        ],
+        "K": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic denominator and an exponential attenuation factor separate the curvature around the peak from the late decline while retaining the near-linear onset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A single smooth peak and continuous decline describe the observed curve; varying h_1 at fixed h_0 does not shift the response.",
+          "regime": "Across and beyond the observed peak"
+        },
+        {
+          "expected_behavior": "The response eventually decays faster than a power law.",
+          "regime": "h_0 well above the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6fe385ef68f7f69ff93d7ca5cca8497f7a19b2ded197de90c8eb790acd8992f6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 / (1 + B * h_0 + C * h_0**2 + D * h_0**3 + E * h_0**4)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "C",
+        "D",
+        "E"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          4.0
+        ],
+        "C": [
+          0.0,
+          4.0
+        ],
+        "D": [
+          0.0,
+          2.0
+        ],
+        "E": [
+          0.0001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A positive quartic denominator provides a smooth alternative if the inverse gain rises polynomially rather than exponentially.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The inverse gain h_0 / y increases smoothly with no discontinuity between the two observed ranges.",
+          "regime": "Positive h_0 across both batches and the gap between them"
+        },
+        {
+          "expected_behavior": "Once the quartic term dominates, the response approaches an inverse-cubic tail.",
+          "regime": "Large positive h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f17a6f8b3150e68b4765be89d549a940785251ad4e7b0f3d4b25b41947f17f8a",
+  "started_at_utc": "2026-11-30T15:53:17.969855+00:00",
+  "ended_at_utc": "2026-11-30T15:56:36.437382+00:00"
+}

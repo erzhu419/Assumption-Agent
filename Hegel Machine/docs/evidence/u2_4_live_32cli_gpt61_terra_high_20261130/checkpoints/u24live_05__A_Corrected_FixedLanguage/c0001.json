@@ -1,0 +1,157 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "a646f6d9a23c41e982c8b181346d5dec",
+  "run_id": "a00ab698028c29b2",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_05_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a00ab698028c29b2_c0001_n071bs5s",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a646f6d9a23c41e982c8b181346d5dec",
+      "attempt_uuid": "89b35199e55a42499b036215b7d8199d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_05_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c6a35b44cfba29907a053348a42b6da3ff4164ecf9019384e0a2ca667cd56345",
+      "known_usage": {
+        "input_tokens": 9949,
+        "cached_input_tokens": 0,
+        "output_tokens": 1490,
+        "scope1_v2_cost_units": 15909.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15909.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cf53f8b83d811a21876e85e8aa74c066e61afab288928adc3785ad1b88ef9b50",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_05__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "66456845ea7f041b8982dd0179b07e70e5767b3d15ab78c172edd5e9dd7c0bc7",
+  "mode": "live",
+  "prompt_tokens": 9949,
+  "uncached_prompt_tokens": 9949,
+  "cached_tokens": 0,
+  "completion_tokens": 1490,
+  "total_tokens": 11439,
+  "proxy_v1_u_025c_1o": 11439,
+  "proxy_v2_u_010c_4o": 15909,
+  "scope1_v2_cost_units": 15909.0,
+  "wall_ms": 38863.88,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations rise from near zero to a single peak and then decline, with no apparent dependence on p_1. A stretched-exponential decay multiplied by p_0 captures this shape; the offset variant tests whether a baseline is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*p_0*exp(-k1*p_0**k2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.1,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a stretched-exponential rise and decay driven by p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as p_0 approaches zero, rises to one maximum, and then decays.",
+          "regime": "Nonnegative p_0"
+        },
+        {
+          "expected_behavior": "Changes in p_1 do not affect the response when p_0 is held fixed.",
+          "regime": "Observed p_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*p_0*exp(-k1*p_0**k2)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.1,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a stretched-exponential rise and decay with a fitted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline as p_0 approaches zero.",
+          "regime": "Nonnegative p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c6a35b44cfba29907a053348a42b6da3ff4164ecf9019384e0a2ca667cd56345",
+  "started_at_utc": "2026-11-30T17:07:03.808062+00:00",
+  "ended_at_utc": "2026-11-30T17:07:40.866325+00:00"
+}

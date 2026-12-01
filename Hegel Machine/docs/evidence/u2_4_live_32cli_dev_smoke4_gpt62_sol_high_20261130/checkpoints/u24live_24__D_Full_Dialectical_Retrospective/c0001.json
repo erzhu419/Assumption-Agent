@@ -1,0 +1,196 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "26e2a7ed1160422cbe427293be3a3f7c",
+  "run_id": "f341ed95b1e090b6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_24_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f341ed95b1e090b6_c0001_61vfqav4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 2,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "26e2a7ed1160422cbe427293be3a3f7c",
+      "attempt_uuid": "fdf50442522c495ba595367f26dca894",
+      "attempt_index": 1,
+      "evidence_id": "u24live_24_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ab6b1d5e881f897ceb7f162293518b58d07c5d2a51b583d2a378cab32efd0e46",
+      "known_usage": {
+        "input_tokens": 10711,
+        "cached_input_tokens": 0,
+        "output_tokens": 5074,
+        "scope1_v2_cost_units": 31007.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31007.0,
+      "returncode": 143,
+      "timed_out": true,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d3b4983fce1357d5de6451ed96a5f7a7d9e62ed0efd52375b12e9b47a2429574",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_dev_smoke4_gpt62_sol_high_20261130/raw_events/u24live_24__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "timeout",
+      "error_message": "TimeoutExpired: Command 'codex' timed out after 120.0 seconds"
+    },
+    {
+      "call_uuid": "26e2a7ed1160422cbe427293be3a3f7c",
+      "attempt_uuid": "9e01c35650b44611a0b3c67f3e6b2bcf",
+      "attempt_index": 2,
+      "evidence_id": "u24live_24_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ab6b1d5e881f897ceb7f162293518b58d07c5d2a51b583d2a378cab32efd0e46",
+      "known_usage": {
+        "input_tokens": 10711,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2886,
+        "scope1_v2_cost_units": 14767.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14767.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "68d295d53af03f65a945b2c715638a8818fa6b38bcab99bd0834621a52c2f8a4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_dev_smoke4_gpt62_sol_high_20261130/raw_events/u24live_24__D_Full_Dialectical_Retrospective/c0001_a02.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "88471e84e942c697e7859d7e8b646e9c321f2b519ce7c529a0946fed2a705214",
+  "mode": "live",
+  "prompt_tokens": 21422,
+  "uncached_prompt_tokens": 13102,
+  "cached_tokens": 8320,
+  "completion_tokens": 7960,
+  "total_tokens": 29382,
+  "proxy_v1_u_025c_1o": 23142,
+  "proxy_v2_u_010c_4o": 45774,
+  "scope1_v2_cost_units": 45774.0,
+  "wall_ms": 198869.73,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch in dom_0, with no donor node or prior theory to revise. The response rises rapidly with w_p, peaks near 1.35, and then declines smoothly despite large row-to-row changes in w_q. One smooth law can cover both branches. The zero-baseline form comes first because the low-end trend is consistent with a zero intercept and the high-end data do not show a plateau. Neither endpoint is observed directly, so the offset form is a testable alternative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * w_p)) * exp(-k2 * w_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation explains the single peak without using w_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly with a positive slope.",
+          "regime": "w_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has exactly one maximum, then decreases toward zero with an asymptotic log-slope of -k2.",
+          "regime": "w_p spans the peak and extends beyond the observed range"
+        },
+        {
+          "expected_behavior": "The predicted response does not change.",
+          "regime": "w_q varies while w_p is held fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * w_p)) * exp(-k2 * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise and decay may sit on a constant baseline; this extension tests whether the baseline is distinguishable from zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline c0 at both ends.",
+          "regime": "w_p is measured near zero and far beyond the descending branch"
+        },
+        {
+          "expected_behavior": "The response above the baseline decreases with an asymptotic log-slope of -k2.",
+          "regime": "w_p is large enough that the rising factor has saturated"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ab6b1d5e881f897ceb7f162293518b58d07c5d2a51b583d2a378cab32efd0e46",
+  "started_at_utc": "2026-11-30T15:13:38.658481+00:00",
+  "ended_at_utc": "2026-11-30T15:16:53.141698+00:00"
+}

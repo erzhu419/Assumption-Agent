@@ -1,0 +1,161 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "05566cfc1d0145a49f0aad5ef564a159",
+  "run_id": "1633be257345cf51",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7cbabbbf342c83fb19a9eb15be1ce380179fce1bda5c4242e4df1c773cd1af2b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1633be257345cf51_c0005_yixl7k7r",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "05566cfc1d0145a49f0aad5ef564a159",
+      "attempt_uuid": "63cbc15a189342a98952bf7dd5c1bff7",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_04",
+      "base_theory_sha256": "7cbabbbf342c83fb19a9eb15be1ce380179fce1bda5c4242e4df1c773cd1af2b",
+      "request_sha256": "32280ead587fabee3a29f39aa1f8d5c09fb1d9dd4f2117428ba19fbc3513d8bf",
+      "known_usage": {
+        "input_tokens": 14776,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2578,
+        "scope1_v2_cost_units": 17600.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17600.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bed6e14baf878bde937f89f185e88b8bb67a4334b2e56faefd8f8723bb847f5e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_10__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4d711aad0a3c50d59f15ce86697ffb43fcec4d2b7c0c2bc891640ab97e5555b6",
+  "mode": "live",
+  "prompt_tokens": 14776,
+  "uncached_prompt_tokens": 6456,
+  "cached_tokens": 8320,
+  "completion_tokens": 2578,
+  "total_tokens": 17354,
+  "proxy_v1_u_025c_1o": 11114,
+  "proxy_v2_u_010c_4o": 17600,
+  "scope1_v2_cost_units": 17600.0,
+  "wall_ms": 67285.27,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the dom_4 responses by c_01(f_0) gives a decreasing amplitude whose reciprocal is approximately affine in f_1. The response falls between the last two rows even though both inputs rise, so a direct transfer of the increasing donor laws is not appropriate. The small response at the smallest f_0 is consistent with a zero baseline; no offset is needed for the first test. Both candidates leave the four historical explanations unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7cbabbbf342c83fb19a9eb15be1ce380179fce1bda5c4242e4df1c773cd1af2b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(f_0) / (1 + k1 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the validated c_01 saturation curve for f_0 and let f_1 attenuate its amplitude through a reciprocal factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically as f_0 approaches zero.",
+          "regime": "Fixed nonnegative f_1, with f_0 near zero"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau whose reciprocal is affine in f_1.",
+          "regime": "Large f_0, with f_1 varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7cbabbbf342c83fb19a9eb15be1ce380179fce1bda5c4242e4df1c773cd1af2b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * (1 - exp(-k2 * f_0 ** 2)) / (1 + k1 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Keep reciprocal attenuation but let dom_4 have its own saturation rate rather than requiring the rate transferred from c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The plateau amplitude changes with f_1, but the f_0 value at half of that plateau does not. That half-saturation point may differ from c_01.",
+          "regime": "Independent f_0 sweeps at two or more fixed f_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "32280ead587fabee3a29f39aa1f8d5c09fb1d9dd4f2117428ba19fbc3513d8bf",
+  "started_at_utc": "2026-11-30T15:29:44.859563+00:00",
+  "ended_at_utc": "2026-11-30T15:30:51.579477+00:00"
+}

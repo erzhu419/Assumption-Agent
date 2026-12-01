@@ -1,0 +1,163 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "2f42762073c143559f6003d494e32a31",
+  "run_id": "a9b6b560c68b9f21",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a9b6b560c68b9f21_c0001_iuzfzuxv",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2f42762073c143559f6003d494e32a31",
+      "attempt_uuid": "91b8d428e84841608a7d35e56911250c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "8e3a7a1aad50a8e7931b18faa771a0089fc9f44538a4b134cc2f78d0676dc59a",
+      "known_usage": {
+        "input_tokens": 10438,
+        "cached_input_tokens": 0,
+        "output_tokens": 1458,
+        "scope1_v2_cost_units": 16270.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16270.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "41734f299fabcd7b1cc8d9302058c748092d62a878c058844196e82dc414ea60",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_14__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c761a61960c61ef8cd9986078801ed702029c8615f1168a388f4c31b42374b5a",
+  "mode": "live",
+  "prompt_tokens": 10438,
+  "uncached_prompt_tokens": 10438,
+  "cached_tokens": 0,
+  "completion_tokens": 1458,
+  "total_tokens": 11896,
+  "proxy_v1_u_025c_1o": 11896,
+  "proxy_v2_u_010c_4o": 16270,
+  "scope1_v2_cost_units": 16270.0,
+  "wall_ms": 40210.3,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations show a smooth, monotone rise that levels off near 2.8 over k_a \u2248 0.14\u20133.79. A saturating exponential with zero baseline is the parsimonious candidate; the free-baseline variant tests whether the low-k_a behavior requires an offset. k_b varies broadly without an evident systematic effect.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises with k_a and approaches a finite plateau; k_b does not explain the systematic trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is zero at k_a = 0 and increases monotonically toward A as k_a grows.",
+          "regime": "For nonnegative k_a, including values beyond the observed range."
+        },
+        {
+          "expected_behavior": "At fixed k_a, changing k_b does not systematically change the response beyond scatter.",
+          "regime": "Across the observed k_b range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "c0": [
+          -1.0,
+          1.0
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response with a free baseline accommodates a possible nonzero value at k_a = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 at k_a = 0 and tends toward c0 + A as k_a grows.",
+          "regime": "For nonnegative k_a, including values beyond the observed range."
+        },
+        {
+          "expected_behavior": "At fixed k_a, changing k_b does not systematically change the response beyond scatter.",
+          "regime": "Across the observed k_b range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8e3a7a1aad50a8e7931b18faa771a0089fc9f44538a4b134cc2f78d0676dc59a",
+  "started_at_utc": "2026-11-30T17:17:47.629760+00:00",
+  "ended_at_utc": "2026-11-30T17:18:25.891704+00:00"
+}

@@ -1,0 +1,156 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "49b130b88f5a4a16a1654c899af471eb",
+  "run_id": "a5950df17a0763a7",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_05_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "3809da421f1f0b73e653fca7240d54fc498f7580816b71b5aa6c799ff0d6498d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a5950df17a0763a7_c0003_14l_x0yr",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "49b130b88f5a4a16a1654c899af471eb",
+      "attempt_uuid": "05a6571af5d5442faaadb0e5327167a0",
+      "attempt_index": 1,
+      "evidence_id": "u24live_05_obs_01",
+      "base_theory_sha256": "3809da421f1f0b73e653fca7240d54fc498f7580816b71b5aa6c799ff0d6498d",
+      "request_sha256": "05ae5aaf37bce8a8778f6397867f40c26a88a6cf790b224d883086697f21624d",
+      "known_usage": {
+        "input_tokens": 12005,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1319,
+        "scope1_v2_cost_units": 9677.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9677.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "60162de3a96d7bebdab3c3836011b29e7d9939f91d5746ab7e8e4b66b7a2d4f9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_05__D_Full_Dialectical_Retrospective/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "71bc19076555c7bd5824da358ef49f74dd3d8e3bfb1d9c91fdfe483d428f70ee",
+  "mode": "live",
+  "prompt_tokens": 12005,
+  "uncached_prompt_tokens": 3557,
+  "cached_tokens": 8448,
+  "completion_tokens": 1319,
+  "total_tokens": 13324,
+  "proxy_v1_u_025c_1o": 6988,
+  "proxy_v2_u_010c_4o": 9677,
+  "scope1_v2_cost_units": 9677.8,
+  "wall_ms": 207244.95,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Try direct unification first: the donor match on c_1 has RMSE 0.044526, just below the 0.045 tolerance. The offset candidate addresses a specific discrepancy: at nearly equal driver values around 0.11, the dom_1 response is more than twice the dom_0 response, whereas the peak is only about 1.5 times as high. An additive baseline can explain that difference without changing the donor's functional form; measurements near zero and far beyond the peak would test it.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3809da421f1f0b73e653fca7240d54fc498f7580816b71b5aa6c799ff0d6498d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 rise-and-decay law transfers to dom_1 with c_1 taking the role of p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response has a single maximum near c_1 = 1.4 and declines on its high-c_1 side.",
+          "regime": "Repeat the c_1 sweep across the observed range."
+        },
+        {
+          "expected_behavior": "The mean response does not shift systematically with c_0.",
+          "regime": "Vary c_0 at fixed c_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3809da421f1f0b73e653fca7240d54fc498f7580816b71b5aa6c799ff0d6498d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_rise_decay(k1*c_1,k2*c_1)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains can use the same rise-and-decay operator, with a fitted additive baseline in dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 with initial slope A*k1.",
+          "regime": "Measure dom_1 near c_1 = 0."
+        },
+        {
+          "expected_behavior": "The response returns toward that same baseline; the excess above it decays asymptotically at exponential rate k2.",
+          "regime": "Extend c_1 well beyond the observed peak."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "05ae5aaf37bce8a8778f6397867f40c26a88a6cf790b224d883086697f21624d",
+  "started_at_utc": "2026-11-30T16:54:30.021300+00:00",
+  "ended_at_utc": "2026-11-30T16:57:52.804480+00:00"
+}

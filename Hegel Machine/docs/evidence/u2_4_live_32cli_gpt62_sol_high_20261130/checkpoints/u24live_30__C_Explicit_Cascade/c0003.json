@@ -1,0 +1,238 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "a50e94cac90c492a898b6f3a39cd9c01",
+  "run_id": "397520378a5936c7",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_30_obs_02",
+  "step_index": 2,
+  "domain": "dom_1",
+  "base_theory_sha256": "aea5836c0cd0ff6e319e37073d549dd1ac82b3eaa9f4d5952b9ea5e8c6fe55ca",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_397520378a5936c7_c0003_komywhk0",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a50e94cac90c492a898b6f3a39cd9c01",
+      "attempt_uuid": "4274481281c744cc8dfad27342e1df50",
+      "attempt_index": 1,
+      "evidence_id": "u24live_30_obs_02",
+      "base_theory_sha256": "aea5836c0cd0ff6e319e37073d549dd1ac82b3eaa9f4d5952b9ea5e8c6fe55ca",
+      "request_sha256": "d546ff3d8496388af855e7b2939750eabfedbc2b335450536ad9378cac5e9acd",
+      "known_usage": {
+        "input_tokens": 12294,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7141,
+        "scope1_v2_cost_units": 33370.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 33370.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8127768f87c18721b2e3e6b16bbe839bca5aee0ca96fc3457a3b53915af8c8b9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_30__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3a854755da3d11f01b7eef7fb3ae7ee642be5b2fe8c85912240a0726265d072f",
+  "mode": "live",
+  "prompt_tokens": 12294,
+  "uncached_prompt_tokens": 3974,
+  "cached_tokens": 8320,
+  "completion_tokens": 7141,
+  "total_tokens": 19435,
+  "proxy_v1_u_025c_1o": 13195,
+  "proxy_v2_u_010c_4o": 33370,
+  "scope1_v2_cost_units": 33370.0,
+  "wall_ms": 152809.38,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Keep the verified dom_0 hinge unchanged. Its two straight branches are a poor match for dom_1, where the slope changes gradually over much of the observed p_1 range before settling into a nearly linear decline. Nearby measurements in p_1 give similar responses despite substantial differences in p_0. The candidates therefore use p_1 alone and test whether a zero baseline and simple exponential saturation suffice before adding flexibility.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "aea5836c0cd0ff6e319e37073d549dd1ac82b3eaa9f4d5952b9ea5e8c6fe55ca",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * p_1)) - B * p_1",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise opposed by a linear decline produces the broad peak and predicts zero response at zero drive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope.",
+          "regime": "p_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The slope approaches -B, and the response approaches the line A - B*p_1 from below.",
+          "regime": "p_1 beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "aea5836c0cd0ff6e319e37073d549dd1ac82b3eaa9f4d5952b9ea5e8c6fe55ca",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * p_1)) - B * p_1",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same turnover can occur with a nonzero baseline; the current measurements do not include zero drive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0, and the slope decreases toward -B as the exponential term saturates.",
+          "regime": "From near-zero drive through the descending branch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "aea5836c0cd0ff6e319e37073d549dd1ac82b3eaa9f4d5952b9ea5e8c6fe55ca",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 - B * p_1 - A * log1p(exp(-k1 * p_1))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A log-softened transition changes the rate at which the slope falls, while retaining a nearly linear tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The excess slope above -B is proportional to 1/(1 + exp(k1*p_1)), rather than to a pure exponential.",
+          "regime": "Low and intermediate p_1"
+        },
+        {
+          "expected_behavior": "The response approaches c0 - B*p_1 from below.",
+          "regime": "Large p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "aea5836c0cd0ff6e319e37073d549dd1ac82b3eaa9f4d5952b9ea5e8c6fe55ca",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 - B * p_1 - A * log1p(exp(s - k1 * p_1))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          6.0
+        ],
+        "s": [
+          -3.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted smooth hinge lets the data locate the region of strongest curvature independently of zero drive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If s/k1 lies in the measured range, curvature magnitude is largest there; this location need not coincide with the response peak.",
+          "regime": "Dense measurements around the fitted transition"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d546ff3d8496388af855e7b2939750eabfedbc2b335450536ad9378cac5e9acd",
+  "started_at_utc": "2026-11-30T15:53:34.211430+00:00",
+  "ended_at_utc": "2026-11-30T15:56:03.749030+00:00"
+}

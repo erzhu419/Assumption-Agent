@@ -1,0 +1,127 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "c1903586c4f84b8ebb6017708127f585",
+  "run_id": "c51a794b438b2dcc",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "d1cb0661a5e539af2daacf12bef0d52afe520e0f33eb77b304adc5bc5f441c08",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c51a794b438b2dcc_c0005_yenk8a7s",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c1903586c4f84b8ebb6017708127f585",
+      "attempt_uuid": "c69117cf2fc24f0da4748b8e325f721e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_03",
+      "base_theory_sha256": "d1cb0661a5e539af2daacf12bef0d52afe520e0f33eb77b304adc5bc5f441c08",
+      "request_sha256": "8854f75b0507c40869cdfc9395f3efb87e65ee98e1f9d4700515dccee5b14e7c",
+      "known_usage": {
+        "input_tokens": 13823,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1061,
+        "scope1_v2_cost_units": 10463.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10463.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "92d721c1fa7e71bbd46880a57acb0c51f49b99bdffbb9c859d79e9a2b9eb05b0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_11__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fb8a49cb5b5dec33a448ce6b3a6ffac98d341b77833b25386d5f814a01ee3000",
+  "mode": "live",
+  "prompt_tokens": 13823,
+  "uncached_prompt_tokens": 5375,
+  "cached_tokens": 8448,
+  "completion_tokens": 1061,
+  "total_tokens": 14884,
+  "proxy_v1_u_025c_1o": 8548,
+  "proxy_v2_u_010c_4o": 10463,
+  "scope1_v2_cost_units": 10463.8,
+  "wall_ms": 33990.92,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the five dom_3 responses by c_01(m_1) gives gains of approximately 1.97, 2.41, 3.20, 4.13 and 4.60 in increasing order of m_2 (0.35, 0.55, 1.15, 1.75 and 2.05, respectively).",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d1cb0661a5e539af2daacf12bef0d52afe520e0f33eb77b304adc5bc5f441c08",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_c_dom_2_9"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_2 law to dom_3, with m_1 as the saturating driver and m_2 as the gain input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a plateau, and the plateau is higher at larger m_2.",
+          "regime": "Increase m_1 at two fixed positive values of m_2."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d1cb0661a5e539af2daacf12bef0d52afe520e0f33eb77b304adc5bc5f441c08",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * m_2) * c_01(m_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If direct transfer misses tolerance, retain the validated saturation curve and fit the baseline gain and its slope in m_2 separately.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is linear in m_2, with slope proportional to c_01(m_1).",
+          "regime": "Sweep m_2 at several fixed positive values of m_1."
+        },
+        {
+          "expected_behavior": "The response tends to zero at every fixed finite m_2.",
+          "regime": "Approach m_1 = 0 from above."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8854f75b0507c40869cdfc9395f3efb87e65ee98e1f9d4700515dccee5b14e7c",
+  "started_at_utc": "2026-11-30T16:53:10.554427+00:00",
+  "ended_at_utc": "2026-11-30T16:53:43.725863+00:00"
+}

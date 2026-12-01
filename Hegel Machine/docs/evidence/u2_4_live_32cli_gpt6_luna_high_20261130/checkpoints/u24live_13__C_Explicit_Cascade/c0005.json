@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "857bdc6838b449e6b40c2c4553406990",
+  "run_id": "1563946706a30687",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "c34bf4e6a419c8614fc74935d833346238c067f51f658ba4bf6735c7fe9a4d6f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1563946706a30687_c0005_ib6e06mc",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "857bdc6838b449e6b40c2c4553406990",
+      "attempt_uuid": "87b40d9ec6fc4da3b0c961142141f545",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_04",
+      "base_theory_sha256": "c34bf4e6a419c8614fc74935d833346238c067f51f658ba4bf6735c7fe9a4d6f",
+      "request_sha256": "1d095b507f9d88f5bc81c96147a7039a2c77d070d7b2386239eb10b11a1e6c7a",
+      "known_usage": {
+        "input_tokens": 13738,
+        "cached_input_tokens": 0,
+        "output_tokens": 1441,
+        "scope1_v2_cost_units": 19502.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19502.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "084a5eda92103b6af91f714409ffa58a33393bd056d9160f61cda7d9bf1f9914",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_13__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ccb1493296c6806cb2a03b75308ae2e235fcd5c8e4c9817af47f1f4745e32561",
+  "mode": "live",
+  "prompt_tokens": 13738,
+  "uncached_prompt_tokens": 13738,
+  "cached_tokens": 0,
+  "completion_tokens": 1441,
+  "total_tokens": 15179,
+  "proxy_v1_u_025c_1o": 15179,
+  "proxy_v2_u_010c_4o": 19502,
+  "scope1_v2_cost_units": 19502.0,
+  "wall_ms": 31700.61,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "dom_4 is a new domain with no active local node. Its five observations vary with both inputs and are not qualitatively consistent with the validated one-input saturating concept c_01, so a local symbolic model is more appropriate than Unify. The linear interaction plus offset is the more parsimonious candidate; the additional squared-input term provides a fallback if required to satisfy the host's full tolerance checks.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c34bf4e6a419c8614fc74935d833346238c067f51f658ba4bf6735c7fe9a4d6f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * p_0 * p_1 + B * p_0 + C * p_1 + D * p_0 ** 2 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Domain-local quadratic response to both observed inputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_0, changing p_1 can change the response; the dependence is quadratic under this model.",
+          "regime": "Within the observed nonnegative p_0 and p_1 ranges."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "c34bf4e6a419c8614fc74935d833346238c067f51f658ba4bf6735c7fe9a4d6f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * p_0 * p_1 + B * p_0 + C * p_1 + D * p_0 ** 2 + E * p_1 ** 2 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Domain-local quadratic response including a squared p_1 contribution.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_0, the response may vary nonlinearly with p_1.",
+          "regime": "Within the observed nonnegative p_0 and p_1 ranges."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1d095b507f9d88f5bc81c96147a7039a2c77d070d7b2386239eb10b11a1e6c7a",
+  "started_at_utc": "2026-11-30T17:19:53.088677+00:00",
+  "ended_at_utc": "2026-11-30T17:20:23.622489+00:00"
+}

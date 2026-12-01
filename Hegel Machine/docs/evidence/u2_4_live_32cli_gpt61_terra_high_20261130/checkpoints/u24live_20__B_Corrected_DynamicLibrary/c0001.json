@@ -1,0 +1,176 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "c6bd43e4386d4e9e824625eadf32c404",
+  "run_id": "352409a921b088cd",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_352409a921b088cd_c0001_2mcqrq2r",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c6bd43e4386d4e9e824625eadf32c404",
+      "attempt_uuid": "767df04ac7df4073b8f409609406dcc5",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a1042716378a312f9af3007c012092903325b1a9ac4642c6e3f2c0134844142c",
+      "known_usage": {
+        "input_tokens": 9883,
+        "cached_input_tokens": 8064,
+        "output_tokens": 841,
+        "scope1_v2_cost_units": 5989.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 5989.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8d217094fe4eb5a39ef54df55955a9110386a0dbd3988f37cf9fcf2de9cc1d79",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_20__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "93333fd3791365d17ce9c520f741ff72fa0ead6e256c5aff51bf6422080045d4",
+  "mode": "live",
+  "prompt_tokens": 9883,
+  "uncached_prompt_tokens": 1819,
+  "cached_tokens": 8064,
+  "completion_tokens": 841,
+  "total_tokens": 10724,
+  "proxy_v1_u_025c_1o": 4676,
+  "proxy_v2_u_010c_4o": 5989,
+  "scope1_v2_cost_units": 5989.4,
+  "wall_ms": 20789.3,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response increases predominantly with w_p while w_q varies in both directions. A proportional law is the most parsimonious candidate at the stated tolerance; an intercept or quadratic correction offers alternatives if the small systematic curvature warrants the additional parameter.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": -1000000
+        },
+        {
+          "field": "w_p",
+          "op": "<=",
+          "value": 1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is approximately proportional to w_p over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero in proportion to w_p and is independent of w_q.",
+          "regime": "Within and near the observed w_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": -1000000
+        },
+        {
+          "field": "w_p",
+          "op": "<=",
+          "value": 1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is approximately affine in w_p, with a potentially nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to a fitted baseline as w_p approaches zero and is independent of w_q.",
+          "regime": "Near w_p = 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p + B * w_p ** 2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": -1000000
+        },
+        {
+          "field": "w_p",
+          "op": "<=",
+          "value": 1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response has a quadratic correction to its leading dependence on w_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at w_p = 0 and its slope changes linearly with w_p.",
+          "regime": "Across and near the observed w_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a1042716378a312f9af3007c012092903325b1a9ac4642c6e3f2c0134844142c",
+  "started_at_utc": "2026-11-30T17:10:49.628212+00:00",
+  "ended_at_utc": "2026-11-30T17:11:10.417526+00:00"
+}

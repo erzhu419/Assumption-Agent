@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "2b3db9e4a8f84fdc84763399398b81a8",
+  "run_id": "e986626e24dfb3fd",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "2ae5c71f6e4fb0e3023b40a8c5998eba25a28fc405b5585ec054d0a538ecdd78",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e986626e24dfb3fd_c0004_qt92q9tt",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2b3db9e4a8f84fdc84763399398b81a8",
+      "attempt_uuid": "b043d6650d934b4b8d00ba442168c055",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_03",
+      "base_theory_sha256": "2ae5c71f6e4fb0e3023b40a8c5998eba25a28fc405b5585ec054d0a538ecdd78",
+      "request_sha256": "fcafffa343e776b2d767a632acedd058ec0b5337d35c777639b9a3c53e667cfb",
+      "known_usage": {
+        "input_tokens": 13227,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2053,
+        "scope1_v2_cost_units": 13835.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13835.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7cb5f6529c0cc34e213aa1e792c77c8f77813a82d3104f6cad5481436dd52657",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_10__C_Explicit_Cascade/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3bf7db07b628eca1c3981b644b0a5dc313997ea8551f286f4ec5715cef144c8a",
+  "mode": "live",
+  "prompt_tokens": 13227,
+  "uncached_prompt_tokens": 4779,
+  "cached_tokens": 8448,
+  "completion_tokens": 2053,
+  "total_tokens": 15280,
+  "proxy_v1_u_025c_1o": 8944,
+  "proxy_v2_u_010c_4o": 13835,
+  "scope1_v2_cost_units": 13835.8,
+  "wall_ms": 97783.05,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_3, increasing g_b from 1.85 to 2.75 lowers y from 12.39 to 10.24, contrary to a scaled c_01(g_b) alone. Dividing by c_01(g_b) reveals the second input: the ratios are about 2.15, 2.40, 3.18, 3.96 and 4.35 in order of increasing g_c, nearly a straight line. The dom_2 preview shows the same pattern with w_p as driver and w_q as gain input. This supports testing one reusable two-input law before fitting independent gain lines, without revising the validated dom_0 and dom_1 mechanisms.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2ae5c71f6e4fb0e3023b40a8c5998eba25a28fc405b5585ec054d0a538ecdd78",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * g_c) * c_01(g_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating response c_01 has an affine gain controlled by a second input. Bind the driver and gain input to (g_b, g_c) in dom_3 and test (w_p, w_q) in dom_2 with a fitted output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After one output rescaling, y/c_01(w_p) follows the same line in w_q as y/c_01(g_b) does in g_c. A systematic difference in the slope-to-intercept ratio would refute scale-only transfer.",
+          "regime": "Transfer from dom_3 to dom_2 at nonzero driver"
+        },
+        {
+          "expected_behavior": "At fixed gain input the response vanishes quadratically near zero. At large driver it approaches a plateau whose height is affine in the gain input.",
+          "regime": "Driver sweep at two fixed gain inputs"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_affine_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(A + B * __a1) * c_01(__a0)",
+        "parameter_names": [
+          "A",
+          "B"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2ae5c71f6e4fb0e3023b40a8c5998eba25a28fc405b5585ec054d0a538ecdd78",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * g_c) * c_01(g_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, g_c modulates the amplitude of c_01(g_b); no dependence on g_a or additive output offset is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The change in y per unit change in g_c is proportional to c_01(g_b), and changing g_a alone has no effect.",
+          "regime": "Vary g_c at fixed g_b, then repeat at a different g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2ae5c71f6e4fb0e3023b40a8c5998eba25a28fc405b5585ec054d0a538ecdd78",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * w_q) * c_01(w_p)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 batch follows the same affine-gain form even if its two gain coefficients must be fitted independently of dom_3.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The line relating y/c_01(w_p) to w_q in the preview continues to hold at larger w_p without changing either coefficient.",
+          "regime": "Remaining dom_2 rows beyond the preview"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fcafffa343e776b2d767a632acedd058ec0b5337d35c777639b9a3c53e667cfb",
+  "started_at_utc": "2026-11-30T16:36:28.642206+00:00",
+  "ended_at_utc": "2026-11-30T16:38:03.752920+00:00"
+}

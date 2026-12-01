@@ -1,0 +1,279 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "9479318f84cb493f8026bc0af0d28a29",
+  "run_id": "10c31c3ef28ab39f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "8271ecb61069eeada136a917926e224e39f175361b8bac7c0a9457c6d4b6f51e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_10c31c3ef28ab39f_c0007_vmputfft",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9479318f84cb493f8026bc0af0d28a29",
+      "attempt_uuid": "80e38919cf0d4b9bbc141c3999071dc2",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_06",
+      "base_theory_sha256": "8271ecb61069eeada136a917926e224e39f175361b8bac7c0a9457c6d4b6f51e",
+      "request_sha256": "3ae498ffed6fc09132b6ac564e56ed617739b23e4a0b2c7eba21aedcad7abe56",
+      "known_usage": {
+        "input_tokens": 15316,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3200,
+        "scope1_v2_cost_units": 20512.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20512.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bfa7171d8717a3a28494c25afe3013b1f088c0b0b48028fd8d6816404c12d0fe",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_18__C_Explicit_Cascade/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d11ae7feec57098e41c42c5aef395b8a6d793cfa4b3a98ba65340e54b5f29a0f",
+  "mode": "live",
+  "prompt_tokens": 15316,
+  "uncached_prompt_tokens": 6868,
+  "cached_tokens": 8448,
+  "completion_tokens": 3200,
+  "total_tokens": 18516,
+  "proxy_v1_u_025c_1o": 12180,
+  "proxy_v2_u_010c_4o": 20512,
+  "scope1_v2_cost_units": 20512.8,
+  "wall_ms": 132805.94,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, y rises to 2.177 at k_a = 0.92 but falls from 2.818 to 2.557 over k_a = 3.2 to 5.8. A constant rescaling of c_01 cannot reverse its slope. The unsampled interval leaves room for a smooth maximum, and the low-driver data do not require an offset. The candidates distinguish constant absolute loss, reciprocal attenuation, and exponential attenuation by their tail predictions. Only the last candidate predicts that the turnover transfers to other domains. The unresolved dom_2 batch varies m_1 at small m_0; it motivates testing c_attenuated there, but is not evidence for a high-driver turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8271ecb61069eeada136a917926e224e39f175361b8bac7c0a9457c6d4b6f51e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(k_a) - B * k_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response combines the existing saturating response with a linear loss in the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a smooth maximum as the marginal gain from saturation falls below the loss rate.",
+          "regime": "Between the earlier rising branch and the current declining branch"
+        },
+        {
+          "expected_behavior": "The slope approaches the constant -B rather than returning toward zero.",
+          "regime": "Beyond the observed upper range of k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8271ecb61069eeada136a917926e224e39f175361b8bac7c0a9457c6d4b6f51e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_attenuated(k1 * k_a, k2 * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0 the same driver both raises the saturating response and attenuates it through the denominator of c_attenuated.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero with positive slope because the attenuation denominator starts at one.",
+          "regime": "k_a near zero"
+        },
+        {
+          "expected_behavior": "After the numerator saturates, reciprocal response becomes approximately linear in k_a.",
+          "regime": "Large positive k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8271ecb61069eeada136a917926e224e39f175361b8bac7c0a9457c6d4b6f51e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(k1 * k_a) * exp(-k2 * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential loss factor acting on the saturating response explains the turnover locally in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "There is a single smooth maximum, not an abrupt change between regimes.",
+          "regime": "Positive k_a spanning the turnover"
+        },
+        {
+          "expected_behavior": "Equal increments of k_a produce nearly equal fractional losses once the rising factor has saturated.",
+          "regime": "Large positive k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8271ecb61069eeada136a917926e224e39f175361b8bac7c0a9457c6d4b6f51e",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a)) * exp(-k2 * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The turnover may belong to c_01 itself rather than to its dom_0 instantiation; the other domains have sampled only its rising branch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed attenuation input, responses turn over at the same canonical driver value as in dom_0, after accounting for input adaptation.",
+          "regime": "Extended driver sweeps in dependent domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "A * (1 - exp(-k1 * __a0)) * exp(-k2 * __a0)",
+        "parameter_names": [
+          "A",
+          "k1",
+          "k2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "A": [
+            0.0,
+            null
+          ],
+          "k1": [
+            0.05,
+            5.0
+          ],
+          "k2": [
+            0.0,
+            1.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3ae498ffed6fc09132b6ac564e56ed617739b23e4a0b2c7eba21aedcad7abe56",
+  "started_at_utc": "2026-11-30T17:00:36.463331+00:00",
+  "ended_at_utc": "2026-11-30T17:02:45.998229+00:00"
+}

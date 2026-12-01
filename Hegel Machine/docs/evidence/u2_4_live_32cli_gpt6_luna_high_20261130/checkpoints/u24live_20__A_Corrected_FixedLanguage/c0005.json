@@ -1,0 +1,136 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "a5ab58f9ca44481baa752df1ba1eacb2",
+  "run_id": "f11fe7b302a42865",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "ce19aa6d6607ab20d042e0ec3b27b787b43c414a238e806ef76509a1e3316ffb",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f11fe7b302a42865_c0005_z0szud12",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a5ab58f9ca44481baa752df1ba1eacb2",
+      "attempt_uuid": "1aca53ea9a6e4fa2997c82039122b52c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_04",
+      "base_theory_sha256": "ce19aa6d6607ab20d042e0ec3b27b787b43c414a238e806ef76509a1e3316ffb",
+      "request_sha256": "7c15c16aa4778f5a4fde614b218c8dbcf65827d33704744d4a8dbd0c6b16a9f1",
+      "known_usage": {
+        "input_tokens": 13790,
+        "cached_input_tokens": 0,
+        "output_tokens": 2756,
+        "scope1_v2_cost_units": 24814.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24814.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1e5afaa98db31da9c7ed806130b63603720df1cfa87bd308094c5cf1505f9839",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_20__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d7ae87874b07ab68613cf1ffcb0f86663087c267741e8a793ac9c948cba1dfc2",
+  "mode": "live",
+  "prompt_tokens": 13790,
+  "uncached_prompt_tokens": 13790,
+  "cached_tokens": 0,
+  "completion_tokens": 2756,
+  "total_tokens": 16546,
+  "proxy_v1_u_025c_1o": 16546,
+  "proxy_v2_u_010c_4o": 24814,
+  "scope1_v2_cost_units": 24814.0,
+  "wall_ms": 59441.63,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The existing dom_0 linear mechanism fails on the extended w_p range. The current observations show a smooth increase followed by a decline, while the historical low-w_p observations are consistent with a linear limiting behavior. These unguarded Generalize candidates are intended to explain both regimes without introducing a sharp boundary; w_q is not included because the current response trend tracks w_p despite scatter in w_q.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ce19aa6d6607ab20d042e0ec3b27b787b43c414a238e806ef76509a1e3316ffb",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*w_p/(1+B*w_p+C*w_p**2)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "C"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          10.0
+        ],
+        "C": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, the response is a rational function of w_p with a smooth turnover; this reduces to an approximately linear response over the historical low-w_p range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At low w_p, response is approximately linear with slope A; at larger w_p, it turns over and approaches c0.",
+          "regime": "Historical low-w_p range and current extended range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "ce19aa6d6607ab20d042e0ec3b27b787b43c414a238e806ef76509a1e3316ffb",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*w_p+B*w_p**2+C*w_p**3+c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a cubic response law captures the observed turnover while remaining approximately linear over the historical low-w_p range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response rises at low w_p and turns downward at larger w_p; higher-order contributions become negligible over the historical low-w_p range.",
+          "regime": "Historical low-w_p range and current extended range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7c15c16aa4778f5a4fde614b218c8dbcf65827d33704744d4a8dbd0c6b16a9f1",
+  "started_at_utc": "2026-11-30T17:22:15.061208+00:00",
+  "ended_at_utc": "2026-11-30T17:23:12.257292+00:00"
+}

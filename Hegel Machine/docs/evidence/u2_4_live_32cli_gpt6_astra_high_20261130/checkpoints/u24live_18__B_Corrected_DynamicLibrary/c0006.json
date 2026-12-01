@@ -1,0 +1,220 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "88c4416ffcae44278092048c3a4e54ca",
+  "run_id": "8f26d861c5215e3f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_05",
+  "step_index": 5,
+  "domain": "dom_3",
+  "base_theory_sha256": "dcd3d49c065a484e5442626604bb28950bc37c785a7d5e325762ca691a823da3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8f26d861c5215e3f_c0006_njnwto4m",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "88c4416ffcae44278092048c3a4e54ca",
+      "attempt_uuid": "49b1e17ace524b5dbaf6dde6d62451f8",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_05",
+      "base_theory_sha256": "dcd3d49c065a484e5442626604bb28950bc37c785a7d5e325762ca691a823da3",
+      "request_sha256": "6681484650aa0bd9a361a9c7b6677b8b149d53ac09d70821b3f8cfdf69381e5b",
+      "known_usage": {
+        "input_tokens": 13727,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2021,
+        "scope1_v2_cost_units": 14668.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14668.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3512329c11df49f4e993cd815c84f60da7513bc4add64f3a90c517c2638c1f93",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_18__B_Corrected_DynamicLibrary/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e2209efd83b4ee2d1f96ae8b5edc6e3d4425b61a1937c080c3b0e2e4574cd9ee",
+  "mode": "live",
+  "prompt_tokens": 13727,
+  "uncached_prompt_tokens": 5791,
+  "cached_tokens": 7936,
+  "completion_tokens": 2021,
+  "total_tokens": 15748,
+  "proxy_v1_u_025c_1o": 9796,
+  "proxy_v2_u_010c_4o": 14668,
+  "scope1_v2_cost_units": 14668.6,
+  "wall_ms": 65319.25,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The unresolved dom_2 responses show suppression approximately proportional to 1/(1+k1*m_1), while its earlier m_1=0 batch retains the validated saturation law. Dom_3 exhibits the same pattern using b_v and b_w. This motivates a reusable inhibited-saturation concept without altering c_01 or the already explained domains. An offset is not required by the supplied observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "dcd3d49c065a484e5442626604bb28950bc37c785a7d5e325762ca691a823da3",
+      "operation": "Unify",
+      "target_node_ids": [
+        "inst_dom_2_25"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test transfer of the dom_2 mechanism to dom_3, with b_v as the primary driver and b_w as a potential suppressor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response increases with b_v; transferring the current one-input donor may fail when b_w varies.",
+          "regime": "Held-out dom_3 observations"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "dcd3d49c065a484e5442626604bb28950bc37c785a7d5e325762ca691a823da3",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_25"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(m_0) / (1 + k1 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth divisive suppression law explains both dom_2 batches, reducing exactly to the earlier saturation mechanism when m_1 is zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The original scaled saturation curve is recovered.",
+          "regime": "m_1 = 0"
+        },
+        {
+          "expected_behavior": "At fixed positive m_0, response decreases with m_1 and reciprocal response is affine in m_1.",
+          "regime": "m_1 >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "dcd3d49c065a484e5442626604bb28950bc37c785a7d5e325762ca691a823da3",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_inhibited(b_v, k1 * b_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_3 supports the same inhibited saturation form as dom_2, with b_v driving saturation, b_w suppressing amplitude, and no required b_u dependence.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero without an additive offset.",
+          "regime": "b_v approaches zero at fixed nonnegative b_w"
+        },
+        {
+          "expected_behavior": "Response saturates in b_v, with plateau decreasing as b_w increases.",
+          "regime": "Large positive b_v"
+        },
+        {
+          "expected_behavior": "Response remains unchanged when only b_u changes.",
+          "regime": "Fixed b_v and b_w"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_inhibited",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) / (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          },
+          {
+            "field": "__a1",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6681484650aa0bd9a361a9c7b6677b8b149d53ac09d70821b3f8cfdf69381e5b",
+  "started_at_utc": "2026-11-30T17:47:43.887697+00:00",
+  "ended_at_utc": "2026-11-30T17:48:46.906666+00:00"
+}

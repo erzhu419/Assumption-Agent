@@ -1,0 +1,104 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "f04fe9403f4d41479a9827bbfa37d780",
+  "run_id": "a57e288f2c41d2b9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "5c996e727c08c522ddc67455110a07a6f63856db34c11d3429285d8d6c366065",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a57e288f2c41d2b9_c0005_jkvv6b9x",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f04fe9403f4d41479a9827bbfa37d780",
+      "attempt_uuid": "aed85c50bd124cee85bbfe9b13e9e555",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_04",
+      "base_theory_sha256": "5c996e727c08c522ddc67455110a07a6f63856db34c11d3429285d8d6c366065",
+      "request_sha256": "07495c0c8a4882aec2a598fe90006ceebbe0ed199291dc23a164d7fea9241f93",
+      "known_usage": {
+        "input_tokens": 13388,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1430,
+        "scope1_v2_cost_units": 11850.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11850.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "04b0fee4e8ca1ce5a01af7f83676c60465799ac2308cf01ba233fe005c8250eb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_17__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3ff71a8d3c5c69e9886068864f5114c6f1aa119e050d8e128ea9a0273008640e",
+  "mode": "live",
+  "prompt_tokens": 13388,
+  "uncached_prompt_tokens": 5324,
+  "cached_tokens": 8064,
+  "completion_tokens": 1430,
+  "total_tokens": 14818,
+  "proxy_v1_u_025c_1o": 8770,
+  "proxy_v2_u_010c_4o": 11850,
+  "scope1_v2_cost_units": 11850.4,
+  "wall_ms": 40383.38,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The previous dom_2 batch has g_b=0 and follows the c_01(g_a) response, while the current batch shows lower outputs at positive g_b. A multiplicative attenuation by 1 + B*g_b explains both regimes with a single extension and no offset; the positive bounded B makes the predicted attenuation falsifiable.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5c996e727c08c522ddc67455110a07a6f63856db34c11d3429285d8d6c366065",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_25"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(g_a) / (1 + B * g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Generalize dom_2 by retaining the validated saturating response to g_a and attenuating it with g_b; this should also recover the earlier g_b=0 batch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At g_b=0, the response reduces to a scaled c_01(g_a) curve and preserves the earlier batch.",
+          "regime": "g_b=0, across the previously observed g_a range"
+        },
+        {
+          "expected_behavior": "At fixed g_a, increasing g_b decreases the response; the attenuation approaches zero as g_b grows when B is positive.",
+          "regime": "g_b>0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "07495c0c8a4882aec2a598fe90006ceebbe0ed199291dc23a164d7fea9241f93",
+  "started_at_utc": "2026-11-30T17:21:44.989429+00:00",
+  "ended_at_utc": "2026-11-30T17:22:24.340583+00:00"
+}

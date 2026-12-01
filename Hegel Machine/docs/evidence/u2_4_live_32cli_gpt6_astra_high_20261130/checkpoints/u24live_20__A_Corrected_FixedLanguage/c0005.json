@@ -1,0 +1,244 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "69a5bf21bb654b629aa8caab78697e3f",
+  "run_id": "e92122ad6ad99c61",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "118e94378927bcc962151f0286d86c6bece31da9337b5006401a6d5666c94512",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e92122ad6ad99c61_c0005_s_tj42l2",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "69a5bf21bb654b629aa8caab78697e3f",
+      "attempt_uuid": "bcb824b9935649adbfb54c537249c95f",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_04",
+      "base_theory_sha256": "118e94378927bcc962151f0286d86c6bece31da9337b5006401a6d5666c94512",
+      "request_sha256": "ff6fe5c79ef073c3241949547db919ff7b8e2c38edd6eeb67f7e6bc852125ab6",
+      "known_usage": {
+        "input_tokens": 13865,
+        "cached_input_tokens": 7424,
+        "output_tokens": 3769,
+        "scope1_v2_cost_units": 22259.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22259.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "59ceb634e6745fa193e8f4fac9694f2ce980005e0ddbe07360ae0b2d909ffa6b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_20__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d7ae87874b07ab68613cf1ffcb0f86663087c267741e8a793ac9c948cba1dfc2",
+  "mode": "live",
+  "prompt_tokens": 13865,
+  "uncached_prompt_tokens": 6441,
+  "cached_tokens": 7424,
+  "completion_tokens": 3769,
+  "total_tokens": 17634,
+  "proxy_v1_u_025c_1o": 12066,
+  "proxy_v2_u_010c_4o": 22259,
+  "scope1_v2_cost_units": 22259.4,
+  "wall_ms": 125844.16,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The expanded driver range reveals a smooth maximum near w_p=1.6 followed by decline, not evidence of a sharp regime boundary. Each candidate replaces the narrow-range linear approximation with one continuous law and must pass both dom_0 batches. Near-zero observations favor a vanishing response; the offset candidate tests that assumption. Other domains remain unchanged because their narrow ranges do not establish a shared turnover law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "118e94378927bcc962151f0286d86c6bece31da9337b5006401a6d5666c94512",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*w_p/(1+k1*w_p)**k2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          5.0
+        ],
+        "k2": [
+          1.01,
+          15.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth turnover law explains both the earlier approximately linear response and the newly observed decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "w_p approaches zero"
+        },
+        {
+          "expected_behavior": "The response peaks at 1/(k1*(k2-1)) and subsequently declines independently of w_q.",
+          "regime": "Positive w_p spanning and exceeding the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "118e94378927bcc962151f0286d86c6bece31da9337b5006401a6d5666c94512",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*w_p*exp(-k2*w_p)/(1+k1*w_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturation combined with exponential attenuation provides an alternative smooth explanation of the full driver range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches A*w_p without dependence on w_q.",
+          "regime": "Small positive w_p"
+        },
+        {
+          "expected_behavior": "Beyond its maximum, the response decays exponentially rather than with a power-law tail.",
+          "regime": "w_p beyond the current observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "118e94378927bcc962151f0286d86c6bece31da9337b5006401a6d5666c94512",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*w_p/(1+k1*w_p)**k2",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          5.0
+        ],
+        "k2": [
+          1.01,
+          15.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset-augmented turnover law tests whether a nonzero baseline is needed to explain both historical and current observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0.",
+          "regime": "w_p approaches zero"
+        },
+        {
+          "expected_behavior": "The response declines toward the same baseline after a single maximum.",
+          "regime": "Large positive w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "118e94378927bcc962151f0286d86c6bece31da9337b5006401a6d5666c94512",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*w_p/(1+k1*w_p+k2*w_p**2+k3*w_p**3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ],
+        "k3": [
+          0.0001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A positive cubic denominator permits gradual suppression beyond saturation while retaining the historical linear limit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches A*w_p.",
+          "regime": "w_p approaches zero"
+        },
+        {
+          "expected_behavior": "The response eventually declines proportionally to 1/w_p**2.",
+          "regime": "Large positive w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ff6fe5c79ef073c3241949547db919ff7b8e2c38edd6eeb67f7e6bc852125ab6",
+  "started_at_utc": "2026-11-30T17:47:56.478763+00:00",
+  "ended_at_utc": "2026-11-30T17:49:58.550392+00:00"
+}

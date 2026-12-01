@@ -1,0 +1,250 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "37e08bd5bb7942f1add537c0ebeb913f",
+  "run_id": "a29086ab7d77ab5e",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a29086ab7d77ab5e_c0004_ecx_nv63",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "37e08bd5bb7942f1add537c0ebeb913f",
+      "attempt_uuid": "eeec4f0eabef4a5ea138e223b3cff6cb",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_02",
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "request_sha256": "c62a08904552150c3cb031e0cb5e8167a5ac2baf104c61ae5f0c2b11a06f1715",
+      "known_usage": {
+        "input_tokens": 12233,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5614,
+        "scope1_v2_cost_units": 27201.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27201.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c6c1949561f94a49574965b61a20dce90e3a36c9542835f63c8e417ccd851b25",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_20__C_Explicit_Cascade/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "13b14935d82e12e5e97485b5dbb6a925ac27e6c005860a11417e575b082e439e",
+  "mode": "live",
+  "prompt_tokens": 12233,
+  "uncached_prompt_tokens": 3913,
+  "cached_tokens": 8320,
+  "completion_tokens": 5614,
+  "total_tokens": 17847,
+  "proxy_v1_u_025c_1o": 11607,
+  "proxy_v2_u_010c_4o": 27201,
+  "scope1_v2_cost_units": 27201.0,
+  "wall_ms": 139657.17,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, rows with similar f_0 but different f_1 have substantially different responses, so neither single-driver donor is a suitable direct match. At comparable f_1, y/f_0 tends to fall toward the upper end of the sampled range. Test the simpler gain interaction first, then smooth softening. The low-input data are consistent with a zero baseline but do not measure it, so an offset variant is included. The earlier domains remain explained by their existing fits; their narrow driver ranges make a shared softening curve plausible but do not establish it.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "f_0 * (A + B * f_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, f_1 modulates the gain of the response to f_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_0, the slope with respect to f_1 is proportional to f_0.",
+          "regime": "Positive f_0 within the observed range"
+        },
+        {
+          "expected_behavior": "The response approaches zero at every fixed f_1.",
+          "regime": "f_0 approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * f_1) * log1p(k1 * f_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A logarithmic driver response accounts for the falling response per unit f_0 while preserving gain modulation by f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive gain, y/f_0 decreases smoothly as f_0 increases, including near the upper end of the observed range.",
+          "regime": "Increasing f_0 at fixed f_1"
+        },
+        {
+          "expected_behavior": "The response remains approximately linear in f_0 near zero and has no baseline offset.",
+          "regime": "f_0 approaching zero from above at fixed f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + (A + B * f_1) * log1p(k1 * f_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common baseline may coexist with logarithmic driver softening and gain modulation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves measured at different f_1 values converge to the same fitted baseline c0.",
+          "regime": "f_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "After subtracting the common baseline, response ratios at two fixed f_1 values are independent of f_0.",
+          "regime": "Positive f_0 with nonzero baseline-subtracted responses"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * f_1) * c_driver_rise(k1 * f_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable exponential rise is an alternative to logarithmic softening: it has a near-linear low-input regime and approaches a finite plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_1, the response approaches the finite plateau A + B * f_1 rather than continuing to grow logarithmically.",
+          "regime": "Positive f_0 extended well beyond the observed range"
+        },
+        {
+          "expected_behavior": "If the operator transfers, wider driver sweeps in dom_0 and dom_1 exhibit the same normalized saturation curve after domain-specific input and output rescaling.",
+          "regime": "Future extended driver sweeps in earlier domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_driver_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c62a08904552150c3cb031e0cb5e8167a5ac2baf104c61ae5f0c2b11a06f1715",
+  "started_at_utc": "2026-11-30T16:42:40.927095+00:00",
+  "ended_at_utc": "2026-11-30T16:44:57.560822+00:00"
+}

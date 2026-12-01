@@ -1,0 +1,143 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "ecc6c5fbe105475eb4468f65f27fabaf",
+  "run_id": "4fe2e9973a65988c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "8f97c2b3d0b18d91a2cf27cbfbb21c9c5b9c03f0e0a4f10ce6e7825cded6d59c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4fe2e9973a65988c_c0005_n37vy38i",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ecc6c5fbe105475eb4468f65f27fabaf",
+      "attempt_uuid": "896a1645dc5641589f3dae56a1c15e59",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_04",
+      "base_theory_sha256": "8f97c2b3d0b18d91a2cf27cbfbb21c9c5b9c03f0e0a4f10ce6e7825cded6d59c",
+      "request_sha256": "1981d2766968c36f432a52412980f074c5d45c79a8a406a60036d2d4f9d9276f",
+      "known_usage": {
+        "input_tokens": 13398,
+        "cached_input_tokens": 8064,
+        "output_tokens": 832,
+        "scope1_v2_cost_units": 9468.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9468.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "97b1b32b711b37ff08fa55073b65f7d667b3fce6ccc86282b6d2418de716173d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_17__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3ff71a8d3c5c69e9886068864f5114c6f1aa119e050d8e128ea9a0273008640e",
+  "mode": "live",
+  "prompt_tokens": 13398,
+  "uncached_prompt_tokens": 5334,
+  "cached_tokens": 8064,
+  "completion_tokens": 832,
+  "total_tokens": 14230,
+  "proxy_v1_u_025c_1o": 8182,
+  "proxy_v2_u_010c_4o": 9468,
+  "scope1_v2_cost_units": 9468.4,
+  "wall_ms": 29529.4,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_2 batch has g_b = 0 and follows the validated saturation concept. The new observations vary g_b and are consistent with a smooth reciprocal attenuation, preserving the historical law without changing the concept or other domains. The baseline variant tests whether an offset is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8f97c2b3d0b18d91a2cf27cbfbb21c9c5b9c03f0e0a4f10ce6e7825cded6d59c",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_27"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(g_a) / (1 + k1 * g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established saturation response is attenuated by a reciprocal function of g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reduces to a scaled c_01 saturation curve.",
+          "regime": "g_b = 0"
+        },
+        {
+          "expected_behavior": "At fixed positive g_a, the response decreases as g_b increases.",
+          "regime": "g_b > 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8f97c2b3d0b18d91a2cf27cbfbb21c9c5b9c03f0e0a4f10ce6e7825cded6d59c",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_27"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(g_a) / (1 + k1 * g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The attenuated saturation response may also include a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline as g_a approaches zero.",
+          "regime": "g_a near zero"
+        },
+        {
+          "expected_behavior": "At fixed positive g_a, the response approaches the baseline as g_b increases.",
+          "regime": "large g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1981d2766968c36f432a52412980f074c5d45c79a8a406a60036d2d4f9d9276f",
+  "started_at_utc": "2026-11-30T17:11:42.041228+00:00",
+  "ended_at_utc": "2026-11-30T17:12:10.676122+00:00"
+}

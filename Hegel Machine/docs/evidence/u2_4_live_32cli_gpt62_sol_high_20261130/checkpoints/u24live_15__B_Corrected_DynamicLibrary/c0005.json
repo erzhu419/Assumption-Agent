@@ -1,0 +1,193 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "a1d984a429774e1e94e31288d4fe0864",
+  "run_id": "845e479a37c03a4b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "e7658e0fb36c3e3bf6bf583333fc69844b41e9e7420968a989bc9b6c457e0a34",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_845e479a37c03a4b_c0005_249cxylm",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a1d984a429774e1e94e31288d4fe0864",
+      "attempt_uuid": "d866ceb74d2e45769d0fe9d5090bfdcb",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_04",
+      "base_theory_sha256": "e7658e0fb36c3e3bf6bf583333fc69844b41e9e7420968a989bc9b6c457e0a34",
+      "request_sha256": "3b00c2c697528748bc96e5e833311223c9e2a0cf966433c91f22699ddac23b6e",
+      "known_usage": {
+        "input_tokens": 14769,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2961,
+        "scope1_v2_cost_units": 19125.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19125.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d9cf2827633fd6183c2a84c7847161164327bf6cad6d0fe318ae55420500dd13",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_15__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f143e2e40e5e7503657a9af91a9dfb66e0006e6b18d7f6ee1cf775c7cae27d38",
+  "mode": "live",
+  "prompt_tokens": 14769,
+  "uncached_prompt_tokens": 6449,
+  "cached_tokens": 8320,
+  "completion_tokens": 2961,
+  "total_tokens": 17730,
+  "proxy_v1_u_025c_1o": 11490,
+  "proxy_v2_u_010c_4o": 19125,
+  "scope1_v2_cost_units": 19125.0,
+  "wall_ms": 68778.32,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, dividing the response by c_01(r_u) gives ratios that fall from about 1.03 at r_w = 0.30 to 0.46 at r_w = 2.00. Their reciprocals are approximately linear in r_w. This supports reusing the validated driver response without directly transferring c_02's increasing modulation. The candidates leave all earlier domains unchanged and test, in order, fixed reciprocal attenuation, a fitted attenuation scale, and an additive background that the five current rows do not independently establish.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e7658e0fb36c3e3bf6bf583333fc69844b41e9e7420968a989bc9b6c457e0a34",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(r_u) / (1 + r_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the validated c_01 driver response and scale it by reciprocal attenuation in r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive r_u, doubling 1 + r_w halves the response.",
+          "regime": "Vary r_w while holding r_u fixed"
+        },
+        {
+          "expected_behavior": "The response starts at zero, rises to a peak, and then decays. Changing r_w changes the peak height but not its location.",
+          "regime": "Sweep r_u from zero past the peak at multiple fixed values of r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e7658e0fb36c3e3bf6bf583333fc69844b41e9e7420968a989bc9b6c457e0a34",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(r_u) / (1 + k1 * r_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Preserve reciprocal attenuation but allow dom_4 to have its own attenuation scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At positive r_u, c_01(r_u) divided by the response is affine in r_w with a positive slope.",
+          "regime": "Measure the response at several r_w values for a fixed positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e7658e0fb36c3e3bf6bf583333fc69844b41e9e7420968a989bc9b6c457e0a34",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(r_u) / (1 + k1 * r_w) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a driver-independent background in addition to the attenuated c_01 response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As r_u approaches zero, responses at different r_w values converge to the same fitted background c0.",
+          "regime": "Measure close to r_u = 0 at several r_w values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3b00c2c697528748bc96e5e833311223c9e2a0cf966433c91f22699ddac23b6e",
+  "started_at_utc": "2026-11-30T15:33:02.361968+00:00",
+  "ended_at_utc": "2026-11-30T15:34:09.958041+00:00"
+}

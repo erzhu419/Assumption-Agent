@@ -1,0 +1,159 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "f556b1e2f8034720892b44025f836617",
+  "run_id": "8f26d861c5215e3f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "dcd3d49c065a484e5442626604bb28950bc37c785a7d5e325762ca691a823da3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8f26d861c5215e3f_c0005_pdwt8tl4",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f556b1e2f8034720892b44025f836617",
+      "attempt_uuid": "70be0593d94b4b4889fb60a7181b2c40",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_04",
+      "base_theory_sha256": "dcd3d49c065a484e5442626604bb28950bc37c785a7d5e325762ca691a823da3",
+      "request_sha256": "42f75c0e300303536ef0bd848791260a117c7ee84f367eda2e75dea7d5a4c1db",
+      "known_usage": {
+        "input_tokens": 13367,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1025,
+        "scope1_v2_cost_units": 10324.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10324.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c56f4554965f97723d98c256c95b304b8d2de0e6e6461e1563e750f1f75fafd0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_18__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1506864a3fb89d25868d9c2f7b51059524612bc402c657cb48de5dbd4753c0e7",
+  "mode": "live",
+  "prompt_tokens": 13367,
+  "uncached_prompt_tokens": 5431,
+  "cached_tokens": 7936,
+  "completion_tokens": 1025,
+  "total_tokens": 14392,
+  "proxy_v1_u_025c_1o": 8440,
+  "proxy_v2_u_010c_4o": 10324,
+  "scope1_v2_cost_units": 10324.6,
+  "wall_ms": 31818.49,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Historical dom_2 observations fixed m_1 at zero; the new batch exposes a previously unidentified attenuation dependence. Ratios of the historical saturation response to current outputs are consistent with a denominator linear in m_1. This smooth extension preserves the historical slice and leaves the validated concept and other domains unchanged. The zero-background form is preferred; an offset is a secondary hypothesis.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "dcd3d49c065a484e5442626604bb28950bc37c785a7d5e325762ca691a823da3",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_25"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(m_0) / (1 + k1 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing saturating response is attenuated by a smooth rational dependence on m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Recovers the previously validated scaled c_01 response.",
+          "regime": "m_1 = 0"
+        },
+        {
+          "expected_behavior": "Response decreases smoothly with m_1; its reciprocal is affine in m_1.",
+          "regime": "Fixed positive m_0 and increasing nonnegative m_1"
+        },
+        {
+          "expected_behavior": "Response approaches zero.",
+          "regime": "m_0 approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "dcd3d49c065a484e5442626604bb28950bc37c785a7d5e325762ca691a823da3",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_25"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(m_0) / (1 + k1 * m_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Rational attenuation of the existing saturation law may include a constant background response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Recovers a scaled c_01 response plus a constant background, constrained by all historical rows.",
+          "regime": "m_1 = 0"
+        },
+        {
+          "expected_behavior": "Response approaches c0.",
+          "regime": "m_0 approaches zero or m_1 increases without bound"
+        },
+        {
+          "expected_behavior": "The reciprocal of response minus c0 is affine in m_1.",
+          "regime": "Fixed positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "42f75c0e300303536ef0bd848791260a117c7ee84f367eda2e75dea7d5a4c1db",
+  "started_at_utc": "2026-11-30T17:47:12.834219+00:00",
+  "ended_at_utc": "2026-11-30T17:47:43.537982+00:00"
+}

@@ -1,0 +1,117 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "1ca78e41571c4cc1acb7368931f6997c",
+  "run_id": "a49506b579933752",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_04_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a49506b579933752_c0001_kqrva3sq",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1ca78e41571c4cc1acb7368931f6997c",
+      "attempt_uuid": "fc34d0887e0d4483ae018dc2bbfb72af",
+      "attempt_index": 1,
+      "evidence_id": "u24live_04_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "0152acd16f5542b13a2d1610a0e7f8d04d934e219b8556cfc50b235903b8862e",
+      "known_usage": {
+        "input_tokens": 10532,
+        "cached_input_tokens": 0,
+        "output_tokens": 1671,
+        "scope1_v2_cost_units": 17216.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17216.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "24e6be9873e08ac3a08427198805ba9f5824248d67f7c8270ed7746ed1412a10",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_04__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "87ee8958eee51956c5f83cae99e2b5cd082aac479120e5a5baf119d98fd72055",
+  "mode": "live",
+  "prompt_tokens": 10532,
+  "uncached_prompt_tokens": 10532,
+  "cached_tokens": 0,
+  "completion_tokens": 1671,
+  "total_tokens": 12203,
+  "proxy_v1_u_025c_1o": 12203,
+  "proxy_v2_u_010c_4o": 17216,
+  "scope1_v2_cost_units": 17216.0,
+  "wall_ms": 41495.4,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The only observed domain has no active explanation or donor node. Its response rises at low v_a, peaks near the middle of the observed range, and declines at larger v_a. A parsimonious saturating-then-declining rational power law captures that shape and tends to zero as v_a approaches zero. v_b varies without an evident systematic effect in the listed observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * v_a / (1 + K * v_a**P)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "P"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "K": [
+          0.0,
+          100.0
+        ],
+        "P": [
+          1.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single-peaked response to v_a rises approximately linearly at low input and declines at high input; v_b is not needed to explain the observed trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As v_a approaches zero, the response approaches zero approximately linearly.",
+          "regime": "Low v_a"
+        },
+        {
+          "expected_behavior": "The response reaches a peak and then declines as v_a increases.",
+          "regime": "High v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0152acd16f5542b13a2d1610a0e7f8d04d934e219b8556cfc50b235903b8862e",
+  "started_at_utc": "2026-11-30T17:15:59.059457+00:00",
+  "ended_at_utc": "2026-11-30T17:16:39.601433+00:00"
+}

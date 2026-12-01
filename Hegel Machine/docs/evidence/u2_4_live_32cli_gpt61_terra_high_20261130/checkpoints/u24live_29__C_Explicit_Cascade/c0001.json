@@ -1,0 +1,103 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "5cab1212d5bb480095a7833ff58de974",
+  "run_id": "20a66b3ce4e23105",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_29_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_20a66b3ce4e23105_c0001_dcjq7fw7",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5cab1212d5bb480095a7833ff58de974",
+      "attempt_uuid": "ce3fa6ef100a4729bb102c442ec42bee",
+      "attempt_index": 1,
+      "evidence_id": "u24live_29_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "db80454bb600ea525141d3da4766a71b04d188e76e36bf067e9af7ac74364510",
+      "known_usage": {
+        "input_tokens": 9970,
+        "cached_input_tokens": 7936,
+        "output_tokens": 349,
+        "scope1_v2_cost_units": 4223.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 4223.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9430f6e79eb26271cc049017c70a4061d42b94acb26b010ab3b49ba9089fee77",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_29__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4fba697052e4033cded734680814a5ed6bd1308fc1b2596d25a0175e17463be3",
+  "mode": "live",
+  "prompt_tokens": 9970,
+  "uncached_prompt_tokens": 2034,
+  "cached_tokens": 7936,
+  "completion_tokens": 349,
+  "total_tokens": 10319,
+  "proxy_v1_u_025c_1o": 4367,
+  "proxy_v2_u_010c_4o": 4223,
+  "scope1_v2_cost_units": 4223.6,
+  "wall_ms": 13041.62,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The reported initial linear-fit RMSE is well below tolerance, and the observations show a nearly constant slope in n_p. An offset is retained because extrapolation toward zero suggests a nonzero intercept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": -100
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is approximately affine in n_p and does not require n_q over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response changes linearly with n_p, with no systematic dependence on n_q at fixed n_p.",
+          "regime": "Within the observed feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "db80454bb600ea525141d3da4766a71b04d188e76e36bf067e9af7ac74364510",
+  "started_at_utc": "2026-11-30T17:13:35.081579+00:00",
+  "ended_at_utc": "2026-11-30T17:13:48.123213+00:00"
+}

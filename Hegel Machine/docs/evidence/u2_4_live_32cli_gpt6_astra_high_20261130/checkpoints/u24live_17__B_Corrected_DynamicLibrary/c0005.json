@@ -1,0 +1,159 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "ca200cf77b73498a9baf73430f734d93",
+  "run_id": "8b2204dc1e83de40",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "04a9acea4e4d793302ff42aeb6716c4dd615c8207b5be83197680b918955b465",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8b2204dc1e83de40_c0005_yhjgbjse",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ca200cf77b73498a9baf73430f734d93",
+      "attempt_uuid": "cc600fb4708d4097a21091d29a854150",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_04",
+      "base_theory_sha256": "04a9acea4e4d793302ff42aeb6716c4dd615c8207b5be83197680b918955b465",
+      "request_sha256": "9e394a71fa12ac324a1eb27535b041aaa1531483039abedbf886b9ed69925957",
+      "known_usage": {
+        "input_tokens": 13355,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1030,
+        "scope1_v2_cost_units": 10332.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10332.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a3e522271a30e6a8dd0a2d28fd3c4902fdcae4f8f6c9af260bc055e566e70ef3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_17__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3ff71a8d3c5c69e9886068864f5114c6f1aa119e050d8e128ea9a0273008640e",
+  "mode": "live",
+  "prompt_tokens": 13355,
+  "uncached_prompt_tokens": 5419,
+  "cached_tokens": 7936,
+  "completion_tokens": 1030,
+  "total_tokens": 14385,
+  "proxy_v1_u_025c_1o": 8433,
+  "proxy_v2_u_010c_4o": 10332,
+  "scope1_v2_cost_units": 10332.6,
+  "wall_ms": 32397.93,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Earlier dom_2 observations fixed g_b at zero; the new batch varies it and reveals systematic attenuation consistent with a reciprocal factor. This smooth extension preserves the historical limiting case and leaves the validated shared concept and other domains unchanged. The zero-baseline form is preferred; the offset variant tests whether a baseline is necessary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "04a9acea4e4d793302ff42aeb6716c4dd615c8207b5be83197680b918955b465",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_26"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(g_a) / (1 + k * g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared saturating response is attenuated by a smooth reciprocal dependence on g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Recovers the historical scaled c_01 response exactly.",
+          "regime": "g_b = 0"
+        },
+        {
+          "expected_behavior": "Response decreases with g_b; reciprocal response is affine in g_b.",
+          "regime": "Fixed positive g_a"
+        },
+        {
+          "expected_behavior": "Response approaches zero.",
+          "regime": "g_a approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "04a9acea4e4d793302ff42aeb6716c4dd615c8207b5be83197680b918955b465",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_26"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(g_a) / (1 + k * g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation may act above a constant response baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Recovers a scaled c_01 response plus a constant baseline.",
+          "regime": "g_b = 0"
+        },
+        {
+          "expected_behavior": "Response approaches c0.",
+          "regime": "g_a approaches zero, or g_b grows large with positive k"
+        },
+        {
+          "expected_behavior": "Reciprocal baseline-subtracted response is affine in g_b.",
+          "regime": "Fixed positive g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9e394a71fa12ac324a1eb27535b041aaa1531483039abedbf886b9ed69925957",
+  "started_at_utc": "2026-11-30T17:46:29.663936+00:00",
+  "ended_at_utc": "2026-11-30T17:47:00.988250+00:00"
+}

@@ -1,0 +1,95 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "285b3278054d4db7b203ee254e52dc27",
+  "run_id": "11e10703592678e9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "c02d64f6dc5257d67235935d8b36459b3506f4a12bc3128da88012b1d4120439",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_11e10703592678e9_c0002_gtfs38xh",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "285b3278054d4db7b203ee254e52dc27",
+      "attempt_uuid": "1f7123acf7184d62add5f81b063063ed",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_01",
+      "base_theory_sha256": "c02d64f6dc5257d67235935d8b36459b3506f4a12bc3128da88012b1d4120439",
+      "request_sha256": "77e70d2083c0556458b0763c5af3440055bd1f66708193c6454c065ed216bf11",
+      "known_usage": {
+        "input_tokens": 10543,
+        "cached_input_tokens": 0,
+        "output_tokens": 467,
+        "scope1_v2_cost_units": 12411.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12411.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "30763bfc9cbf16554f505c23ffe522e15fed71aa45af44e0c2b5e734572f2c3f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_dev_smoke4_gpt62_sol_high_20261130/raw_events/u24live_20__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "482fd418fde5efaa0c911d51ad2560962056160770fe0b27e5540b12001293e8",
+  "mode": "live",
+  "prompt_tokens": 10543,
+  "uncached_prompt_tokens": 10543,
+  "cached_tokens": 0,
+  "completion_tokens": 467,
+  "total_tokens": 11010,
+  "proxy_v1_u_025c_1o": 11010,
+  "proxy_v2_u_010c_4o": 12411,
+  "scope1_v2_cost_units": 12411.0,
+  "wall_ms": 21030.0,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor's proportional form fits dom_1 after remapping the driver to g_b and rescaling the gain (reported RMSE 0.005282 versus a tolerance of 0.065). The donor also fits the historical dom_0 batch (RMSE 0.007438 versus 0.06). This supports sharing the form, not the gain, over the observed driver ranges; extrapolation remains unverified.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c02d64f6dc5257d67235935d8b36459b3506f4a12bc3128da88012b1d4120439",
+      "operation": "Unify",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the donor's proportional law in dom_1 by mapping the driver role from w_p to g_b and allowing a domain-specific gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A single fitted gain on g_b keeps held-out batch RMSE below 0.065.",
+          "regime": "New dom_1 samples within the observed g_b range"
+        },
+        {
+          "expected_behavior": "Predicted output does not change with either secondary feature at fixed driver value.",
+          "regime": "Vary g_a in dom_1 or w_q in dom_0 while holding the corresponding driver fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "77e70d2083c0556458b0763c5af3440055bd1f66708193c6454c065ed216bf11",
+  "started_at_utc": "2026-11-30T15:14:46.176085+00:00",
+  "ended_at_utc": "2026-11-30T15:15:07.206110+00:00"
+}

@@ -1,0 +1,192 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "cf4585c0794b49b7a51714b0a320e586",
+  "run_id": "8762549af370ed51",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "443c37d84f1cf4c835cd87705118979a6dc68b347f84193d2bb1a03d5e09dc15",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8762549af370ed51_c0005_cw61yqi3",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cf4585c0794b49b7a51714b0a320e586",
+      "attempt_uuid": "5c5f253613284f679b7b4e6d5e9bda5a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_04",
+      "base_theory_sha256": "443c37d84f1cf4c835cd87705118979a6dc68b347f84193d2bb1a03d5e09dc15",
+      "request_sha256": "8761da2d86af63ea97d8638504ad2046ef5df62055749b67da755c3136216149",
+      "known_usage": {
+        "input_tokens": 14042,
+        "cached_input_tokens": 7680,
+        "output_tokens": 3299,
+        "scope1_v2_cost_units": 20326.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20326.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2932356b73208c70533d722e1592bac8ddce677c48d203c52e7aec2364b857a9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_21__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ce351567d540f15b3f33538c55b78bf348166819da7b568d44938de3f4379bfd",
+  "mode": "live",
+  "prompt_tokens": 14042,
+  "uncached_prompt_tokens": 6362,
+  "cached_tokens": 7680,
+  "completion_tokens": 3299,
+  "total_tokens": 17341,
+  "proxy_v1_u_025c_1o": 11581,
+  "proxy_v2_u_010c_4o": 20326,
+  "scope1_v2_cost_units": 20326.0,
+  "wall_ms": 109890.03,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, y/d_m is close to four at the smallest drivers. The extended batch peaks near d_m = 1.35 and then declines smoothly to 0.728 at 5.86. From 4.43 to 4.97 and from 4.97 to 5.86, the logarithmic slopes are both about -0.23, favoring an exponential tail. A power-law tail is a testable alternative. Neither batch requires a sharp boundary or a d_n term.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "443c37d84f1cf4c835cd87705118979a6dc68b347f84193d2bb1a03d5e09dc15",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*d_m))*exp(-k2*d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay explains both the initial slope and the later decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A*k1.",
+          "regime": "d_m approaching zero from above"
+        },
+        {
+          "expected_behavior": "After a single maximum near d_m = 1.35, the response declines and its logarithmic slope approaches -k2.",
+          "regime": "Increasing positive d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "443c37d84f1cf4c835cd87705118979a6dc68b347f84193d2bb1a03d5e09dc15",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*d_m/(1+k1*d_m)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ],
+        "p": [
+          1.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear numerator attenuated by a power of the driver scale gives an alternative single-peak law with a slower tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately A*d_m and peaks at d_m = 1/(k1*(p-1)).",
+          "regime": "From the origin through the turnover"
+        },
+        {
+          "expected_behavior": "Doubling the driver multiplies the response by a factor approaching 2**(1-p), unlike exponential decay.",
+          "regime": "d_m much greater than 1/k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "443c37d84f1cf4c835cd87705118979a6dc68b347f84193d2bb1a03d5e09dc15",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*d_m))*exp(-k2*d_m)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The exponential rise-and-decay response may sit on a constant baseline rather than vanish at both limits.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both limits approach the same fitted value c0; the offset does not shift the peak.",
+          "regime": "Near zero and far beyond the observed positive driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8761da2d86af63ea97d8638504ad2046ef5df62055749b67da755c3136216149",
+  "started_at_utc": "2026-11-30T17:01:24.551619+00:00",
+  "ended_at_utc": "2026-11-30T17:03:11.957556+00:00"
+}

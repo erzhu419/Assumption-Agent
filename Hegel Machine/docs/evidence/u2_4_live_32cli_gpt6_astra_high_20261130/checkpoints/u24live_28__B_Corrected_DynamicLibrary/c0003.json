@@ -1,0 +1,163 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "cf52a8ed1f8c4c4397ee9df29a9b6eb6",
+  "run_id": "56c3b51e38c33208",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_28_obs_02",
+  "step_index": 2,
+  "domain": "dom_1",
+  "base_theory_sha256": "bebd9b16894e3561a3e030bd73ca1c2966747e8084dec5630b975848f250e70b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_56c3b51e38c33208_c0003_tttbt0j_",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cf52a8ed1f8c4c4397ee9df29a9b6eb6",
+      "attempt_uuid": "273f3fe7d8ec4c33977e47c4f7d926c4",
+      "attempt_index": 1,
+      "evidence_id": "u24live_28_obs_02",
+      "base_theory_sha256": "bebd9b16894e3561a3e030bd73ca1c2966747e8084dec5630b975848f250e70b",
+      "request_sha256": "f25f0ed2951e91f02a91c77e57e3dadcf63fc3d1d9418e557edac23e74034e58",
+      "known_usage": {
+        "input_tokens": 12112,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1032,
+        "scope1_v2_cost_units": 9097.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9097.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c50a9af69dfb3103044a671bd3ed3dda264e80409dfebdd23181b95e8f6290d2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_28__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "28257455dfc6a6efb758c2226e225ff9f4baaefb89007491719d28fd3b8597de",
+  "mode": "live",
+  "prompt_tokens": 12112,
+  "uncached_prompt_tokens": 4176,
+  "cached_tokens": 7936,
+  "completion_tokens": 1032,
+  "total_tokens": 13144,
+  "proxy_v1_u_025c_1o": 7192,
+  "proxy_v2_u_010c_4o": 9097,
+  "scope1_v2_cost_units": 9097.6,
+  "wall_ms": 33278.37,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain exhibits approximately quadratic onset and a smooth plateau, supporting quadratic-exponential saturation. The zero-baseline form is ranked first; the offset alternative tests baseline uncertainty. Existing dom_0 mechanisms are qualitatively incompatible with this full response curve, so no cross-domain merge is proposed and historical mechanisms remain unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "bebd9b16894e3561a3e030bd73ca1c2966747e8084dec5630b975848f250e70b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * b_v**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows smooth quadratic-exponential saturation in b_v, independently of b_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically.",
+          "regime": "b_v approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches A from below.",
+          "regime": "Large positive b_v"
+        },
+        {
+          "expected_behavior": "Changing b_u does not change the response.",
+          "regime": "Fixed b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "bebd9b16894e3561a3e030bd73ca1c2966747e8084dec5630b975848f250e70b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * b_v**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation law may include a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 with a quadratic leading correction.",
+          "regime": "b_v approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0 from below.",
+          "regime": "Large positive b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f25f0ed2951e91f02a91c77e57e3dadcf63fc3d1d9418e557edac23e74034e58",
+  "started_at_utc": "2026-11-30T17:51:11.439705+00:00",
+  "ended_at_utc": "2026-11-30T17:51:43.584441+00:00"
+}

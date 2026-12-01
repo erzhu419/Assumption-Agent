@@ -1,0 +1,108 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d75ab14936a14b67834bf1febe1050ca",
+  "run_id": "b972ee552bee580a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b972ee552bee580a_c0001_q7dh06lj",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d75ab14936a14b67834bf1febe1050ca",
+      "attempt_uuid": "b87f290e216747c0b1ab9c31dbbc98c3",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "7eb5dd6605fbf36aeb8598f69f0d0579f157a77130b66e778f80bee3b453f7fe",
+      "known_usage": {
+        "input_tokens": 10420,
+        "cached_input_tokens": 0,
+        "output_tokens": 1784,
+        "scope1_v2_cost_units": 17556.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17556.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "020e6bd635ba8267b870a2751bd02103a06cd5f7ce2e00c92d74592f42f260c5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_10__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4426e61c81d35b8bedcbf35297893f9192a1f0db84612b0de29a5892d7fc2b3e",
+  "mode": "live",
+  "prompt_tokens": 10420,
+  "uncached_prompt_tokens": 10420,
+  "cached_tokens": 0,
+  "completion_tokens": 1784,
+  "total_tokens": 12204,
+  "proxy_v1_u_025c_1o": 12204,
+  "proxy_v2_u_010c_4o": 17556,
+  "scope1_v2_cost_units": 17556.0,
+  "wall_ms": 38287.42,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "A single saturating quadratic-exponential law captures the observed low-q_m rise and high-q_m plateau, while treating the other measured feature q_n as irrelevant. The expression leaves both scale and rate to be fitted by the host.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * q_m ** 2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises quadratically at small q_m and approaches a finite plateau, independently of q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At small nonnegative q_m, the response grows approximately as q_m squared.",
+          "regime": "q_m near zero"
+        },
+        {
+          "expected_behavior": "As q_m increases, the response approaches A and becomes insensitive to q_n.",
+          "regime": "large q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7eb5dd6605fbf36aeb8598f69f0d0579f157a77130b66e778f80bee3b453f7fe",
+  "started_at_utc": "2026-11-30T17:17:25.164737+00:00",
+  "ended_at_utc": "2026-11-30T17:18:02.450167+00:00"
+}

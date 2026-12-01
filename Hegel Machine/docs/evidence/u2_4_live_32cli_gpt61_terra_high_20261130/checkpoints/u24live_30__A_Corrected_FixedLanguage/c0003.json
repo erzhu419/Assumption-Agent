@@ -1,0 +1,153 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "34ffa2502cd14162bcdf65b7ed1e656a",
+  "run_id": "125d6ac12a3b2f33",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_30_obs_02",
+  "step_index": 2,
+  "domain": "dom_1",
+  "base_theory_sha256": "6eb622d45404c3ccb9b8833003e41f00c856ef37b8d44f0bc88d77394c1b836f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_125d6ac12a3b2f33_c0003_8yyxapux",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "34ffa2502cd14162bcdf65b7ed1e656a",
+      "attempt_uuid": "ef326ea0824d4c088cd4c619be9448cc",
+      "attempt_index": 1,
+      "evidence_id": "u24live_30_obs_02",
+      "base_theory_sha256": "6eb622d45404c3ccb9b8833003e41f00c856ef37b8d44f0bc88d77394c1b836f",
+      "request_sha256": "d1cc968f10a70b8f88d4b6eefeb2e661f44d2c8a53ee7eb4b7ed302114c2c2ee",
+      "known_usage": {
+        "input_tokens": 11535,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1526,
+        "scope1_v2_cost_units": 10957.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10957.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ef4a7c29123262c244d7ec185382d41b7aacc7ac2a2c97216159c0a52e6f8406",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_30__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3a854755da3d11f01b7eef7fb3ae7ee642be5b2fe8c85912240a0726265d072f",
+  "mode": "live",
+  "prompt_tokens": 11535,
+  "uncached_prompt_tokens": 4111,
+  "cached_tokens": 7424,
+  "completion_tokens": 1526,
+  "total_tokens": 13061,
+  "proxy_v1_u_025c_1o": 7493,
+  "proxy_v2_u_010c_4o": 10957,
+  "scope1_v2_cost_units": 10957.4,
+  "wall_ms": 81393.94,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain shows a smooth rise and decline driven by p_1, unlike either linear donor branch. A saturating rise multiplied by exponential decay captures that shape without modifying the historically validated dom_0 nodes. The offset variant tests whether a nonzero baseline is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6eb622d45404c3ccb9b8833003e41f00c856ef37b8d44f0bc88d77394c1b836f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*p_1))*exp(-k2*p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response rises from zero and then declines as p_1 increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as p_1 approaches zero, rises to a single peak, and declines at larger positive p_1.",
+          "regime": "Positive p_1, including values beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6eb622d45404c3ccb9b8833003e41f00c856ef37b8d44f0bc88d77394c1b836f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0+A*(1-exp(-k1*p_1))*exp(-k2*p_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A baseline plus a rising-and-decaying response explains dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a fitted baseline near zero and has a single peak above it when A is positive.",
+          "regime": "Positive p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d1cc968f10a70b8f88d4b6eefeb2e661f44d2c8a53ee7eb4b7ed302114c2c2ee",
+  "started_at_utc": "2026-11-30T17:14:27.101734+00:00",
+  "ended_at_utc": "2026-11-30T17:15:45.517307+00:00"
+}

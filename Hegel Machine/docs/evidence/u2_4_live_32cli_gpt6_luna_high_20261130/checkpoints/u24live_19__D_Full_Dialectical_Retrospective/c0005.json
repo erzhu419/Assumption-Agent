@@ -1,0 +1,147 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "4ff3cfe34c374091800203171f6a5203",
+  "run_id": "15840396f4ea3f3d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "16547e292360e9dd171852b55892d00ab9aba02b08ceb70c341f3f3f2cb97433",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_15840396f4ea3f3d_c0005_yapm9035",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4ff3cfe34c374091800203171f6a5203",
+      "attempt_uuid": "2e433256985f4009810642fd85af0fc1",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_04",
+      "base_theory_sha256": "16547e292360e9dd171852b55892d00ab9aba02b08ceb70c341f3f3f2cb97433",
+      "request_sha256": "93e24a9c43c6d6502f1c716229a17b8ce990390780d36ad5a3370cc7f06582ac",
+      "known_usage": {
+        "input_tokens": 13379,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1578,
+        "scope1_v2_cost_units": 12433.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12433.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a9effec50e426095a88517794836b7b0ee11ad6b7391ac0798316b77593d1d9f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_19__D_Full_Dialectical_Retrospective/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1927006d11c6d6566d72a5740e153a727c7a01cf44844fd6a0dc1a3c99545aeb",
+  "mode": "live",
+  "prompt_tokens": 13379,
+  "uncached_prompt_tokens": 5315,
+  "cached_tokens": 8064,
+  "completion_tokens": 1578,
+  "total_tokens": 14957,
+  "proxy_v1_u_025c_1o": 8909,
+  "proxy_v2_u_010c_4o": 12433,
+  "scope1_v2_cost_units": 12433.4,
+  "wall_ms": 42842.03,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_2 batch at n_q = 0 follows the established saturating c_01 response to n_p, while the current observations show a large deviation from that response when n_q is positive. An exponential inhibitory modulation is a parsimonious smooth extension that preserves the historical limiting case and can explain the new regime without a sharp boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "16547e292360e9dd171852b55892d00ab9aba02b08ceb70c341f3f3f2cb97433",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_25"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) * exp(-K * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          null
+        ],
+        "K": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Generalize the dom_2 response with an inhibitory exponential modulation by n_q while retaining the established saturating n_p response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At n_q = 0, the response reduces to an affine-scaled c_01(n_p); at fixed n_p, increasing n_q decreases the response exponentially.",
+          "regime": "n_p in the observed range [0.1, 0.9], including historical n_q = 0 and current positive n_q values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "16547e292360e9dd171852b55892d00ab9aba02b08ceb70c341f3f3f2cb97433",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_25"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) * exp(-K * n_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "K"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          null
+        ],
+        "c0": [
+          null,
+          null
+        ],
+        "K": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Generalize dom_2 with an additional output offset to accommodate a possible residual baseline under n_q modulation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At n_q = 0, the response is an affine-scaled c_01(n_p) plus a constant; at fixed n_p, increasing n_q decreases the modulated component exponentially.",
+          "regime": "n_p in the observed range [0.1, 0.9], including historical n_q = 0 and current positive n_q values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "93e24a9c43c6d6502f1c716229a17b8ce990390780d36ad5a3370cc7f06582ac",
+  "started_at_utc": "2026-11-30T17:21:52.526632+00:00",
+  "ended_at_utc": "2026-11-30T17:22:34.336440+00:00"
+}

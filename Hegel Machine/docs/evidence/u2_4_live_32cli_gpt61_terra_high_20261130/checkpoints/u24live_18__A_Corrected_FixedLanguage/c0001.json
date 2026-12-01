@@ -1,0 +1,182 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "06b2d1f82bbe497ba4f0ec98ebbd0566",
+  "run_id": "e7d2a3a90f440c0a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e7d2a3a90f440c0a_c0001_opdttozt",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "06b2d1f82bbe497ba4f0ec98ebbd0566",
+      "attempt_uuid": "576d39cf076541369d63033226c13dbf",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "0e584f810fb594ad555c75dff442a7c2e3a19e88682577e7d6a12db97c315077",
+      "known_usage": {
+        "input_tokens": 8830,
+        "cached_input_tokens": 7424,
+        "output_tokens": 890,
+        "scope1_v2_cost_units": 5708.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 5708.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5aecb6d2987962f49d6ffe62920f6cb3ac3b4c0a462745fcb89b20ad53347aa0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_18__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "235fe9258c6a83f61bcf11e0fec28188dcefb7cb2eb03593933b038c62bb82f0",
+  "mode": "live",
+  "prompt_tokens": 8830,
+  "uncached_prompt_tokens": 1406,
+  "cached_tokens": 7424,
+  "completion_tokens": 890,
+  "total_tokens": 9720,
+  "proxy_v1_u_025c_1o": 4152,
+  "proxy_v2_u_010c_4o": 5708,
+  "scope1_v2_cost_units": 5708.4,
+  "wall_ms": 23110.9,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations rise with k_a but show a declining increment, suggesting weak concavity. A proportional law is the simplest tolerance-level candidate; quadratic and saturating exponential forms provide complementary descriptions of the curvature. There is no historical data or donor node to constrain cross-domain reuse.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*k_a",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": -1000000
+        },
+        {
+          "field": "k_a",
+          "op": "<=",
+          "value": 1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is approximately proportional to k_a over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as k_a approaches zero.",
+          "regime": "Near k_a = 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*k_a+B*k_a**2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": -1000000
+        },
+        {
+          "field": "k_a",
+          "op": "<=",
+          "value": 1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic correction accounts for the decreasing response per unit of k_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The marginal response decreases with k_a if the fitted quadratic coefficient is negative.",
+          "regime": "Across and modestly beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*k_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1e-06,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "k_a",
+          "op": "<=",
+          "value": 1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a saturating exponential from a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite asymptote as k_a increases.",
+          "regime": "Positive k_a beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0e584f810fb594ad555c75dff442a7c2e3a19e88682577e7d6a12db97c315077",
+  "started_at_utc": "2026-11-30T17:10:31.480274+00:00",
+  "ended_at_utc": "2026-11-30T17:10:53.644778+00:00"
+}

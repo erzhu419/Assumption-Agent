@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "ade965cde61c469fa81325de3382e8f1",
+  "run_id": "f13073a2602d6b2b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_31_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "f9b2cb84acabbf8e1795edcf4500a9d5ec346367fe2c5181cca7fb0327af80ee",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f13073a2602d6b2b_c0002_r_g91zgd",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ade965cde61c469fa81325de3382e8f1",
+      "attempt_uuid": "189983b3c0d84b788e4aebeaa0537893",
+      "attempt_index": 1,
+      "evidence_id": "u24live_31_obs_01",
+      "base_theory_sha256": "f9b2cb84acabbf8e1795edcf4500a9d5ec346367fe2c5181cca7fb0327af80ee",
+      "request_sha256": "f853fb41d7ad86b7ca7cba7a1201436afcdee56e6ca6499d40b552c24f20fed8",
+      "known_usage": {
+        "input_tokens": 10899,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1370,
+        "scope1_v2_cost_units": 9236.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9236.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "64dbacba335193f3baa0535f6d14ad50515378f0c6142d184bef0599826eda5a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_31__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b8392f8b697a3735950235c829a5aa79dc3ce2b217099d036274d0b1ed18799f",
+  "mode": "live",
+  "prompt_tokens": 10899,
+  "uncached_prompt_tokens": 2963,
+  "cached_tokens": 7936,
+  "completion_tokens": 1370,
+  "total_tokens": 12269,
+  "proxy_v1_u_025c_1o": 6317,
+  "proxy_v2_u_010c_4o": 9236,
+  "scope1_v2_cost_units": 9236.6,
+  "wall_ms": 47113.49,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Earlier observations are nearly linear and increasing, whereas the extended driver range is nearly linear and decreasing. A single continuous turnover law can preserve both regimes. Candidates progress from a zero-baseline hinge to an offset hinge and a smooth alternative; the supplied observations do not resolve transition sharpness.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f9b2cb84acabbf8e1795edcf4500a9d5ec346367fe2c5181cca7fb0327af80ee",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*b_u + B*(b_u-k+abs(b_u-k))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          1.0,
+          1.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A continuous turnover law explains the earlier increasing branch and the current decreasing branch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero approximately linearly.",
+          "regime": "b_u approaches zero"
+        },
+        {
+          "expected_behavior": "Response decreases linearly after a continuous slope change; b_v has no effect.",
+          "regime": "b_u above the fitted turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f9b2cb84acabbf8e1795edcf4500a9d5ec346367fe2c5181cca7fb0327af80ee",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*b_u + B*(b_u-k+abs(b_u-k))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          1.0,
+          1.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same continuous turnover law allows a small nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches the fitted baseline c0.",
+          "regime": "b_u approaches zero"
+        },
+        {
+          "expected_behavior": "Two linear branches meet continuously at k, independently of b_v.",
+          "regime": "Measurements spanning the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f9b2cb84acabbf8e1795edcf4500a9d5ec346367fe2c5181cca7fb0327af80ee",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*b_u + B*(b_u-k+sqrt((b_u-k)**2+s**2))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k": [
+          1.0,
+          1.6
+        ],
+        "s": [
+          0.0001,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smoothly rounded turnover may explain both branches without an abrupt derivative change.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope changes continuously over a width controlled by s rather than jumping.",
+          "regime": "b_u near k"
+        },
+        {
+          "expected_behavior": "Response becomes approximately linear on either side of the turnover and remains independent of b_v.",
+          "regime": "Distance from k much larger than s"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f853fb41d7ad86b7ca7cba7a1201436afcdee56e6ca6499d40b552c24f20fed8",
+  "started_at_utc": "2026-11-30T17:51:09.779289+00:00",
+  "ended_at_utc": "2026-11-30T17:51:55.759137+00:00"
+}

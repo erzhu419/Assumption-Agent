@@ -1,0 +1,235 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "c0c4148a4d034cf7b7fae314b307f658",
+  "run_id": "713a3fd039524409",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "cdddd0b7c9bcf336ab84dc076101e048b261e004a538dbfe0f4664331f929df4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_713a3fd039524409_c0007_3ukn6rm3",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c0c4148a4d034cf7b7fae314b307f658",
+      "attempt_uuid": "2f305aa779124de8a6980739b5ec613f",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_06",
+      "base_theory_sha256": "cdddd0b7c9bcf336ab84dc076101e048b261e004a538dbfe0f4664331f929df4",
+      "request_sha256": "bc2cc7c010098d6b46ac417abde5393b51cf3434f665e00dc43078ddb72aebb5",
+      "known_usage": {
+        "input_tokens": 15395,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2077,
+        "scope1_v2_cost_units": 16099.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16099.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "afad3632631724d222d896b763dafbbc8c92a149f063b5810650571d98fbbd4a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_16__C_Explicit_Cascade/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6a327a55456379cf35c99ed2feb13ed0c274a2ca7fa537317ec8c06b0d6017b5",
+  "mode": "live",
+  "prompt_tokens": 15395,
+  "uncached_prompt_tokens": 6947,
+  "cached_tokens": 8448,
+  "completion_tokens": 2077,
+  "total_tokens": 17472,
+  "proxy_v1_u_025c_1o": 11136,
+  "proxy_v2_u_010c_4o": 16099,
+  "scope1_v2_cost_units": 16099.8,
+  "wall_ms": 102891.86,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 response rises to 2.296 at c_0 = 0.92, yet every step from 3.2 to 5.8 lowers it. The last two unit intervals lose nearly the same fraction: 2.881 to 2.807 to 2.726 is not the relevant spacing; at 3.8, 4.8 and 5.8 the values are 2.881, 2.807 and 2.726. This favors testing slow attenuation alongside the simpler linear-loss alternative. Both preserve the near-zero rise without an offset or an unsupported regime boundary. Only the shared-concept candidate predicts that the downturn transfers to dom_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cdddd0b7c9bcf336ab84dc076101e048b261e004a538dbfe0f4664331f929df4",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(c_0) + B * c_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear loss in c_0 can reverse the slope once the contribution from c_01 has nearly saturated.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches a constant negative value rather than returning toward zero.",
+          "regime": "Beyond c_0 = 5.8"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "cdddd0b7c9bcf336ab84dc076101e048b261e004a538dbfe0f4664331f929df4",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(c_0) * exp(-k2 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k2": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The fractional loss in the tail is consistent with exponential attenuation of the existing saturation response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a single smooth maximum between the rising and falling batches.",
+          "regime": "0.92 < c_0 < 3.2"
+        },
+        {
+          "expected_behavior": "Equal driver increments eventually produce equal fractional losses, not equal absolute losses.",
+          "regime": "Large c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "cdddd0b7c9bcf336ab84dc076101e048b261e004a538dbfe0f4664331f929df4",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) * exp(-k2 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ],
+        "k2": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If attenuation was already present in the early batches, their saturation-only fit need not identify the intrinsic rise rate. Both rates can be estimated from the full dom_0 range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero with initial slope A times k1.",
+          "regime": "c_0 approaching zero"
+        },
+        {
+          "expected_behavior": "After its maximum the response remains positive and its logarithmic slope approaches -k2.",
+          "regime": "Increasing c_0 beyond 5.8"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "cdddd0b7c9bcf336ab84dc076101e048b261e004a538dbfe0f4664331f929df4",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(c_0)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise and attenuation may both belong to c_01, with dom_1 having sampled only the rising limb. This revision tests that stronger claim against the existing dom_1 transfer.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With the validated output-only scaling, dom_1 should peak at the same numerical s_1 as dom_0 does in c_0, then decline even with s_0 held fixed.",
+          "regime": "Extend dom_1 along s_1 through the dom_0 turnover"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0)) * exp(-p2 * __a0)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.0,
+            10.0
+          ],
+          "p1": [
+            0.1,
+            6.0
+          ],
+          "p2": [
+            0.0,
+            0.5
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bc2cc7c010098d6b46ac417abde5393b51cf3434f665e00dc43078ddb72aebb5",
+  "started_at_utc": "2026-11-30T17:01:36.852376+00:00",
+  "ended_at_utc": "2026-11-30T17:03:17.260142+00:00"
+}

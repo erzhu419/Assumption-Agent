@@ -1,0 +1,161 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "5b182981a5724d4aaa5be2fd8b97acbb",
+  "run_id": "72252df7132a1e35",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "ab934bfe48ebffd3d981b6459a0b5aa2d57abdc187fba827dfa88afbb365c5b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_72252df7132a1e35_c0005_hoqgujcs",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5b182981a5724d4aaa5be2fd8b97acbb",
+      "attempt_uuid": "fd1cbe847a7741c5abc3bc34404577d9",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_04",
+      "base_theory_sha256": "ab934bfe48ebffd3d981b6459a0b5aa2d57abdc187fba827dfa88afbb365c5b2",
+      "request_sha256": "fa560ad7c04dd26689ac936f3538267c2bc277dc5cb45313d3310a84e30551b5",
+      "known_usage": {
+        "input_tokens": 14836,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1236,
+        "scope1_v2_cost_units": 12292.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12292.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "25a7163119356ea808614ac646c65e3492608be31758c2ff89bf926b12c920b8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_13__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ccb1493296c6806cb2a03b75308ae2e235fcd5c8e4c9817af47f1f4745e32561",
+  "mode": "live",
+  "prompt_tokens": 14836,
+  "uncached_prompt_tokens": 6516,
+  "cached_tokens": 8320,
+  "completion_tokens": 1236,
+  "total_tokens": 16072,
+  "proxy_v1_u_025c_1o": 9832,
+  "proxy_v2_u_010c_4o": 12292,
+  "scope1_v2_cost_units": 12292.0,
+  "wall_ms": 32096.4,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the five dom_4 responses by the validated c_01 curve evaluated at p_0 yields a gain whose reciprocal is nearly affine in p_1. The smallest p_0 gives a near-zero response, while the two largest p_0 values are near saturation but give different responses, consistent with gain modulation rather than an additive offset. The existing affine-gain donors do not capture this reciprocal dependence. Both candidates leave all four historical domains unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ab934bfe48ebffd3d981b6459a0b5aa2d57abdc187fba827dfa88afbb365c5b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(p_0) / (1 + k * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the validated quadratic-onset saturation curve with a reciprocal gain controlled by p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero quadratically at fixed p_1.",
+          "regime": "p_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau that decreases as p_1 increases. At fixed nonzero p_0, the reciprocal response is affine in p_1.",
+          "regime": "Large p_0 or a sweep over nonnegative p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "ab934bfe48ebffd3d981b6459a0b5aa2d57abdc187fba827dfa88afbb365c5b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(s * p_0) / (1 + k * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          10.0
+        ],
+        "s": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Keep the reciprocal gain and shared saturation shape, but allow dom_4 to have its own input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing p_1 rescales the response without moving the half-saturation point; that point may differ from the unscaled c_01 curve.",
+          "regime": "Sweeps of p_0 at several fixed nonnegative p_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fa560ad7c04dd26689ac936f3538267c2bc277dc5cb45313d3310a84e30551b5",
+  "started_at_utc": "2026-11-30T17:31:10.694563+00:00",
+  "ended_at_utc": "2026-11-30T17:31:41.835696+00:00"
+}

@@ -1,0 +1,143 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "0ddf072196654e91a2a38693b38ebb1c",
+  "run_id": "201d135862ec0baf",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_29_obs_02",
+  "step_index": 2,
+  "domain": "dom_1",
+  "base_theory_sha256": "086499d5e25ba134f713e2b32c837bfe28e99f844f59914521d0d9b1354aab1e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_201d135862ec0baf_c0003_1k52kpum",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0ddf072196654e91a2a38693b38ebb1c",
+      "attempt_uuid": "9bd90727b1b4446fa1a92181bcf30f5b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_29_obs_02",
+      "base_theory_sha256": "086499d5e25ba134f713e2b32c837bfe28e99f844f59914521d0d9b1354aab1e",
+      "request_sha256": "3e7496845862f39af8c663706622020c96081074735cfb77ff3f2d7f94532e3b",
+      "known_usage": {
+        "input_tokens": 12099,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1227,
+        "scope1_v2_cost_units": 9864.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9864.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0e01cea4a96371164ae651288e3364493e5178802775b0b3e98a992937ea011c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_29__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "30695c1f245ffbf3ce4507c416db510acf5b0df88bf1dd518579d651ef64bd41",
+  "mode": "live",
+  "prompt_tokens": 12099,
+  "uncached_prompt_tokens": 4163,
+  "cached_tokens": 7936,
+  "completion_tokens": 1227,
+  "total_tokens": 13326,
+  "proxy_v1_u_025c_1o": 7374,
+  "proxy_v2_u_010c_4o": 9864,
+  "scope1_v2_cost_units": 9864.6,
+  "wall_ms": 31208.09,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "dom_1 has no active nodes and its output increases with v_b before flattening, consistent with a saturating exponential rather than the donor mechanisms' observed linear and decreasing branches. The parsimonious zero-baseline form is listed first; the offset form is an alternative if the fit requires a nonzero baseline. The observed variation in v_a appears to be scatter around the v_b trend.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "086499d5e25ba134f713e2b32c837bfe28e99f844f59914521d0d9b1354aab1e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * v_b))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, v_b drives a saturating exponential response; v_a contributes no systematic effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with v_b and approaches an asymptote at large v_b; at v_b=0 the predicted response is zero.",
+          "regime": "v_b >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "086499d5e25ba134f713e2b32c837bfe28e99f844f59914521d0d9b1354aab1e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * v_b)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, v_b drives a saturating exponential response with an additive baseline; v_a contributes no systematic effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 at v_b=0 and approaches c0+A at large v_b.",
+          "regime": "v_b >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3e7496845862f39af8c663706622020c96081074735cfb77ff3f2d7f94532e3b",
+  "started_at_utc": "2026-11-30T17:25:44.069007+00:00",
+  "ended_at_utc": "2026-11-30T17:26:15.277114+00:00"
+}

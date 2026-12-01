@@ -1,0 +1,205 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "1dfe34a1759f471fbf81b22c477a5b4f",
+  "run_id": "f0476eb70d591c45",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f0476eb70d591c45_c0001_7n5a21pm",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1dfe34a1759f471fbf81b22c477a5b4f",
+      "attempt_uuid": "bba253a82f3c49059359bacd0a3e1d9f",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c89a69f56ba9d9e043e625534ceff473dae2bf7c126f4148cc5b5be1c2dbb0be",
+      "known_usage": {
+        "input_tokens": 10145,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1199,
+        "scope1_v2_cost_units": 7337.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7337.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a007ea127ae4332c4159e3ef69af57c8f90d8b5aa311661b31172108aad62d09",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_22__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "64cd40782fb86a4e7da48c5db40ef5c1dff8fbf5e944a2d2b114d25118a0afb3",
+  "mode": "live",
+  "prompt_tokens": 10145,
+  "uncached_prompt_tokens": 1697,
+  "cached_tokens": 8448,
+  "completion_tokens": 1199,
+  "total_tokens": 11344,
+  "proxy_v1_u_025c_1o": 5008,
+  "proxy_v2_u_010c_4o": 7337,
+  "scope1_v2_cost_units": 7337.8,
+  "wall_ms": 38336.69,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no historical node to reuse. The response rises with h_0 despite fluctuations in h_1. A straight line is adequate at the stated tolerance, but the response divided by h_0 falls from about 4.97 to 4.39 across the sample. The curved alternatives test whether that decline persists; measurements at larger h_0 would distinguish saturation from continued logarithmic growth.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Over the observed range, the response is approximately proportional to h_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling h_0 doubles the predicted response, regardless of h_1.",
+          "regime": "Both driver values within the sampled range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law allows a nonzero baseline while retaining constant sensitivity to h_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0, and equal increments of h_0 produce equal response increments.",
+          "regime": "As h_0 decreases toward zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 / (1 + k1 * h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The declining response per unit of h_0 is consistent with saturation: h_0 divided by the response should be affine in h_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite plateau A/k1.",
+          "regime": "h_0 much larger than 1/k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * log1p(k1 * h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Logarithmic growth can also explain the declining sensitivity without requiring a plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive doublings of h_0 produce approximately equal, nonvanishing response increments rather than convergence to a plateau.",
+          "regime": "h_0 much larger than 1/k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c89a69f56ba9d9e043e625534ceff473dae2bf7c126f4148cc5b5be1c2dbb0be",
+  "started_at_utc": "2026-11-30T17:00:09.651568+00:00",
+  "ended_at_utc": "2026-11-30T17:00:46.040495+00:00"
+}

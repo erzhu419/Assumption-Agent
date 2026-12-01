@@ -1,0 +1,99 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "d6a26cb8c9dd44c9815980af1f97bee9",
+  "run_id": "2608f0bece412beb",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_25_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "715e1f7a43726a2a8821655c2f4996c194eb720f58f37a1ec3818e5e8b7730ec",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2608f0bece412beb_c0003_8kr7tvi4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d6a26cb8c9dd44c9815980af1f97bee9",
+      "attempt_uuid": "92de6e8fc9ea4273826e61d7756c5fa0",
+      "attempt_index": 1,
+      "evidence_id": "u24live_25_obs_02",
+      "base_theory_sha256": "715e1f7a43726a2a8821655c2f4996c194eb720f58f37a1ec3818e5e8b7730ec",
+      "request_sha256": "62e891996f6cb9142261c1c2d4d77088f72b8df91252a5191b05aba2b9190e76",
+      "known_usage": {
+        "input_tokens": 12445,
+        "cached_input_tokens": 8320,
+        "output_tokens": 854,
+        "scope1_v2_cost_units": 8373.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8373.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "082f4fb2da130ce6d78d72f276c5042328bd7b37f45732032398065ed8068ee4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_25__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f0173511b9821de68ea2edf5db869f35341520970f27cf39a698584618aff6ec",
+  "mode": "live",
+  "prompt_tokens": 12445,
+  "uncached_prompt_tokens": 4125,
+  "cached_tokens": 8320,
+  "completion_tokens": 854,
+  "total_tokens": 13299,
+  "proxy_v1_u_025c_1o": 7059,
+  "proxy_v2_u_010c_4o": 8373,
+  "scope1_v2_cost_units": 8373.0,
+  "wall_ms": 35195.56,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_2 has no active node, and the reported affine-scale match from ext_dom_0_2 gives an RMSE of 0.021073 against a tolerance of 0.06. Test reuse before adding a separate law. The five dom_2 points are nearly linear over a narrow b_u range, so the match supports testing the transfer but does not establish saturation in dom_2.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "715e1f7a43726a2a8821655c2f4996c194eb720f58f37a1ec3818e5e8b7730ec",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the saturating c_01 law from ext_dom_0_2 transfers to dom_2 under the host's affine-scale mapping, with b_u as the driver and no independent effect from b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted transfer achieves RMSE at or below 0.06 on the five dom_2 rows while preserving the historical fits within their original tolerances.",
+          "regime": "Current dom_2 batch and historical batches"
+        },
+        {
+          "expected_behavior": "Once fitted, the transfer predicts that the response levels off at higher b_u rather than continuing to grow at the slope seen in the current batch.",
+          "regime": "Held-out positive b_u values extending beyond the current range"
+        },
+        {
+          "expected_behavior": "Changing b_v at fixed b_u produces no systematic change in the response.",
+          "regime": "Matched b_u values with different b_v values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "62e891996f6cb9142261c1c2d4d77088f72b8df91252a5191b05aba2b9190e76",
+  "started_at_utc": "2026-11-30T16:05:10.957382+00:00",
+  "ended_at_utc": "2026-11-30T16:05:45.255095+00:00"
+}

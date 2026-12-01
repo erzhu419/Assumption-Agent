@@ -1,0 +1,206 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "6af9d0db3b00483ab2f09a5b909d8df0",
+  "run_id": "3f3d91083b6086db",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3f3d91083b6086db_c0004_f11017vo",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6af9d0db3b00483ab2f09a5b909d8df0",
+      "attempt_uuid": "fd41b2363a324d73b1df6e1c7de8f564",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_02",
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "request_sha256": "c62a08904552150c3cb031e0cb5e8167a5ac2baf104c61ae5f0c2b11a06f1715",
+      "known_usage": {
+        "input_tokens": 12235,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6600,
+        "scope1_v2_cost_units": 31147.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31147.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dfcf49ab91c6bac31d6a4ce40a329aa1b0bb483c06cd0efbf332b739b08ecb94",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_dev_smoke4_gpt62_sol_high_20261130/raw_events/u24live_20__B_Corrected_DynamicLibrary/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "13b14935d82e12e5e97485b5dbb6a925ac27e6c005860a11417e575b082e439e",
+  "mode": "live",
+  "prompt_tokens": 12235,
+  "uncached_prompt_tokens": 3915,
+  "cached_tokens": 8320,
+  "completion_tokens": 6600,
+  "total_tokens": 18835,
+  "proxy_v1_u_025c_1o": 12595,
+  "proxy_v2_u_010c_4o": 31147,
+  "scope1_v2_cost_units": 31147.0,
+  "wall_ms": 158216.88,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, y/f_0 rises strongly with f_1 and declines more weakly with f_0 among rows with comparable f_1. This favors a gain interaction over either existing one-driver donor. The smallest-driver rows are consistent with a response tending to zero, while the largest-driver rows motivate testing smooth curvature rather than an offset or a sharp boundary. The historical fits remain unchanged: their narrow driver ranges are consistent with a shared concave response, but do not establish one.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "f_0 * (A + B * f_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The main driver has a near-linear response over the observed range, with a gain that increases with f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_1, doubling f_0 doubles the response; at fixed positive f_0, the response is affine in f_1.",
+          "regime": "Controlled variation within the observed ranges"
+        },
+        {
+          "expected_behavior": "The response and the effect of changing f_1 both vanish.",
+          "regime": "f_0 approaching zero at fixed f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "f_0 * (A + B * f_1) / (1 + k1 * f_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An f_1-dependent gain multiplies a saturating response to f_0, explaining the decline in y/f_0 at comparable f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_1, y/f_0 declines smoothly as f_0 increases, while the response itself continues to rise.",
+          "regime": "A sweep of f_0 at fixed f_1 within the observed range"
+        },
+        {
+          "expected_behavior": "With positive fitted curvature, the response approaches a finite plateau whose height depends on f_1.",
+          "regime": "f_0 well beyond its observed maximum, at fixed f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * f_1) * c_driver_log_response(k1 * f_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          24.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable logarithmic response is nearly linear at small inputs. In dom_2 its amplitude varies with f_1; the earlier domains may be constant-gain instances with their own input and output scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains concave but continues growing rather than approaching a finite plateau.",
+          "regime": "f_0 well beyond its observed maximum, at fixed f_1"
+        },
+        {
+          "expected_behavior": "Driver sweeps exhibit the same logarithmic shape after domain-specific rescaling, without requiring a measurable second-feature effect over the historical ranges.",
+          "regime": "Wider w_p and g_b sweeps in dom_0 and dom_1 with the other feature held fixed"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_driver_log_response",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "log1p(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c62a08904552150c3cb031e0cb5e8167a5ac2baf104c61ae5f0c2b11a06f1715",
+  "started_at_utc": "2026-11-30T15:41:04.287386+00:00",
+  "ended_at_utc": "2026-11-30T15:43:40.428913+00:00"
+}

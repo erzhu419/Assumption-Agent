@@ -1,0 +1,143 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "8d28fc025c674d7081e56135456d6a5a",
+  "run_id": "15d43fe7c0f39295",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "f1cc2040130f39b12d20f276097595eca8eb032e48c5481a1f9936107b7a0e88",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_15d43fe7c0f39295_c0002_ro53gg3_",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8d28fc025c674d7081e56135456d6a5a",
+      "attempt_uuid": "7d597bca88aa41489149e984b79625b0",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_01",
+      "base_theory_sha256": "f1cc2040130f39b12d20f276097595eca8eb032e48c5481a1f9936107b7a0e88",
+      "request_sha256": "b196be01bbd5e57f3f4f1e81a94dc3002fc6f45e4f9568f15ce2d27975d7f263",
+      "known_usage": {
+        "input_tokens": 9509,
+        "cached_input_tokens": 7424,
+        "output_tokens": 635,
+        "scope1_v2_cost_units": 5367.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 5367.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7bebf347cf199f691710a8299d360c0aed79439c3c628bfe9523ef3a5922d8c1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_16__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d05df2b50840ef8d0d92a9dcb14f25c905ba2fb6093152f7282f3cc7208e505a",
+  "mode": "live",
+  "prompt_tokens": 9509,
+  "uncached_prompt_tokens": 2085,
+  "cached_tokens": 7424,
+  "completion_tokens": 635,
+  "total_tokens": 10144,
+  "proxy_v1_u_025c_1o": 4576,
+  "proxy_v2_u_010c_4o": 5367,
+  "scope1_v2_cost_units": 5367.4,
+  "wall_ms": 16904.81,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical and current batches form a smooth, concave-down response across the extended driver range. A saturating law can explain the earlier approximately linear fit as a low-concentration limit without introducing a sharp boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f1cc2040130f39b12d20f276097595eca8eb032e48c5481a1f9936107b7a0e88",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*c_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating exponential response explains both the near-linear low-concentration regime and the extended range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly.",
+          "regime": "c_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The response increases toward a finite asymptote with decreasing slope.",
+          "regime": "c_0 increases beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f1cc2040130f39b12d20f276097595eca8eb032e48c5481a1f9936107b7a0e88",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-k1*c_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating exponential with a baseline accommodates a nonzero response at zero concentration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline.",
+          "regime": "c_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches a finite asymptote.",
+          "regime": "c_0 increases beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b196be01bbd5e57f3f4f1e81a94dc3002fc6f45e4f9568f15ce2d27975d7f263",
+  "started_at_utc": "2026-11-30T17:10:30.434444+00:00",
+  "ended_at_utc": "2026-11-30T17:10:46.392858+00:00"
+}

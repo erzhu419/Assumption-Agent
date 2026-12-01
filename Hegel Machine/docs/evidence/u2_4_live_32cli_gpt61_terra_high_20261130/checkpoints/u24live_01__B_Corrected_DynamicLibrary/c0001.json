@@ -1,0 +1,210 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "33ee729dcc8f480ebab5c6628a1cd767",
+  "run_id": "1fac9b857dfbd057",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1fac9b857dfbd057_c0001_98rmrg16",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "33ee729dcc8f480ebab5c6628a1cd767",
+      "attempt_uuid": "abb90a57c7894c52a848c04eea7caf05",
+      "attempt_index": 1,
+      "evidence_id": "u24live_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "dbee869d32255965a1790b580969e76a9e8282e1714b65391f90f03e94a4c83e",
+      "known_usage": {
+        "input_tokens": 10535,
+        "cached_input_tokens": 0,
+        "output_tokens": 1632,
+        "scope1_v2_cost_units": 17063.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17063.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5d3933e128041025d3e0ebf987ce7adfb1c930e26039e1181d066650cc878f85",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_01__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a0419403e93635ffc171d1cf9cd5344fc9e815bde497c348603b49124bec30c8",
+  "mode": "live",
+  "prompt_tokens": 10535,
+  "uncached_prompt_tokens": 10535,
+  "cached_tokens": 0,
+  "completion_tokens": 1632,
+  "total_tokens": 12167,
+  "proxy_v1_u_025c_1o": 12167,
+  "proxy_v2_u_010c_4o": 17063,
+  "scope1_v2_cost_units": 17063.0,
+  "wall_ms": 38773.52,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response rises approximately from the origin, peaks near n_p = 1.7, and declines smoothly. The portfolio tests simple peaked laws with different large-driver behavior; n_q shows no obvious systematic effect in the supplied observations. The host must fit and verify each candidate.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero and then decays as the driver increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as n_p approaches zero, has one positive maximum, and eventually declines toward zero.",
+          "regime": "Nonnegative n_p, including values beyond the observed range"
+        },
+        {
+          "expected_behavior": "Changing n_q at fixed n_p does not systematically change the response.",
+          "regime": "Observed n_q range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p * exp(-k1 * n_p) / (1 + k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating driver response is attenuated exponentially at larger values.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at zero driver and eventually declines toward zero.",
+          "regime": "Nonnegative n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p * exp(-k1 * n_p) + B * n_p",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a peaked driver-dependent component with a linear component.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as n_p approaches zero; its behavior beyond the measured range depends on the fitted linear component.",
+          "regime": "Nonnegative n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dbee869d32255965a1790b580969e76a9e8282e1714b65391f90f03e94a4c83e",
+  "started_at_utc": "2026-11-30T17:07:03.758878+00:00",
+  "ended_at_utc": "2026-11-30T17:07:40.726782+00:00"
+}

@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "a1f3f2edd7ff41cb89d20a990d6c0ee1",
+  "run_id": "3d5063ca47525658",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3d5063ca47525658_c0001_w1p713md",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a1f3f2edd7ff41cb89d20a990d6c0ee1",
+      "attempt_uuid": "8ae8f66991f643df874d0f839cadca6b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "694ac103e85f41859a0477b06e3dda498c515e7dc202d7fd9900411eae84756e",
+      "known_usage": {
+        "input_tokens": 8827,
+        "cached_input_tokens": 7424,
+        "output_tokens": 659,
+        "scope1_v2_cost_units": 4781.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 4781.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d98f15b2ab9d8a2ebd280ee2f6b3266f1ba4fa912069992de82ffd5619376caa",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_19__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "8776ef703955b90b159408dbadef8c4fe42200205bcd3b8efcd9c6370f5c3902",
+  "mode": "live",
+  "prompt_tokens": 8827,
+  "uncached_prompt_tokens": 1403,
+  "cached_tokens": 7424,
+  "completion_tokens": 659,
+  "total_tokens": 9486,
+  "proxy_v1_u_025c_1o": 3918,
+  "proxy_v2_u_010c_4o": 4781,
+  "scope1_v2_cost_units": 4781.4,
+  "wall_ms": 21317.07,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain without donors. The proportional form appears sufficient within tolerance, including both observed endpoints; the affine alternative has a reported RMSE of 0.015408, below 0.085. Mild concavity over this narrow range does not yet justify nonlinear parameters. The broad guard permits testing beyond the observed range, not a claim of validated extrapolation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*s_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response is sufficient at the observed tolerance over the sampled range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "s_0 approaches zero"
+        },
+        {
+          "expected_behavior": "Equal driver increments produce equal response increments within tolerance.",
+          "regime": "0.05 <= s_0 <= 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*s_0+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response allows a nonzero intercept while retaining constant sensitivity.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0.",
+          "regime": "s_0 approaches zero"
+        },
+        {
+          "expected_behavior": "Response sensitivity remains constant; reproducible curvature exceeding tolerance rejects this form.",
+          "regime": "Across the sampled driver range and its extension"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "694ac103e85f41859a0477b06e3dda498c515e7dc202d7fd9900411eae84756e",
+  "started_at_utc": "2026-11-30T17:45:51.215842+00:00",
+  "ended_at_utc": "2026-11-30T17:46:12.532924+00:00"
+}

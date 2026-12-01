@@ -1,0 +1,167 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "32e75620b73a496eadb2fd59e4ad4791",
+  "run_id": "f567553a1e5642a3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f567553a1e5642a3_c0003_p13a10qd",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "32e75620b73a496eadb2fd59e4ad4791",
+      "attempt_uuid": "166cc007aecc47feb21283ab5b055e80",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_02",
+      "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+      "request_sha256": "d3832a5bd6eb598ba7ba6b81b5e74b01b78a4ca44765ae89d2abfe669ca0530c",
+      "known_usage": {
+        "input_tokens": 11972,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1360,
+        "scope1_v2_cost_units": 10269.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10269.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f84221c7ad58aeef2864b4c55a4e74e8d4d312bb0773fdac56af5cc9c27fbf5f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_23__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b9eba5b62d042e7bde58c4bbe0daa10fdcd228327ddfce8ae422d654f02212f1",
+  "mode": "live",
+  "prompt_tokens": 11972,
+  "uncached_prompt_tokens": 4036,
+  "cached_tokens": 7936,
+  "completion_tokens": 1360,
+  "total_tokens": 13332,
+  "proxy_v1_u_025c_1o": 7380,
+  "proxy_v2_u_010c_4o": 10269,
+  "scope1_v2_cost_units": 10269.6,
+  "wall_ms": 30664.72,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier domains have approximately linear responses over narrow driver ranges, so donor reuse is a parsimonious first test. In dom_2, however, response also varies substantially with p_1 at similar p_0 values. The interaction candidates test that dependence while leaving the previously explained domains intact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+      "operation": "Unify",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain may share the donor's approximately linear driver response over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response is approximately affine in p_0 without a systematic dependence on p_1.",
+          "regime": "Observed dom_2 feature range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*p_0 + B*p_0*p_1",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": -1000
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 1000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is approximately proportional to p_0, with sensitivity modulated by p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_0, response varies linearly with p_1; response approaches zero as p_0 approaches zero.",
+          "regime": "Observed dom_2 feature range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*p_0 + B*p_0*p_1 + C*p_0**2 + D*p_0**2*p_1",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": -1000
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 1000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A curved driver response and its modulation by p_1 explain departures from the linear approximation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1, response is quadratic in p_0 and approaches zero as p_0 approaches zero.",
+          "regime": "Observed dom_2 feature range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d3832a5bd6eb598ba7ba6b81b5e74b01b78a4ca44765ae89d2abfe669ca0530c",
+  "started_at_utc": "2026-11-30T17:12:11.000605+00:00",
+  "ended_at_utc": "2026-11-30T17:12:40.760512+00:00"
+}

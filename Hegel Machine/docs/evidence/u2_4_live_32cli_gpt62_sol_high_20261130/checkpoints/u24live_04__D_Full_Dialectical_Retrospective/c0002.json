@@ -1,0 +1,214 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "7e551d1250004fb584dfb3a2ba8a9c6a",
+  "run_id": "0a86b4b7d9e149d8",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_04_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0a86b4b7d9e149d8_c0002_cgllo35a",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7e551d1250004fb584dfb3a2ba8a9c6a",
+      "attempt_uuid": "7cfb73a65f7e48a1aebc210a487579cc",
+      "attempt_index": 1,
+      "evidence_id": "u24live_04_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "0152acd16f5542b13a2d1610a0e7f8d04d934e219b8556cfc50b235903b8862e",
+      "known_usage": {
+        "input_tokens": 10829,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3506,
+        "scope1_v2_cost_units": 17365.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17365.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7b3e1c100aa99ae2e3e71992992ae13f9c6a1034936eb6452ee921ca625e09bb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_04__D_Full_Dialectical_Retrospective/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "87ee8958eee51956c5f83cae99e2b5cd082aac479120e5a5baf119d98fd72055",
+  "mode": "live",
+  "prompt_tokens": 10829,
+  "uncached_prompt_tokens": 2509,
+  "cached_tokens": 8320,
+  "completion_tokens": 3506,
+  "total_tokens": 14335,
+  "proxy_v1_u_025c_1o": 8095,
+  "proxy_v2_u_010c_4o": 17365,
+  "scope1_v2_cost_units": 17365.0,
+  "wall_ms": 84077.19,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The only observed batch shows a smooth rise, a broad maximum near v_a = 1.3, and a gradual decline through the largest observed v_a. Changes in v_b do not visibly disrupt that curve. The low-end trend is consistent with a zero intercept, and the falling flank does not establish a nonzero baseline. The candidates therefore test a single smooth law without an offset or a regime split.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * v_a / (1 + k * v_a)**4",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear rise in v_a opposed by fourth-power attenuation explains both sides of the observed peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with a finite positive slope and does not change with v_b at fixed v_a.",
+          "regime": "Near v_a = 0"
+        },
+        {
+          "expected_behavior": "There is one maximum at v_a = 1/(3*k), followed eventually by an inverse-cubic decline.",
+          "regime": "Across and beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * v_a / (1 + k * v_a)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.01,
+          3.0
+        ],
+        "p": [
+          1.1,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise-and-fall law may fit better if the attenuation exponent is estimated rather than fixed at four.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The peak lies at v_a = 1/((p - 1)*k); the fitted p must explain both flanks with this same peak location.",
+          "regime": "Around the observed maximum"
+        },
+        {
+          "expected_behavior": "The log-log slope tends to 1 - p rather than necessarily to -3.",
+          "regime": "Well above the observed driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * v_a / (1 + k1 * v_a + k2 * v_a**2)**2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          5.0
+        ],
+        "k2": [
+          0.001,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A squared quadratic denominator can change the peak width without changing the inverse-cubic tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive v_a, sqrt(v_a/y) follows a quadratic in v_a up to measurement scatter.",
+          "regime": "Both flanks of the peak"
+        },
+        {
+          "expected_behavior": "The log-log slope tends to -3 even if the attenuation near the peak differs from the fixed fourth-power model.",
+          "regime": "When the quadratic denominator term dominates"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0152acd16f5542b13a2d1610a0e7f8d04d934e219b8556cfc50b235903b8862e",
+  "started_at_utc": "2026-11-30T15:49:35.105598+00:00",
+  "ended_at_utc": "2026-11-30T15:50:57.650070+00:00"
+}

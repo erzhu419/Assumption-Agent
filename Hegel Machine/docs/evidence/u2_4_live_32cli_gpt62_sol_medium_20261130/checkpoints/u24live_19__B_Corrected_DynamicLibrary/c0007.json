@@ -1,0 +1,216 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "f7a22131da3d48189f97ad6321db65df",
+  "run_id": "38dacd0dd08ec0f2",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "b307db59d10e16138cd18d1973405c22152bab276b3bb534dc11a8b80a64b1bb",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_38dacd0dd08ec0f2_c0007_khadsosl",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f7a22131da3d48189f97ad6321db65df",
+      "attempt_uuid": "8a7cc452665b477aa7491bd31bfd1716",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_06",
+      "base_theory_sha256": "b307db59d10e16138cd18d1973405c22152bab276b3bb534dc11a8b80a64b1bb",
+      "request_sha256": "e3e79104689b67d3b1db347da3dddecc85fe310179a8a90d14d50d1f7e09d4ae",
+      "known_usage": {
+        "input_tokens": 15340,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2433,
+        "scope1_v2_cost_units": 17584.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17584.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2e21aaeebc6253846db344c31c79559d7469b48ce8796d020624f1ad993f3029",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_19__B_Corrected_DynamicLibrary/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81af993bc846f0377d2cdefd5af71dbb2fe28348eb348dd175f30006d56bdc0b",
+  "mode": "live",
+  "prompt_tokens": 15340,
+  "uncached_prompt_tokens": 7020,
+  "cached_tokens": 8320,
+  "completion_tokens": 2433,
+  "total_tokens": 17773,
+  "proxy_v1_u_025c_1o": 11533,
+  "proxy_v2_u_010c_4o": 17584,
+  "scope1_v2_cost_units": 17584.0,
+  "wall_ms": 91576.04,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_0 batches show a rise from near the origin, whereas the extended range shows a sustained decline that pure saturation cannot reproduce. The gap between 0.92 and 3.2 leaves the peak unobserved and does not establish a sharp boundary. These smooth, zero-offset candidates test attenuation and additive loss against all dom_0 batches without changing the validated concept transfers in other domains, where the primary driver has not reached the declining range.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b307db59d10e16138cd18d1973405c22152bab276b3bb534dc11a8b80a64b1bb",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(s_0) / (1 + q * s_0 ** 2)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [
+        "q"
+      ],
+      "parameter_constraints": {
+        "q": [
+          0.0,
+          0.1
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing saturation concept remains the low-input response in dom_0, with a smooth attenuation that grows quadratically with the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with the same initial slope as c_01.",
+          "regime": "s_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response turns over smoothly between the early rising range and the later declining range; there is no jump.",
+          "regime": "0.92 < s_0 < 3.2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b307db59d10e16138cd18d1973405c22152bab276b3bb534dc11a8b80a64b1bb",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(s_0) - B * s_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A scaled saturation response minus a driver-proportional loss accounts for the nearly linear decline at high input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero and has a single smooth maximum before the observed decline.",
+          "regime": "Low input through the unsampled interval"
+        },
+        {
+          "expected_behavior": "Once c_01 is nearly saturated, the slope approaches a constant negative value.",
+          "regime": "Upper end of the observed s_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b307db59d10e16138cd18d1973405c22152bab276b3bb534dc11a8b80a64b1bb",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * s_0)) - B * s_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.3,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise rate of the saturating component can be refit jointly with a linear loss rather than inherited unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curve passes through the origin with initial slope A*k - B and bends downward throughout the transition.",
+          "regime": "Low input and the unsampled interval"
+        },
+        {
+          "expected_behavior": "Successive losses over equal input increments approach the same value as saturation completes.",
+          "regime": "Upper end of the observed s_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b307db59d10e16138cd18d1973405c22152bab276b3bb534dc11a8b80a64b1bb",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * s_0)) / (1 + q * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "q"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.3,
+          4.0
+        ],
+        "q": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise moderated by a reciprocal loss can explain the turnover while remaining nonnegative at larger positive inputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curve starts at zero and peaks smoothly between the rising and declining batches.",
+          "regime": "Low input through the unsampled interval"
+        },
+        {
+          "expected_behavior": "Far above the peak, the decline flattens and the response approaches zero from above rather than continuing linearly.",
+          "regime": "s_0 well beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e3e79104689b67d3b1db347da3dddecc85fe310179a8a90d14d50d1f7e09d4ae",
+  "started_at_utc": "2026-11-30T17:34:27.048152+00:00",
+  "ended_at_utc": "2026-11-30T17:35:55.901142+00:00"
+}

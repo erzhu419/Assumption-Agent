@@ -1,0 +1,262 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "2a341dc11c7a48279b697a4b14714f2a",
+  "run_id": "153c2b2e234d57b0",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_00_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_153c2b2e234d57b0_c0001_mhoqicna",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2a341dc11c7a48279b697a4b14714f2a",
+      "attempt_uuid": "8bc9fd863e86476cae21be7356cccbdc",
+      "attempt_index": 1,
+      "evidence_id": "u24live_00_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "e79d16982861d4d2ffd321d8ed00432cb5d59bbfbb83f302d3bcb45d93b6fe2b",
+      "known_usage": {
+        "input_tokens": 10831,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3015,
+        "scope1_v2_cost_units": 15403.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15403.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ef8daf93f2f3122ef3c62717a079660227b18475b1650cc33dfea6fa6d3b1888",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_00__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "efff587c716dccae6690e1148d10a5b1a0261dc9c556d48e6b021bbcb745b516",
+  "mode": "live",
+  "prompt_tokens": 10831,
+  "uncached_prompt_tokens": 2511,
+  "cached_tokens": 8320,
+  "completion_tokens": 3015,
+  "total_tokens": 13846,
+  "proxy_v1_u_025c_1o": 7606,
+  "proxy_v2_u_010c_4o": 15403,
+  "scope1_v2_cost_units": 15403.0,
+  "wall_ms": 72255.27,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first batch shows a smooth rise, a broad peak near m_0 = 1.4, and a gradual decline. There is no visible break at the peak or systematic response to sign changes in m_1. The two-parameter cubic-denominator law captures both sides of the peak. The alternatives test whether an offset, a different decay power, or both are needed. Because the batch samples neither zero nor the far tail, those limiting behaviors remain predictions rather than established facts.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*m_0/(1+k1*m_0)**3",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          1.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth response to m_0 explains both sides of the peak without an offset or a contribution from m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as m_0 approaches zero.",
+          "regime": "Near zero"
+        },
+        {
+          "expected_behavior": "The response peaks at m_0 = 1/(2*k1), then declines toward zero with an inverse-square tail.",
+          "regime": "Across and beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*m_0/(1+k1*m_0)**3",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          1.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline can correct a systematic vertical shift while preserving the cubic denominator and peak location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline c0 near zero and far beyond the peak.",
+          "regime": "Low and high driver limits"
+        },
+        {
+          "expected_behavior": "Changing m_1 at fixed m_0 does not change the mean response.",
+          "regime": "Matched m_0 measurements"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*m_0/(1+k1*m_0)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          1.25
+        ],
+        "p": [
+          2.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fitted denominator power can change the peak shape and rate of decline without introducing a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "There is one peak at m_0 = 1/(k1*(p-1)).",
+          "regime": "A continuous sweep through the peak"
+        },
+        {
+          "expected_behavior": "The response tends to zero, with asymptotic log-log slope 1-p.",
+          "regime": "Large m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*m_0/(1+k1*m_0)**p",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          1.25
+        ],
+        "p": [
+          2.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fitted baseline and decay power allow independent adjustments to the vertical level and the shape of the response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at c0 and rises linearly just above zero.",
+          "regime": "Near zero"
+        },
+        {
+          "expected_behavior": "The response approaches c0 from above, with the excess decaying as a power with exponent 1-p.",
+          "regime": "Large m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e79d16982861d4d2ffd321d8ed00432cb5d59bbfbb83f302d3bcb45d93b6fe2b",
+  "started_at_utc": "2026-11-30T17:27:06.283214+00:00",
+  "ended_at_utc": "2026-11-30T17:28:17.689745+00:00"
+}

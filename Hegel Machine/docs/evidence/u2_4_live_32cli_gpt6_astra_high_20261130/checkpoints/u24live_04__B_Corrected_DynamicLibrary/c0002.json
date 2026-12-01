@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "54fe0a89f1484a1d9e380cad7dbf950e",
+  "run_id": "a9ca2b29f5216018",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_04_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "7cc31448f8f7a654dcd0c28ee6462150a83513393078658e8dd207e21fc94382",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a9ca2b29f5216018_c0002_tfz97g41",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "54fe0a89f1484a1d9e380cad7dbf950e",
+      "attempt_uuid": "a1cf5b76098e45b49e58b21492f8ce2a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_04_obs_01",
+      "base_theory_sha256": "7cc31448f8f7a654dcd0c28ee6462150a83513393078658e8dd207e21fc94382",
+      "request_sha256": "cb2f97b7c051093774092284b5d806b78ee874f94b71b6593cfdbb88a2c984a7",
+      "known_usage": {
+        "input_tokens": 11727,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1387,
+        "scope1_v2_cost_units": 10132.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10132.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "967221c68b477ae9fd2da0c88a5aa1d649278259a76ab7f2411f8479bf595705",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_04__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d07c8419817fb444e1386d74a9bba4a05db3a0e8f5ba116be2f4e34679ed0e87",
+  "mode": "live",
+  "prompt_tokens": 11727,
+  "uncached_prompt_tokens": 3791,
+  "cached_tokens": 7936,
+  "completion_tokens": 1387,
+  "total_tokens": 13114,
+  "proxy_v1_u_025c_1o": 7162,
+  "proxy_v2_u_010c_4o": 10132,
+  "scope1_v2_cost_units": 10132.6,
+  "wall_ms": 39325.07,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains exhibit a single response extremum followed by attenuation, supporting donor unification first. The reported transfer RMSE of 0.04913 exceeds the current tolerance of 0.045, so independent rates and then a baseline provide complementary fallbacks. Near-zero measurements do not establish a zero intercept. The fallback candidates preserve the historical dom_0 law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7cc31448f8f7a654dcd0c28ee6462150a83513393078658e8dd207e21fc94382",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing activation\u2013attenuation law transfers to dom_1 through domain-specific affine adaptation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "An adapted donor law explains the negative response and its single minimum without dependence on r_u.",
+          "regime": "Observed r_w range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7cc31448f8f7a654dcd0c28ee6462150a83513393078658e8dd207e21fc94382",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * r_w)) * exp(-k2 * r_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows competing exponential activation and attenuation with independently fitted rates and negative amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with negative initial slope.",
+          "regime": "r_w approaches zero from above"
+        },
+        {
+          "expected_behavior": "After one minimum, the response approaches zero from below independently of r_u.",
+          "regime": "Large positive r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7cc31448f8f7a654dcd0c28ee6462150a83513393078658e8dd207e21fc94382",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * r_w)) * exp(-k2 * r_w) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The activation\u2013attenuation response may require a nonzero baseline rather than a forced zero intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 with negative initial slope.",
+          "regime": "r_w approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response rises toward c0 after its minimum and remains independent of r_u.",
+          "regime": "Large positive r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "cb2f97b7c051093774092284b5d806b78ee874f94b71b6593cfdbb88a2c984a7",
+  "started_at_utc": "2026-11-30T17:40:55.493962+00:00",
+  "ended_at_utc": "2026-11-30T17:41:32.729909+00:00"
+}

@@ -1,0 +1,206 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "65bdb3d320cb40ddafa0a3600bb72a8d",
+  "run_id": "82362777f96e3589",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_82362777f96e3589_c0003_ohm2cnq7",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "65bdb3d320cb40ddafa0a3600bb72a8d",
+      "attempt_uuid": "a807de178a534c00af4d4923ec5d1a78",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_02",
+      "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+      "request_sha256": "826ec23907443a1b2b544fe7f2bae82d42134ba37ff42fc28e571b0a2f065ceb",
+      "known_usage": {
+        "input_tokens": 12265,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3362,
+        "scope1_v2_cost_units": 18225.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18225.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9d0dbd092916b9607d6746a4a333df7d16ee8983abadba8667d2d329f90d0161",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_22__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "faa2ce46d03aed0ec4c7880f93978a2d6c3d927be1b285e1c2e1dc70b5ef9e9b",
+  "mode": "live",
+  "prompt_tokens": 12265,
+  "uncached_prompt_tokens": 3945,
+  "cached_tokens": 8320,
+  "completion_tokens": 3362,
+  "total_tokens": 15627,
+  "proxy_v1_u_025c_1o": 9387,
+  "proxy_v2_u_010c_4o": 18225,
+  "scope1_v2_cost_units": 18225.0,
+  "wall_ms": 107691.61,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, nearby v_a values yield substantially different responses as v_b varies, ruling out direct reuse of either historical single-driver fit. The effect of v_b grows with v_a, and response per unit v_a declines at comparable v_b values as v_a increases. The portfolio therefore tests a bilinear law first, then two smooth saturation laws with different large-driver predictions. The lowest driver values support a zero-response limit as a parsimonious hypothesis, but do not directly establish it. Both historical fits remain unchanged; their narrow driver ranges cannot distinguish the proposed saturation shapes.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "v_a * (A + B * v_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Over the observed driver range, v_b changes the gain on v_a. Neither historical single-driver node can represent this interaction without changing its structure.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_a, the response increases linearly with v_b; the difference between two v_b settings is proportional to v_a.",
+          "regime": "Vary v_b at several fixed positive v_a values."
+        },
+        {
+          "expected_behavior": "The response tends to zero for every fixed v_b, rather than retaining a v_b-dependent offset.",
+          "regime": "Approach v_a = 0 while holding v_b fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "v_a * (A + B * v_b) / (1 + k1 * v_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth saturation scale accounts for the drop in response per unit v_a at comparable v_b values, while preserving the zero-driver limit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases with diminishing slope. For a positive fitted saturation coefficient it approaches a finite plateau, rather than continuing to grow linearly.",
+          "regime": "Hold v_b fixed and extend v_a beyond the observed range."
+        },
+        {
+          "expected_behavior": "The response difference between two v_b settings follows the same saturation curve as the response itself.",
+          "regime": "Sweep v_a at two fixed v_b settings."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * v_b) * c_exp_driver_saturation(k1 * v_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable exponential saturation curve provides a competing explanation for all three domains: dom_2 has a measured gain modulator, while dom_0 and dom_1 may have approximately constant gain over their observed ranges. This patch tests the concept in dom_2 without changing the historical nodes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_b, the gap to the response plateau decays exponentially with v_a, rather than inversely with v_a.",
+          "regime": "Extend v_a well beyond its observed range."
+        },
+        {
+          "expected_behavior": "Independent input rescaling and a constant output gain in each historical domain should recover the same curve without requiring the second feature as a gain modulator.",
+          "regime": "Extend h_0 and n_q beyond their historical ranges and vary their second features independently."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_driver_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "826ec23907443a1b2b544fe7f2bae82d42134ba37ff42fc28e571b0a2f065ceb",
+  "started_at_utc": "2026-11-30T17:34:09.540061+00:00",
+  "ended_at_utc": "2026-11-30T17:35:53.566832+00:00"
+}

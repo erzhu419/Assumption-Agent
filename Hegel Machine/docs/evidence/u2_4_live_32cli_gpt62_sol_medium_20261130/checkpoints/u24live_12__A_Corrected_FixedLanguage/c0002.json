@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "922a46e4aab449b6bc2b90ecf8debfd1",
+  "run_id": "dfc7bd31373a1176",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "e662f32a52884f3ca0442b96e1bcbb1fc2f1e5b2ca72cc314dc4d89ae3eed357",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_dfc7bd31373a1176_c0002_puv5b84u",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "922a46e4aab449b6bc2b90ecf8debfd1",
+      "attempt_uuid": "5319c96a89924ea78ed5b4e03da39a30",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_01",
+      "base_theory_sha256": "e662f32a52884f3ca0442b96e1bcbb1fc2f1e5b2ca72cc314dc4d89ae3eed357",
+      "request_sha256": "f48b0cd96b6f5f5a8fc215eab7c14135257ef6cb0ec0f3dd589136b0b11c5252",
+      "known_usage": {
+        "input_tokens": 11219,
+        "cached_input_tokens": 7552,
+        "output_tokens": 2081,
+        "scope1_v2_cost_units": 12746.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12746.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d9d0a60e58ab61a807a4bfc0522b290a4ba3d58592723e4dc002b21e2bb471a5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_12__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "73c2a82901e740f03aba7fc323308a2b3a168213470e5fd9665abb359733f0ff",
+  "mode": "live",
+  "prompt_tokens": 11219,
+  "uncached_prompt_tokens": 3667,
+  "cached_tokens": 7552,
+  "completion_tokens": 2081,
+  "total_tokens": 13300,
+  "proxy_v1_u_025c_1o": 7636,
+  "proxy_v2_u_010c_4o": 12746,
+  "scope1_v2_cost_units": 12746.2,
+  "wall_ms": 51490.96,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises with s_1, peaks near 1.45, and declines smoothly to the largest sampled value, with no clear dependence on s_0. This resembles the validated dom_0 law, but the reported transfer RMSE of 0.043934 exceeds the dom_1 tolerance of 0.042. Test unification first, then an independent fit if needed. The low-end rise is consistent with a zero baseline, so the offset is the least parsimonious candidate.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e662f32a52884f3ca0442b96e1bcbb1fc2f1e5b2ca72cc314dc4d89ae3eed357",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_3"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise, single peak, and smooth decline in dom_1 may share the dom_0 attenuation law after mapping c_0 to s_1. The reported transfer error is slightly above tolerance, so this is a hypothesis to reverify, not an established match.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law places the peak near s_1 = 1.45, fits dom_1 within tolerance, and preserves the historical fit in dom_0.",
+          "regime": "Both observed domains"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e662f32a52884f3ca0442b96e1bcbb1fc2f1e5b2ca72cc314dc4d89ae3eed357",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*s_1/(1+k1*s_1)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.02,
+          3.0
+        ],
+        "p": [
+          1.05,
+          16.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If transfer fails, fit the same attenuation family independently in dom_1, leaving the validated dom_0 law unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as s_1 approaches zero from above.",
+          "regime": "Near-zero s_1"
+        },
+        {
+          "expected_behavior": "The response has one maximum at s_1 = 1/(k1*(p-1)), then declines without a rebound.",
+          "regime": "From the observed peak through and beyond the upper end of the sampled range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e662f32a52884f3ca0442b96e1bcbb1fc2f1e5b2ca72cc314dc4d89ae3eed357",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0+A*s_1/(1+k1*s_1)**p",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.02,
+          3.0
+        ],
+        "p": [
+          1.05,
+          16.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline is a more general fallback because the data sample neither zero nor the far tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline c0 at zero and at large s_1, rising above that baseline in between.",
+          "regime": "Near-zero and large s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f48b0cd96b6f5f5a8fc215eab7c14135257ef6cb0ec0f3dd589136b0b11c5252",
+  "started_at_utc": "2026-11-30T17:29:59.494119+00:00",
+  "ended_at_utc": "2026-11-30T17:30:50.018139+00:00"
+}

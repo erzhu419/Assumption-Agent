@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "14e283297bf04a2d8d07b68df2df61a8",
+  "run_id": "aa8e3af27352eccd",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "ebde3f8a24035df6a00a702f3e1d75b2d4a3f85bbc534d4ba81f76027d161651",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_aa8e3af27352eccd_c0002__938myzk",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "14e283297bf04a2d8d07b68df2df61a8",
+      "attempt_uuid": "abd6d2063c4c4403b518862e123f676f",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_01",
+      "base_theory_sha256": "ebde3f8a24035df6a00a702f3e1d75b2d4a3f85bbc534d4ba81f76027d161651",
+      "request_sha256": "6ac50a3bae9b595e74f5dbd1a47c1531e1ff013f969471a90ba53e5c020ecd9a",
+      "known_usage": {
+        "input_tokens": 11068,
+        "cached_input_tokens": 0,
+        "output_tokens": 1479,
+        "scope1_v2_cost_units": 16984.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16984.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b90dc05bb9a811a976681659dea3e02584275fda1baf148d7038407ba94f0930",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_13__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4cd4109bb9ddf7a7e055106423d2c7b2d2518b45495004fc26bc2da0b8217fbc",
+  "mode": "live",
+  "prompt_tokens": 11068,
+  "uncached_prompt_tokens": 11068,
+  "cached_tokens": 0,
+  "completion_tokens": 1479,
+  "total_tokens": 12547,
+  "proxy_v1_u_025c_1o": 12547,
+  "proxy_v2_u_010c_4o": 16984,
+  "scope1_v2_cost_units": 16984.0,
+  "wall_ms": 53152.56,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises quadratically at small w_q and flattens at large w_q. Its normalized shape is consistent with the dom_0 law after mapping u_x to w_q, but the observed plateaus differ by about 1.21, ruling out a common amplitude. The low-end observations do not require an offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ebde3f8a24035df6a00a702f3e1d75b2d4a3f85bbc534d4ba81f76027d161651",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the donor's quadratic-onset saturation law transfers from u_x to w_q, with a domain-specific amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically in w_q and does not change with w_p at fixed w_q.",
+          "regime": "Small positive w_q"
+        },
+        {
+          "expected_behavior": "The shared form preserves the dom_0 plateau near 2.87 and the dom_1 plateau near 4.08 within their respective tolerances.",
+          "regime": "Large driver values in both domains"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "ebde3f8a24035df6a00a702f3e1d75b2d4a3f85bbc534d4ba81f76027d161651",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * w_q ** 2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If unification requires a common amplitude, fit the same symbolic form independently in dom_1 and leave dom_0 unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response divided by w_q squared approaches a finite positive constant, with no offset.",
+          "regime": "w_q approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches its own plateau from below, independently of w_p.",
+          "regime": "Large positive w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6ac50a3bae9b595e74f5dbd1a47c1531e1ff013f969471a90ba53e5c020ecd9a",
+  "started_at_utc": "2026-11-30T15:25:48.982453+00:00",
+  "ended_at_utc": "2026-11-30T15:26:40.620070+00:00"
+}

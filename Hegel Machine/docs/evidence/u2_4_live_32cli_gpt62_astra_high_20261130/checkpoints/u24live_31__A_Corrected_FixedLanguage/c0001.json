@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "efeecf8e29c84e88be0a8bbc8c5c79e8",
+  "run_id": "7fa5e3e4e1c6be1a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_31_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7fa5e3e4e1c6be1a_c0001_hfaznlqd",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "efeecf8e29c84e88be0a8bbc8c5c79e8",
+      "attempt_uuid": "d6977f21d9484f3284a3cfc14a6a8628",
+      "attempt_index": 1,
+      "evidence_id": "u24live_31_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5ebc570c12d1e55a864f1ce8e65ca542f5f1aa047aaae63eb982c2b2761a3c34",
+      "known_usage": {
+        "input_tokens": 9586,
+        "cached_input_tokens": 7680,
+        "output_tokens": 517,
+        "scope1_v2_cost_units": 4742.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 4742.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "88431e6d3e3ccabcbb77e6000bdc40bef8781ebadbad72baa41433b87f9b0601",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_31__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "08b0360f8b0e4a404e0446d33920139f7d4de9db9c47297d68a7426bce6b3e4d",
+  "mode": "live",
+  "prompt_tokens": 9586,
+  "uncached_prompt_tokens": 1906,
+  "cached_tokens": 7680,
+  "completion_tokens": 517,
+  "total_tokens": 10103,
+  "proxy_v1_u_025c_1o": 4343,
+  "proxy_v2_u_010c_4o": 4742,
+  "scope1_v2_cost_units": 4742.0,
+  "wall_ms": 17722.74,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The ratio y/b_u is nearly constant at the upper end of the range, and changes in b_v show no clear effect. A proportional law is the simplest candidate. The slightly higher ratios at the smallest b_u motivate testing an intercept; measurements nearer zero would distinguish the two laws.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*b_u",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is proportional to b_u, with no dependence on b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for every b_v in its observed range.",
+          "regime": "b_u approaching zero from above"
+        },
+        {
+          "expected_behavior": "Varying b_v leaves the mean response unchanged.",
+          "regime": "Fixed b_u within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*b_u+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response has a constant slope in b_u and a small baseline independent of b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response approaches the fitted baseline c0 rather than being constrained to zero.",
+          "regime": "b_u approaching zero from above"
+        },
+        {
+          "expected_behavior": "Equal increments in b_u produce equal mean response increments, independent of b_v.",
+          "regime": "Across the observed b_u range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5ebc570c12d1e55a864f1ce8e65ca542f5f1aa047aaae63eb982c2b2761a3c34",
+  "started_at_utc": "2026-11-30T17:04:32.006203+00:00",
+  "ended_at_utc": "2026-11-30T17:04:49.728949+00:00"
+}

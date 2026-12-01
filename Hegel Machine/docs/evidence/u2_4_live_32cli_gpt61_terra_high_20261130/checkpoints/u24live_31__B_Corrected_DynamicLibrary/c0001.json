@@ -1,0 +1,129 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "dac64c0d01064e3cbd2b1ef50bc832b6",
+  "run_id": "248165ed32140367",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_31_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_248165ed32140367_c0001_04o0uee9",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dac64c0d01064e3cbd2b1ef50bc832b6",
+      "attempt_uuid": "b4f27d39fd524a63951a855a9914c2af",
+      "attempt_index": 1,
+      "evidence_id": "u24live_31_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "b81cd7d695d6898f0e5d3b3f5ab52f2f0afad511778816e03d8c14a7f487a6ac",
+      "known_usage": {
+        "input_tokens": 9994,
+        "cached_input_tokens": 8064,
+        "output_tokens": 667,
+        "scope1_v2_cost_units": 5404.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 5404.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3ff743d5aecd54d721c1b118cba52b11ad28ba2c11f55010fbe486f5bf670f68",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_31__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "08b0360f8b0e4a404e0446d33920139f7d4de9db9c47297d68a7426bce6b3e4d",
+  "mode": "live",
+  "prompt_tokens": 9994,
+  "uncached_prompt_tokens": 1930,
+  "cached_tokens": 8064,
+  "completion_tokens": 667,
+  "total_tokens": 10661,
+  "proxy_v1_u_025c_1o": 4613,
+  "proxy_v2_u_010c_4o": 5404,
+  "scope1_v2_cost_units": 5404.4,
+  "wall_ms": 27463.61,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations show an approximately linear increase with b_u, while variation in b_v does not visibly produce a comparable response. The proportional model is the simpler candidate; the affine alternative permits a baseline if needed to satisfy tolerance.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * b_u",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": -1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is proportional to b_u, with no necessary dependence on b_v over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as b_u approaches zero and scales linearly with b_u.",
+          "regime": "Within and near the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * b_u + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": -1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine dependence on b_u allows for a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response varies linearly with b_u and approaches a fitted baseline near b_u = 0.",
+          "regime": "Within and near the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b81cd7d695d6898f0e5d3b3f5ab52f2f0afad511778816e03d8c14a7f487a6ac",
+  "started_at_utc": "2026-11-30T17:13:53.215529+00:00",
+  "ended_at_utc": "2026-11-30T17:14:19.307711+00:00"
+}

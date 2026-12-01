@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "1d0f5c3c51984b7dbcd8977693ea4048",
+  "run_id": "db3fb3f62ddcf618",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_24_obs_03",
+  "step_index": 3,
+  "domain": "dom_2",
+  "base_theory_sha256": "23ded675d7ef7f52878aa00ba7d03e883884885be9412dd828c5533e37b869ed",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_db3fb3f62ddcf618_c0004_rrufekki",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1d0f5c3c51984b7dbcd8977693ea4048",
+      "attempt_uuid": "e22658a0c38a42638ca634311ab99950",
+      "attempt_index": 1,
+      "evidence_id": "u24live_24_obs_03",
+      "base_theory_sha256": "23ded675d7ef7f52878aa00ba7d03e883884885be9412dd828c5533e37b869ed",
+      "request_sha256": "ac73bc04a5634202efdb2bb50e0a1c0e37d14f565b2cb0cc06040e2a5964f61f",
+      "known_usage": {
+        "input_tokens": 12993,
+        "cached_input_tokens": 7424,
+        "output_tokens": 722,
+        "scope1_v2_cost_units": 9199.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9199.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "53d8c5cd8a03c74983d699bd7f6c943623d6f64bbac134fcebc291ec437c5244",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_24__A_Corrected_FixedLanguage/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2d923417e53e5fe8df2447e42a527d00c4f6baeabffd1eeb40f8c49c32c38d4f",
+  "mode": "live",
+  "prompt_tokens": 12993,
+  "uncached_prompt_tokens": 5569,
+  "cached_tokens": 7424,
+  "completion_tokens": 722,
+  "total_tokens": 13715,
+  "proxy_v1_u_025c_1o": 8147,
+  "proxy_v2_u_010c_4o": 9199,
+  "scope1_v2_cost_units": 9199.4,
+  "wall_ms": 22455.35,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The expanded driver range reveals repeated sign changes and nearly equal positive peaks, supporting a smooth sinusoid rather than a regime boundary. Its small-input limit explains the earlier linear fit. Rank the zero-baseline law first, with an offset alternative. Leave the other domains unchanged: their validated positive rise-and-decay mechanisms do not explain these oscillations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "23ded675d7ef7f52878aa00ba7d03e883884885be9412dd828c5533e37b869ed",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_2_7"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A*sin(k1*f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          1.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single sinusoidal response explains both the earlier near-origin linear behavior and the newly observed oscillations, independently of f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A*k1, recovering the historical linear approximation.",
+          "regime": "f_0 approaches zero"
+        },
+        {
+          "expected_behavior": "Alternating positive and negative lobes repeat with period 2*pi/k1 and constant amplitude.",
+          "regime": "Extended f_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "23ded675d7ef7f52878aa00ba7d03e883884885be9412dd828c5533e37b869ed",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_2_7"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A*sin(k1*f_0)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          1.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same sinusoidal mechanism permits a constant baseline if required by joint historical verification.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 with local slope A*k1; the historical observations constrain the baseline near zero.",
+          "regime": "f_0 approaches zero"
+        },
+        {
+          "expected_behavior": "Oscillations retain constant amplitude and period around baseline c0, without dependence on f_1.",
+          "regime": "Full observed and extended f_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ac73bc04a5634202efdb2bb50e0a1c0e37d14f565b2cb0cc06040e2a5964f61f",
+  "started_at_utc": "2026-11-30T17:49:29.754319+00:00",
+  "ended_at_utc": "2026-11-30T17:49:51.153410+00:00"
+}

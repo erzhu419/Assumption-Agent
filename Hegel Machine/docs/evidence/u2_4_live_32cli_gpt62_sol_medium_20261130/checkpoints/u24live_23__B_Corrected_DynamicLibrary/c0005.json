@@ -1,0 +1,207 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "eafc00183ff9422db588448759404ede",
+  "run_id": "fbaf61aef98128c1",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "b7078c6d37a6b059802b551ee43bdc44be0ed871546fafc79a12ce9f56f8ec90",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fbaf61aef98128c1_c0005_zywlkksb",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "eafc00183ff9422db588448759404ede",
+      "attempt_uuid": "92eb6aeb87004459a19d62f418b76d26",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_04",
+      "base_theory_sha256": "b7078c6d37a6b059802b551ee43bdc44be0ed871546fafc79a12ce9f56f8ec90",
+      "request_sha256": "6ac4c84868b1eb9738f653afb6675a97ec6eb03b933f6a75630fbd2658e2adcd",
+      "known_usage": {
+        "input_tokens": 14874,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2889,
+        "scope1_v2_cost_units": 18942.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18942.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "949e4bbbdacec0e1643a302f0be1fe511b108d24e04f6d0cadaa36810a0e49a9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_23__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ff8c7516b9926e82dd5d82b4646d5188cf80a9472fc01d947393355b3128489b",
+  "mode": "live",
+  "prompt_tokens": 14874,
+  "uncached_prompt_tokens": 6554,
+  "cached_tokens": 8320,
+  "completion_tokens": 2889,
+  "total_tokens": 17763,
+  "proxy_v1_u_025c_1o": 11523,
+  "proxy_v2_u_010c_4o": 18942,
+  "scope1_v2_cost_units": 18942.0,
+  "wall_ms": 64272.81,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The early dom_0 measurements are consistent with the rising, nearly linear part of one smooth curve. The expanded range shows a broad peak near g_a = 1.4 followed by a sustained decline; the gap between batches does not establish a sharp boundary. The smallest-driver measurements support testing a zero intercept first, and the current rows show no clear systematic dependence on g_b. The validated c_01 transfers remain unchanged: their response is monotone in the driver at fixed modifier, unlike the dom_0 turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b7078c6d37a6b059802b551ee43bdc44be0ed871546fafc79a12ce9f56f8ec90",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a / (1 + k1 * g_a)**3",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth law can replace the narrow-range linear fit: the response is approximately linear near zero, reaches one maximum, and then declines.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A as g_a approaches zero from above.",
+          "regime": "Low positive g_a"
+        },
+        {
+          "expected_behavior": "The response peaks at g_a = 1/(2*k1) and eventually decays as the inverse square of g_a.",
+          "regime": "Near and beyond the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b7078c6d37a6b059802b551ee43bdc44be0ed871546fafc79a12ce9f56f8ec90",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a / (1 + k1 * g_a)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          3.0
+        ],
+        "p": [
+          2.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fitted denominator exponent lets the observed peak and declining tail determine the decay rate without introducing an offset or a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The peak occurs at g_a = 1/(k1*(p-1)). Farther out, the log-log slope approaches 1-p.",
+          "regime": "Turnover and far positive tail"
+        },
+        {
+          "expected_behavior": "At fixed g_a, changing g_b produces no systematic response.",
+          "regime": "Matched g_a with independently varied g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b7078c6d37a6b059802b551ee43bdc44be0ed871546fafc79a12ce9f56f8ec90",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a / (1 + k1 * g_a + k2 * g_a**2 + k3 * g_a**3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ],
+        "k3": [
+          0.0001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A positive cubic denominator allows the initial curvature, turnover, and tail to vary independently while retaining one smooth response across both batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises continuously from near zero, with no jump between the previously sampled ranges.",
+          "regime": "Gap between the historical and current g_a ranges"
+        },
+        {
+          "expected_behavior": "There is exactly one positive maximum, followed by a decline that approaches inverse-square decay.",
+          "regime": "Turnover and far positive tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6ac4c84868b1eb9738f653afb6675a97ec6eb03b933f6a75630fbd2658e2adcd",
+  "started_at_utc": "2026-11-30T17:36:48.834545+00:00",
+  "ended_at_utc": "2026-11-30T17:37:51.269381+00:00"
+}

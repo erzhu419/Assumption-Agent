@@ -1,0 +1,249 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "d0af78a560064a19b5bbecd6b31a524c",
+  "run_id": "9d6980c505e644c0",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "20652b6d0f3e04b48bd948e63308805d36da6861f7534f21852b0357297714c4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9d6980c505e644c0_c0003_px352hlk",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d0af78a560064a19b5bbecd6b31a524c",
+      "attempt_uuid": "1f709f6def2a4556a18795f8792f0768",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_02",
+      "base_theory_sha256": "20652b6d0f3e04b48bd948e63308805d36da6861f7534f21852b0357297714c4",
+      "request_sha256": "5cfc403a553cef3aa858eb3423e4f774c2e0f06b844e20ad0894615216ffd968",
+      "known_usage": {
+        "input_tokens": 12262,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3507,
+        "scope1_v2_cost_units": 18802.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18802.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "536f783f51b8ee37f096f60a8bee9b12979a20f1bdd4c5c9fa142ba4b53bb73f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_21__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6df58584a8162be9f18f7aafee0d6a6b1a565b0c73d5427003cd86904908daad",
+  "mode": "live",
+  "prompt_tokens": 12262,
+  "uncached_prompt_tokens": 3942,
+  "cached_tokens": 8320,
+  "completion_tokens": 3507,
+  "total_tokens": 15769,
+  "proxy_v1_u_025c_1o": 9529,
+  "proxy_v2_u_010c_4o": 18802,
+  "scope1_v2_cost_units": 18802.0,
+  "wall_ms": 84876.73,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly equal b_u values, y changes strongly with b_v, ruling out direct reuse of either one-driver donor. Over the observed range, y divided by b_u is approximately affine in b_v, but declines with b_u at similar b_v. This supports a multiplicative gain and makes a zero intercept a reasonable first hypothesis. The earlier domains are already explained to tolerance and are left unchanged. Their narrow driver ranges are consistent with the near-linear limit of a shared curved response but do not establish it. Wider fixed-b_v sweeps would distinguish linear growth, saturation, and logarithmic growth.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "20652b6d0f3e04b48bd948e63308805d36da6861f7534f21852b0357297714c4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * b_v) * b_u",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The simplest adequate law is linear in b_u, with a gain that depends linearly on b_v. Neither donor node captures this gain modulation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero, with a slope that increases with b_v.",
+          "regime": "b_u approaches zero at fixed b_v"
+        },
+        {
+          "expected_behavior": "At each fixed b_v, y divided by b_u stays constant.",
+          "regime": "Sweep b_u at fixed b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "20652b6d0f3e04b48bd948e63308805d36da6861f7534f21852b0357297714c4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * b_v) * b_u / (1 + k1 * b_u)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth saturation scale accounts for the decline in y divided by b_u as b_u increases, while preserving the linear dependence on b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear through the origin.",
+          "regime": "b_u is small at fixed b_v"
+        },
+        {
+          "expected_behavior": "The response levels off toward a finite plateau, with the remaining gap decreasing inversely with b_u.",
+          "regime": "Extend b_u well above the observed range at fixed b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "20652b6d0f3e04b48bd948e63308805d36da6861f7534f21852b0357297714c4",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * b_v) * c_exp_rise(k1 * b_u)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          16.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable exponential rise gives a common candidate driver response: dom_2 modulates its amplitude with b_v, while constant amplitudes and domain-specific driver scales could recover the earlier nearly linear laws over their narrow ranges.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches its b_v-dependent plateau exponentially; changing b_v changes the plateau but not the driver scale.",
+          "regime": "Extend b_u at several fixed b_v values"
+        },
+        {
+          "expected_behavior": "If the operator transfers, each response bends smoothly toward a plateau after rescaling its driver and output.",
+          "regime": "Extend d_m or m_1 beyond its historical range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "20652b6d0f3e04b48bd948e63308805d36da6861f7534f21852b0357297714c4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * b_v) * log1p(k1 * b_u)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          16.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Logarithmic compression can explain the observed decline in relative gain without requiring a finite plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains approximately proportional to b_u with b_v-dependent gain.",
+          "regime": "b_u is small at fixed b_v"
+        },
+        {
+          "expected_behavior": "The response continues to increase with diminishing slope rather than approaching a finite plateau.",
+          "regime": "Extend b_u well above the observed range at fixed b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5cfc403a553cef3aa858eb3423e4f774c2e0f06b844e20ad0894615216ffd968",
+  "started_at_utc": "2026-11-30T17:33:28.167335+00:00",
+  "ended_at_utc": "2026-11-30T17:34:50.263387+00:00"
+}

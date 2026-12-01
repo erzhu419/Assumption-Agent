@@ -1,0 +1,161 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "e8ab0140c4ba488aafae13f6bc178f30",
+  "run_id": "95ee46c4f797e169",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "60b54d566959b097a489d62dcca92070b8745d32f2656f1ffec0b8a81f6b60c3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_95ee46c4f797e169_c0003_xjidjolf",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e8ab0140c4ba488aafae13f6bc178f30",
+      "attempt_uuid": "1020812a9ac14c04bbaa892bb21059dc",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_02",
+      "base_theory_sha256": "60b54d566959b097a489d62dcca92070b8745d32f2656f1ffec0b8a81f6b60c3",
+      "request_sha256": "f7b2a3a4c10afda89eb800a1c7aad5666ebfcbdf43ce93561990c0fbc2a37550",
+      "known_usage": {
+        "input_tokens": 12763,
+        "cached_input_tokens": 0,
+        "output_tokens": 1712,
+        "scope1_v2_cost_units": 19611.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19611.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a399d35c5146ecd4160486247b73ea8f30cc8bd8021b4bc35fdf9b58fec5bc5b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_15__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "327180d24c3c82e4854d62ef0b65018db9d52331ec8652def1d2e0826b8f7771",
+  "mode": "live",
+  "prompt_tokens": 12763,
+  "uncached_prompt_tokens": 12763,
+  "cached_tokens": 0,
+  "completion_tokens": 1712,
+  "total_tokens": 14475,
+  "proxy_v1_u_025c_1o": 14475,
+  "proxy_v2_u_010c_4o": 19611,
+  "scope1_v2_cost_units": 19611.0,
+  "wall_ms": 43580.08,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearby n_p values, larger n_q gives a substantially larger response, which the single-driver donors cannot explain. Dividing by 1 + n_q approximately collapses the batch onto the same rise-and-decline shape seen in the earlier domains, without implying identical fitted parameters. The normalized response is small at the lowest n_p and declines from its peak at the highest n_p; a zero-at-origin law is parsimonious, though zero itself was not measured. Both proposals leave the validated historical branches unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "60b54d566959b097a489d62dcca92070b8745d32f2656f1ffec0b8a81f6b60c3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*n_p*(1+n_q)/(1+B*n_p)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "p"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.05,
+          1.5
+        ],
+        "p": [
+          1.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise-and-decline profile is preserved in dom_2, but its amplitude scales with 1 + n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Dividing the response by 1 + n_q collapses the measurements onto one curve with a single peak near n_p = 1.5 and a decline through the upper end of the observed range.",
+          "regime": "Observed dom_2 feature ranges"
+        },
+        {
+          "expected_behavior": "At fixed n_q, the response approaches zero linearly with n_p.",
+          "regime": "n_p approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "60b54d566959b097a489d62dcca92070b8745d32f2656f1ffec0b8a81f6b60c3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A+C*n_q)*n_p/(1+B*n_p)**p",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "p"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.05,
+          1.5
+        ],
+        "p": [
+          1.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline amplitude and the slope with respect to n_q may differ while sharing the same n_p profile.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response is affine in n_q at fixed n_p, with a positive slope. When the baseline is nonzero, the ratio of slope to baseline is constant across n_p.",
+          "regime": "Fixed positive n_p within the observed range"
+        },
+        {
+          "expected_behavior": "Changing n_q changes peak height but not peak location, and the response declines toward the upper end of the observed n_p range at each fixed n_q.",
+          "regime": "Compare n_p sweeps at different observed n_q values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f7b2a3a4c10afda89eb800a1c7aad5666ebfcbdf43ce93561990c0fbc2a37550",
+  "started_at_utc": "2026-11-30T17:31:15.882661+00:00",
+  "ended_at_utc": "2026-11-30T17:31:58.507475+00:00"
+}

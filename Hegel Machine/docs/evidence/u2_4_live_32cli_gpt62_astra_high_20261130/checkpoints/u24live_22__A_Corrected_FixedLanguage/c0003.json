@@ -1,0 +1,228 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "03c2b9a213ef4392a1e103bb5e9103c6",
+  "run_id": "3c32083ef48da1b8",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3c32083ef48da1b8_c0003_31bi2ffn",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "03c2b9a213ef4392a1e103bb5e9103c6",
+      "attempt_uuid": "61ef4a299c8a46e1a6359c697b7c5e49",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_02",
+      "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+      "request_sha256": "9d46ec096137a5cf30d299601eb5a96608a3a93fa6b05d0207116ff16852b6e3",
+      "known_usage": {
+        "input_tokens": 11595,
+        "cached_input_tokens": 7680,
+        "output_tokens": 2434,
+        "scope1_v2_cost_units": 14419.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14419.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c79f7d0133d32aa8f118b70367b0f6a3f7a9dbd6f7dc852eb522b68e60e726cd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_22__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "faa2ce46d03aed0ec4c7880f93978a2d6c3d927be1b285e1c2e1dc70b5ef9e9b",
+  "mode": "live",
+  "prompt_tokens": 11595,
+  "uncached_prompt_tokens": 3915,
+  "cached_tokens": 7680,
+  "completion_tokens": 2434,
+  "total_tokens": 14029,
+  "proxy_v1_u_025c_1o": 8269,
+  "proxy_v2_u_010c_4o": 14419,
+  "scope1_v2_cost_units": 14419.0,
+  "wall_ms": 77999.22,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Neither single-driver donor explains the dom_2 contrasts: near v_a = 0.12, the response rises from 0.80 to 1.63 as v_b rises from 0.33 to 1.93. The simplest hypothesis makes v_b modulate the slope. There is also evidence of curvature: at nearly matched v_b around 0.31, the response divided by v_a falls from 7.17 to 6.50 as v_a rises from 0.055 to 0.147. Rational and exponential saturation both predict this decline but differ on a wider driver sweep. No observation at zero establishes a baseline. All candidates leave the two historically verified domains unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "v_a*(A+B*v_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, the slope with respect to v_a increases linearly with v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling v_a doubles the response.",
+          "regime": "Fixed v_b, with both v_a values in the observed range"
+        },
+        {
+          "expected_behavior": "The response difference between the two v_b levels is proportional to v_a.",
+          "regime": "Two fixed v_b levels compared across v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "v_a*(A+B*v_b)/(1+k1*v_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The v_b-dependent slope is attenuated by a common rational saturation factor as v_a increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "v_a divided by the response increases linearly with v_a.",
+          "regime": "Fixed v_b and positive v_a"
+        },
+        {
+          "expected_behavior": "The mean response approaches zero at every fixed v_b.",
+          "regime": "v_a approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A+B*v_b)*(1-exp(-k1*v_a))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          40.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative to rational saturation is exponential saturation with a common rate and a v_b-dependent amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments form a decreasing geometric sequence with the same ratio at every v_b.",
+          "regime": "Equally spaced positive v_a values at fixed v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0+v_a*(A+B*v_b)/(1+k1*v_a)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Rational saturation may start from a shared baseline rather than exactly zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses converge to the fitted baseline c0 independently of v_b.",
+          "regime": "v_a approaching zero across v_b levels"
+        },
+        {
+          "expected_behavior": "v_a divided by the baseline-subtracted response is affine in v_a.",
+          "regime": "Fixed v_b and positive v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9d46ec096137a5cf30d299601eb5a96608a3a93fa6b05d0207116ff16852b6e3",
+  "started_at_utc": "2026-11-30T17:01:27.632709+00:00",
+  "ended_at_utc": "2026-11-30T17:02:43.983096+00:00"
+}

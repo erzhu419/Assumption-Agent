@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "da484e4b1cf04a87a19d5040a44d0e70",
+  "run_id": "bc7fc62c0c14e1d9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bc7fc62c0c14e1d9_c0001_gptbp4ce",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "da484e4b1cf04a87a19d5040a44d0e70",
+      "attempt_uuid": "64efe31336db474d883c63ad3906a9ac",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "041ba075d80863fadd0b4ed85d76632e64d5a92cfcf6822c351b0dc815fe7ef1",
+      "known_usage": {
+        "input_tokens": 10718,
+        "cached_input_tokens": 0,
+        "output_tokens": 2795,
+        "scope1_v2_cost_units": 21898.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21898.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2cf30d47f9b0e7ae1ee06db829a05baad4051b04c3ab9b93a127cb00e288ef44",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_09__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6eba6e31098e75a395aaf8cc320a5c9b2982e3bc325592c0291ec0d1bfd54238",
+  "mode": "live",
+  "prompt_tokens": 10718,
+  "uncached_prompt_tokens": 10718,
+  "cached_tokens": 0,
+  "completion_tokens": 2795,
+  "total_tokens": 13513,
+  "proxy_v1_u_025c_1o": 13513,
+  "proxy_v2_u_010c_4o": 21898,
+  "scope1_v2_cost_units": 21898.0,
+  "wall_ms": 241343.12,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "As p_0 increases, y rises from 0.75 to a broad maximum of 2.39 near p_0 = 1.7, then falls to 1.92 at p_0 = 3.71 despite fluctuations in p_1. One smooth law is therefore preferable to a split at the peak. The rational candidate ties onset and decline to one scale; the exponential alternative lets those scales differ. Neither the intercept nor the tail limit was measured, so a free baseline is tested last.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*p_0/(1+k1*p_0)**3",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A two-parameter rational curve can account for the rise and broad peak without an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero with slope A and peaks at p_0 = 1/(2*k1).",
+          "regime": "From zero through the turnover"
+        },
+        {
+          "expected_behavior": "The product p_0**2 * y approaches the constant A/k1**3.",
+          "regime": "Large positive p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*p_0))*exp(-k2*p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by a slower exponential decay can fit the onset and declining branch with separate rate scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The initial slope is A*k1, and the maximum occurs at p_0 = log1p(k1/k2)/k1 independently of p_1.",
+          "regime": "Onset and turnover"
+        },
+        {
+          "expected_behavior": "Once the rise has saturated, successive equal increments of p_0 reduce y by approximately the same fraction.",
+          "regime": "Large positive p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*p_0))*exp(-k2*p_0)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same exponential rise and decay may occur above a constant baseline rather than zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at zero and the far-tail limit both equal c0; measuring either constrains the other.",
+          "regime": "Zero and large positive p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "041ba075d80863fadd0b4ed85d76632e64d5a92cfcf6822c351b0dc815fe7ef1",
+  "started_at_utc": "2026-11-30T16:30:43.742188+00:00",
+  "ended_at_utc": "2026-11-30T16:34:38.442185+00:00"
+}

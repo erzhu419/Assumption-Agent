@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "fbf0b1b7c9954c578517e37159af8193",
+  "run_id": "3d0a733983cb3117",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3d0a733983cb3117_c0001_d6l_byc3",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fbf0b1b7c9954c578517e37159af8193",
+      "attempt_uuid": "902eae7061614d23ae5bbdc026d5efc6",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "b40df8c02af10ce8b67d2df169dcfd5d35c541329e9276a02e64d1609cd3e06c",
+      "known_usage": {
+        "input_tokens": 10717,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2309,
+        "scope1_v2_cost_units": 12465.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12465.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "833161a93f647f32f1e671255cb9c1681258a15f684d849ed7d0c0467e590a0a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_12__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "523bfc6b9d004507192c05ae9019768b61e1d1859df066c747ffd4a9135e9477",
+  "mode": "live",
+  "prompt_tokens": 10717,
+  "uncached_prompt_tokens": 2397,
+  "cached_tokens": 8320,
+  "completion_tokens": 2309,
+  "total_tokens": 13026,
+  "proxy_v1_u_025c_1o": 6786,
+  "proxy_v2_u_010c_4o": 12465,
+  "scope1_v2_cost_units": 12465.0,
+  "wall_ms": 63559.47,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first batch shows a steep rise with c_0, a broad maximum near 1.5, and a decline at an approximately constant fractional rate toward the upper end. A saturating exponential times a decaying exponential accounts for all three regimes without a breakpoint. No systematic dependence on c_1 is apparent. The zero-baseline form comes first because the low-end observations are consistent with it; the offset variant tests that assumption because neither endpoint is directly observed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) * exp(-k2 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.005,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation explains the peak and decline with one smooth law. The response does not require c_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly as c_0 approaches zero from above.",
+          "regime": "Below the smallest observed c_0"
+        },
+        {
+          "expected_behavior": "The response has one smooth maximum near c_0 = 1.5. At sufficiently large c_0, its logarithm approaches a straight line with negative slope.",
+          "regime": "Around the observed peak and beyond the sampled upper range"
+        },
+        {
+          "expected_behavior": "Changing c_1 alone does not systematically change the response.",
+          "regime": "Fixed c_0 with varied c_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "B + A * (1 - exp(-k1 * c_0)) * exp(-k2 * c_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.005,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise-and-decay law may sit on a constant baseline. This adds one parameter to test whether the zero-baseline assumption is warranted.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same fitted baseline B at both limits.",
+          "regime": "c_0 near zero and c_0 far above the sampled range"
+        },
+        {
+          "expected_behavior": "The baseline-subtracted response remains smooth and has one maximum.",
+          "regime": "Across the sampled c_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b40df8c02af10ce8b67d2df169dcfd5d35c541329e9276a02e64d1609cd3e06c",
+  "started_at_utc": "2026-11-30T15:30:39.725529+00:00",
+  "ended_at_utc": "2026-11-30T15:31:42.719297+00:00"
+}

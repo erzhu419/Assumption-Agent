@@ -1,0 +1,208 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "04c3b71010ca4cc0be0d7b6e2760a4cf",
+  "run_id": "af94ddf8b15e1004",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "84a43b07319dd8a86857f7d32efaa5f6d301bd217db4c651d961b13f3712626a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_af94ddf8b15e1004_c0002_u_lyz2sr",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "04c3b71010ca4cc0be0d7b6e2760a4cf",
+      "attempt_uuid": "7aa8059a171a4690a6658e6e4804313e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_01",
+      "base_theory_sha256": "84a43b07319dd8a86857f7d32efaa5f6d301bd217db4c651d961b13f3712626a",
+      "request_sha256": "638b866d00d81fd48bfa84b63b489457ce56a0fbaaa267d2a3bc9ddd46f49a65",
+      "known_usage": {
+        "input_tokens": 11919,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1762,
+        "scope1_v2_cost_units": 11479.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11479.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6c273b5328e144aede807d2411fe94e38f0a4c3ebf4e1be3c73b21febc2e56d0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_12__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "73c2a82901e740f03aba7fc323308a2b3a168213470e5fd9665abb359733f0ff",
+  "mode": "live",
+  "prompt_tokens": 11919,
+  "uncached_prompt_tokens": 3599,
+  "cached_tokens": 8320,
+  "completion_tokens": 1762,
+  "total_tokens": 13681,
+  "proxy_v1_u_025c_1o": 7441,
+  "proxy_v2_u_010c_4o": 11479,
+  "scope1_v2_cost_units": 11479.0,
+  "wall_ms": 42049.44,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a smooth rise, a single peak, and a declining tail. In dom_1 this pattern tracks s_1 without an evident dependence on s_0. The reported affine transfer RMSE of 0.044257 is above the 0.042 tolerance, so a common functional form is better supported than a common calibration. Test direct transfer first, then allow independent rates. The small-s_1 rise does not suggest a baseline offset, and the largest observed values still lie on the declining tail, so the data do not identify a nonzero asymptote.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "84a43b07319dd8a86857f7d32efaa5f6d301bd217db4c651d961b13f3712626a",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 turnover law transfers to dom_1 by mapping c_0 to s_1. The diagnostic transfer is close but has not met tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law rises, peaks once, and declines as s_1 increases. The host must verify both batches against their respective tolerances.",
+          "regime": "Observed driver ranges in dom_0 and dom_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "84a43b07319dd8a86857f7d32efaa5f6d301bd217db4c651d961b13f3712626a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * s_1)) * exp(-k2 * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.005,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If direct transfer fails, retain the same rise-and-decay form but fit the amplitude and both rates independently in dom_1, leaving dom_0 unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and initially grows linearly with s_1.",
+          "regime": "s_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks once near the observed turnover and then decays exponentially. Varying s_0 at fixed s_1 does not change the prediction.",
+          "regime": "From the turnover through the upper observed range and beyond"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "84a43b07319dd8a86857f7d32efaa5f6d301bd217db4c651d961b13f3712626a",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_decay(k1 * s_1, k2 * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.005,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the shared rise-and-decay form into a reusable operator without requiring the two domains to share their fitted rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Independent positive input scales and an output amplitude are sufficient to describe each domain without an additive baseline or a second observed driver.",
+          "regime": "Observed dom_0 and dom_1 ranges, using c_0 and s_1 respectively"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "638b866d00d81fd48bfa84b63b489457ce56a0fbaaa267d2a3bc9ddd46f49a65",
+  "started_at_utc": "2026-11-30T17:29:47.199888+00:00",
+  "ended_at_utc": "2026-11-30T17:30:28.325597+00:00"
+}

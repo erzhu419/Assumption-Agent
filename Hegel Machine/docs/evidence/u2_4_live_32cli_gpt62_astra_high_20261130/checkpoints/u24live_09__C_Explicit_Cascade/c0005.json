@@ -1,0 +1,181 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "e7f97fa1a2b44382a7ee0a8d17a93da4",
+  "run_id": "6e36d7bcbf04f0af",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "553d1dee1957dd4692f47bcd38205fc98acdae244b8e86da2d64377118400df7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6e36d7bcbf04f0af_c0005_7zg6k1kl",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e7f97fa1a2b44382a7ee0a8d17a93da4",
+      "attempt_uuid": "336f489d275e465980038cc8be92ef03",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_03",
+      "base_theory_sha256": "553d1dee1957dd4692f47bcd38205fc98acdae244b8e86da2d64377118400df7",
+      "request_sha256": "2eefef5b712d794dafd1aedf34aa853137c193a1db1e398e292a5b6d94f54d50",
+      "known_usage": {
+        "input_tokens": 13288,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2186,
+        "scope1_v2_cost_units": 14428.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14428.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "68d8ec3286f41dd94f1a433b494748c78ace5825541b8faa4d14388d715f77a5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_09__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d065583320dffdc09fc8c8454d386258e2cc62fcd592931b3e19a741cf04083f",
+  "mode": "live",
+  "prompt_tokens": 13288,
+  "uncached_prompt_tokens": 4840,
+  "cached_tokens": 8448,
+  "completion_tokens": 2186,
+  "total_tokens": 15474,
+  "proxy_v1_u_025c_1o": 9138,
+  "proxy_v2_u_010c_4o": 14428,
+  "scope1_v2_cost_units": 14428.8,
+  "wall_ms": 80425.27,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the five dom_3 responses by c_01(h_1) gives gains of approximately 2.12, 3.84, 2.36, 4.21 and 3.10. Ordered by h_2, these lie nearly on a straight line. The dom_2 preview provides an independent contrast: at s_0 near 0.7, the normalized gain changes from about 2.42 to 3.46 as s_1 changes from 1.02 to 2.06. A constant rescaling of either donor misses this variation. An affine gain preserves the validated driver shape and its zero at the origin without changing either earlier domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "553d1dee1957dd4692f47bcd38205fc98acdae244b8e86da2d64377118400df7",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c_gain_response(h_1, h_2)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, h_1 sets the response shape and h_2 sets its gain. The gain is affine in h_2; h_0 is not required.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope of y against h_2 is proportional to c_01(h_1), so it approaches zero as h_1 approaches zero.",
+          "regime": "Sweep h_2 at several fixed positive h_1 values."
+        },
+        {
+          "expected_behavior": "After gain adaptation, y/c_01(s_0) should be affine in s_1 with no systematic dependence on s_0.",
+          "regime": "Transfer to dom_2 with s_0 as driver and s_1 as gain input."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_response",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (g0 + g1 * __a1)",
+        "parameter_names": [
+          "g0",
+          "g1"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "553d1dee1957dd4692f47bcd38205fc98acdae244b8e86da2d64377118400df7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * s_1) * c_01(s_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 batch admits a direct test of the same gain law with independently fitted coefficients.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The nearly twofold difference in s_1 changes the response amplitude, but the driver value at the response maximum should not change when s_1 is held at either level.",
+          "regime": "Compare driver sweeps at the s_1 levels observed near s_0 = 0.7."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "553d1dee1957dd4692f47bcd38205fc98acdae244b8e86da2d64377118400df7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * h_2) * c_01(h_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A direct dom_3 fit can test the gain law without registering a new operator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio y/c_01(h_1) remains constant, including on the declining side of the response peak.",
+          "regime": "Vary positive h_1 at fixed h_2."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2eefef5b712d794dafd1aedf34aa853137c193a1db1e398e292a5b6d94f54d50",
+  "started_at_utc": "2026-11-30T16:54:58.004263+00:00",
+  "ended_at_utc": "2026-11-30T16:56:16.029299+00:00"
+}

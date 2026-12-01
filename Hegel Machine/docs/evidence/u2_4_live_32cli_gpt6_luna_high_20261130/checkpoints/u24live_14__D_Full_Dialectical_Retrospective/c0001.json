@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "77696efffb134f2897e4777fa19420e7",
+  "run_id": "8fee1d3bfc303c4e",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8fee1d3bfc303c4e_c0001_yq0u_09o",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "77696efffb134f2897e4777fa19420e7",
+      "attempt_uuid": "a6802037cd6b42a1b1b9be5179f70f1d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "8e3a7a1aad50a8e7931b18faa771a0089fc9f44538a4b134cc2f78d0676dc59a",
+      "known_usage": {
+        "input_tokens": 10442,
+        "cached_input_tokens": 0,
+        "output_tokens": 1182,
+        "scope1_v2_cost_units": 15170.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15170.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "09b6a103ff1d0de8d3888698e21282305114b8907efeafd757b850679ee1dda5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_14__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c761a61960c61ef8cd9986078801ed702029c8615f1168a388f4c31b42374b5a",
+  "mode": "live",
+  "prompt_tokens": 10442,
+  "uncached_prompt_tokens": 10442,
+  "cached_tokens": 0,
+  "completion_tokens": 1182,
+  "total_tokens": 11624,
+  "proxy_v1_u_025c_1o": 11624,
+  "proxy_v2_u_010c_4o": 15170,
+  "scope1_v2_cost_units": 15170.0,
+  "wall_ms": 36541.81,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The 40 observations show a strong monotone, saturating relationship with k_a, while k_b varies without an evident systematic effect. A saturating exponential is a compact smooth law consistent with the low-k_a rise and high-k_a plateau. The first candidate omits an offset; the second admits one if the data warrant it.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Output rises with k_a and approaches a finite plateau; k_b is not needed to explain the observed variation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For nonnegative k_a, output increases monotonically and approaches A+c0 as k_a grows.",
+          "regime": "Increasing k_a while holding k_b fixed"
+        },
+        {
+          "expected_behavior": "Changing k_b alone does not systematically change output.",
+          "regime": "Varying k_b at fixed k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset-augmented saturating response allows a nonzero baseline if required by fitting.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For nonnegative k_a, output increases monotonically and approaches A+c0 as k_a grows.",
+          "regime": "Increasing k_a while holding k_b fixed"
+        },
+        {
+          "expected_behavior": "Changing k_b alone does not systematically change output.",
+          "regime": "Varying k_b at fixed k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8e3a7a1aad50a8e7931b18faa771a0089fc9f44538a4b134cc2f78d0676dc59a",
+  "started_at_utc": "2026-11-30T17:17:50.885670+00:00",
+  "ended_at_utc": "2026-11-30T17:18:26.481130+00:00"
+}

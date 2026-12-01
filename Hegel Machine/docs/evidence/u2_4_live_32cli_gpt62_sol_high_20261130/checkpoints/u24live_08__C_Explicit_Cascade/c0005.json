@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "ab3b7156e89b4165957d1a819418995b",
+  "run_id": "ababda9288836b01",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "105b2e6f806ab081b00ac059653c12904492b6dad0644cc15e30ee7642d57de8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ababda9288836b01_c0005_h8oea356",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ab3b7156e89b4165957d1a819418995b",
+      "attempt_uuid": "0207812d402444a0ae82d2e529777d87",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_04",
+      "base_theory_sha256": "105b2e6f806ab081b00ac059653c12904492b6dad0644cc15e30ee7642d57de8",
+      "request_sha256": "449909daa719fa926beb5ee7370b2db1c57f303c61e72b2125dc4e3cec38da1a",
+      "known_usage": {
+        "input_tokens": 14750,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3148,
+        "scope1_v2_cost_units": 19854.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19854.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "80ac35141430514fc7171f787bc1da067de91f5ec5da6c4920095f169b77722b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_08__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cfbbd8178aac0cb845e83a0263e4ec0085a4ffd8a712e708445678e0d241735",
+  "mode": "live",
+  "prompt_tokens": 14750,
+  "uncached_prompt_tokens": 6430,
+  "cached_tokens": 8320,
+  "completion_tokens": 3148,
+  "total_tokens": 17898,
+  "proxy_v1_u_025c_1o": 11658,
+  "proxy_v2_u_010c_4o": 19854,
+  "scope1_v2_cost_units": 19854.0,
+  "wall_ms": 82363.57,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the five dom_4 rows, c_01(m_0) divided by the measured response is nearly affine and increasing in m_1. This supports reciprocal attenuation rather than direct transfer of the affine gain used in dom_2 and dom_3. The parsimonious fit keeps the validated saturation scale and adds no offset: it predicts a zero intercept and preserves flattening at large m_0. That intercept remains a prediction because no row samples m_0 = 0. Both candidates leave the four historical explanations unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "105b2e6f806ab081b00ac059653c12904492b6dad0644cc15e30ee7642d57de8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(m_0) / (1 + k1 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 reuses the validated saturation curve, but m_1 attenuates the response through a reciprocal gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal response is affine and increasing in m_1.",
+          "regime": "Fixed positive m_0, varying nonnegative m_1"
+        },
+        {
+          "expected_behavior": "The response starts at zero, rises approximately linearly, and then flattens toward a finite ceiling.",
+          "regime": "Fixed m_1, sweeping m_0 from zero through and beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "105b2e6f806ab081b00ac059653c12904492b6dad0644cc15e30ee7642d57de8",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_atten_sat(m_0, k1 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor reciprocal attenuation into a reusable composition of c_01 and a scaled second input, without changing either validated concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At scaled attenuation input zero, the operator equals c_01; at scaled input one, the response is half as large for the same saturation input.",
+          "regime": "Fixed positive saturation input in dom_4 or a future transfer domain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_atten_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) / (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "449909daa719fa926beb5ee7370b2db1c57f303c61e72b2125dc4e3cec38da1a",
+  "started_at_utc": "2026-11-30T15:29:17.774172+00:00",
+  "ended_at_utc": "2026-11-30T15:30:39.572357+00:00"
+}

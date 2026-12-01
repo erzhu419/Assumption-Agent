@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "3a73e23478674a1086b3cf5ba05cc5b5",
+  "run_id": "1d87afab6fc486cd",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "be7ea9ade83028e32f9903890bec045424a2c969c66834853fb2e9bcf341935c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1d87afab6fc486cd_c0005_94sldn7j",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3a73e23478674a1086b3cf5ba05cc5b5",
+      "attempt_uuid": "a956fc2353834b58bbaa002df3af9078",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_04",
+      "base_theory_sha256": "be7ea9ade83028e32f9903890bec045424a2c969c66834853fb2e9bcf341935c",
+      "request_sha256": "225cc7f3111f2e99e0bda3568e7896bd1a56c3e943983a979f6630c7778ecf33",
+      "known_usage": {
+        "input_tokens": 13741,
+        "cached_input_tokens": 7936,
+        "output_tokens": 3024,
+        "scope1_v2_cost_units": 18694.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18694.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7280de0716f36804972d0159b45e6771180ae055cc1fab15933ab5d8b3538218",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_11__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9c918cbdda0d6bcf4f5d985939516943bced4d8713028fa29b9809145c0e8a74",
+  "mode": "live",
+  "prompt_tokens": 13741,
+  "uncached_prompt_tokens": 5805,
+  "cached_tokens": 7936,
+  "completion_tokens": 3024,
+  "total_tokens": 16765,
+  "proxy_v1_u_025c_1o": 10813,
+  "proxy_v2_u_010c_4o": 18694,
+  "scope1_v2_cost_units": 18694.6,
+  "wall_ms": 97934.19,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the visible responses by c_01 of the saturation driver reveals approximately affine gain in d_n and m_2, but reciprocal-affine gain in b_v. These parsimonious structures address the historical debt and current observation while leaving the validated dom_0 and dom_1 explanations unchanged. Both small-driver and large-driver behavior are consistent with zero-offset saturation; no additional offset is presently justified. Direct univariate donor transfer would omit the evident modulation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "be7ea9ade83028e32f9903890bec045424a2c969c66834853fb2e9bcf341935c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * d_n) * c_01(d_m)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved domain follows the validated saturation law with an affine gain controlled by d_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at fixed d_n.",
+          "regime": "d_m approaches zero"
+        },
+        {
+          "expected_behavior": "The response is affine in d_n at fixed d_m.",
+          "regime": "Varying d_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "be7ea9ade83028e32f9903890bec045424a2c969c66834853fb2e9bcf341935c",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "expr_dom_3_9"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * m_2) * c_01(m_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Replace the five-term interpolation with the same affine-gain saturation structure proposed for dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing m_0 leaves the response unchanged when m_1 and m_2 are fixed.",
+          "regime": "Independent variation of m_0"
+        },
+        {
+          "expected_behavior": "The response saturates in m_1 and remains affine in m_2.",
+          "regime": "Positive m_1 and m_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "be7ea9ade83028e32f9903890bec045424a2c969c66834853fb2e9bcf341935c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(b_u) / (1 + k * b_v)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The current domain combines validated saturation in b_u with reciprocal inhibition by b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at fixed b_v.",
+          "regime": "b_u approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau that decreases with b_v.",
+          "regime": "Large positive b_u"
+        },
+        {
+          "expected_behavior": "The reciprocal response is affine in b_v at fixed positive b_u.",
+          "regime": "Varying b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "225cc7f3111f2e99e0bda3568e7896bd1a56c3e943983a979f6630c7778ecf33",
+  "started_at_utc": "2026-11-30T17:44:33.679733+00:00",
+  "ended_at_utc": "2026-11-30T17:46:08.505691+00:00"
+}

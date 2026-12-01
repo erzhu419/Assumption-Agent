@@ -1,0 +1,241 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "b22e12e67ee643c89385957fa685d4ba",
+  "run_id": "6b00ab87d93ff117",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6b00ab87d93ff117_c0003_r0pxqr19",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b22e12e67ee643c89385957fa685d4ba",
+      "attempt_uuid": "f4f852a7f217492f920cabe13cd3932c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_02",
+      "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+      "request_sha256": "826ec23907443a1b2b544fe7f2bae82d42134ba37ff42fc28e571b0a2f065ceb",
+      "known_usage": {
+        "input_tokens": 12263,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2472,
+        "scope1_v2_cost_units": 14547.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14547.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1412950c29970ffcbf2d912cbec271410a5b1246ed6f9c9294184d6f31adac99",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_22__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "faa2ce46d03aed0ec4c7880f93978a2d6c3d927be1b285e1c2e1dc70b5ef9e9b",
+  "mode": "live",
+  "prompt_tokens": 12263,
+  "uncached_prompt_tokens": 3815,
+  "cached_tokens": 8448,
+  "completion_tokens": 2472,
+  "total_tokens": 14735,
+  "proxy_v1_u_025c_1o": 8399,
+  "proxy_v2_u_010c_4o": 14547,
+  "scope1_v2_cost_units": 14547.8,
+  "wall_ms": 74404.19,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The one-driver donors miss a contrast in dom_2: near v_a = 0.12, y rises from 0.799 to 1.628 as v_b rises from 0.327 to 1.932. The response per unit v_a also falls slightly at nearly matched v_b: it is about 7.17 at (0.055, 0.315) and 6.50 at (0.147, 0.306). The first candidate tests whether gain modulation alone suffices; the others test distinct explanations for that decline. All predict zero response at zero driver, an extrapolation that a baseline measurement can test. The narrow historical driver ranges do not establish a shared curvature law, so neither validated node is replaced.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "v_a * (A + B * v_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, v_b changes the slope of the response to v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling v_b from 0.5 to 1.0 raises the response by twice as much at v_a = 0.12 as at v_a = 0.06.",
+          "regime": "Matched v_b contrasts at two driver levels"
+        },
+        {
+          "expected_behavior": "At fixed v_b, doubling v_a doubles the response.",
+          "regime": "Within the observed v_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * v_b) * v_a / (1 + k1 * v_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          30.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gain is affine in v_b, but the response to v_a bends toward a finite plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_b, v_a / y increases linearly with v_a.",
+          "regime": "Positive v_a with repeated measurements at the same v_b"
+        },
+        {
+          "expected_behavior": "At v_a = 1 / k1, the response reaches half its predicted plateau at each v_b.",
+          "regime": "Driver extended to the fitted saturation scale"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * v_b) * log1p(k1 * v_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          50.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A logarithmic response gives diminishing increments in v_a without requiring a plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_b, successive doublings of v_a add increments that approach the same positive value rather than zero.",
+          "regime": "v_a much larger than 1 / k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1ee472236c7a0ea650000a300355e33c7f7f710eb4703a2934a3db91a5de2c1a",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * v_b) * c_exp_rise(k1 * v_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          30.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential rise is a candidate reusable driver response, with its amplitude modulated by v_b in dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_b, successive response increments form a decreasing geometric sequence. Its ratio is independent of v_b.",
+          "regime": "Equally spaced positive v_a levels, repeated at multiple v_b levels"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "826ec23907443a1b2b544fe7f2bae82d42134ba37ff42fc28e571b0a2f065ceb",
+  "started_at_utc": "2026-11-30T17:01:26.960732+00:00",
+  "ended_at_utc": "2026-11-30T17:02:39.716081+00:00"
+}

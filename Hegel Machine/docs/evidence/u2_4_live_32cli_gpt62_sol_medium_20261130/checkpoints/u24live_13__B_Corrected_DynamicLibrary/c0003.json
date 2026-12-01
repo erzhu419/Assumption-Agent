@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "8ec92f615a3f45ca9cc263a3affe28cd",
+  "run_id": "9890ec4ebb88fe5f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "66f9e7d1a207e84f761c813ad9da76c52cafe50022fb42ccc3642bd25d83aabe",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9890ec4ebb88fe5f_c0003__1h5i4rb",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8ec92f615a3f45ca9cc263a3affe28cd",
+      "attempt_uuid": "784fb29b9f0d4124acb175688b4ac656",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_02",
+      "base_theory_sha256": "66f9e7d1a207e84f761c813ad9da76c52cafe50022fb42ccc3642bd25d83aabe",
+      "request_sha256": "8cbf6fe0cb6d1d95752c249514bf0c6f3246f0913d6cca82896b3a2f5e8f9ac9",
+      "known_usage": {
+        "input_tokens": 13445,
+        "cached_input_tokens": 0,
+        "output_tokens": 1688,
+        "scope1_v2_cost_units": 20197.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20197.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8ef16fdd84ae34bb6cb264d39e985ba4bf3563c67b9e131fb74f1a1d4857e7c6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_13__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "822247cbfc8162b60190afa2d446a88801b8fc1b22c463a3ca431fe63dca28d0",
+  "mode": "live",
+  "prompt_tokens": 13445,
+  "uncached_prompt_tokens": 13445,
+  "cached_tokens": 0,
+  "completion_tokens": 1688,
+  "total_tokens": 15133,
+  "proxy_v1_u_025c_1o": 15133,
+  "proxy_v2_u_010c_4o": 20197,
+  "scope1_v2_cost_units": 20197.0,
+  "wall_ms": 40775.25,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At large g_a, where c_01 is nearly saturated, the response still varies substantially and approximately linearly with g_b. At small g_a, the same affine amplitude multiplied by the validated saturation curve accounts for the near-quadratic onset without a separate offset. A direct one-driver donor transfer would miss the varying plateau. The first candidate preserves both historical explanations and tests the shared curve without refitting its rate; the alternatives test a domain-specific rate and a reusable representation of the interaction.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "66f9e7d1a207e84f761c813ad9da76c52cafe50022fb42ccc3642bd25d83aabe",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * g_b) * c_01(g_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the validated saturation curve in g_a, with g_b changing its amplitude rather than its rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically at fixed g_b; there is no additive baseline.",
+          "regime": "g_a approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau that increases linearly with g_b.",
+          "regime": "g_a is near or above the upper observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "66f9e7d1a207e84f761c813ad9da76c52cafe50022fb42ccc3642bd25d83aabe",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * g_b) * (1 - exp(-k1 * g_a ** 2))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_2 needs its own saturation rate while retaining affine amplitude modulation by g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After division by the fitted plateau, observations collapse onto one curve that is independent of g_b and has a single fitted saturation rate.",
+          "regime": "Across the observed g_a and g_b ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "66f9e7d1a207e84f761c813ad9da76c52cafe50022fb42ccc3642bd25d83aabe",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(g_a) + B * c_saturation_gain(g_a, g_b)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Represent the interaction as a reusable gain operator composed with the validated saturation concept. The older domains remain unchanged and correspond to constant gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference between the two response curves is proportional to c_01(g_a): it vanishes at zero and saturates at large g_a.",
+          "regime": "Compare two fixed values of g_b while sweeping g_a"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_saturation_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * __a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8cbf6fe0cb6d1d95752c249514bf0c6f3246f0913d6cca82896b3a2f5e8f9ac9",
+  "started_at_utc": "2026-11-30T17:30:04.487103+00:00",
+  "ended_at_utc": "2026-11-30T17:30:44.295415+00:00"
+}

@@ -1,0 +1,143 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "03cf944a05324866a8de2d1819658dab",
+  "run_id": "35616b3c2866f7be",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "a03c7c9443c488e289f06737ee9eef25c0d09baba103171e6fdd4f0a20a9ea1b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_35616b3c2866f7be_c0003_76kfmp3c",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "03cf944a05324866a8de2d1819658dab",
+      "attempt_uuid": "b29d28fc655c43fdba9c8b71274fffcf",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_02",
+      "base_theory_sha256": "a03c7c9443c488e289f06737ee9eef25c0d09baba103171e6fdd4f0a20a9ea1b",
+      "request_sha256": "7bc8461718dc4da225f7de6a794599619bdb0e072b2439208195b98ef42e8ad7",
+      "known_usage": {
+        "input_tokens": 13167,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1097,
+        "scope1_v2_cost_units": 10412.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10412.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d7857f6caf035ea40838731e21a8445ab278a04103d2889432c5559f5deec27c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_10__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "dfd660e49718f805ccf56768f61beaac695d9ad82e383c85c1225e3b3f6f678a",
+  "mode": "live",
+  "prompt_tokens": 13167,
+  "uncached_prompt_tokens": 5231,
+  "cached_tokens": 7936,
+  "completion_tokens": 1097,
+  "total_tokens": 14264,
+  "proxy_v1_u_025c_1o": 8312,
+  "proxy_v2_u_010c_4o": 10412,
+  "scope1_v2_cost_units": 10412.6,
+  "wall_ms": 37036.77,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current observations support the established quadratic-onset saturation shape, but large-w_p responses vary strongly and approximately affinely with w_q. A donor-only unification would omit this dependence. Reusing c_01 with an affine amplitude preserves both historical domains unchanged. The zero-baseline form is preferred; the second candidate tests a constant offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a03c7c9443c488e289f06737ee9eef25c0d09baba103171e6fdd4f0a20a9ea1b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * w_q) * c_01(w_p)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing saturation concept governs w_p, with its amplitude modulated affinely by w_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically at fixed w_q.",
+          "regime": "w_p approaches zero"
+        },
+        {
+          "expected_behavior": "The response saturates at a level affine in w_q.",
+          "regime": "Large positive w_p"
+        },
+        {
+          "expected_behavior": "The response is affine in w_q, with slope proportional to c_01(w_p).",
+          "regime": "Fixed w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a03c7c9443c488e289f06737ee9eef25c0d09baba103171e6fdd4f0a20a9ea1b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * w_q) * c_01(w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same amplitude-modulated saturation law may include a constant measurement baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline c0 for every fixed w_q.",
+          "regime": "w_p approaches zero"
+        },
+        {
+          "expected_behavior": "The response saturates at a level affine in w_q.",
+          "regime": "Large positive w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7bc8461718dc4da225f7de6a794599619bdb0e072b2439208195b98ef42e8ad7",
+  "started_at_utc": "2026-11-30T17:41:58.773534+00:00",
+  "ended_at_utc": "2026-11-30T17:42:34.747517+00:00"
+}

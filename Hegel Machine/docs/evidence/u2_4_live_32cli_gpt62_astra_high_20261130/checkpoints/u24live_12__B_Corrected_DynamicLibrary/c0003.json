@@ -1,0 +1,170 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "07c47fcbe65a49b689b6a76d3d424fb0",
+  "run_id": "460bb72d49392d44",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "3c85b0c12543f404914a758d49d0266a33ad6e29a013f1e242e2bb8652ee15de",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_460bb72d49392d44_c0003_dd9nj2nr",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "07c47fcbe65a49b689b6a76d3d424fb0",
+      "attempt_uuid": "090e3903ca28400890690a713f2f4d99",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_02",
+      "base_theory_sha256": "3c85b0c12543f404914a758d49d0266a33ad6e29a013f1e242e2bb8652ee15de",
+      "request_sha256": "ab7fc6915b3ba7741afdd3972542300afc9248af9d018d151f601ef3024a2a94",
+      "known_usage": {
+        "input_tokens": 13486,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1545,
+        "scope1_v2_cost_units": 12062.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12062.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1d6d35bd6e0aad9b5806f646fd36e94d8e6c87c4bd2cd66db15ab18162d5f51b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_12__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2ef530330355122d2756ec643e38d0ebd6afaaf0c4714c30635b09c14df4c11d",
+  "mode": "live",
+  "prompt_tokens": 13486,
+  "uncached_prompt_tokens": 5038,
+  "cached_tokens": 8448,
+  "completion_tokens": 1545,
+  "total_tokens": 15031,
+  "proxy_v1_u_025c_1o": 8695,
+  "proxy_v2_u_010c_4o": 12062,
+  "scope1_v2_cost_units": 12062.8,
+  "wall_ms": 133971.97,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At h_1 near 0.53, y / c_01(h_0) is about 2.05 at both h_0 = 0.24 and h_0 = 2.28. At h_1 near 1.94, the ratio is about 4.05 at both h_0 = 0.17 and h_0 = 1.43. This supports a gain that varies with h_1 rather than a new pulse shape or an additive offset. The direct fit tests that law with two linear coefficients; the second candidate names the same law for reuse. Neither changes the validated historical fits.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3c85b0c12543f404914a758d49d0266a33ad6e29a013f1e242e2bb8652ee15de",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * h_1) * c_01(h_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, h_1 changes the amplitude of the c_01 response to h_0 without shifting its peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All curves peak at the same h_0, near 1.46, and approach zero as h_0 approaches zero.",
+          "regime": "Sweep h_0 at several fixed h_1 values in the observed range."
+        },
+        {
+          "expected_behavior": "The difference in y divided by c_01(h_0) is independent of h_0.",
+          "regime": "Compare the same two h_1 levels at different positive h_0 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3c85b0c12543f404914a758d49d0266a33ad6e29a013f1e242e2bb8652ee15de",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_gain_pulse(h_0, h_1)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine gain on the validated c_01 pulse can be represented as a reusable two-input concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response y / c_01(h_0) follows the same increasing straight line in h_1 on both sides of the pulse peak.",
+          "regime": "Hold out rows from the rising and falling portions of the h_0 response."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(p0 + p1 * __a1) * c_01(__a0)",
+        "parameter_names": [
+          "p0",
+          "p1"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.0,
+            null
+          ],
+          "p1": [
+            0.0,
+            null
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ab7fc6915b3ba7741afdd3972542300afc9248af9d018d151f601ef3024a2a94",
+  "started_at_utc": "2026-11-30T16:55:47.143400+00:00",
+  "ended_at_utc": "2026-11-30T16:57:57.415820+00:00"
+}

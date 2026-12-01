@@ -1,0 +1,264 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "67ff382fff78482cb876f8e35255cb3e",
+  "run_id": "7c090f7c90372d5c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7c090f7c90372d5c_c0001_bux6uhsf",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "67ff382fff78482cb876f8e35255cb3e",
+      "attempt_uuid": "985196fe1e6a45de981a3a22054891d3",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "b40df8c02af10ce8b67d2df169dcfd5d35c541329e9276a02e64d1609cd3e06c",
+      "known_usage": {
+        "input_tokens": 10719,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3627,
+        "scope1_v2_cost_units": 17739.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17739.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b8c700915d240c2e11c36a6e5d2b211bbca5d2a6764a2c536913c97085155b29",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_12__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "523bfc6b9d004507192c05ae9019768b61e1d1859df066c747ffd4a9135e9477",
+  "mode": "live",
+  "prompt_tokens": 10719,
+  "uncached_prompt_tokens": 2399,
+  "cached_tokens": 8320,
+  "completion_tokens": 3627,
+  "total_tokens": 14346,
+  "proxy_v1_u_025c_1o": 8106,
+  "proxy_v2_u_010c_4o": 17739,
+  "scope1_v2_cost_units": 17739.0,
+  "wall_ms": 80308.42,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first batch shows a steep rise, a broad maximum near c_0 = 1.5, and a smooth decline. The response stays smooth even when c_1 changes substantially between nearby c_0 values, so the initial candidates use c_0 alone. No sharp boundary is evident. The candidates test different far-tail behavior and whether the baseline is distinguishable from zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) * exp(-k2 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.001,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation explains the smooth turnover using only c_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and rises approximately linearly.",
+          "regime": "c_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "Beyond the single maximum, the response declines and eventually becomes approximately linear on a semilog plot.",
+          "regime": "c_0 above the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_0 / (1 + k1 * c_0)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          5.0
+        ],
+        "p": [
+          1.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Linear onset with power-law attenuation offers a comparably compact alternative with a slower eventual decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has one maximum and eventually approaches a straight line of slope 1 - p on a log-log plot.",
+          "regime": "Positive c_0 extending well past the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "B + A * (1 - exp(-k1 * c_0)) * exp(-k2 * c_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.001,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating response with exponential attenuation may sit on a constant background that the observed range cannot identify reliably.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both limits approach the same fitted baseline, B.",
+          "regime": "c_0 near zero and c_0 far beyond the sampled range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_0 / (1 + k1 * c_0 + k2 * c_0**2 + k3 * c_0**3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ],
+        "k3": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational response captures the observed increase in curvature of c_0 divided by the response while keeping the onset linear.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has one maximum and ultimately decays in proportion to the inverse square of c_0.",
+          "regime": "Positive c_0 extending well past the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b40df8c02af10ce8b67d2df169dcfd5d35c541329e9276a02e64d1609cd3e06c",
+  "started_at_utc": "2026-11-30T17:29:04.403064+00:00",
+  "ended_at_utc": "2026-11-30T17:30:22.845243+00:00"
+}

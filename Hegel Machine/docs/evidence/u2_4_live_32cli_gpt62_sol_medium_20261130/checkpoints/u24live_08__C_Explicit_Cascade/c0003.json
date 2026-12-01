@@ -1,0 +1,141 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "58efd837c75a4834b9a64e20fe4db5ce",
+  "run_id": "c2f8e6fb650f6514",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "200bc276530dc4248e186e1698149cee9e882a6e94cc4c0b8748d46d85c04090",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c2f8e6fb650f6514_c0003_ruz4loaq",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "58efd837c75a4834b9a64e20fe4db5ce",
+      "attempt_uuid": "47c897074bde489997e446647613e55c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_02",
+      "base_theory_sha256": "200bc276530dc4248e186e1698149cee9e882a6e94cc4c0b8748d46d85c04090",
+      "request_sha256": "d80035d4ed67bdf582a08a7b1889cd6f1e1e0d7f73ac52f43a4dbccf270b9d8a",
+      "known_usage": {
+        "input_tokens": 13446,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1015,
+        "scope1_v2_cost_units": 10018.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10018.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e4b803d69779c692ec932a3f1724bcf0f4dfd6cd88e1ce5141169502391122ef",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_08__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fe3c138db9ad31e9a3cfab23cdafd82fc8a321938e6dd4388116fd9911daf0e6",
+  "mode": "live",
+  "prompt_tokens": 13446,
+  "uncached_prompt_tokens": 5126,
+  "cached_tokens": 8320,
+  "completion_tokens": 1015,
+  "total_tokens": 14461,
+  "proxy_v1_u_025c_1o": 8221,
+  "proxy_v2_u_010c_4o": 10018,
+  "scope1_v2_cost_units": 10018.0,
+  "wall_ms": 25731.1,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, dividing the observed response by c_01(k_a) gives an approximately affine trend in k_b across the sampled k_a range. A direct single-input transfer would miss this gain variation. Reuse the validated curve without changing either historical domain, and test an extra input scale only as a fallback. The multiplicative model predicts a vanishing response near k_a = 0 rather than an additive offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "200bc276530dc4248e186e1698149cee9e882a6e94cc4c0b8748d46d85c04090",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * k_b) * c_01(k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 reuses the validated saturation curve, with k_b controlling its amplitude through an affine gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive k_a, the response increases linearly with k_b; the slope is proportional to c_01(k_a).",
+          "regime": "Vary k_b at several fixed positive k_a values."
+        },
+        {
+          "expected_behavior": "At each fixed k_b in the observed range, the response approaches zero approximately linearly as k_a approaches zero and flattens as k_a grows. Dividing by the fitted gain makes the curves coincide with c_01.",
+          "regime": "Sweep k_a from near zero into saturation at several fixed k_b values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "200bc276530dc4248e186e1698149cee9e882a6e94cc4c0b8748d46d85c04090",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * k_b) * c_01(K * k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "K"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.2,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The affine gain may modulate the same saturation shape while dom_2 has a different input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All response curves flatten on a common k_a scale after gain normalization. A fitted K consistently distinguishable from one on held-out sweeps would support a domain-specific input scale.",
+          "regime": "Repeat k_a sweeps at several fixed k_b values, including the bend of the curve."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d80035d4ed67bdf582a08a7b1889cd6f1e1e0d7f73ac52f43a4dbccf270b9d8a",
+  "started_at_utc": "2026-11-30T17:29:26.393785+00:00",
+  "ended_at_utc": "2026-11-30T17:29:52.124901+00:00"
+}

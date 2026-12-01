@@ -1,0 +1,206 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "381d9cc1911b452095b0445ddd49c120",
+  "run_id": "27f75a7ce21495c6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_27f75a7ce21495c6_c0003_jcski4xs",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "381d9cc1911b452095b0445ddd49c120",
+      "attempt_uuid": "5eaf656e80b94074b7e6e6a199bc400d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_02",
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "request_sha256": "c62a08904552150c3cb031e0cb5e8167a5ac2baf104c61ae5f0c2b11a06f1715",
+      "known_usage": {
+        "input_tokens": 12237,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5123,
+        "scope1_v2_cost_units": 25241.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25241.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d9c9aef5814b75ff6c9f2f8cda4b1872d9202762c6e0ed5a973c6fe087d37089",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_20__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "13b14935d82e12e5e97485b5dbb6a925ac27e6c005860a11417e575b082e439e",
+  "mode": "live",
+  "prompt_tokens": 12237,
+  "uncached_prompt_tokens": 3917,
+  "cached_tokens": 8320,
+  "completion_tokens": 5123,
+  "total_tokens": 17360,
+  "proxy_v1_u_025c_1o": 11120,
+  "proxy_v2_u_010c_4o": 25241,
+  "scope1_v2_cost_units": 25241.0,
+  "wall_ms": 115989.51,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly equal f_0, dom_2 responses differ substantially with f_1: near f_0 = 0.067, y rises from about 0.40 to 0.56 as f_1 rises from about 0.80 to 1.59. Neither one-driver donor captures that gain modulation, so leave both historical nodes unchanged. The normalized response y/f_0 is approximately affine in f_1, with a modest decline as f_0 increases. The smallest and largest observed f_0 values are consistent with this gain model without a separate offset. Test the bilinear law first, then smooth curvature and saturation; the observed range does not distinguish a local quadratic correction from a plateau at larger inputs.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "f_0 * (A + B * f_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, f_0 drives the response and f_1 changes its gain rather than adding an independent baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive f_0, y increases affinely with f_1.",
+          "regime": "Vary f_1 within its observed range while holding f_0 fixed."
+        },
+        {
+          "expected_behavior": "The response approaches zero at every fixed f_1, and the effect of changing f_1 vanishes in proportion to f_0.",
+          "regime": "Approach f_0 = 0 from above."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "f_0 * (A + B * f_1) * (1 - k1 * f_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth correction accounts for the decline in y/f_0 as f_0 increases, while retaining affine gain modulation by f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At each fixed f_1, y/f_0 declines linearly with f_0; the fractional decline is the same at every f_1.",
+          "regime": "Sweep f_0 over the observed range at several fixed f_1 values."
+        },
+        {
+          "expected_behavior": "The response approaches zero without an offset; its initial slope depends affinely on f_1.",
+          "regime": "Approach f_0 = 0 at fixed f_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * f_1) * c_driver_saturation(k1 * f_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable saturating driver response is consistent with the narrow-range curvature seen across the domains. In dom_2, f_1 modulates its amplitude; transfer to the donor domains remains unverified.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At each fixed f_1, y increases toward a plateau. Changing f_1 changes the plateau height but not the driver scale for reaching a fixed fraction of it.",
+          "regime": "Extend f_0 above the observed range at several fixed f_1 values."
+        },
+        {
+          "expected_behavior": "If the kernel transfers, the donor responses bend toward plateaus and align after domain-specific rescaling.",
+          "regime": "Extend w_p in dom_0 and g_b in dom_1 beyond their observed ranges while holding their other features fixed."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_driver_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c62a08904552150c3cb031e0cb5e8167a5ac2baf104c61ae5f0c2b11a06f1715",
+  "started_at_utc": "2026-11-30T15:54:03.148175+00:00",
+  "ended_at_utc": "2026-11-30T15:55:56.534152+00:00"
+}

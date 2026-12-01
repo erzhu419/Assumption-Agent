@@ -1,0 +1,169 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "1d30aa80782e425d915943b9efb20464",
+  "run_id": "312b9fa681ecb0f5",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "2029e5d0b4de331155b87684146367e1f871f81a51224497e924e4a0256afa6a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_312b9fa681ecb0f5_c0003_qe_zmnmh",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1d30aa80782e425d915943b9efb20464",
+      "attempt_uuid": "f95be8eaf80a4e8a8195ac4787e8a00c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_02",
+      "base_theory_sha256": "2029e5d0b4de331155b87684146367e1f871f81a51224497e924e4a0256afa6a",
+      "request_sha256": "b1bbe9d8bfe416a1acd6cd718f1800f30ee373988d823bf425120832dc0cefc4",
+      "known_usage": {
+        "input_tokens": 12487,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1000,
+        "scope1_v2_cost_units": 9805.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9805.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d00ae0ad22ae23055d368899754e450ce4f5c12bc9ab80cd9352e14ee468063a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_13__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "822247cbfc8162b60190afa2d446a88801b8fc1b22c463a3ca431fe63dca28d0",
+  "mode": "live",
+  "prompt_tokens": 12487,
+  "uncached_prompt_tokens": 5063,
+  "cached_tokens": 7424,
+  "completion_tokens": 1000,
+  "total_tokens": 13487,
+  "proxy_v1_u_025c_1o": 7919,
+  "proxy_v2_u_010c_4o": 9805,
+  "scope1_v2_cost_units": 9805.4,
+  "wall_ms": 31426.69,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain exhibits quadratic onset and saturation, but its large-g_a responses vary strongly and approximately linearly with g_b. This contradicts direct transfer of either donor's single-input law. Multiplicative amplitude modulation explains both regimes without a sharp boundary and leaves both validated historical domains unchanged. The zero-baseline form is preferred; the second candidate tests an additional baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2029e5d0b4de331155b87684146367e1f871f81a51224497e924e4a0256afa6a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A+B*g_b)*(1-exp(-k1*g_a**2))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Quadratic-onset exponential saturation in g_a has an amplitude that varies affinely with g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically in g_a at fixed g_b.",
+          "regime": "g_a approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches A+B*g_b; dependence on g_b remains linear.",
+          "regime": "Large g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2029e5d0b4de331155b87684146367e1f871f81a51224497e924e4a0256afa6a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0+(A+B*g_b)*(1-exp(-k1*g_a**2))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same amplitude-modulated saturation law may include a constant response baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 with a quadratic departure in g_a.",
+          "regime": "g_a approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches c0+A+B*g_b.",
+          "regime": "Large g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b1bbe9d8bfe416a1acd6cd718f1800f30ee373988d823bf425120832dc0cefc4",
+  "started_at_utc": "2026-11-30T17:42:34.907904+00:00",
+  "ended_at_utc": "2026-11-30T17:43:05.143589+00:00"
+}

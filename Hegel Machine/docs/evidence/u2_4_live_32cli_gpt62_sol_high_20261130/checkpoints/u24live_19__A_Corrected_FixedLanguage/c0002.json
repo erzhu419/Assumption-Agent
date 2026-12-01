@@ -1,0 +1,147 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "4214d5435e22448bbec3a91c6832fc10",
+  "run_id": "4d7c23892f2c749c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "f912b7699a7ce27f5eed86c2330e345a402a1b3cf3de61dc01b62aa52188e9a4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4d7c23892f2c749c_c0002_h8o5i8po",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4214d5435e22448bbec3a91c6832fc10",
+      "attempt_uuid": "07f598a66fdb4e4ea201f5d019ed0f4e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_01",
+      "base_theory_sha256": "f912b7699a7ce27f5eed86c2330e345a402a1b3cf3de61dc01b62aa52188e9a4",
+      "request_sha256": "75b03c1963adc50d2e5247465993edc6010b9a72a3a8c5ec543668309d682af6",
+      "known_usage": {
+        "input_tokens": 9719,
+        "cached_input_tokens": 7552,
+        "output_tokens": 2010,
+        "scope1_v2_cost_units": 10962.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10962.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "705bd559c5deb346d83cf9a3035ddaed0d72564d4ed01e5ebb02dbfacfbfc3d7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_19__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2e9277ff19fc30d208cc81e1e64ee5184556249518bd63442538b46eba23d6a8",
+  "mode": "live",
+  "prompt_tokens": 9719,
+  "uncached_prompt_tokens": 2167,
+  "cached_tokens": 7552,
+  "completion_tokens": 2010,
+  "total_tokens": 11729,
+  "proxy_v1_u_025c_1o": 6065,
+  "proxy_v2_u_010c_4o": 10962,
+  "scope1_v2_cost_units": 10962.2,
+  "wall_ms": 59292.51,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The slope falls from about 3.77 at the low end to 2.57 across the batch boundary and 1.18 at the high end. That progression favors smooth saturation over a separate regime, and the later equal-step increments are consistent with exponential decay. The low-end values are compatible with a zero origin, but zero was not measured, so the shared-baseline variant tests that assumption.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f912b7699a7ce27f5eed86c2330e345a402a1b3cf3de61dc01b62aa52188e9a4",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One exponential saturation law explains both batches. The earlier linear fit approximates its low-s_0 regime.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A*k1.",
+          "regime": "s_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "For equally spaced s_0 values, successive response increments shrink by a constant ratio, with no jump at the batch boundary.",
+          "regime": "Equally spaced measurements spanning both batches"
+        },
+        {
+          "expected_behavior": "The response continues increasing with a declining slope and approaches A.",
+          "regime": "s_0 beyond 0.92"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f912b7699a7ce27f5eed86c2330e345a402a1b3cf3de61dc01b62aa52188e9a4",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * s_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation law can accommodate a baseline shared by both batches if the zero-origin constraint leaves systematic residuals.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements near zero approach the fitted baseline c0 rather than being constrained to zero.",
+          "regime": "s_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The baseline shifts both batches equally; it does not introduce a jump or change the rate at which successive equal-step increments shrink.",
+          "regime": "Measurements spanning the batch boundary"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "75b03c1963adc50d2e5247465993edc6010b9a72a3a8c5ec543668309d682af6",
+  "started_at_utc": "2026-11-30T15:29:25.160646+00:00",
+  "ended_at_utc": "2026-11-30T15:30:23.887786+00:00"
+}

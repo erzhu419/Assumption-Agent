@@ -1,0 +1,112 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "8e384697f783430ab9f598c4c0d96c4f",
+  "run_id": "a15d5498e0cb6035",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_06_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a15d5498e0cb6035_c0001_6122s9_n",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8e384697f783430ab9f598c4c0d96c4f",
+      "attempt_uuid": "049e5597cdc14d9fb89fd69e2f8f570a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_06_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "dcf450451811927854113e6672232b833bc1a4d18d765bc2a6c2a6583a80c5a4",
+      "known_usage": {
+        "input_tokens": 10538,
+        "cached_input_tokens": 0,
+        "output_tokens": 1559,
+        "scope1_v2_cost_units": 16774.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16774.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f108231a0a0d8c82a386747ca0696c8a5eb2221ad5ef810ccc5de99f000ee0a1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_06__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "edb8994207e475cbbf4e5929746d7ac157f4a325309dd3ea03c1a666dbec8d7c",
+  "mode": "live",
+  "prompt_tokens": 10538,
+  "uncached_prompt_tokens": 10538,
+  "cached_tokens": 0,
+  "completion_tokens": 1559,
+  "total_tokens": 12097,
+  "proxy_v1_u_025c_1o": 12097,
+  "proxy_v2_u_010c_4o": 16774,
+  "scope1_v2_cost_units": 16774.0,
+  "wall_ms": 40283.17,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The single observed batch shows a monotone, concave response over q_m that approaches a plateau, consistent with a saturating exponential. Its near-zero behavior is consistent with a zero-offset form, and q_n appears to be scatter rather than a driver. The host should fit A and k1 and retain the candidate only if it meets tolerance.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * q_m))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response in dom_0 rises toward a finite plateau as q_m increases; q_n does not contribute systematically.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As q_m approaches zero, the predicted response approaches zero; at large q_m it approaches A.",
+          "regime": "q_m near zero and at or above the largest observed values"
+        },
+        {
+          "expected_behavior": "At fixed q_m, changing q_n does not systematically change the response.",
+          "regime": "Across the observed q_n range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dcf450451811927854113e6672232b833bc1a4d18d765bc2a6c2a6583a80c5a4",
+  "started_at_utc": "2026-11-30T17:15:59.041378+00:00",
+  "ended_at_utc": "2026-11-30T17:16:38.371117+00:00"
+}

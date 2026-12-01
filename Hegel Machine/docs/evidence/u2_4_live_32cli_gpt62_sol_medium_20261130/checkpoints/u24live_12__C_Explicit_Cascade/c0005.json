@@ -1,0 +1,192 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "70ac884dd90048239bc571a1ec82605c",
+  "run_id": "7c090f7c90372d5c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "585b745197b68583b3ed7b1303b75427933208562667567fa5659dc0717ed9f7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7c090f7c90372d5c_c0005_2fguahok",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "70ac884dd90048239bc571a1ec82605c",
+      "attempt_uuid": "2df207348a73426bae761111378ac262",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_04",
+      "base_theory_sha256": "585b745197b68583b3ed7b1303b75427933208562667567fa5659dc0717ed9f7",
+      "request_sha256": "0db00a8c3b6b2fc1f61497db68e1156814d6b9a914705377714217371fa90405",
+      "known_usage": {
+        "input_tokens": 14840,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1600,
+        "scope1_v2_cost_units": 13752.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13752.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f24c2caed38a884b37b74375e1f194c08795b5bc16f21ad7b60071ab2fc4105b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_12__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "171831178da5b9dd6a19ddd2920ac3081ce16be260ac2b1507213a45d0e95f23",
+  "mode": "live",
+  "prompt_tokens": 14840,
+  "uncached_prompt_tokens": 6520,
+  "cached_tokens": 8320,
+  "completion_tokens": 1600,
+  "total_tokens": 16440,
+  "proxy_v1_u_025c_1o": 10200,
+  "proxy_v2_u_010c_4o": 13752,
+  "scope1_v2_cost_units": 13752.0,
+  "wall_ms": 41453.5,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "After normalizing dom_4 outputs by c_01(v_a), the inferred gain decreases with v_b, and its reciprocal is nearly affine in v_b. A constant rescaling of c_01 misses this variation, while c_02 has increasing rather than decreasing gain in its modulator, so neither donor transfers unchanged. The zero-offset candidate preserves the established kernel's near-zero limit and falling high-driver flank. Both proposals leave the validated historical branches intact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "585b745197b68583b3ed7b1303b75427933208562667567fa5659dc0717ed9f7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(v_a) / (1 + k1 * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_4 retains the c_01 response shape in v_a, with gain reduced by reciprocal attenuation in v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as v_a approaches zero. The peak stays at the same v_a as v_b varies.",
+          "regime": "Sweep v_a at fixed nonnegative v_b."
+        },
+        {
+          "expected_behavior": "The reciprocal of the response rises linearly with v_b.",
+          "regime": "Sweep v_b at fixed positive v_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "585b745197b68583b3ed7b1303b75427933208562667567fa5659dc0717ed9f7",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_recip_atten(v_a, k1 * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation of c_01 is a reusable two-input operator that recovers the original kernel at zero attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response recovers a constant multiple of c_01(v_a) across the full driver sweep.",
+          "regime": "Set v_b to zero."
+        },
+        {
+          "expected_behavior": "Doubling one plus the scaled attenuator halves the response at any fixed driver value.",
+          "regime": "Compare two nonnegative attenuator levels at several positive v_a values."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_recip_atten",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) / (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          },
+          {
+            "field": "__a1",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0db00a8c3b6b2fc1f61497db68e1156814d6b9a914705377714217371fa90405",
+  "started_at_utc": "2026-11-30T17:33:39.798851+00:00",
+  "ended_at_utc": "2026-11-30T17:34:20.310577+00:00"
+}

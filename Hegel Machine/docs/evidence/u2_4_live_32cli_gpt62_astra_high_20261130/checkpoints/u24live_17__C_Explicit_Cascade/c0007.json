@@ -1,0 +1,265 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "3de79cbed1c24ca6a5d1bb69b8e73acb",
+  "run_id": "4de1e5dd77516d3b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "2ae6957623d462edc997710581a3042e00391ff924e9e544e6bddc5c296d4cf8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4de1e5dd77516d3b_c0007_8zebvcd4",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3de79cbed1c24ca6a5d1bb69b8e73acb",
+      "attempt_uuid": "fd14d8553d4d49499fa3904cd5b14163",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_06",
+      "base_theory_sha256": "2ae6957623d462edc997710581a3042e00391ff924e9e544e6bddc5c296d4cf8",
+      "request_sha256": "2e8f943022e7ade0d4ac0f25837ff33c02ed46ae41243463695fefdc0e622cb4",
+      "known_usage": {
+        "input_tokens": 15347,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3005,
+        "scope1_v2_cost_units": 19763.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19763.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c709ce0fcf6eddce89aff75323a24b994edd748f2a703312485c0a3d4cb452b8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_17__C_Explicit_Cascade/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "48a8122006a69568a37bd83c4dbb418c61ae5707eb8d8921e0ec03b1cb438cef",
+  "mode": "live",
+  "prompt_tokens": 15347,
+  "uncached_prompt_tokens": 6899,
+  "cached_tokens": 8448,
+  "completion_tokens": 3005,
+  "total_tokens": 18352,
+  "proxy_v1_u_025c_1o": 12016,
+  "proxy_v2_u_010c_4o": 19763,
+  "scope1_v2_cost_units": 19763.8,
+  "wall_ms": 110451.43,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0 the response rises to 2.372 at u_x = 0.92 but falls from 2.848 to 2.601 across 3.2\u20135.8. A positive saturating exponential alone cannot produce both slopes. The nearly constant absolute loss in the new batch motivates a linear correction first; reciprocal and exponential attenuation offer positive tails with distinguishable extrapolations. All candidates preserve a zero response at zero without an offset. Only dom_0 has been observed past the turnover, so a shared revision of c_01 makes a stronger, separately testable prediction for dom_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2ae6957623d462edc997710581a3042e00391ff924e9e544e6bddc5c296d4cf8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(u_x) + B * u_x",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear loss can reverse the initial rise once the gain from c_01 saturates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a smooth maximum before the observed decline.",
+          "regime": "0.92 < u_x < 3.2"
+        },
+        {
+          "expected_behavior": "The response continues falling with slope approaching B rather than flattening toward zero slope.",
+          "regime": "u_x beyond 5.8"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2ae6957623d462edc997710581a3042e00391ff924e9e544e6bddc5c296d4cf8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_02(k1 * u_x, k2 * u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.0001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same driver can supply both inputs of c_02: it activates the response and progressively attenuates it through the denominator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero with finite positive slope.",
+          "regime": "u_x approaching zero from above"
+        },
+        {
+          "expected_behavior": "The product u_x times the response approaches a positive constant.",
+          "regime": "u_x well beyond the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2ae6957623d462edc997710581a3042e00391ff924e9e544e6bddc5c296d4cf8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(k1 * u_x) * exp(-k2 * u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.0001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A slowly decaying exponential attenuates the saturating response in dom_0 without requiring a regime boundary or changing the transfer to dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curve has one smooth maximum, where activation no longer offsets attenuation.",
+          "regime": "Between the historical rise and the current decline"
+        },
+        {
+          "expected_behavior": "Equal increments of u_x produce approximately equal fractional losses, not equal absolute losses.",
+          "regime": "Large u_x after activation saturates"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2ae6957623d462edc997710581a3042e00391ff924e9e544e6bddc5c296d4cf8",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(u_x)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation may belong to the shared c_01 law rather than to dom_0 alone; the existing dom_1 output scaling should then preserve the turnover location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The revised curve retains the observed rise after the validated output scaling, without a contribution from w_p.",
+          "regime": "dom_1 at historical w_q"
+        },
+        {
+          "expected_behavior": "The response declines with the same fractional tail slope as in dom_0 at matching driver values.",
+          "regime": "dom_1 extended to large w_q"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0)) * exp(-p2 * __a0)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.0,
+            12.0
+          ],
+          "p1": [
+            0.05,
+            6.0
+          ],
+          "p2": [
+            0.0001,
+            1.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2e8f943022e7ade0d4ac0f25837ff33c02ed46ae41243463695fefdc0e622cb4",
+  "started_at_utc": "2026-11-30T17:00:48.278971+00:00",
+  "ended_at_utc": "2026-11-30T17:02:36.251240+00:00"
+}

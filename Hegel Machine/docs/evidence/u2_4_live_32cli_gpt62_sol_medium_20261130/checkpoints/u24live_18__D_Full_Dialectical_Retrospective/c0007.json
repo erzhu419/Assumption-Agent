@@ -1,0 +1,164 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "3594fbd310c64a24b7f0f7f490e5d218",
+  "run_id": "167fc980d3425ce1",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "96782566a3677894a069ce396549f2323673a1245dc7311944fa510f5a9f0b9e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_167fc980d3425ce1_c0007_zb2coekd",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3594fbd310c64a24b7f0f7f490e5d218",
+      "attempt_uuid": "ed354c2fae3246708f0b438647a45524",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_06",
+      "base_theory_sha256": "96782566a3677894a069ce396549f2323673a1245dc7311944fa510f5a9f0b9e",
+      "request_sha256": "0d060c1aa9bcb2c3f1d19d5de833f756171aa579896a5c96bac4106e647c72a7",
+      "known_usage": {
+        "input_tokens": 15296,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2486,
+        "scope1_v2_cost_units": 17752.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17752.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a258afbf69fc1e2aa981517f95b2edfe3a4e1017d90723c0d016d3a19b906c66",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_18__D_Full_Dialectical_Retrospective/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d11ae7feec57098e41c42c5aef395b8a6d793cfa4b3a98ba65340e54b5f29a0f",
+  "mode": "live",
+  "prompt_tokens": 15296,
+  "uncached_prompt_tokens": 6976,
+  "cached_tokens": 8320,
+  "completion_tokens": 2486,
+  "total_tokens": 17782,
+  "proxy_v1_u_025c_1o": 11542,
+  "proxy_v2_u_010c_4o": 17752,
+  "scope1_v2_cost_units": 17752.0,
+  "wall_ms": 80636.34,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The early dom_0 batches rise from near zero, but the extended range declines smoothly. A driver-dependent attenuation can explain both trends without a guard or offset. The discrepancy is in the dom_0 instantiation; the other validated uses do not warrant changing c_01. The reciprocal candidate also connects to dom_2's open debt: the unresolved batch is consistent with attenuation by m_1 that vanishes at m_1 = 0, but neither patch changes dom_2. Far-tail measurements would distinguish exponential from reciprocal decay.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "96782566a3677894a069ce396549f2323673a1245dc7311944fa510f5a9f0b9e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(B * k_a) * exp(-C * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "C"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.25,
+          3.0
+        ],
+        "C": [
+          0.0001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response is a rescaled saturation curve multiplied by an exponential attenuation in the same driver. The attenuation accounts for the decline without introducing a regime boundary or changing the shared saturation concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly, with no additive offset.",
+          "regime": "k_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has one smooth maximum between the earlier rising batches and the declining batch.",
+          "regime": "Between k_a = 0.92 and k_a = 3.2"
+        },
+        {
+          "expected_behavior": "Once the saturation factor is nearly constant, the log response falls approximately linearly with k_a.",
+          "regime": "Beyond the observed high-driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "96782566a3677894a069ce396549f2323673a1245dc7311944fa510f5a9f0b9e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_attenuated_sat(B * k_a, C * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "C"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.25,
+          3.0
+        ],
+        "C": [
+          0.0001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing attenuated saturation concept can explain dom_0 if both roles are driven by k_a: one controls activation and the other controls attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly from zero before bending toward a single smooth maximum.",
+          "regime": "Small positive k_a"
+        },
+        {
+          "expected_behavior": "The response eventually falls inversely with k_a, so k_a times the response approaches a positive constant rather than zero.",
+          "regime": "Beyond the observed high-driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0d060c1aa9bcb2c3f1d19d5de833f756171aa579896a5c96bac4106e647c72a7",
+  "started_at_utc": "2026-11-30T17:34:40.205477+00:00",
+  "ended_at_utc": "2026-11-30T17:35:58.118763+00:00"
+}

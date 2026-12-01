@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "0d498a84daea4d788d16cfe8a1637276",
+  "run_id": "027761c260509de3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "f1cc2040130f39b12d20f276097595eca8eb032e48c5481a1f9936107b7a0e88",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_027761c260509de3_c0002_5nrgbro6",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0d498a84daea4d788d16cfe8a1637276",
+      "attempt_uuid": "1e8a3b7d326048e0b6e2ae29d0a94643",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_01",
+      "base_theory_sha256": "f1cc2040130f39b12d20f276097595eca8eb032e48c5481a1f9936107b7a0e88",
+      "request_sha256": "65c7d6db9044f40618518afc80dd4b39518254c4eafb1d93bfc34425781d13c2",
+      "known_usage": {
+        "input_tokens": 10097,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1124,
+        "scope1_v2_cost_units": 7450.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7450.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e041ca4f68dc5c5db61b871d81e8015cb356e37b227ac00428bd98143420f5da",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_16__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d05df2b50840ef8d0d92a9dcb14f25c905ba2fb6093152f7282f3cc7208e505a",
+  "mode": "live",
+  "prompt_tokens": 10097,
+  "uncached_prompt_tokens": 2161,
+  "cached_tokens": 7936,
+  "completion_tokens": 1124,
+  "total_tokens": 11221,
+  "proxy_v1_u_025c_1o": 5269,
+  "proxy_v2_u_010c_4o": 7450,
+  "scope1_v2_cost_units": 7450.6,
+  "wall_ms": 41350.84,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The driver extends beyond its historical range, and both batches exhibit smoothly diminishing slopes rather than a sharp boundary. Exponential saturation has a linear small-input limit and remains bounded at larger inputs. The low-input observations support testing a zero baseline first; the second candidate relaxes that assumption. Both require joint verification against all historical observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f1cc2040130f39b12d20f276097595eca8eb032e48c5481a1f9936107b7a0e88",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth saturating response explains both the earlier approximately linear regime and the newly observed curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with finite positive slope.",
+          "regime": "c_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The response increases with diminishing slope toward A.",
+          "regime": "c_0 exceeds the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f1cc2040130f39b12d20f276097595eca8eb032e48c5481a1f9936107b7a0e88",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturating mechanism may include a nonzero baseline if required by joint historical verification.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0.",
+          "regime": "c_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0 with exponentially decreasing slope.",
+          "regime": "large positive c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "65c7d6db9044f40618518afc80dd4b39518254c4eafb1d93bfc34425781d13c2",
+  "started_at_utc": "2026-11-30T17:44:12.526481+00:00",
+  "ended_at_utc": "2026-11-30T17:44:52.832079+00:00"
+}

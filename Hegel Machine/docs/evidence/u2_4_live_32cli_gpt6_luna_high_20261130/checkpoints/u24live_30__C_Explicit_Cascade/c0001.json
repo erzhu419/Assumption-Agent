@@ -1,0 +1,107 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "78b8491c79794623a502863e2501a938",
+  "run_id": "6d53fbd0dfd43c48",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_30_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6d53fbd0dfd43c48_c0001_fqtwjgc2",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "78b8491c79794623a502863e2501a938",
+      "attempt_uuid": "d06c7aca85ec4c9fa0facb7818f57bb4",
+      "attempt_index": 1,
+      "evidence_id": "u24live_30_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "1165c976712dbdb1ea7937d7a0de8fc215da6a3c7350118e439fd011f48fe910",
+      "known_usage": {
+        "input_tokens": 9988,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1551,
+        "scope1_v2_cost_units": 8934.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8934.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "08896ccd8af3d5dbec51d736e5b1ee29bac80f9487e21814381a7aea70b05721",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_30__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9261a570e968dcedbe6208db0364334a721aeb2839efa11978a35d449dd4f826",
+  "mode": "live",
+  "prompt_tokens": 9988,
+  "uncached_prompt_tokens": 1924,
+  "cached_tokens": 8064,
+  "completion_tokens": 1551,
+  "total_tokens": 11539,
+  "proxy_v1_u_025c_1o": 5491,
+  "proxy_v2_u_010c_4o": 8934,
+  "scope1_v2_cost_units": 8934.4,
+  "wall_ms": 33827.55,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response is nearly linear in f_0 (reported linear-fit RMSE 0.00299), while f_1 varies without an apparent systematic contribution. An affine law captures the offset as well as the trend without hardcoding fitted weights.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * f_0 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": -100.0
+        },
+        {
+          "field": "f_0",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is affine in f_0 and independent of f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_0, varying f_1 does not change the predicted response.",
+          "regime": "Across the observed f_1 range."
+        },
+        {
+          "expected_behavior": "The response increases linearly with f_0.",
+          "regime": "Across the observed f_0 range and nearby values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1165c976712dbdb1ea7937d7a0de8fc215da6a3c7350118e439fd011f48fe910",
+  "started_at_utc": "2026-11-30T17:24:00.021545+00:00",
+  "ended_at_utc": "2026-11-30T17:24:32.862548+00:00"
+}

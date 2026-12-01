@@ -1,0 +1,155 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "a9fc5807b5f8423fa97d66e89d3ddc3f",
+  "run_id": "32ec608d91d3ae5c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_03_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_32ec608d91d3ae5c_c0001_fzkvx008",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a9fc5807b5f8423fa97d66e89d3ddc3f",
+      "attempt_uuid": "3e9995f60cc54fcc838bac0cfba88356",
+      "attempt_index": 1,
+      "evidence_id": "u24live_03_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "4e7fbcc01a9f63e38929488963ff6947a816043cae838dc9eedc70d1b15a0ac3",
+      "known_usage": {
+        "input_tokens": 10537,
+        "cached_input_tokens": 0,
+        "output_tokens": 2394,
+        "scope1_v2_cost_units": 20113.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20113.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5580d92fabc93daf03a2f1962cec2fdba597858f751d3cbd4095336a43603cf2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_03__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1be199bea36a214caff8404a9e3524a76f7c78c12e9e2d4a8127722d88d6daad",
+  "mode": "live",
+  "prompt_tokens": 10537,
+  "uncached_prompt_tokens": 10537,
+  "cached_tokens": 0,
+  "completion_tokens": 2394,
+  "total_tokens": 12931,
+  "proxy_v1_u_025c_1o": 12931,
+  "proxy_v2_u_010c_4o": 20113,
+  "scope1_v2_cost_units": 20113.0,
+  "wall_ms": 55024.75,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations show a monotone rise from near zero at small b_u to a plateau near 3.17 at large b_u. A squared-driver saturating exponential is a parsimonious smooth law consistent with the whole observed range; b_v varies without an evident systematic effect. The stretched-exponential alternative is included as a more flexible fallback.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u ** 2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          null
+        ],
+        "k1": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero and saturates with a squared-driver exponential law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as b_u approaches zero, then rises monotonically and saturates as b_u grows.",
+          "regime": "Across the observed b_u range, with b_v acting as scatter rather than a driver."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u ** p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          null
+        ],
+        "k1": [
+          0.01,
+          3.0
+        ],
+        "p": [
+          1.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A stretched-exponential variant allows the rise curvature to depart from a strict quadratic while retaining zero-at-origin and saturation behavior.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as b_u approaches zero and saturates at large b_u; the fitted exponent controls the curvature of the rise.",
+          "regime": "Across the observed b_u range, with b_v acting as scatter rather than a driver."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4e7fbcc01a9f63e38929488963ff6947a816043cae838dc9eedc70d1b15a0ac3",
+  "started_at_utc": "2026-11-30T17:15:59.049987+00:00",
+  "ended_at_utc": "2026-11-30T17:16:52.157644+00:00"
+}

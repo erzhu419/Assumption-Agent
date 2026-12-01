@@ -1,0 +1,248 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "798fd10497534489b251d0f13600f22f",
+  "run_id": "d23561fe7fafd619",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "b03ef1385b46e04a59f7344d1eae35ce4d63c9b0f165f0485a7cd9c9633d340f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d23561fe7fafd619_c0003_7dvlxgw5",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "798fd10497534489b251d0f13600f22f",
+      "attempt_uuid": "3412021c752042c7bc24504160756fb4",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_02",
+      "base_theory_sha256": "b03ef1385b46e04a59f7344d1eae35ce4d63c9b0f165f0485a7cd9c9633d340f",
+      "request_sha256": "c592e2300ea816a82813248b3e4a72827e929d57ad12803bc9247d72dfe13c57",
+      "known_usage": {
+        "input_tokens": 12681,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1727,
+        "scope1_v2_cost_units": 12907.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12907.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bb7abf7409879160c0d3e8124e80215f6dac54c5d1c6d93e5b49d80b50ce4b47",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_14__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "acdb0caa089c1cc41802f9d723034939850c91e99b89051d7f14ccc64c6cc2c6",
+  "mode": "live",
+  "prompt_tokens": 12681,
+  "uncached_prompt_tokens": 5257,
+  "cached_tokens": 7424,
+  "completion_tokens": 1727,
+  "total_tokens": 14408,
+  "proxy_v1_u_025c_1o": 8840,
+  "proxy_v2_u_010c_4o": 12907,
+  "scope1_v2_cost_units": 12907.4,
+  "wall_ms": 38083.39,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain is incompatible with the existing one-driver donor laws: responses at similar m_0 differ substantially with m_1. The candidates test whether m_1 modulates the amplitude of a saturating m_0 response, while preserving the previously validated domain-specific explanations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b03ef1385b46e04a59f7344d1eae35ce4d63c9b0f165f0485a7cd9c9633d340f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A+B*m_1)*(1-exp(-k1*m_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates with m_0, with an amplitude that depends linearly on m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as m_0 approaches zero and approaches an m_1-dependent plateau at large m_0.",
+          "regime": "Nonnegative m_0, with m_1 held fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b03ef1385b46e04a59f7344d1eae35ce4d63c9b0f165f0485a7cd9c9633d340f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A+B*m_1)*(1-exp(-k1*m_0-k2*m_0**2/(1+k3*m_0)))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ],
+        "k3": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response has an m_1-dependent plateau and a driver-dependent saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_1, the response rises from zero toward a plateau, potentially with a changing effective rate.",
+          "regime": "Nonnegative m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b03ef1385b46e04a59f7344d1eae35ce4d63c9b0f165f0485a7cd9c9633d340f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*(1-exp(-k1*m_0))+B*m_1*(1-exp(-k2*m_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Baseline and m_1-dependent contributions saturate at potentially different rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The effect of m_1 increases from zero and approaches a constant as m_0 grows.",
+          "regime": "Nonnegative m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b03ef1385b46e04a59f7344d1eae35ce4d63c9b0f165f0485a7cd9c9633d340f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0+(A+B*m_1)*(1-exp(-k1*m_0-k2*m_0**2/(1+k3*m_0)))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ],
+        "k3": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating, m_1-dependent response may include an additive offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_1, the response approaches a constant offset as m_0 approaches zero.",
+          "regime": "Nonnegative m_0 near zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c592e2300ea816a82813248b3e4a72827e929d57ad12803bc9247d72dfe13c57",
+  "started_at_utc": "2026-11-30T17:09:33.768847+00:00",
+  "ended_at_utc": "2026-11-30T17:10:10.963851+00:00"
+}

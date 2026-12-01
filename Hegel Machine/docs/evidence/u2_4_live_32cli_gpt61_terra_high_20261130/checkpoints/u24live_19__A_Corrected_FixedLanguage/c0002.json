@@ -1,0 +1,169 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "fa280ad6b9af45169e3203d07acfdf37",
+  "run_id": "6c3d1a0ef486a4b3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "f912b7699a7ce27f5eed86c2330e345a402a1b3cf3de61dc01b62aa52188e9a4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6c3d1a0ef486a4b3_c0002_7c656618",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fa280ad6b9af45169e3203d07acfdf37",
+      "attempt_uuid": "a64ce47482c343b692615e20958eec62",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_01",
+      "base_theory_sha256": "f912b7699a7ce27f5eed86c2330e345a402a1b3cf3de61dc01b62aa52188e9a4",
+      "request_sha256": "75b03c1963adc50d2e5247465993edc6010b9a72a3a8c5ec543668309d682af6",
+      "known_usage": {
+        "input_tokens": 9545,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1218,
+        "scope1_v2_cost_units": 7735.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7735.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ec17318e5b01b0735cab696176621aced3e753be9f3283aa06d6f8d08f428c55",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_19__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2e9277ff19fc30d208cc81e1e64ee5184556249518bd63442538b46eba23d6a8",
+  "mode": "live",
+  "prompt_tokens": 9545,
+  "uncached_prompt_tokens": 2121,
+  "cached_tokens": 7424,
+  "completion_tokens": 1218,
+  "total_tokens": 10763,
+  "proxy_v1_u_025c_1o": 5195,
+  "proxy_v2_u_010c_4o": 7735,
+  "scope1_v2_cost_units": 7735.4,
+  "wall_ms": 32150.93,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended driver range reveals smooth diminishing returns rather than an evident sharp boundary. A saturating law can retain the approximately linear behavior of the historical low-range data while explaining the newer observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f912b7699a7ce27f5eed86c2330e345a402a1b3cf3de61dc01b62aa52188e9a4",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*s_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero toward a saturating asymptote.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as s_0 approaches zero and its slope decreases with increasing s_0.",
+          "regime": "Nonnegative s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f912b7699a7ce27f5eed86c2330e345a402a1b3cf3de61dc01b62aa52188e9a4",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-k1*s_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a saturating exponential with a possible baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a constant baseline near zero and levels off at large s_0.",
+          "regime": "Nonnegative s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f912b7699a7ce27f5eed86c2330e345a402a1b3cf3de61dc01b62aa52188e9a4",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*s_0/(1+k1*s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a rational saturating law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear near zero and approaches an asymptote at large s_0.",
+          "regime": "Nonnegative s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "75b03c1963adc50d2e5247465993edc6010b9a72a3a8c5ec543668309d682af6",
+  "started_at_utc": "2026-11-30T17:11:02.540183+00:00",
+  "ended_at_utc": "2026-11-30T17:11:33.728671+00:00"
+}

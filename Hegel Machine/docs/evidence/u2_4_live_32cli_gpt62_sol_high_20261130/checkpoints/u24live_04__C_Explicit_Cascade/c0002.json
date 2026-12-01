@@ -1,0 +1,242 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "1db3beff966240dead56f070a4260516",
+  "run_id": "1fe6fcf3605e41b7",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_04_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "bdecf2334a17b28c1a08ef7e877710a4764977467056cecf7cf36560ed23b20d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1fe6fcf3605e41b7_c0002_cqpuwm5n",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1db3beff966240dead56f070a4260516",
+      "attempt_uuid": "f7d11f09a00f4129b2d642ae22a3f474",
+      "attempt_index": 1,
+      "evidence_id": "u24live_04_obs_01",
+      "base_theory_sha256": "bdecf2334a17b28c1a08ef7e877710a4764977467056cecf7cf36560ed23b20d",
+      "request_sha256": "c5ae3388a3dabd8f40274f5a35e660c0203618233096b30053e87bcae6cfa21a",
+      "known_usage": {
+        "input_tokens": 12019,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4712,
+        "scope1_v2_cost_units": 23379.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23379.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "62ae8aa2c5d59dcfcfcd8ffa2f5b0410cdb0500c55d42c51f3036a4de0059c56",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_04__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d07c8419817fb444e1386d74a9bba4a05db3a0e8f5ba116be2f4e34679ed0e87",
+  "mode": "live",
+  "prompt_tokens": 12019,
+  "uncached_prompt_tokens": 3699,
+  "cached_tokens": 8320,
+  "completion_tokens": 4712,
+  "total_tokens": 16731,
+  "proxy_v1_u_025c_1o": 10491,
+  "proxy_v2_u_010c_4o": 23379,
+  "scope1_v2_cost_units": 23379.0,
+  "wall_ms": 105709.91,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 trough resembles the sign-reversed dom_0 peak, and r_w is the likely driver. Test direct transfer first, but the reported transfer RMSE of 0.04913 exceeds the 0.045 tolerance, so the shared form is more plausible than an already verified shared calibration. The fallback candidates retain the validated dom_0 fit and test the same rise-and-decay form with local calibration. Neither the driver origin nor the far-tail baseline is observed, so test the zero-baseline form before adding an offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "bdecf2334a17b28c1a08ef7e877710a4764977467056cecf7cf36560ed23b20d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 rise-and-decay law transfers to r_w with a reversal of output sign and an affine rescaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law must reproduce the descent, the single trough, and the recovery within the dom_1 tolerance while preserving the validated dom_0 fit.",
+          "regime": "Both observed driver ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "bdecf2334a17b28c1a08ef7e877710a4764977467056cecf7cf36560ed23b20d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_decay(k1 * (r_w - d), k2 * (r_w - d))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "d"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.5
+        ],
+        "d": [
+          -0.5,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise-and-decay form can explain the dom_1 trough with a negative amplitude, a fitted driver origin, and locally fitted rates, without changing the dom_0 node.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has a single minimum and approaches zero from below at large r_w.",
+          "regime": "Above the fitted driver origin"
+        },
+        {
+          "expected_behavior": "Changing r_u does not systematically change the response.",
+          "regime": "Matched r_w with different r_u"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "bdecf2334a17b28c1a08ef7e877710a4764977467056cecf7cf36560ed23b20d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_decay(k1 * (r_w - d), k2 * (r_w - d)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "d"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.5
+        ],
+        "d": [
+          -0.5,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant output baseline can account for a systematic discrepancy in the zero-baseline fit without adding a second driver or a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The recovery approaches c0 rather than being forced to zero. The baseline is useful only if it improves the fit enough to justify the extra parameter.",
+          "regime": "Large r_w beyond the observed recovery"
+        },
+        {
+          "expected_behavior": "At the fitted origin r_w = d, the response equals c0.",
+          "regime": "Near the fitted driver origin, if sampled"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c5ae3388a3dabd8f40274f5a35e660c0203618233096b30053e87bcae6cfa21a",
+  "started_at_utc": "2026-11-30T15:24:13.699735+00:00",
+  "ended_at_utc": "2026-11-30T15:25:57.966021+00:00"
+}

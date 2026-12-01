@@ -1,0 +1,236 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "12e12ca3a5804257b356bde8d9e0ad86",
+  "run_id": "e01877eb8e6a85bc",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "8d58d9cc3e922a1c0c0c86975cdd16fc27a22f721fc66b59e650c65c8b4973be",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e01877eb8e6a85bc_c0005_9l1jvaag",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "12e12ca3a5804257b356bde8d9e0ad86",
+      "attempt_uuid": "36ee9315baf14e989f917fd668938b82",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_04",
+      "base_theory_sha256": "8d58d9cc3e922a1c0c0c86975cdd16fc27a22f721fc66b59e650c65c8b4973be",
+      "request_sha256": "cca57c1629de051fd00017ab7232cc15a8be7a938fab39d9a0004e45d19f2ff1",
+      "known_usage": {
+        "input_tokens": 14829,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2444,
+        "scope1_v2_cost_units": 17117.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17117.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "43e4e75227aa33c14b1d989a61042287b64acdaa32bebdbfc56d581196bc39cf",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_12__D_Full_Dialectical_Retrospective/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "171831178da5b9dd6a19ddd2920ac3081ce16be260ac2b1507213a45d0e95f23",
+  "mode": "live",
+  "prompt_tokens": 14829,
+  "uncached_prompt_tokens": 6509,
+  "cached_tokens": 8320,
+  "completion_tokens": 2444,
+  "total_tokens": 17273,
+  "proxy_v1_u_025c_1o": 11033,
+  "proxy_v2_u_010c_4o": 17117,
+  "scope1_v2_cost_units": 17117.0,
+  "wall_ms": 59644.26,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the five dom_4 rows, c_01(v_a) divided by the measured response is nearly affine in v_b with positive slope. This supports reciprocal attenuation of the validated driver curve without an additive output offset. The c_02 donors instead use positive affine modulation, so their direct transfer is not the preferred explanation. The candidates leave the four historical domain explanations intact and test whether the driver curve transfers unchanged or needs an input rescaling.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8d58d9cc3e922a1c0c0c86975cdd16fc27a22f721fc66b59e650c65c8b4973be",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(v_a) / (1 + K * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "K": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 retains the validated c_01 driver response and attenuates it by a reciprocal function of v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive v_a, increasing v_b reduces the response, and c_01(v_a) divided by the response is affine in v_b.",
+          "regime": "Sweep v_b while holding v_a fixed."
+        },
+        {
+          "expected_behavior": "The response tends to zero as v_a tends to zero. Changing v_b changes the peak height but not its location.",
+          "regime": "Sweep v_a at several fixed nonnegative levels of v_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8d58d9cc3e922a1c0c0c86975cdd16fc27a22f721fc66b59e650c65c8b4973be",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(S * v_a) / (1 + K * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "S"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "K": [
+          0.0,
+          10.0
+        ],
+        "S": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation transfers, but dom_4 may have a different driver scale from the earlier domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The peak can shift relative to c_01 on the original driver scale, but its location does not depend on v_b.",
+          "regime": "Measure the driver peak at several fixed v_b values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8d58d9cc3e922a1c0c0c86975cdd16fc27a22f721fc66b59e650c65c8b4973be",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation of c_01 is a reusable two-input operator that recovers the unmodulated response up to gain when the modifier is zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At a positive driver value, the response divided by its zero-modifier value follows the same reciprocal curve regardless of the driver value.",
+          "regime": "Compare normalized modifier sweeps at several positive driver values, including a zero-modifier control."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_reciprocal_attenuation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "A * c_01(__a0) / (1 + K * __a1)",
+        "parameter_names": [
+          "A",
+          "K"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "A": [
+            0.0,
+            100.0
+          ],
+          "K": [
+            0.0,
+            10.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          },
+          {
+            "field": "__a1",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "cca57c1629de051fd00017ab7232cc15a8be7a938fab39d9a0004e45d19f2ff1",
+  "started_at_utc": "2026-11-30T17:33:20.874794+00:00",
+  "ended_at_utc": "2026-11-30T17:34:18.639965+00:00"
+}

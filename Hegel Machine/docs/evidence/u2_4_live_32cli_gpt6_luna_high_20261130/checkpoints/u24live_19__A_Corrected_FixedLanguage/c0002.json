@@ -1,0 +1,98 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a14e30e0d4914a6490fb7911323b5b17",
+  "run_id": "c3e1f6ff7f550f07",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "ca961e15863467d9ac22b49db2d94fae25e21b79907d8fc10bcb03d6baef736d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c3e1f6ff7f550f07_c0002_cbdcj8bh",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a14e30e0d4914a6490fb7911323b5b17",
+      "attempt_uuid": "9534e288fed3477cadd0dea84d41a4d3",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_01",
+      "base_theory_sha256": "ca961e15863467d9ac22b49db2d94fae25e21b79907d8fc10bcb03d6baef736d",
+      "request_sha256": "c1f0557de7f56f99ab64d5f74867f8aed28cc3bb496c9365bd3cf789a20953fe",
+      "known_usage": {
+        "input_tokens": 9591,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1064,
+        "scope1_v2_cost_units": 7165.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7165.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2bcb88259f51468de19c3d70eb0870be6641081649ba3a1ad513cee0859761b7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_19__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2e9277ff19fc30d208cc81e1e64ee5184556249518bd63442538b46eba23d6a8",
+  "mode": "live",
+  "prompt_tokens": 9591,
+  "uncached_prompt_tokens": 2167,
+  "cached_tokens": 7424,
+  "completion_tokens": 1064,
+  "total_tokens": 10655,
+  "proxy_v1_u_025c_1o": 5087,
+  "proxy_v2_u_010c_4o": 7165,
+  "scope1_v2_cost_units": 7165.4,
+  "wall_ms": 25158.57,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current observations systematically depart from the existing pure-logarithmic fit, while the earlier narrow-range observations remain close to it. A negative quadratic correction captures the observed increasing but flattening response at larger s_0 and is small enough near zero to preserve the historical fit. The host should verify this single form against all historical and current observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ca961e15863467d9ac22b49db2d94fae25e21b79907d8fc10bcb03d6baef736d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * log1p(s_0) - B * s_0**2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Across the historical and current range, the response follows a logarithmic increase with a negative quadratic correction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At small nonnegative s_0, the quadratic correction is minor and the response is approximately logarithmic.",
+          "regime": "0 \u2264 s_0 \u2264 0.32"
+        },
+        {
+          "expected_behavior": "At larger s_0, the negative quadratic correction reduces the response below the pure-logarithmic extrapolation while the response continues to increase over the observed range.",
+          "regime": "0.38 \u2264 s_0 \u2264 0.92"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c1f0557de7f56f99ab64d5f74867f8aed28cc3bb496c9365bd3cf789a20953fe",
+  "started_at_utc": "2026-11-30T17:20:51.433531+00:00",
+  "ended_at_utc": "2026-11-30T17:21:15.423882+00:00"
+}

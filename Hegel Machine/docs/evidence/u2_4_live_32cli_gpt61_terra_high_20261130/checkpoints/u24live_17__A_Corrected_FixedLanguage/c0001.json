@@ -1,0 +1,226 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b15ceb3cc7c14c2aa258a4071fdb7051",
+  "run_id": "feae9d9528c7781b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_feae9d9528c7781b_c0001_l_n3dpm8",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b15ceb3cc7c14c2aa258a4071fdb7051",
+      "attempt_uuid": "7a5afabadd1d4b6b817a6a96f7e56458",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ffbf7f3f48ff170c73aebca80c9e44ba2614e7efd262c2109bddb4a14074c0ad",
+      "known_usage": {
+        "input_tokens": 8828,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1176,
+        "scope1_v2_cost_units": 6850.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6850.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "676c625136092ee26eeb17c3caa1fc9169d5fc315339a90e3bcb12e6b9f556fb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_17__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "035e3c77fc4bdd2132beeba469cf19f3b903daa90a9e37cf2f27ec034e4a31ec",
+  "mode": "live",
+  "prompt_tokens": 8828,
+  "uncached_prompt_tokens": 1404,
+  "cached_tokens": 7424,
+  "completion_tokens": 1176,
+  "total_tokens": 10004,
+  "proxy_v1_u_025c_1o": 4436,
+  "proxy_v2_u_010c_4o": 6850,
+  "scope1_v2_cost_units": 6850.4,
+  "wall_ms": 27743.46,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The eight observations increase concavely. An affine law may suffice at the stated tolerance; a quadratic tests the curvature without assuming a plateau, while rational and exponential forms offer distinct saturation hypotheses. The near-zero observations are consistent with a zero-origin response but do not establish it.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*u_x + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "u_x",
+          "op": "<=",
+          "value": 1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response approximates the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response follows a straight line within the observation tolerance.",
+          "regime": "Observed u_x range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*u_x + B*u_x**2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "u_x",
+          "op": "<=",
+          "value": 1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is approximately quadratic and vanishes at zero input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases with a decreasing slope over the observed range.",
+          "regime": "Observed u_x range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*u_x/(1 + k1*u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "u_x",
+          "op": "<=",
+          "value": 1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a saturating rational law through the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite plateau as u_x increases.",
+          "regime": "Inputs above the observed range, if the fitted saturation parameter is positive"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1 - exp(-k1*u_x))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "u_x",
+          "op": "<=",
+          "value": 1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows exponential saturation from zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite plateau with an exponentially decreasing slope.",
+          "regime": "Inputs above the observed range, if the fitted rate is positive"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ffbf7f3f48ff170c73aebca80c9e44ba2614e7efd262c2109bddb4a14074c0ad",
+  "started_at_utc": "2026-11-30T17:10:16.752263+00:00",
+  "ended_at_utc": "2026-11-30T17:10:44.495729+00:00"
+}

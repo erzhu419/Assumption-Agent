@@ -1,0 +1,153 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "48d78eebd4754b449eb7b244035b47e3",
+  "run_id": "b51ee938a73382a4",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "76098f4f3a99b0700ed3ac76db987a9f412f41abf9476c8aa4101eb2a2302c22",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b51ee938a73382a4_c0003_bjm6echb",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "48d78eebd4754b449eb7b244035b47e3",
+      "attempt_uuid": "cb67122ddc6e4fe5b33500eba8b1422c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_02",
+      "base_theory_sha256": "76098f4f3a99b0700ed3ac76db987a9f412f41abf9476c8aa4101eb2a2302c22",
+      "request_sha256": "a9f16752da53e460a3a8940fc20d484eeb7c3d4ee08ebf4f0419d8b4168956f9",
+      "known_usage": {
+        "input_tokens": 12665,
+        "cached_input_tokens": 0,
+        "output_tokens": 1022,
+        "scope1_v2_cost_units": 16753.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16753.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2d220430405d4f289e432e8286881647687537268fb782b126ef0e69f6daed53",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_11__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bd55b3d750c5ab975c75c7e120d2feb5c42006db1bc95d524549f48e1091f4fa",
+  "mode": "live",
+  "prompt_tokens": 12665,
+  "uncached_prompt_tokens": 12665,
+  "cached_tokens": 0,
+  "completion_tokens": 1022,
+  "total_tokens": 13687,
+  "proxy_v1_u_025c_1o": 13687,
+  "proxy_v2_u_010c_4o": 16753,
+  "scope1_v2_cost_units": 16753.0,
+  "wall_ms": 80517.3,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly equal d_m (3.46 and 3.49), the response rises from 4.53 to 10.13 as d_n rises from 0.32 to 1.85, ruling out direct reuse of a d_m-only law. Dividing the response by the historical saturation factor d_m/sqrt(k1 + d_m**2), using the donor's scale as a diagnostic, gives an approximately affine function of d_n even at small d_m. This supports modulating the plateau rather than changing the saturation scale. The zero-offset form is preferred; the offset variant tests the extrapolation to zero. Neither patch changes the validated historical domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "76098f4f3a99b0700ed3ac76db987a9f412f41abf9476c8aa4101eb2a2302c22",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B*d_n)*d_m/sqrt(k1 + d_m**2)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates in d_m, with a plateau that increases linearly with d_n and a saturation scale that does not depend on d_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both the response and the difference in response between two fixed d_n values vanish linearly with d_m.",
+          "regime": "d_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A + B*d_n. At d_m = sqrt(k1), it reaches the same fraction (1/sqrt(2)) of that plateau for every d_n.",
+          "regime": "Sweep d_m at several fixed d_n values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "76098f4f3a99b0700ed3ac76db987a9f412f41abf9476c8aa4101eb2a2302c22",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + (A + B*d_n)*d_m/sqrt(k1 + d_m**2)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same amplitude-modulated saturation law may have a common response offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All d_n levels have the same limiting response c0; a reproducible nonzero limit distinguishes this candidate from the first.",
+          "regime": "d_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "Increasing d_n by one unit shifts the plateau by B without changing the saturation scale.",
+          "regime": "Large positive d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a9f16752da53e460a3a8940fc20d484eeb7c3d4ee08ebf4f0419d8b4168956f9",
+  "started_at_utc": "2026-11-30T16:36:15.915400+00:00",
+  "ended_at_utc": "2026-11-30T16:37:34.649572+00:00"
+}

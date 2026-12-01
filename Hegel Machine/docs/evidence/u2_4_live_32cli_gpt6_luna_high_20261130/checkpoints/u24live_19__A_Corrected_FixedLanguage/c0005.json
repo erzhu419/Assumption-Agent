@@ -1,0 +1,109 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "effbdc519e2841f9b920ac6de9190775",
+  "run_id": "c3e1f6ff7f550f07",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "7f3b1ebbe3e6d6bc75598c56a1cf2e3aecc62395c3a1a51bb2d450587a5dd9ff",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c3e1f6ff7f550f07_c0005_ewlarlj4",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "effbdc519e2841f9b920ac6de9190775",
+      "attempt_uuid": "ef6b8f0e58ac43cf87e319644dad3f1c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_04",
+      "base_theory_sha256": "7f3b1ebbe3e6d6bc75598c56a1cf2e3aecc62395c3a1a51bb2d450587a5dd9ff",
+      "request_sha256": "390a6ef87101fbe879f9f4ed4dc680e8f5889573d024028f519721726c8dc353",
+      "known_usage": {
+        "input_tokens": 12557,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1656,
+        "scope1_v2_cost_units": 12499.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12499.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "80eaf1765689d54d5f696237f3c44f8d8639bceef97ecdac0cf7194f0082129b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_19__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1927006d11c6d6566d72a5740e153a727c7a01cf44844fd6a0dc1a3c99545aeb",
+  "mode": "live",
+  "prompt_tokens": 12557,
+  "uncached_prompt_tokens": 5133,
+  "cached_tokens": 7424,
+  "completion_tokens": 1656,
+  "total_tokens": 14213,
+  "proxy_v1_u_025c_1o": 8645,
+  "proxy_v2_u_010c_4o": 12499,
+  "scope1_v2_cost_units": 12499.4,
+  "wall_ms": 45074.39,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current dom_2 observations depart sharply from the prior n_p-only fit, while the historical batch spans n_p=0.1\u20130.9 at n_q=0. A saturating response in n_p multiplied by exponential attenuation in n_q is a single smooth law that can explain both regimes: setting n_q=0 recovers the historical saturating form. The current observations are consistent with attenuation as n_q increases. This is preferable to a localized exception and preserves all historical observations for host verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7f3b1ebbe3e6d6bc75598c56a1cf2e3aecc62395c3a1a51bb2d450587a5dd9ff",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unify_dom_2_20"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * n_p / (1 + k * n_p) * exp(-m * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "m"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          5.0
+        ],
+        "m": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, the response follows a saturating n_p law attenuated exponentially by n_q; at n_q=0 this reduces to the previously observed saturating response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At n_q=0, the response increases with n_p and approaches a saturation level, preserving the historical batch.",
+          "regime": "Historical dom_2 observations with n_q=0 and n_p in [0.1, 0.9]"
+        },
+        {
+          "expected_behavior": "At fixed n_p, increasing n_q decreases the response; across the current n_q range [0.365, 1.866727], the attenuation is approximately exponential.",
+          "regime": "Current dom_2 observations"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "390a6ef87101fbe879f9f4ed4dc680e8f5889573d024028f519721726c8dc353",
+  "started_at_utc": "2026-11-30T17:21:59.371300+00:00",
+  "ended_at_utc": "2026-11-30T17:22:42.294884+00:00"
+}

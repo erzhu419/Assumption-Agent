@@ -1,0 +1,157 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "3f305c0624a74168a43893452b822795",
+  "run_id": "460bb72d49392d44",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "59e1a228d8f67bb0adc858ec67da082ebeff4fce0b412275014f6846a519afd8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_460bb72d49392d44_c0002_jnyu8qpu",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3f305c0624a74168a43893452b822795",
+      "attempt_uuid": "e4ed822766654c8dbcf55a547bbb9cbd",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_01",
+      "base_theory_sha256": "59e1a228d8f67bb0adc858ec67da082ebeff4fce0b412275014f6846a519afd8",
+      "request_sha256": "fe8ac242ef6130b397ebd47e69b692986fec107f46dadbe86452deb942a3e871",
+      "known_usage": {
+        "input_tokens": 11900,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1142,
+        "scope1_v2_cost_units": 8864.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8864.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a087197910358ff64653df2e5ba512a62388090a7638155e83575b25e781b8f1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_12__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "73c2a82901e740f03aba7fc323308a2b3a168213470e5fd9665abb359733f0ff",
+  "mode": "live",
+  "prompt_tokens": 11900,
+  "uncached_prompt_tokens": 3452,
+  "cached_tokens": 8448,
+  "completion_tokens": 1142,
+  "total_tokens": 13042,
+  "proxy_v1_u_025c_1o": 6706,
+  "proxy_v2_u_010c_4o": 8864,
+  "scope1_v2_cost_units": 8864.8,
+  "wall_ms": 80538.75,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both batches peak near driver value 1.47 despite different peak heights. Direct unification is therefore the simplest test, but its diagnostic RMSE of 0.044257 exceeds the dom_1 tolerance of 0.042. The second candidate preserves the donor's exact functional form without requiring a single input scaling to align both the rise and the tail. Neither the low-driver observations nor the smooth decline calls for an offset or a regime switch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "59e1a228d8f67bb0adc858ec67da082ebeff4fce0b412275014f6846a519afd8",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 law can explain dom_1 with s_1 in the role of c_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The unified fit must achieve RMSE at most 0.042 in dom_1 while retaining RMSE at most 0.04 in dom_0.",
+          "regime": "Both observed batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "59e1a228d8f67bb0adc858ec67da082ebeff4fce0b412275014f6846a519afd8",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_decay(k1 * s_1, k2 * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The domains share a saturating rise multiplied by exponential decay, but the rise and decay rates can be calibrated independently in each domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with finite initial slope A * k1, independently of s_0.",
+          "regime": "s_1 approaching zero from above"
+        },
+        {
+          "expected_behavior": "There is one maximum at s_1 = log1p(k1 / k2) / k1, near the observed peak at 1.47. Beyond it the response decreases, with logarithmic slope tending to -k2.",
+          "regime": "Positive s_1 through and beyond the peak"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fe8ac242ef6130b397ebd47e69b692986fec107f46dadbe86452deb942a3e871",
+  "started_at_utc": "2026-11-30T16:54:27.970474+00:00",
+  "ended_at_utc": "2026-11-30T16:55:46.910867+00:00"
+}

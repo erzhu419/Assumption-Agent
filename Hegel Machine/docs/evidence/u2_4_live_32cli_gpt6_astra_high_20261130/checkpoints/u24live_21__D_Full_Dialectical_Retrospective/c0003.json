@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "ec679a31b86f45eaa5e312bf29009aa7",
+  "run_id": "7d4616926a837292",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "944f7bb3ac20c26906a207887e560918f83c9ebe22d6715212e4bf07df507d38",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7d4616926a837292_c0003_1ppehn6t",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ec679a31b86f45eaa5e312bf29009aa7",
+      "attempt_uuid": "28ebbe9be25f476c9572d090b0b64b5a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_02",
+      "base_theory_sha256": "944f7bb3ac20c26906a207887e560918f83c9ebe22d6715212e4bf07df507d38",
+      "request_sha256": "007d6966fadb01a0124e73b37b1f978b4d952a46d0bb0dee0a16dc1e18e3efce",
+      "known_usage": {
+        "input_tokens": 12233,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1867,
+        "scope1_v2_cost_units": 12558.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12558.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7e7d4e7beb688045e27eb0ce4338d3bcffc0cb841846d6e81a86be280979505d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_21__D_Full_Dialectical_Retrospective/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6df58584a8162be9f18f7aafee0d6a6b1a565b0c73d5427003cd86904908daad",
+  "mode": "live",
+  "prompt_tokens": 12233,
+  "uncached_prompt_tokens": 4297,
+  "cached_tokens": 7936,
+  "completion_tokens": 1867,
+  "total_tokens": 14100,
+  "proxy_v1_u_025c_1o": 8148,
+  "proxy_v2_u_010c_4o": 12558,
+  "scope1_v2_cost_units": 12558.6,
+  "wall_ms": 64562.23,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain shows substantial b_v-dependent gain, unlike either single-driver donor, so direct unification is not supported. Candidates progress from a minimal interaction to smooth saturation and an optional baseline. Earlier domains remain unchanged, and the candidate wormhole is not treated as validated.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "944f7bb3ac20c26906a207887e560918f83c9ebe22d6715212e4bf07df507d38",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*b_u + B*b_u*b_v",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain has a driver-dependent gain controlled by b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero as b_u approaches zero.",
+          "regime": "Fixed b_v, small b_u"
+        },
+        {
+          "expected_behavior": "The slope with respect to b_v is proportional to b_u.",
+          "regime": "Observed feature range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "944f7bb3ac20c26906a207887e560918f83c9ebe22d6715212e4bf07df507d38",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A*b_u + B*b_u*b_v)/(1 + k*b_u)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smoothly saturating driver response with b_v-dependent gain explains the apparent decline in response per unit b_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero and reduces locally to a bilinear law.",
+          "regime": "b_u approaches zero"
+        },
+        {
+          "expected_behavior": "Response per unit b_u decreases when k is positive; response remains affine in b_v.",
+          "regime": "Increasing b_u at fixed b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "944f7bb3ac20c26906a207887e560918f83c9ebe22d6715212e4bf07df507d38",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + (A*b_u + B*b_u*b_v)/(1 + k*b_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating interaction may require a nonzero baseline, which the available positive-driver observations do not exclude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches the common baseline c0 independently of b_v.",
+          "regime": "b_u approaches zero"
+        },
+        {
+          "expected_behavior": "After baseline subtraction, response per unit b_u decreases when k is positive.",
+          "regime": "Increasing b_u at fixed b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "007d6966fadb01a0124e73b37b1f978b4d952a46d0bb0dee0a16dc1e18e3efce",
+  "started_at_utc": "2026-11-30T17:47:17.680205+00:00",
+  "ended_at_utc": "2026-11-30T17:48:19.997896+00:00"
+}

@@ -1,0 +1,95 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "8ed3a69d253741b8a2de9df98f1d8417",
+  "run_id": "2c1a4389612a6c7e",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_03",
+  "step_index": 3,
+  "domain": "dom_2",
+  "base_theory_sha256": "d63e9e777d70d7817c16be5117c52f53c36e7954bcdca46828fd69d6210abd75",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2c1a4389612a6c7e_c0004_e77ivdh_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8ed3a69d253741b8a2de9df98f1d8417",
+      "attempt_uuid": "581f3f2a330543db83a0b8cb3d99b8dd",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_03",
+      "base_theory_sha256": "d63e9e777d70d7817c16be5117c52f53c36e7954bcdca46828fd69d6210abd75",
+      "request_sha256": "95c624d0c31535e74e4e2a19ac234e59122aefeb358d0b3815c2a5be73a08655",
+      "known_usage": {
+        "input_tokens": 12528,
+        "cached_input_tokens": 8320,
+        "output_tokens": 608,
+        "scope1_v2_cost_units": 7472.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7472.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "74c54ee56ffb477cb43b2e1262131243bfc3cd113e7f7fa4dfdf01b4e72950cc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_19__C_Explicit_Cascade/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4645f81e69e5ca9e2014e7c23dd33eb6aa55b78361c9b0aadabd6c681b286e0d",
+  "mode": "live",
+  "prompt_tokens": 12528,
+  "uncached_prompt_tokens": 4208,
+  "cached_tokens": 8320,
+  "completion_tokens": 608,
+  "total_tokens": 13136,
+  "proxy_v1_u_025c_1o": 6896,
+  "proxy_v2_u_010c_4o": 7472,
+  "scope1_v2_cost_units": 7472.0,
+  "wall_ms": 29082.64,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The reported dom_0 donor match has RMSE 0.001161, well below the current tolerance of 0.097. The dom_2 curve has the donor's saturation shape and is consistent with a multiplicative change in output, so reuse is preferable to fitting a new law. Keep the existing c_01 explanations for dom_0 and dom_1 unchanged. Because n_q is zero in every current row, its effect cannot be determined.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d63e9e777d70d7817c16be5117c52f53c36e7954bcdca46828fd69d6210abd75",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the validated c_01 saturation law from dom_0 to dom_2, binding the donor's driver to n_p and letting the host verify any output rescaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law fits the current batch within its 0.097 tolerance and predicts positive but diminishing response increments for equal increases in n_p.",
+          "regime": "n_q = 0 and 0.1 <= n_p <= 0.9"
+        },
+        {
+          "expected_behavior": "The response approaches zero as n_p approaches zero from above. A reproducible nonzero baseline would falsify the scale-only transfer.",
+          "regime": "n_q = 0 and n_p near zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "95c624d0c31535e74e4e2a19ac234e59122aefeb358d0b3815c2a5be73a08655",
+  "started_at_utc": "2026-11-30T15:37:05.501146+00:00",
+  "ended_at_utc": "2026-11-30T15:37:33.863496+00:00"
+}

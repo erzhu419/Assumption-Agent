@@ -1,0 +1,113 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "eebb0fb40ad545c3880d7dafce4ebf15",
+  "run_id": "82cee558177d459b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_03_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "111cbff34300e0a28dcd31527eaa6eaedd1308e7a875654c7bbe82bf54817dd7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_82cee558177d459b_c0002_yvamf43t",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "eebb0fb40ad545c3880d7dafce4ebf15",
+      "attempt_uuid": "e701c895acfb41d68a191095e20fb4fd",
+      "attempt_index": 1,
+      "evidence_id": "u24live_03_obs_01",
+      "base_theory_sha256": "111cbff34300e0a28dcd31527eaa6eaedd1308e7a875654c7bbe82bf54817dd7",
+      "request_sha256": "61cca02638a459b585dd3a01a989d4de0833325cd4e72ea00ee4696949ab964b",
+      "known_usage": {
+        "input_tokens": 11169,
+        "cached_input_tokens": 0,
+        "output_tokens": 1206,
+        "scope1_v2_cost_units": 15993.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15993.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3a76de6126bac5f1a29beff0cdb0148db4021949fef1a659445b254bc69f0c0b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_03__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "aafde35842a6324ff829aca3e0f8a1581601d0eec9ae2bb2729f0e05e6c0075c",
+  "mode": "live",
+  "prompt_tokens": 11169,
+  "uncached_prompt_tokens": 11169,
+  "cached_tokens": 0,
+  "completion_tokens": 1206,
+  "total_tokens": 12375,
+  "proxy_v1_u_025c_1o": 12375,
+  "proxy_v2_u_010c_4o": 15993,
+  "scope1_v2_cost_units": 15993.0,
+  "wall_ms": 46462.43,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises smoothly with q_n from negative values to a plateau near 3.73. It has the same saturation shape as dom_0, but the donor's zero-baseline law cannot account for both negative and positive responses on the positive driver range. A separate branch lets the baseline and plateau vary while leaving the validated historical law unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "111cbff34300e0a28dcd31527eaa6eaedd1308e7a875654c7bbe82bf54817dd7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 - A*exp(-k1*q_n**2)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the response is a constant plateau minus a term that decays exponentially with q_n squared. No q_m term is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline with zero initial slope, then rises approximately quadratically.",
+          "regime": "q_n approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau near 3.73 from below.",
+          "regime": "q_n increases beyond the observed upper range"
+        },
+        {
+          "expected_behavior": "Changing q_m does not systematically change the response.",
+          "regime": "q_m varies at fixed q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "61cca02638a459b585dd3a01a989d4de0833325cd4e72ea00ee4696949ab964b",
+  "started_at_utc": "2026-11-30T15:20:00.851686+00:00",
+  "ended_at_utc": "2026-11-30T15:20:46.561265+00:00"
+}

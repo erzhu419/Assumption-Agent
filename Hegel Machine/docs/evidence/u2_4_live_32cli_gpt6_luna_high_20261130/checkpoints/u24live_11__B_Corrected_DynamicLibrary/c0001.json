@@ -1,0 +1,108 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "78584219fa0f4371b29e77242f11754a",
+  "run_id": "993887cd7e64f205",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_993887cd7e64f205_c0001_aar2hidp",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "78584219fa0f4371b29e77242f11754a",
+      "attempt_uuid": "ae48b6f3d2bc43eeb4ba47018f8e06d9",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9510b8626c2d155970e3ad789c309a95cf5734010efbfda14886aadf72e688ae",
+      "known_usage": {
+        "input_tokens": 10423,
+        "cached_input_tokens": 0,
+        "output_tokens": 1277,
+        "scope1_v2_cost_units": 15531.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15531.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2632749d03afa2d96fbb70498cb98a7604f6cbf3f88bccae57a8025b2bf8726d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_11__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "58b22406d2a25903adc047c5f0167f328a56f7b6854d8b695ac8216a70849c08",
+  "mode": "live",
+  "prompt_tokens": 10423,
+  "uncached_prompt_tokens": 10423,
+  "cached_tokens": 0,
+  "completion_tokens": 1277,
+  "total_tokens": 11700,
+  "proxy_v1_u_025c_1o": 11700,
+  "proxy_v2_u_010c_4o": 15531,
+  "scope1_v2_cost_units": 15531.0,
+  "wall_ms": 28667.55,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The domain has no active theory node and all observed r_u values are positive. The output increases rapidly at low r_u and levels off at high r_u, consistent with a saturating exponential. The unvarying random-looking r_w values are not needed to explain the response.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * r_u))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The output rises toward a saturation level as r_u increases; r_w is irrelevant.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At r_u = 0 the predicted output is zero, and it increases monotonically toward A as r_u grows.",
+          "regime": "Nonnegative r_u"
+        },
+        {
+          "expected_behavior": "Changing r_w while holding r_u fixed does not change the predicted output.",
+          "regime": "Across the observed r_w range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9510b8626c2d155970e3ad789c309a95cf5734010efbfda14886aadf72e688ae",
+  "started_at_utc": "2026-11-30T17:17:28.333031+00:00",
+  "ended_at_utc": "2026-11-30T17:17:55.998595+00:00"
+}

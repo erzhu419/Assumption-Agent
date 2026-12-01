@@ -1,0 +1,216 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "2140e02997f841da83fc37c1f3c13afe",
+  "run_id": "b4a5bf9a15fbd1af",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "7582fc75b9616d485b5065dbdfeca1621933b2e1c88e87ce5ba15c421cf269b5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b4a5bf9a15fbd1af_c0002_llz7frst",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2140e02997f841da83fc37c1f3c13afe",
+      "attempt_uuid": "2d41fd3e4ee2490d92f968f3b020e61c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_07_obs_01",
+      "base_theory_sha256": "7582fc75b9616d485b5065dbdfeca1621933b2e1c88e87ce5ba15c421cf269b5",
+      "request_sha256": "cd25cb439bbcb624cc85d5afb69387c5c243dacc6eed85dee3ed95cb7368acdb",
+      "known_usage": {
+        "input_tokens": 11630,
+        "cached_input_tokens": 0,
+        "output_tokens": 2139,
+        "scope1_v2_cost_units": 20186.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20186.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5ca7d87a1917ba8c02139de4efc92b249b826c73762a2965b4493b6259db2083",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_07__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "92244f92d832ab65d7df9c590d85dfce6110a50c49911c1fd375896dee67d8ed",
+  "mode": "live",
+  "prompt_tokens": 11630,
+  "uncached_prompt_tokens": 11630,
+  "cached_tokens": 0,
+  "completion_tokens": 2139,
+  "total_tokens": 13769,
+  "proxy_v1_u_025c_1o": 13769,
+  "proxy_v2_u_010c_4o": 20186,
+  "scope1_v2_cost_units": 20186.0,
+  "wall_ms": 46412.01,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain approaches a negative plateau, but its low-driver response is not consistent with the donor's zero-origin squared-exponential form. Sigmoidal candidates capture the apparent transition while leaving the accurately explained historical domain unchanged. The host can test whether an offset or asymmetric transition is warranted.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7582fc75b9616d485b5065dbdfeca1621933b2e1c88e87ce5ba15c421cf269b5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A / (1 + exp(-k1 * (k_b - k2)))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          100.0
+        ],
+        "k2": [
+          -100.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "k_b",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a sigmoidal saturation in k_b; k_a is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite plateau as k_b increases.",
+          "regime": "k_b above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7582fc75b9616d485b5065dbdfeca1621933b2e1c88e87ce5ba15c421cf269b5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A / (1 + exp(-k1 * (k_b - k2))) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          100.0
+        ],
+        "k2": [
+          -100.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "k_b",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a sigmoidal saturation with a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends toward a finite baseline near the lower tail and a finite plateau in the upper tail.",
+          "regime": "Outside the observed k_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7582fc75b9616d485b5065dbdfeca1621933b2e1c88e87ce5ba15c421cf269b5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A / (1 + exp(-k1 * (k_b - k2)))**k3",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          100.0
+        ],
+        "k2": [
+          -100.0,
+          100.0
+        ],
+        "k3": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "k_b",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An asymmetric sigmoidal response saturates as k_b increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite plateau, with potentially different curvature on either side of the transition.",
+          "regime": "Across and above the observed k_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "cd25cb439bbcb624cc85d5afb69387c5c243dacc6eed85dee3ed95cb7368acdb",
+  "started_at_utc": "2026-11-30T17:07:30.344825+00:00",
+  "ended_at_utc": "2026-11-30T17:08:14.741383+00:00"
+}

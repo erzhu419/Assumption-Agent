@@ -1,0 +1,191 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "5683e09294e049f4bc0ea2104b38076b",
+  "run_id": "e437251049dfea00",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "3290336594e444a375fe483097425c8d0eb670fa3e86b6a145cfa1d006d61d29",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e437251049dfea00_c0004_wiyzbala",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5683e09294e049f4bc0ea2104b38076b",
+      "attempt_uuid": "5cb662500bb64b90979c971c6a1a186d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_03",
+      "base_theory_sha256": "3290336594e444a375fe483097425c8d0eb670fa3e86b6a145cfa1d006d61d29",
+      "request_sha256": "8a4ee3911c884aba8dc0500e0f71729754c864a2d06b3379aeaf7b9c26d62a0c",
+      "known_usage": {
+        "input_tokens": 13222,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2091,
+        "scope1_v2_cost_units": 13982.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13982.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "03bdb6eed9aa42c02d2f0c0d6bb0005a974172f9e433fc5cc48c210f000b3284",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_14__B_Corrected_DynamicLibrary/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1787879f9a5bb0c7af4e7c88575e91200db637df31b514acd3eeabee1a032f07",
+  "mode": "live",
+  "prompt_tokens": 13222,
+  "uncached_prompt_tokens": 4774,
+  "cached_tokens": 8448,
+  "completion_tokens": 2091,
+  "total_tokens": 15313,
+  "proxy_v1_u_025c_1o": 8977,
+  "proxy_v2_u_010c_4o": 13982,
+  "scope1_v2_cost_units": 13982.8,
+  "wall_ms": 91195.54,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing y by c_01(b_v) reveals the second input: in order of increasing b_w, the five ratios are approximately 2.14, 2.39, 3.13, 3.87 and 4.24, nearly affine in b_w. The dom_2 preview shows the same pattern for y / c_01(m_0) against m_1. In both domains the slope of that line is about 0.73 times its intercept, motivating a test of shared relative gain rather than just two independent fits. No change to the validated unary concept or its existing domains is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3290336594e444a375fe483097425c8d0eb670fa3e86b6a145cfa1d006d61d29",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * b_w) * c_01(b_v)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, b_v drives the validated saturation response, while b_w changes its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero. Changing b_w changes the initial slope but not the zero intercept.",
+          "regime": "b_v approaches zero at fixed b_w"
+        },
+        {
+          "expected_behavior": "Equal increments in b_w produce equal increments in y, independent of b_u.",
+          "regime": "Fixed positive b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3290336594e444a375fe483097425c8d0eb670fa3e86b6a145cfa1d006d61d29",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * m_1) * c_01(m_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 batch follows the same gain law, with m_0 as the saturation driver and m_1 as the amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio y / c_01(m_0) lies on a single straight line against m_1, with no remaining trend in m_0.",
+          "regime": "Held-out rows with positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "3290336594e444a375fe483097425c8d0eb670fa3e86b6a145cfa1d006d61d29",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_gain_sat(b_v, b_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable two-input concept combines c_01 with a multiplicative gain. The relative gain slope may transfer between dom_3 and dom_2 with only an output rescaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "An output scale fitted in dom_2 suffices to predict its remaining rows without refitting the relative gain slope.",
+          "regime": "Transfer from (b_v, b_w) to (m_0, m_1)"
+        },
+        {
+          "expected_behavior": "Different modifier values give different plateaus, but the driver value at half of each plateau is unchanged.",
+          "regime": "Driver sweeps at fixed modifier values"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + k1 * __a1)",
+        "parameter_names": [
+          "k1"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.0,
+            5.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8a4ee3911c884aba8dc0500e0f71729754c864a2d06b3379aeaf7b9c26d62a0c",
+  "started_at_utc": "2026-11-30T16:57:50.845765+00:00",
+  "ended_at_utc": "2026-11-30T16:59:19.486023+00:00"
+}

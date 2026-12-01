@@ -1,0 +1,156 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "4885ee2ef3054d6789c8f052184a7526",
+  "run_id": "477ccf2b645ff0b2",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_24_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_477ccf2b645ff0b2_c0001_3_1lnefy",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4885ee2ef3054d6789c8f052184a7526",
+      "attempt_uuid": "6a4849140d48443d8d3d0c79bae10e47",
+      "attempt_index": 1,
+      "evidence_id": "u24live_24_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ab6b1d5e881f897ceb7f162293518b58d07c5d2a51b583d2a378cab32efd0e46",
+      "known_usage": {
+        "input_tokens": 10461,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1008,
+        "scope1_v2_cost_units": 7235.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7235.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c6e63e0b6cae2e1cb7cdd930aff88286b5251558fc89d5a1370cc293254e5546",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_24__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "88471e84e942c697e7859d7e8b646e9c321f2b519ce7c529a0946fed2a705214",
+  "mode": "live",
+  "prompt_tokens": 10461,
+  "uncached_prompt_tokens": 2397,
+  "cached_tokens": 8064,
+  "completion_tokens": 1008,
+  "total_tokens": 11469,
+  "proxy_v1_u_025c_1o": 5421,
+  "proxy_v2_u_010c_4o": 7235,
+  "scope1_v2_cost_units": 7235.4,
+  "wall_ms": 26337.68,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observations rise from near zero, peak around w_p = 1.3, and then decline smoothly. The proposed laws capture that shape without using w_q, whose variation does not visibly track the response. The host can test both forms against the observation tolerance.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * w_p)) * exp(-k2 * w_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response followed by exponential attenuation explains the rise and subsequent decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as w_p approaches zero.",
+          "regime": "w_p near zero"
+        },
+        {
+          "expected_behavior": "The response declines toward zero as w_p becomes large.",
+          "regime": "w_p beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p / (1 + k1 * w_p + k2 * w_p ** 2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational response with a quadratic denominator provides an alternative smooth rise and decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as w_p approaches zero and eventually declines at large w_p.",
+          "regime": "Near zero and beyond the observed w_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ab6b1d5e881f897ceb7f162293518b58d07c5d2a51b583d2a378cab32efd0e46",
+  "started_at_utc": "2026-11-30T17:12:52.238344+00:00",
+  "ended_at_utc": "2026-11-30T17:13:17.611125+00:00"
+}

@@ -1,0 +1,193 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a23bdcf4ecb747dba1cb6bfc9491dbf0",
+  "run_id": "4fe2e9973a65988c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "73e69e0df60dd7c1c514cee4dad98d710c28b4c540c3201450b0d9a93ad16b57",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4fe2e9973a65988c_c0002_dgp2yi2n",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a23bdcf4ecb747dba1cb6bfc9491dbf0",
+      "attempt_uuid": "5a795ff7ebff4bea98d32eb46dc51512",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_01",
+      "base_theory_sha256": "73e69e0df60dd7c1c514cee4dad98d710c28b4c540c3201450b0d9a93ad16b57",
+      "request_sha256": "0b5c9cfd48aced9e4ff8a7c8fe912d8faf3c1a97d813195477cde4d0a05fb74b",
+      "known_usage": {
+        "input_tokens": 10125,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1405,
+        "scope1_v2_cost_units": 8487.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8487.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "25cf0a4868dd18c25c35a3bfa48731f86708ac8fee3e052252a718e0f1acb5ee",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_17__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d27f4367bf3127a9a150f3da5362c643918f91d55aa87bf9bc7c3bea5a1f8dcf",
+  "mode": "live",
+  "prompt_tokens": 10125,
+  "uncached_prompt_tokens": 2061,
+  "cached_tokens": 8064,
+  "completion_tokens": 1405,
+  "total_tokens": 11530,
+  "proxy_v1_u_025c_1o": 5482,
+  "proxy_v2_u_010c_4o": 8487,
+  "scope1_v2_cost_units": 8487.4,
+  "wall_ms": 31440.37,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new batch extends the driver range and shows smoothly decreasing incremental response, while the earlier batch is consistent with the near-linear low-input limit of a saturating law. The host should fit and verify each candidate against both batches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "73e69e0df60dd7c1c514cee4dad98d710c28b4c540c3201450b0d9a93ad16b57",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * u_x))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          100.0
+        ],
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth saturating exponential generalizes the initial near-linear mechanism across the observed domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly as u_x approaches zero.",
+          "regime": "u_x near zero"
+        },
+        {
+          "expected_behavior": "The response increases with a decreasing slope toward a finite plateau.",
+          "regime": "u_x above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "73e69e0df60dd7c1c514cee4dad98d710c28b4c540c3201450b0d9a93ad16b57",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * u_x)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          100.0
+        ],
+        "c0": [
+          -100.0,
+          100.0
+        ],
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating exponential with a fitted baseline accommodates a nonzero response at zero input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline as u_x approaches zero.",
+          "regime": "u_x near zero"
+        },
+        {
+          "expected_behavior": "The response increases with a decreasing slope toward a finite plateau.",
+          "regime": "u_x above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "73e69e0df60dd7c1c514cee4dad98d710c28b4c540c3201450b0d9a93ad16b57",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x / (1 + k1 * u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          100.0
+        ],
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational saturation law provides an alternative smooth generalization.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear near zero and approaches a plateau at large positive input.",
+          "regime": "u_x near zero and above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0b5c9cfd48aced9e4ff8a7c8fe912d8faf3c1a97d813195477cde4d0a05fb74b",
+  "started_at_utc": "2026-11-30T17:10:49.959718+00:00",
+  "ended_at_utc": "2026-11-30T17:11:20.437641+00:00"
+}

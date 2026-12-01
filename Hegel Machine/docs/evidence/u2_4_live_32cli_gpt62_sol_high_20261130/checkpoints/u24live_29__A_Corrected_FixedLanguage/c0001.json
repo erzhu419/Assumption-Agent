@@ -1,0 +1,102 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d0ebef4d69ca4ed99b42b8d6930ac1b9",
+  "run_id": "90b5cecfb024c0f7",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_29_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_90b5cecfb024c0f7_c0001_16zfp93y",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d0ebef4d69ca4ed99b42b8d6930ac1b9",
+      "attempt_uuid": "0a0f29732e8449dea51e824e194ec96a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_29_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "969f1455207c7aee5f0db3ebae091999081310403af903c3b793a17352fa0583",
+      "known_usage": {
+        "input_tokens": 9585,
+        "cached_input_tokens": 7552,
+        "output_tokens": 1030,
+        "scope1_v2_cost_units": 6908.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6908.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6d05b30413e447e7ae28b8b60bdfff644275ceb95e8d0d07ac0ab233218898b7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_29__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4fba697052e4033cded734680814a5ed6bd1308fc1b2596d25a0175e17463be3",
+  "mode": "live",
+  "prompt_tokens": 9585,
+  "uncached_prompt_tokens": 2033,
+  "cached_tokens": 7552,
+  "completion_tokens": 1030,
+  "total_tokens": 10615,
+  "proxy_v1_u_025c_1o": 4951,
+  "proxy_v2_u_010c_4o": 6908,
+  "scope1_v2_cost_units": 6908.2,
+  "wall_ms": 35380.74,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch for dom_0, with no historical batches or donor nodes. The response is nearly affine in n_p across the observed range, and the reported initial linear-fit RMSE of 0.00282 is well below the 0.035 tolerance. The rows do not show a clear need for curvature or an n_q term.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*n_p + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": -1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law in n_p explains this batch without an n_q term. The intercept matters: a proportional law would underpredict the smallest n_p values when calibrated to the upper end.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_p, changing n_q does not systematically shift the mean response.",
+          "regime": "Matched n_p values with varying n_q within the observed range"
+        },
+        {
+          "expected_behavior": "The response approaches the fitted intercept near zero and retains the same slope through the upper end of the observed range.",
+          "regime": "Measurements near n_p = 0 and near the upper observed endpoint"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "969f1455207c7aee5f0db3ebae091999081310403af903c3b793a17352fa0583",
+  "started_at_utc": "2026-11-30T15:40:24.089141+00:00",
+  "ended_at_utc": "2026-11-30T15:40:58.680122+00:00"
+}

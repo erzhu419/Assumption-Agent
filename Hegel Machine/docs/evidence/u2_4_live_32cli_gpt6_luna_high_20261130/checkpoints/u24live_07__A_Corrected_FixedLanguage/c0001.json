@@ -1,0 +1,113 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6f86f50e29f841df89882b8fab015a59",
+  "run_id": "e82d4c22e826542e",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_07_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e82d4c22e826542e_c0001_uqwpl1hy",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6f86f50e29f841df89882b8fab015a59",
+      "attempt_uuid": "8e1806e2727842e8af8df4c9c133d6ce",
+      "attempt_index": 1,
+      "evidence_id": "u24live_07_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f7b3ba6e9b931ab7ff870583ec40d9edf48f7ff905eb7804b466ac5198a05900",
+      "known_usage": {
+        "input_tokens": 9945,
+        "cached_input_tokens": 0,
+        "output_tokens": 1943,
+        "scope1_v2_cost_units": 17717.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17717.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "63bee9c0bce5391b0bddc5ab49213ba729543519bbddd5396ee30f961f46627d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_07__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2038bd73f6ae7b3c941b8fa4ee69f3e3eab6b58bf89b35d3cc84d85b2ba168d7",
+  "mode": "live",
+  "prompt_tokens": 9945,
+  "uncached_prompt_tokens": 9945,
+  "cached_tokens": 0,
+  "completion_tokens": 1943,
+  "total_tokens": 11888,
+  "proxy_v1_u_025c_1o": 11888,
+  "proxy_v2_u_010c_4o": 17717,
+  "scope1_v2_cost_units": 17717.0,
+  "wall_ms": 47428.74,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has no active nodes and no historical batches to preserve. Across the observed range, y increases from near zero and levels off near 2.885, while r_w varies without an apparent effect. A Gompertz curve captures the delayed rise and saturation with a compact symbolic form; the nonnegative r_u guard covers the observed domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*exp(-B*exp(-k1*r_u))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "k1"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          20.0
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a Gompertz saturation law in r_u; variation in r_w does not materially affect y.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed r_u, changing r_w across its observed range should leave y approximately unchanged.",
+          "regime": "r_u within [0.15, 3.75], r_w within [-0.55, 0.59]"
+        },
+        {
+          "expected_behavior": "As r_u increases, y rises with an initially accelerating then decelerating slope and approaches A.",
+          "regime": "r_u increases beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f7b3ba6e9b931ab7ff870583ec40d9edf48f7ff905eb7804b466ac5198a05900",
+  "started_at_utc": "2026-11-30T17:15:59.055501+00:00",
+  "ended_at_utc": "2026-11-30T17:16:45.530810+00:00"
+}

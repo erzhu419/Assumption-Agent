@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "cf4d5d54a4f24da893fec5f24c1eb165",
+  "run_id": "192be7db3eeaaebf",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_192be7db3eeaaebf_c0003_k71otk9h",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cf4d5d54a4f24da893fec5f24c1eb165",
+      "attempt_uuid": "af3b21a3f995452aa5030f198c7383ef",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_02",
+      "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+      "request_sha256": "15bfafbcb63e378a5e7b98266f1ea6b985f042ebc51f6eea0506e98c921d9642",
+      "known_usage": {
+        "input_tokens": 11588,
+        "cached_input_tokens": 7552,
+        "output_tokens": 2007,
+        "scope1_v2_cost_units": 12819.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12819.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5cda8c4134e2faeefd2dbbb2a4bfd4729b3e195664c485bdfde006189cdfdc21",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_23__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b9eba5b62d042e7bde58c4bbe0daa10fdcd228327ddfce8ae422d654f02212f1",
+  "mode": "live",
+  "prompt_tokens": 11588,
+  "uncached_prompt_tokens": 4036,
+  "cached_tokens": 7552,
+  "completion_tokens": 2007,
+  "total_tokens": 13595,
+  "proxy_v1_u_025c_1o": 7931,
+  "proxy_v2_u_010c_4o": 12819,
+  "scope1_v2_cost_units": 12819.2,
+  "wall_ms": 87935.43,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The two historical domains remain explained by their active nodes. Neither donor captures the strong p_1 dependence at comparable p_0 in dom_2. The data suggest an approximately affine dependence of y/p_0 on p_1, with a modest decline in gain as p_0 increases. The portfolio tests the simplest interaction first, then smooth saturation, then a free zero-driver baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "p_0*(A + B*p_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Over the observed range, p_0 scales the response and p_1 modulates the gain approximately linearly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to p_1 is proportional to p_0.",
+          "regime": "Sweep p_1 at several fixed positive values of p_0."
+        },
+        {
+          "expected_behavior": "The response approaches zero, and the effect of p_1 vanishes.",
+          "regime": "Approach p_0 = 0 at fixed p_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "p_0*(A + B*p_1)/(1 + k1*p_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One saturation scale accounts for the decline in both baseline gain and p_1 sensitivity per unit p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive fitted k1, y/p_0 decreases with p_0; at larger p_0 the response bends toward a finite plateau.",
+          "regime": "Extend the p_0 sweep at fixed p_1 with positive response gain."
+        },
+        {
+          "expected_behavior": "The p_1 slope divided by p_0 decreases with p_0 by the same factor as the baseline gain per unit p_0.",
+          "regime": "Sweep p_1 at several fixed positive values of p_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + p_0*(A + B*p_1)/(1 + k1*p_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant background is allowed alongside the saturating response because no observations reach p_0 = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All response curves converge to the same intercept c0, independent of p_1.",
+          "regime": "Measure at p_0 = 0 across several values of p_1."
+        },
+        {
+          "expected_behavior": "Changing p_1 changes the gain but not the saturation scale.",
+          "regime": "Sweep p_0 at several fixed values of p_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "15bfafbcb63e378a5e7b98266f1ea6b985f042ebc51f6eea0506e98c921d9642",
+  "started_at_utc": "2026-11-30T17:34:26.316056+00:00",
+  "ended_at_utc": "2026-11-30T17:35:51.528437+00:00"
+}

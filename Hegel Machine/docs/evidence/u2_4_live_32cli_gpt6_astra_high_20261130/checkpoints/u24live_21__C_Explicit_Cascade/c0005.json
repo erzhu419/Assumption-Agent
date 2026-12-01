@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "0002820dbba5416e8cbd9832a6d062ad",
+  "run_id": "cf20e20040c96408",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "abc0d9916ab06eb90bae54b1348a0caa0c3a990fec758f17f4a5530f74cc849e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cf20e20040c96408_c0005_68v8wu_o",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0002820dbba5416e8cbd9832a6d062ad",
+      "attempt_uuid": "b0a500cda9464fc98362cb2e0eedab9a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_04",
+      "base_theory_sha256": "abc0d9916ab06eb90bae54b1348a0caa0c3a990fec758f17f4a5530f74cc849e",
+      "request_sha256": "b778e65a948ead6019f020940594a8a4cd1374163f3487894f58a434bea51a7d",
+      "known_usage": {
+        "input_tokens": 14561,
+        "cached_input_tokens": 7936,
+        "output_tokens": 3525,
+        "scope1_v2_cost_units": 21518.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21518.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "efa8fce1292afda4c28b4be9342da64598dec4f1632913c8b22aee16484a21df",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_21__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ce351567d540f15b3f33538c55b78bf348166819da7b568d44938de3f4379bfd",
+  "mode": "live",
+  "prompt_tokens": 14561,
+  "uncached_prompt_tokens": 6625,
+  "cached_tokens": 7936,
+  "completion_tokens": 3525,
+  "total_tokens": 18086,
+  "proxy_v1_u_025c_1o": 12134,
+  "proxy_v2_u_010c_4o": 21518,
+  "scope1_v2_cost_units": 21518.6,
+  "wall_ms": 129564.9,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The expanded driver range reveals a smooth maximum and decline, not evidence of a sharp boundary. These ranked alternatives retain the earlier near-linear limit and must be fitted against both dom_0 batches. The data do not establish a d_n effect or justify changing the validated mechanisms in other domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "abc0d9916ab06eb90bae54b1348a0caa0c3a990fec758f17f4a5530f74cc849e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m * exp(-k * d_m) / (1 + B * d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          20.0
+        ],
+        "k": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturation followed by exponential attenuation explains the smooth turnover; the historical linear fit is a small-driver approximation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "d_m approaches zero"
+        },
+        {
+          "expected_behavior": "The response peaks and then declines smoothly, independently of d_n.",
+          "regime": "Positive d_m spanning and exceeding the current range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "abc0d9916ab06eb90bae54b1348a0caa0c3a990fec758f17f4a5530f74cc849e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m * exp(-k * d_m) / (1 + B * d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          20.0
+        ],
+        "k": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same smooth saturation-and-attenuation law may require a baseline offset when fitted jointly to both batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than necessarily zero.",
+          "regime": "d_m approaches zero"
+        },
+        {
+          "expected_behavior": "After its maximum, the response declines toward c0.",
+          "regime": "Large positive d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "abc0d9916ab06eb90bae54b1348a0caa0c3a990fec758f17f4a5530f74cc849e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m / (1 + B * d_m + C * d_m**2 + D * d_m**3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "C",
+        "D"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          20.0
+        ],
+        "C": [
+          0.0,
+          20.0
+        ],
+        "D": [
+          1e-06,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative smooth inhibition law uses a positive cubic denominator to connect the initial linear regime to the observed declining tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately A * d_m and vanishes at zero.",
+          "regime": "Small positive d_m"
+        },
+        {
+          "expected_behavior": "The declining tail eventually scales as the inverse square of d_m, distinguishing it from exponential attenuation.",
+          "regime": "d_m sufficiently large for the cubic denominator term to dominate"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b778e65a948ead6019f020940594a8a4cd1374163f3487894f58a434bea51a7d",
+  "started_at_utc": "2026-11-30T17:48:20.506415+00:00",
+  "ended_at_utc": "2026-11-30T17:50:25.241498+00:00"
+}

@@ -1,0 +1,192 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "db4b77e22f13409bb50d26cc25f0791e",
+  "run_id": "b1423da31726984f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "32c320814e4423df1b713849f917ca1fe60d26649dc4112204210a7f6233d630",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b1423da31726984f_c0005_mr08soyx",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "db4b77e22f13409bb50d26cc25f0791e",
+      "attempt_uuid": "6bfaeb8cd77346e0a72d001df43495de",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_04",
+      "base_theory_sha256": "32c320814e4423df1b713849f917ca1fe60d26649dc4112204210a7f6233d630",
+      "request_sha256": "56912ac8ff9a3d0ff59b95f1d8d3ae28641aecd540f910b91273dc1633806615",
+      "known_usage": {
+        "input_tokens": 13699,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1538,
+        "scope1_v2_cost_units": 13169.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13169.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "40ea372810232d84d1903a14fffd1cba70ac17b34765968fc47f5c10460874d0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_11__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9c918cbdda0d6bcf4f5d985939516943bced4d8713028fa29b9809145c0e8a74",
+  "mode": "live",
+  "prompt_tokens": 13699,
+  "uncached_prompt_tokens": 6275,
+  "cached_tokens": 7424,
+  "completion_tokens": 1538,
+  "total_tokens": 15237,
+  "proxy_v1_u_025c_1o": 9669,
+  "proxy_v2_u_010c_4o": 13169,
+  "scope1_v2_cost_units": 13169.4,
+  "wall_ms": 33572.69,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response rises with b_u but is attenuated as b_v increases. The donor's linearly modulated saturation is a simple reuse candidate; reciprocal attenuation is a complementary nonlinear alternative suggested by the curvature across the five observations. The baseline variant tests whether the response vanishes at zero driver.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "32c320814e4423df1b713849f917ca1fe60d26649dc4112204210a7f6233d630",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_8"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response may share the saturating-driver mechanism with an amplitude modulated by the second feature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed b_u, the response varies approximately linearly with b_v.",
+          "regime": "Independent variation of b_v at fixed b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "32c320814e4423df1b713849f917ca1fe60d26649dc4112204210a7f6233d630",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*b_u/(sqrt(b_u**2+k1**2)*(1+k2*b_v))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates with b_u and is attenuated by a reciprocal function of b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero proportionally to b_u and saturates as b_u increases.",
+          "regime": "Fixed nonnegative b_v"
+        },
+        {
+          "expected_behavior": "The reciprocal response increases linearly with b_v.",
+          "regime": "Fixed positive b_u and nonnegative b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "32c320814e4423df1b713849f917ca1fe60d26649dc4112204210a7f6233d630",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+A*b_u/(sqrt(b_u**2+k1**2)*(1+k2*b_v))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reciprocal attenuation and saturating-driver law may have a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 as b_u approaches zero.",
+          "regime": "Fixed nonnegative b_v and small b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "56912ac8ff9a3d0ff59b95f1d8d3ae28641aecd540f910b91273dc1633806615",
+  "started_at_utc": "2026-11-30T17:09:28.904421+00:00",
+  "ended_at_utc": "2026-11-30T17:10:01.588726+00:00"
+}

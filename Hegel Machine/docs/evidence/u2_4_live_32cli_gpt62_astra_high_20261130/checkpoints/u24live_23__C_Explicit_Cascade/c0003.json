@@ -1,0 +1,224 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "bc4161d99d8b4f78ba84012ea6d31a6c",
+  "run_id": "45303f2ea28cabbc",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_45303f2ea28cabbc_c0003_d3dmn2ml",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bc4161d99d8b4f78ba84012ea6d31a6c",
+      "attempt_uuid": "093d320f2e594b469de2ffa960b5d0bc",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_02",
+      "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+      "request_sha256": "d3832a5bd6eb598ba7ba6b81b5e74b01b78a4ca44765ae89d2abfe669ca0530c",
+      "known_usage": {
+        "input_tokens": 12257,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2333,
+        "scope1_v2_cost_units": 13985.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13985.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ae2f388a7a3ae72b70b70dc2ca77a33f6308ce59643f5efe4ff39b82233b0642",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_23__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b9eba5b62d042e7bde58c4bbe0daa10fdcd228327ddfce8ae422d654f02212f1",
+  "mode": "live",
+  "prompt_tokens": 12257,
+  "uncached_prompt_tokens": 3809,
+  "cached_tokens": 8448,
+  "completion_tokens": 2333,
+  "total_tokens": 14590,
+  "proxy_v1_u_025c_1o": 8254,
+  "proxy_v2_u_010c_4o": 13985,
+  "scope1_v2_cost_units": 13985.8,
+  "wall_ms": 68836.56,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "A one-driver donor misses a matched comparison in dom_2: near p_0 = 0.15, y/p_0 is about 5.8 at p_1 = 0.42 but 11.5 at p_1 = 2.07. The bilinear candidate captures that difference without an offset. There is also evidence of curvature: at nearly fixed p_1 = 2.07, y/p_0 falls from 12.6 to 11.5 as p_0 rises from 0.062 to 0.153. The two saturation candidates explain both comparisons and make distinct predictions at larger inputs. Their near-linear limits are plausible for the earlier domains, but neither candidate requires changing those domains or assuming they share the p_1 effect.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "p_0 * (A + B * p_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, p_1 changes the slope of the response to p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling p_0 doubles the response and doubles the response difference between the two p_1 levels.",
+          "regime": "Vary p_0 at two fixed p_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * p_1) * c_rational_sat(k1 * p_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational saturation curve accounts for the decline in response per unit p_0, while p_1 sets its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches half its plateau at the same p_0 for every p_1. Beyond that point the remaining gap to the plateau decays inversely with 1 + k1*p_0.",
+          "regime": "Extend p_0 at several fixed p_1 levels."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rational_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * p_1) * c_exp_sat(k1 * p_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          40.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative with the same zero-input limit is exponential saturation with a p_1-dependent amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments have a constant ratio below one. The ratio is independent of p_1, unlike the increment magnitude.",
+          "regime": "Increase p_0 in equal steps at fixed p_1."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d3832a5bd6eb598ba7ba6b81b5e74b01b78a4ca44765ae89d2abfe669ca0530c",
+  "started_at_utc": "2026-11-30T17:02:26.170965+00:00",
+  "ended_at_utc": "2026-11-30T17:03:33.345965+00:00"
+}

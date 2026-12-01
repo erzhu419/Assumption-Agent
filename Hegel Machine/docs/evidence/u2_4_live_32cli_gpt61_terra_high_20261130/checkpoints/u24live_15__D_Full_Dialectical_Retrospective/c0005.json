@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "6193c19a521949abbe77d6736349f41c",
+  "run_id": "abe41f18dcdeeaee",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "40f1e2d3d93398f199abfc005adabf29f23ef5d0d57c8ddba532f6a52092d170",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_abe41f18dcdeeaee_c0005_00u13el0",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6193c19a521949abbe77d6736349f41c",
+      "attempt_uuid": "ee6e9f2fe23f448ba251f539d8246622",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_04",
+      "base_theory_sha256": "40f1e2d3d93398f199abfc005adabf29f23ef5d0d57c8ddba532f6a52092d170",
+      "request_sha256": "02b8280d67feb832f19f679511965bcdc966d2d4e347bcb2c5523f5a59cbeb52",
+      "known_usage": {
+        "input_tokens": 14531,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1596,
+        "scope1_v2_cost_units": 13772.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13772.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4f9ad4250e0e340028903b492f44eb2b6263f1b88162c7516d9e86b768d9aa07",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_15__D_Full_Dialectical_Retrospective/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f143e2e40e5e7503657a9af91a9dfb66e0006e6b18d7f6ee1cf775c7cae27d38",
+  "mode": "live",
+  "prompt_tokens": 14531,
+  "uncached_prompt_tokens": 6595,
+  "cached_tokens": 7936,
+  "completion_tokens": 1596,
+  "total_tokens": 16127,
+  "proxy_v1_u_025c_1o": 10175,
+  "proxy_v2_u_010c_4o": 13772,
+  "scope1_v2_cost_units": 13772.6,
+  "wall_ms": 35346.24,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain is sparsely sampled. The existing two-input concept provides a transferable pulse with modulation, although the observations suggest attenuation rather than its established positive modulation. The alternatives retain the validated single-input pulse and test two parsimonious attenuation laws without altering historical domain explanations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "40f1e2d3d93398f199abfc005adabf29f23ef5d0d57c8ddba532f6a52092d170",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_13"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing modulated pulse mechanism transfers to the new domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A transferred modulated pulse should explain all five observations within tolerance.",
+          "regime": "Observed ranges of r_u and r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "40f1e2d3d93398f199abfc005adabf29f23ef5d0d57c8ddba532f6a52092d170",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(r_u) / (1 + k1 * r_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established pulse shape is attenuated by a saturating dependence on r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with r_u and decreases as r_w increases at fixed positive r_u.",
+          "regime": "Nonnegative r_u and r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "40f1e2d3d93398f199abfc005adabf29f23ef5d0d57c8ddba532f6a52092d170",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(r_u) * exp(-k1 * r_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established pulse shape is attenuated exponentially by r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive r_u, the response declines exponentially with r_w.",
+          "regime": "Nonnegative r_u and r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "02b8280d67feb832f19f679511965bcdc966d2d4e347bcb2c5523f5a59cbeb52",
+  "started_at_utc": "2026-11-30T17:10:36.382057+00:00",
+  "ended_at_utc": "2026-11-30T17:11:10.781901+00:00"
+}

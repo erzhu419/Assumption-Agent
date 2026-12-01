@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "9cd5686d05e040c4b638692b2debfd75",
+  "run_id": "1297a386ad49ad44",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "d8889afad32060c3a0486c481734337f5ed05cb51b7f3339855df0a28c44fce4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1297a386ad49ad44_c0002_1vp3_aax",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9cd5686d05e040c4b638692b2debfd75",
+      "attempt_uuid": "dfa346aeb2cb4d53a9ef68716af38af5",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_01",
+      "base_theory_sha256": "d8889afad32060c3a0486c481734337f5ed05cb51b7f3339855df0a28c44fce4",
+      "request_sha256": "f6251d1d0bcda6691c07517beee3aef9e8f24a1e990e518a69f0710e24b8ea8d",
+      "known_usage": {
+        "input_tokens": 11802,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1028,
+        "scope1_v2_cost_units": 8310.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8310.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "02106efb1c98c76f7da04ee39c3c2a16a1a69d50401aec1fa19c68a4ee641eb8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_09__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "eb84b3951ea8ef3e0500a8684df166104745bb1e815efa1c27ab6cd5efb6ae0c",
+  "mode": "live",
+  "prompt_tokens": 11802,
+  "uncached_prompt_tokens": 3354,
+  "cached_tokens": 8448,
+  "completion_tokens": 1028,
+  "total_tokens": 12830,
+  "proxy_v1_u_025c_1o": 6494,
+  "proxy_v2_u_010c_4o": 8310,
+  "scope1_v2_cost_units": 8310.8,
+  "wall_ms": 66493.74,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Direct unification is the simplest test: both responses rise steeply, peak near the same driver value, and decline gradually, although dom_1 has the higher peak. The reusable operator tests whether the functional form transfers even if the rates differ. Substituting k1*p_0 and k2*p_0 into its two inputs and multiplying by A recovers the validated dom_0 law exactly.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d8889afad32060c3a0486c481734337f5ed05cb51b7f3339855df0a28c44fce4",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_3"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The donor's rise-and-decay law transfers to dom_1, with c_1 playing the role of p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks near c_1 = 1.7 and then declines, regardless of c_0.",
+          "regime": "dom_1, across the observed c_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d8889afad32060c3a0486c481734337f5ed05cb51b7f3339855df0a28c44fce4",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_pulse(k1*c_1,k2*c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains can use the same pulse shape without requiring equal amplitudes or rates. The two inputs are the driver scaled by the rise rate and by the decay rate, respectively.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A*k1, independent of c_0.",
+          "regime": "c_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "After the unique peak at log1p(k1/k2)/k1, the response decreases and its logarithmic slope approaches -k2.",
+          "regime": "c_1 increases beyond the peak"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f6251d1d0bcda6691c07517beee3aef9e8f24a1e990e518a69f0710e24b8ea8d",
+  "started_at_utc": "2026-11-30T16:37:31.923845+00:00",
+  "ended_at_utc": "2026-11-30T16:38:36.641335+00:00"
+}

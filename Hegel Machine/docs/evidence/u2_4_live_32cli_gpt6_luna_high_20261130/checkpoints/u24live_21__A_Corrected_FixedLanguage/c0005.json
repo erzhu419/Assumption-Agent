@@ -1,0 +1,147 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "d7617ca420b543e980b04068e9ee0bf4",
+  "run_id": "98f0152b942d3cb5",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "a2638408dd424b7487da2cd1eb2e930b1117ee535a0a84d9a15fdb876a65e887",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_98f0152b942d3cb5_c0005_k2b8evi4",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d7617ca420b543e980b04068e9ee0bf4",
+      "attempt_uuid": "7d94e62aca414833b995994e2dfd2394",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_04",
+      "base_theory_sha256": "a2638408dd424b7487da2cd1eb2e930b1117ee535a0a84d9a15fdb876a65e887",
+      "request_sha256": "28ff4eaee08bb7cf8b409d9118d59904055c01f28e8bec4b01711df740508337",
+      "known_usage": {
+        "input_tokens": 13349,
+        "cached_input_tokens": 7424,
+        "output_tokens": 2059,
+        "scope1_v2_cost_units": 14903.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14903.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3da10c76cf09b6343d6b3efcce5cfbb71a50a0ce6afd5610805461b0235c1600",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_21__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ce351567d540f15b3f33538c55b78bf348166819da7b568d44938de3f4379bfd",
+  "mode": "live",
+  "prompt_tokens": 13349,
+  "uncached_prompt_tokens": 5925,
+  "cached_tokens": 7424,
+  "completion_tokens": 2059,
+  "total_tokens": 15408,
+  "proxy_v1_u_025c_1o": 9840,
+  "proxy_v2_u_010c_4o": 14903,
+  "scope1_v2_cost_units": 14903.4,
+  "wall_ms": 43406.14,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 observations cover only small d_m and are consistent with a near-linear limiting behavior, while the current batch extends d_m substantially and exhibits a clear rise followed by decline. A smooth generalized response can account for both regimes without imposing a sharp boundary; d_n varies without an evident systematic relationship to the response.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a2638408dd424b7487da2cd1eb2e930b1117ee535a0a84d9a15fdb876a65e887",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m * exp(-k * d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth saturating-then-decaying response in d_m explains the low-range historical data and the current extended range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For small positive d_m, y is approximately proportional to d_m; over the observed larger range, y rises to a maximum and then declines.",
+          "regime": "d_m from the historical range through the current maximum"
+        },
+        {
+          "expected_behavior": "Changing d_n at fixed d_m has no systematic effect on y.",
+          "regime": "observed d_n range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a2638408dd424b7487da2cd1eb2e930b1117ee535a0a84d9a15fdb876a65e887",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m * exp(-k * d_m**p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          10.0
+        ],
+        "p": [
+          0.1,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A generalized power-shaped exponential response allows the decay rate to change across the observed d_m range while retaining a near-linear low-d_m limit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For small positive d_m, y is approximately proportional to d_m; at larger d_m, y rises and then decays, potentially at a different rate than a simple exponential.",
+          "regime": "d_m from the historical range through the current maximum"
+        },
+        {
+          "expected_behavior": "Changing d_n at fixed d_m has no systematic effect on y.",
+          "regime": "observed d_n range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "28ff4eaee08bb7cf8b409d9118d59904055c01f28e8bec4b01711df740508337",
+  "started_at_utc": "2026-11-30T17:22:49.009822+00:00",
+  "ended_at_utc": "2026-11-30T17:23:31.289030+00:00"
+}

@@ -1,0 +1,100 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "ceb95d840c124415a9f70762ce376e8a",
+  "run_id": "fd72ca24bdcd6aa1",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "6d8ecedf38531108030364cc7cdbb069e4f7a97c4f99923960938aa88c1f1cae",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fd72ca24bdcd6aa1_c0002_3loev5fg",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ceb95d840c124415a9f70762ce376e8a",
+      "attempt_uuid": "bc12a1b5ffdc4e86b7b6a9ffb3dc1aa5",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_01",
+      "base_theory_sha256": "6d8ecedf38531108030364cc7cdbb069e4f7a97c4f99923960938aa88c1f1cae",
+      "request_sha256": "6ea4e3ffb508742a01e5daad33baa0de18e09fb31807da753f4c71fba18a462e",
+      "known_usage": {
+        "input_tokens": 10091,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2056,
+        "scope1_v2_cost_units": 11172.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11172.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dc055b249debe48a35e3f4f88ad11a0451463e9fb357461b4a193317f1e7718d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_18__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b8d162a26cb24cdfb7476f622be4a5c143e2b75138b2015dc959467bbcd9dd06",
+  "mode": "live",
+  "prompt_tokens": 10091,
+  "uncached_prompt_tokens": 2155,
+  "cached_tokens": 7936,
+  "completion_tokens": 2056,
+  "total_tokens": 12147,
+  "proxy_v1_u_025c_1o": 6195,
+  "proxy_v2_u_010c_4o": 11172,
+  "scope1_v2_cost_units": 11172.6,
+  "wall_ms": 43301.15,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The existing linear mechanism fits the low-k_a prefix but fails in the extended range, where the response is clearly concave. A saturating exponential is a compact smooth law that can account for both the earlier near-linear regime and the observed flattening without introducing a sharp boundary or a nonzero offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6d8ecedf38531108030364cc7cdbb069e4f7a97c4f99923960938aa88c1f1cae",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating exponential response explains the full dom_0 history, including the newly observed higher k_a range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases with k_a and gradually flattens at larger values.",
+          "regime": "Across the observed k_a range from 0.05 to 0.92."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6ea4e3ffb508742a01e5daad33baa0de18e09fb31807da753f4c71fba18a462e",
+  "started_at_utc": "2026-11-30T17:20:53.040150+00:00",
+  "ended_at_utc": "2026-11-30T17:21:34.029895+00:00"
+}

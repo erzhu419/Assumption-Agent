@@ -1,0 +1,198 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "5c025a53134f41d38f4ea55abac152ff",
+  "run_id": "d6af0e11cf3ab36f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_31_obs_02",
+  "step_index": 2,
+  "domain": "dom_1",
+  "base_theory_sha256": "cad081f79fc397d3a212a8bddc949036715bbc19440d4aad40aca075d817a76c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d6af0e11cf3ab36f_c0003_78vpwu7p",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5c025a53134f41d38f4ea55abac152ff",
+      "attempt_uuid": "50d3ca4d31104881b6abb9744e1edd56",
+      "attempt_index": 1,
+      "evidence_id": "u24live_31_obs_02",
+      "base_theory_sha256": "cad081f79fc397d3a212a8bddc949036715bbc19440d4aad40aca075d817a76c",
+      "request_sha256": "7cc0843a8f1f28088fc1709f1b4d35f8c51022abea3f84be9836380f7fc300f2",
+      "known_usage": {
+        "input_tokens": 11691,
+        "cached_input_tokens": 7552,
+        "output_tokens": 1562,
+        "scope1_v2_cost_units": 11142.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11142.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "828698ea992fece36d84dd56f88cb2f5e754804443e9267281574e4bc369e5b4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_31__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a9cc77732e9d1c0906c91f911cd18ebcbe45130a6a428c1301bd6f0b72183abf",
+  "mode": "live",
+  "prompt_tokens": 11691,
+  "uncached_prompt_tokens": 4139,
+  "cached_tokens": 7552,
+  "completion_tokens": 1562,
+  "total_tokens": 13253,
+  "proxy_v1_u_025c_1o": 7589,
+  "proxy_v2_u_010c_4o": 11142,
+  "scope1_v2_cost_units": 11142.2,
+  "wall_ms": 37181.91,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1, the response rises approximately quadratically at low q_n and levels off near 2.96. The negative log of the fractional gap to that plateau is approximately proportional to q_n squared before plateau noise dominates. Neither dom_0 donor matches this shape: its low-range node is linear and its high-range branch declines. The candidates therefore leave both historical dom_0 branches unchanged and fit one smooth law across the observed dom_1 range.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cad081f79fc397d3a212a8bddc949036715bbc19440d4aad40aca075d817a76c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k * q_n**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-baseline Gaussian saturation law in q_n explains the rise and plateau without using q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically, with zero initial slope.",
+          "regime": "q_n approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A from below, and changing q_m at fixed q_n has no systematic effect.",
+          "regime": "High q_n with independently varied q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "cad081f79fc397d3a212a8bddc949036715bbc19440d4aad40aca075d817a76c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k * q_n**2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation law with a free baseline tests whether the low-end response extrapolates to a nonzero value.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 with zero initial slope.",
+          "regime": "q_n near zero"
+        },
+        {
+          "expected_behavior": "The response tends to c0 + A.",
+          "regime": "q_n beyond the observed plateau onset"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "cad081f79fc397d3a212a8bddc949036715bbc19440d4aad40aca075d817a76c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k * q_n**p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          3.0
+        ],
+        "p": [
+          1.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free power tests whether the approach to saturation departs systematically from the quadratic law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response scales as q_n raised to p, rather than necessarily as q_n squared.",
+          "regime": "Positive q_n below the observed range"
+        },
+        {
+          "expected_behavior": "The log of the gap to the fitted plateau is linear in q_n raised to p.",
+          "regime": "Intermediate q_n before the plateau gap is obscured by noise"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7cc0843a8f1f28088fc1709f1b4d35f8c51022abea3f84be9836380f7fc300f2",
+  "started_at_utc": "2026-11-30T17:38:22.142962+00:00",
+  "ended_at_utc": "2026-11-30T17:38:58.387901+00:00"
+}

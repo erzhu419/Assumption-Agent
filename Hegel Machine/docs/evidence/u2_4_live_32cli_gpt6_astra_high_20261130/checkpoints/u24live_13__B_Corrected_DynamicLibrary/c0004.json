@@ -1,0 +1,175 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "7328baa859d84f4db14e9336c7aff254",
+  "run_id": "9d29c44df778a404",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "a567775e85e1728b51ee96004173e00791f16741dbf7e0fe694a0ceefaa7b163",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9d29c44df778a404_c0004_xatgd9tm",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7328baa859d84f4db14e9336c7aff254",
+      "attempt_uuid": "5ddde481ab8f416c86d46d89f1fb4f8e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_03",
+      "base_theory_sha256": "a567775e85e1728b51ee96004173e00791f16741dbf7e0fe694a0ceefaa7b163",
+      "request_sha256": "ee0bf01ba571553fa7f32f39eede8419bd999c3915b62b64d1578f60b41cd1e1",
+      "known_usage": {
+        "input_tokens": 12950,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2343,
+        "scope1_v2_cost_units": 15179.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15179.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "032f5cddbb8a6bafb02f6fd717fde80d8cf78b15f67fe81e9103e5bec5c939ec",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_13__B_Corrected_DynamicLibrary/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c444a5c008ceed967ea4735a3e699ab375f881bfe1f966bcc58564f51d1ab5fa",
+  "mode": "live",
+  "prompt_tokens": 12950,
+  "uncached_prompt_tokens": 5014,
+  "cached_tokens": 7936,
+  "completion_tokens": 2343,
+  "total_tokens": 15293,
+  "proxy_v1_u_025c_1o": 9341,
+  "proxy_v2_u_010c_4o": 15179,
+  "scope1_v2_cost_units": 15179.6,
+  "wall_ms": 77994.09,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In both unexplained domains, dividing the observed response by the existing saturation approximately yields an affine function of the second driver. A reusable gain-modulated saturation addresses the historical debt and current observations while preserving the validated dom_0 and dom_1 laws. Their unmodulated form is recovered at zero modulation. No additive output offset or sharp regime boundary is indicated.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a567775e85e1728b51ee96004173e00791f16741dbf7e0fe694a0ceefaa7b163",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_modsat(f_1, k1 * f_2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing saturating response is multiplied by an affine gain controlled by f_2; f_0 is unnecessary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically at fixed f_2.",
+          "regime": "f_1 approaches zero"
+        },
+        {
+          "expected_behavior": "The response is affine in f_2 and independent of f_0.",
+          "regime": "Fixed f_1"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau whose height is affine in f_2.",
+          "regime": "Large positive f_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_modsat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a567775e85e1728b51ee96004173e00791f16741dbf7e0fe694a0ceefaa7b163",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_modsat(g_a, k1 * g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 observations follow the same gain-modulated saturation, with domain-specific coefficients.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response divided by c_01(g_a) is affine in g_b, with no remaining dependence on g_a.",
+          "regime": "Positive g_a throughout the historical range"
+        },
+        {
+          "expected_behavior": "The response approaches zero quadratically.",
+          "regime": "g_a approaches zero at fixed g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ee0bf01ba571553fa7f32f39eede8419bd999c3915b62b64d1578f60b41cd1e1",
+  "started_at_utc": "2026-11-30T17:43:20.506640+00:00",
+  "ended_at_utc": "2026-11-30T17:44:36.471504+00:00"
+}

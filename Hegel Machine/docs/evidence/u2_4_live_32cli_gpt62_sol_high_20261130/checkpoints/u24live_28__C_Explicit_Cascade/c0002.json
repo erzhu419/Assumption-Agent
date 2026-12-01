@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "607c7b0ec0d14907a61e2a2eac9dd304",
+  "run_id": "e4939f9d7b8ed49a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_28_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e4939f9d7b8ed49a_c0002_r826n1v_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "607c7b0ec0d14907a61e2a2eac9dd304",
+      "attempt_uuid": "2214730534ed4c0fa68cbdc9d6cc794e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_28_obs_01",
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "request_sha256": "87f9f94fc23c517c78c1fd6640bcfd6c863029d03430668120e07ddc3f3dea16",
+      "known_usage": {
+        "input_tokens": 11208,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2526,
+        "scope1_v2_cost_units": 13824.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13824.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fbbeb11036d3e0f50bb892a32013a3dffa2537a34e6245e74664b1a44e388de6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_28__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a68e411ed94ca387f0eec07db88902e592e0fe3afd7a72ab8df5b72bfc6c95c5",
+  "mode": "live",
+  "prompt_tokens": 11208,
+  "uncached_prompt_tokens": 2888,
+  "cached_tokens": 8320,
+  "completion_tokens": 2526,
+  "total_tokens": 13734,
+  "proxy_v1_u_025c_1o": 7494,
+  "proxy_v2_u_010c_4o": 13824,
+  "scope1_v2_cost_units": 13824.0,
+  "wall_ms": 61829.43,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical preview rises nearly linearly with m_0, while the new batch declines nearly linearly even at the largest m_0 values. The two trends extrapolate to a common turnover near m_0 = 1.7, and neither batch shows a clear need for m_1. A single continuous law is therefore preferable to a guarded exception. The historical intercept is small but matters at the lowest observed values, so the portfolio tests zero anchoring, a free baseline, and a rounded turnover. The public preview does not establish whether the peak is sharp or smooth.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*m_0 + B*(abs(m_0 - k1) - k1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.45,
+          1.9
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A continuous two-slope law with a single turnover can explain both batches. This version tests whether the response can be anchored at zero without exceeding either batch's tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly and approaches zero as m_0 approaches zero.",
+          "regime": "Below the turnover"
+        },
+        {
+          "expected_behavior": "The response declines approximately linearly through the largest observed m_0 values, with no jump at the turnover.",
+          "regime": "At and above the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*m_0 + B*abs(m_0 - k1)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.45,
+          1.9
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free baseline preserves the small intercept suggested by the early batch while retaining a single continuous turnover and a linear decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately affine, and a free baseline reduces systematic error at the smallest m_0 values relative to the zero-anchored model.",
+          "regime": "Below the turnover"
+        },
+        {
+          "expected_behavior": "Measurements around the turnover form a continuous peak with a sharp change in slope but no jump in response.",
+          "regime": "Near the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*m_0 + B*sqrt((m_0 - k1)**2 + k2**2)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.45,
+          1.9
+        ],
+        "k2": [
+          0.001,
+          0.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth turnover can connect the two nearly linear branches without imposing a sharp change in slope where the public preview does not resolve one.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Closely spaced measurements resolve a rounded peak with a continuous slope.",
+          "regime": "Near the turnover"
+        },
+        {
+          "expected_behavior": "The response is nearly linear on both sides, rising in the historical range and declining through the upper end of the current range.",
+          "regime": "Away from the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "87f9f94fc23c517c78c1fd6640bcfd6c863029d03430668120e07ddc3f3dea16",
+  "started_at_utc": "2026-11-30T15:53:48.892683+00:00",
+  "ended_at_utc": "2026-11-30T15:54:49.392820+00:00"
+}

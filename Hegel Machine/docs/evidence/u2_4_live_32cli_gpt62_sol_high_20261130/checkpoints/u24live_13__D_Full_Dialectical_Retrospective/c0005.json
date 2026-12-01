@@ -1,0 +1,266 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "2b67ff1c9cec498db5b5f6c5fb2ded21",
+  "run_id": "4d8de092ff7f6aca",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "fdd0810015b4c54b1236b7f57ce4e4f00a98ac62e1e2bcf42daf5487f5625f54",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4d8de092ff7f6aca_c0005_lvujhvu3",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2b67ff1c9cec498db5b5f6c5fb2ded21",
+      "attempt_uuid": "49804a7fc1d5415d8c2e3b1dc2eb5b0d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_04",
+      "base_theory_sha256": "fdd0810015b4c54b1236b7f57ce4e4f00a98ac62e1e2bcf42daf5487f5625f54",
+      "request_sha256": "943453f602bfa4ce770bbce8fd5e9a9ecee86a26854699726762ad53d6f2ecb1",
+      "known_usage": {
+        "input_tokens": 14375,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5269,
+        "scope1_v2_cost_units": 27963.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27963.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "55ba4ee363f293b562a3d6c7d901937de41a43dcb42b3802544fe288c6ececa6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_13__D_Full_Dialectical_Retrospective/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ccb1493296c6806cb2a03b75308ae2e235fcd5c8e4c9817af47f1f4745e32561",
+  "mode": "live",
+  "prompt_tokens": 14375,
+  "uncached_prompt_tokens": 6055,
+  "cached_tokens": 8320,
+  "completion_tokens": 5269,
+  "total_tokens": 19644,
+  "proxy_v1_u_025c_1o": 13404,
+  "proxy_v2_u_010c_4o": 27963,
+  "scope1_v2_cost_units": 27963.0,
+  "wall_ms": 118505.26,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, c_01(p_0) divided by the observed response is approximately affine and increasing in p_1. This supports divisive modulation rather than a direct affine transfer of dom_3's increasing gain. The smallest candidate reuses the validated gain shape; the next allows the modifier sensitivity to be fitted locally. The unresolved dom_2 preview instead supports the positive coupled gain, so it merits a separate transfer test. None of these hypotheses requires revising the concepts already validated on dom_0, dom_1, and dom_3.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "fdd0810015b4c54b1236b7f57ce4e4f00a98ac62e1e2bcf42daf5487f5625f54",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(p_0) / c_coupled(1, p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_4 retains the validated saturating driver response but uses the reciprocal of the coupled concept's modifier gain. Evaluating that gain at a fixed nonzero driver reference keeps the expression defined at p_0 = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed nonnegative p_1, the response starts at zero and rises toward a plateau as p_0 increases.",
+          "regime": "Driver sweep"
+        },
+        {
+          "expected_behavior": "At fixed positive p_0, the reciprocal response is affine in p_1 with a positive slope fixed relative to its intercept by the active coupled concept.",
+          "regime": "Modifier sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "fdd0810015b4c54b1236b7f57ce4e4f00a98ac62e1e2bcf42daf5487f5625f54",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(p_0) / (1 + k * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_4 has an affine denominator whose modifier sensitivity may differ from the positive gain in dom_3. Fit that sensitivity locally without changing either validated concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive p_0, c_01(p_0) divided by the response falls on one affine line in p_1 across driver levels.",
+          "regime": "Crossed driver and modifier sweep"
+        },
+        {
+          "expected_behavior": "The response vanishes quadratically at p_0 = 0; no additive baseline is needed.",
+          "regime": "Driver approaching zero at fixed nonnegative p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "fdd0810015b4c54b1236b7f57ce4e4f00a98ac62e1e2bcf42daf5487f5625f54",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_coupled(g_a, g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 preview is consistent with a positive output rescaling of the validated coupled concept. Test that transfer against the full unresolved batch without changing any donor parameters.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One positive scale multiplying c_coupled(g_a, g_b) explains the full batch within tolerance, with no systematic modifier-dependent residual.",
+          "regime": "Full historical dom_2 batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "fdd0810015b4c54b1236b7f57ce4e4f00a98ac62e1e2bcf42daf5487f5625f54",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Package divisive modulation as a reusable composition: take the validated saturating response and divide by the coupled gain at a fixed driver reference, with a fitted modifier scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At two positive driver levels, the ratio of responses is independent of modifier level and equals the ratio of the corresponding c_01 values.",
+          "regime": "Crossed driver and modifier sweep"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_divisive_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "A * c_01(__a0) / c_coupled(1, k * __a1)",
+        "parameter_names": [
+          "A",
+          "k"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "A": [
+            0.0,
+            30.0
+          ],
+          "k": [
+            0.0,
+            5.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1,
+          "c_coupled": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          },
+          {
+            "field": "__a1",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "943453f602bfa4ce770bbce8fd5e9a9ecee86a26854699726762ad53d6f2ecb1",
+  "started_at_utc": "2026-11-30T15:32:17.325717+00:00",
+  "ended_at_utc": "2026-11-30T15:34:14.025850+00:00"
+}

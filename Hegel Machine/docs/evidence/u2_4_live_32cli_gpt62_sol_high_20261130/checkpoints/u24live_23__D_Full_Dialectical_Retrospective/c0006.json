@@ -1,0 +1,217 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "a1a9ae58b45a48b4a663ad32b545519a",
+  "run_id": "6eb5fadf7d668896",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "50a3f4f761d89e14136cc75876caf0950243afb9ff77e768de2c405a0c59b25c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6eb5fadf7d668896_c0006_xyfx2oym",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a1a9ae58b45a48b4a663ad32b545519a",
+      "attempt_uuid": "7897c6eaeb484ed6aac05c74d5345f8f",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_04",
+      "base_theory_sha256": "50a3f4f761d89e14136cc75876caf0950243afb9ff77e768de2c405a0c59b25c",
+      "request_sha256": "8752028a7d8f8529243b67e815fb02a5b8eec0d9a530afc674f4f1cecaa6e2ed",
+      "known_usage": {
+        "input_tokens": 15604,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6066,
+        "scope1_v2_cost_units": 32380.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32380.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "702aae8c55586d8fd757bd97afe165c0ea342f02cdc2b65b38a96fb26f6362eb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_23__D_Full_Dialectical_Retrospective/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ff8c7516b9926e82dd5d82b4646d5188cf80a9472fc01d947393355b3128489b",
+  "mode": "live",
+  "prompt_tokens": 15604,
+  "uncached_prompt_tokens": 7284,
+  "cached_tokens": 8320,
+  "completion_tokens": 6066,
+  "total_tokens": 21670,
+  "proxy_v1_u_025c_1o": 15430,
+  "proxy_v2_u_010c_4o": 32380,
+  "scope1_v2_cost_units": 32380.0,
+  "wall_ms": 138426.92,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 points follow a near-linear rise, while the expanded range shows a smooth maximum and an approximately exponential tail. A saturating rise times exponential attenuation accounts for all three behaviors without a sharp boundary. The small-driver points support testing a zero baseline first; the offset alternative checks that assumption against both batches. The narrow dom_1 data are compatible with an output-rescaled rise but do not identify a turnover, so no domain merge is proposed. The transfer-validated explanations in dom_2 and dom_3 remain unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "50a3f4f761d89e14136cc75876caf0950243afb9ff77e768de2c405a0c59b25c",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * g_a)) * exp(-k2 * g_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation explains both batches of dom_0. The law is nearly linear at small g_a, has one peak, and decays at large g_a without using g_b or a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero, with initial slope A*k1.",
+          "regime": "Positive g_a below the historical range"
+        },
+        {
+          "expected_behavior": "There is one smooth maximum near the observed turnover around g_a = 1.4. Beyond the observed range the response keeps decreasing, with the log-response slope approaching -k2.",
+          "regime": "Across the turnover and beyond g_a = 5.88"
+        },
+        {
+          "expected_behavior": "Changing g_b alone does not systematically change the response.",
+          "regime": "Fixed g_a with varied g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "50a3f4f761d89e14136cc75876caf0950243afb9ff77e768de2c405a0c59b25c",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * g_a)) * exp(-k2 * g_a) + B",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant background is a testable alternative if the zero-baseline turnover leaves systematic residuals. The same background must account for both ends of the driver range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both limits approach the same fitted background B. Different limiting levels would falsify this form.",
+          "regime": "g_a approaching zero and g_a well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "50a3f4f761d89e14136cc75876caf0950243afb9ff77e768de2c405a0c59b25c",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_damped_rise(k1 * g_a, k2 * g_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ],
+        "k2": [
+          0.01,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The turnover can be expressed as exponential attenuation of the validated c_01 saturation mechanism at fixed modulation. This leaves c_01 unchanged and makes the turnover available for a separate transfer test in dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The near-linear rise gives way to one smooth maximum and then a declining tail, without a contribution from g_b.",
+          "regime": "Both historical and extended g_a ranges in dom_0"
+        },
+        {
+          "expected_behavior": "If the transfer hypothesis holds, the response should turn over at larger f_1 and follow the same rise-and-decay form after rescaling. A persistent plateau or continued rise would distinguish the domains.",
+          "regime": "dom_1 at f_1 well beyond its observed low-driver range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_damped_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(0, __a0) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8752028a7d8f8529243b67e815fb02a5b8eec0d9a530afc674f4f1cecaa6e2ed",
+  "started_at_utc": "2026-11-30T16:44:22.803636+00:00",
+  "ended_at_utc": "2026-11-30T16:46:38.727480+00:00"
+}

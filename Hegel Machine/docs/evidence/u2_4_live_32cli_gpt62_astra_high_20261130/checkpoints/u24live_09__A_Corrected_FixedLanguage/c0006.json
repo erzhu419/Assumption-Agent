@@ -1,0 +1,118 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "ad040da2a0fd4dda90e74ca0d92962ab",
+  "run_id": "389bf5588fe6924b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "e8dd18c74e3642783818aa9d2639f8d4c795355dab3350526bf2632dbabe1919",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_389bf5588fe6924b_c0006_fg0e8zpw",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ad040da2a0fd4dda90e74ca0d92962ab",
+      "attempt_uuid": "5ccc55d25b9c455aa39c09fedd886b18",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_04",
+      "base_theory_sha256": "e8dd18c74e3642783818aa9d2639f8d4c795355dab3350526bf2632dbabe1919",
+      "request_sha256": "f8c13dfd27ec7748623dc79756df6ae41b9ae20d6e443c3375e46a509c670e32",
+      "known_usage": {
+        "input_tokens": 14169,
+        "cached_input_tokens": 7680,
+        "output_tokens": 970,
+        "scope1_v2_cost_units": 11137.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11137.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f09859b8d893f90644fe44b831c888732a82cc94617fc0b1c887a90c3cf7f772",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_09__A_Corrected_FixedLanguage/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1e2007118db0220cce8dfb81cc535f017cff773e36e464083578fdb017b6bd33",
+  "mode": "live",
+  "prompt_tokens": 14169,
+  "uncached_prompt_tokens": 6489,
+  "cached_tokens": 7680,
+  "completion_tokens": 970,
+  "total_tokens": 15139,
+  "proxy_v1_u_025c_1o": 9379,
+  "proxy_v2_u_010c_4o": 11137,
+  "scope1_v2_cost_units": 11137.0,
+  "wall_ms": 74994.33,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Let f be the dom_2 rise-and-decay factor evaluated at n_p using the donor rates. In order of increasing n_q (0.30, 0.75, 1.25, 1.60, 2.00), f/y is approximately 0.242, 0.301, 0.365, 0.409, 0.461. It is the reciprocal amplitude, not the amplitude itself, that is nearly affine in n_q. This supports retaining the donor's driver dependence but testing a distinct modulation law in dom_4, leaving the validated domains unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e8dd18c74e3642783818aa9d2639f8d4c795355dab3350526bf2632dbabe1919",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)/(1+k3*n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ],
+        "k3": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, n_p controls the rise and decay, while n_q reduces the amplitude by a factor of 1/(1+k3*n_q) without moving the peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal response increases linearly with n_q; equal increments in n_q produce equal increments in 1/y.",
+          "regime": "Vary n_q at fixed positive n_p."
+        },
+        {
+          "expected_behavior": "Each curve starts at zero, peaks at the same n_p, and decays toward zero. The ratio of the two responses is constant for positive n_p.",
+          "regime": "Sweep n_p from zero past the peak at two fixed nonnegative values of n_q."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f8c13dfd27ec7748623dc79756df6ae41b9ae20d6e443c3375e46a509c670e32",
+  "started_at_utc": "2026-11-30T16:54:27.713254+00:00",
+  "ended_at_utc": "2026-11-30T16:55:41.109242+00:00"
+}

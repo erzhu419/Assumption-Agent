@@ -1,0 +1,268 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "cea1a8525a9a49ffb0d5028466e6f991",
+  "run_id": "ed06c6dde1e9ad23",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "1b4765530d2f91405caca5aa8ff6a300e6e442b005d47cf6e2035d0fbcaf9360",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ed06c6dde1e9ad23_c0002_pq3i616q",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cea1a8525a9a49ffb0d5028466e6f991",
+      "attempt_uuid": "a7c3aa44b7724645a4b9b31e3c457afb",
+      "attempt_index": 1,
+      "evidence_id": "u24live_01_obs_01",
+      "base_theory_sha256": "1b4765530d2f91405caca5aa8ff6a300e6e442b005d47cf6e2035d0fbcaf9360",
+      "request_sha256": "8de374a2556d62d7df992dd33eb2711520caa71af615f87529ae80f5120fc51a",
+      "known_usage": {
+        "input_tokens": 11906,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2780,
+        "scope1_v2_cost_units": 15538.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15538.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0ce00899797eb0376b220695df5f3d082662918904a3c92d4cd5a97b8bfddb37",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_01__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9ea5d12db037ecbf8093283c5ff0808e02807e6ac259a40e0ae57d5183c51251",
+  "mode": "live",
+  "prompt_tokens": 11906,
+  "uncached_prompt_tokens": 3586,
+  "cached_tokens": 8320,
+  "completion_tokens": 2780,
+  "total_tokens": 14686,
+  "proxy_v1_u_025c_1o": 8446,
+  "proxy_v2_u_010c_4o": 15538,
+  "scope1_v2_cost_units": 15538.0,
+  "wall_ms": 63389.6,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response falls with v_b, bottoms out near 1.6\u20131.8, then recovers. The sign-reversed shape resembles the existing dom_0 peak; the low-v_b observations motivate fitting a baseline rather than forcing a zero intercept. Test transfer first, then compare a fixed fourth-power denominator with a free exponent. The reusable kernel also represents the existing dom_0 formula exactly after rescaling its amplitude. Neither batch establishes the far-tail behavior, which remains an extrapolation to test.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1b4765530d2f91405caca5aa8ff6a300e6e442b005d47cf6e2035d0fbcaf9360",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_3"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 rise-and-decay law transfers to dom_1 with v_b as the driver. Transfer is plausible at the level of shape, but requires reversing the response sign and allowing a different baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After accounting for response sign and baseline, the transferred curve has one maximum and reproduces the recovery in dom_1 without worsening the historical dom_0 fit.",
+          "regime": "Both domains over their observed driver ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1b4765530d2f91405caca5aa8ff6a300e6e442b005d47cf6e2035d0fbcaf9360",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 - A * v_b / (1 + K * v_b)**4",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "K"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "K": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative linear drive suppressed by a fourth-power denominator, plus a fitted baseline, gives a single trough without a free shape exponent.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 with initial slope -A.",
+          "regime": "v_b approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response reaches its only minimum at v_b = 1/(3*K) and then rises toward c0, with the deviation from c0 eventually decaying as v_b**(-3).",
+          "regime": "Near the trough and beyond it"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1b4765530d2f91405caca5aa8ff6a300e6e442b005d47cf6e2035d0fbcaf9360",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * v_b / (1 + K * v_b)**M",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "M"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "K": [
+          0.02,
+          2.0
+        ],
+        "M": [
+          1.1,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fit the donor's algebraic peak family directly in dom_1, allowing a signed amplitude, a baseline, and a free exponent to account for differences in trough width and recovery.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The trough occurs at v_b = 1/(K*(M-1)); its location and the recovery must both be explained by the same K and M.",
+          "regime": "Observed decline and recovery"
+        },
+        {
+          "expected_behavior": "Changing v_a alone leaves the predicted response unchanged.",
+          "regime": "Fixed v_b with varying v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1b4765530d2f91405caca5aa8ff6a300e6e442b005d47cf6e2035d0fbcaf9360",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_algebraic_peak(K * v_b, M)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "M"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "K": [
+          0.02,
+          2.0
+        ],
+        "M": [
+          1.1,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor out the normalized algebraic peak kernel. Positive amplitude gives the dom_0 peak, while negative amplitude and a fitted baseline give the dom_1 trough.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the baseline and dividing by the signed amplitude, each domain follows z/(1+z)**M at its scaled driver z, with a maximum at z = 1/(M-1).",
+          "regime": "Normalized driver and response in each domain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_algebraic_peak",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0)**__a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          },
+          {
+            "field": "__a1",
+            "op": ">",
+            "value": 1
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8de374a2556d62d7df992dd33eb2711520caa71af615f87529ae80f5120fc51a",
+  "started_at_utc": "2026-11-30T17:28:19.325016+00:00",
+  "ended_at_utc": "2026-11-30T17:29:20.891153+00:00"
+}

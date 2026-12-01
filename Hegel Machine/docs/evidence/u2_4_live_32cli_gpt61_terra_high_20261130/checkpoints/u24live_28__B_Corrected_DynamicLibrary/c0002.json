@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "6324bf4e71164a8f9b53db680c29479a",
+  "run_id": "1e9f6398d1f863f5",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_28_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1e9f6398d1f863f5_c0002_t6dss0nk",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6324bf4e71164a8f9b53db680c29479a",
+      "attempt_uuid": "14f2e69215ce40b6abd8508901489252",
+      "attempt_index": 1,
+      "evidence_id": "u24live_28_obs_01",
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "request_sha256": "87f9f94fc23c517c78c1fd6640bcfd6c863029d03430668120e07ddc3f3dea16",
+      "known_usage": {
+        "input_tokens": 10927,
+        "cached_input_tokens": 7936,
+        "output_tokens": 852,
+        "scope1_v2_cost_units": 7192.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7192.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8178dccf4c2dba166fcda2d417687692b7561abdc0422a7bff8402579d3fe8c1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_28__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a68e411ed94ca387f0eec07db88902e592e0fe3afd7a72ab8df5b72bfc6c95c5",
+  "mode": "live",
+  "prompt_tokens": 10927,
+  "uncached_prompt_tokens": 2991,
+  "cached_tokens": 7936,
+  "completion_tokens": 852,
+  "total_tokens": 11779,
+  "proxy_v1_u_025c_1o": 5827,
+  "proxy_v2_u_010c_4o": 7192,
+  "scope1_v2_cost_units": 7192.6,
+  "wall_ms": 21007.36,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical response is approximately linear and increasing, while the extended driver range shows an approximately linear decrease. A continuous broken line tests whether one threshold law can account for both regimes; the offset-free version is offered first, followed by a version that accommodates the historical intercept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * m_0 + B * (abs(m_0 - k1) - k1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A continuous change of slope near the observed regime transition explains both batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly before the fitted breakpoint and decreases approximately linearly afterward.",
+          "regime": "Across the fitted breakpoint in m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * m_0 + B * abs(m_0 - k1) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A continuous broken-line law with an offset explains both batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is continuous at the fitted breakpoint, with different slopes on its two sides.",
+          "regime": "Across the fitted breakpoint in m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "87f9f94fc23c517c78c1fd6640bcfd6c863029d03430668120e07ddc3f3dea16",
+  "started_at_utc": "2026-11-30T17:13:37.557512+00:00",
+  "ended_at_utc": "2026-11-30T17:13:58.564919+00:00"
+}

@@ -1,0 +1,109 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "677f7ffbda644ebc9441f1cc0bb41260",
+  "run_id": "332aada19d361dba",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_03_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "1602bc6cbc94c370c98951e63b01abe2a26e2bc5f8fc3d5899ebd9bf7d91c8c1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_332aada19d361dba_c0002_kp9sd3_t",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "677f7ffbda644ebc9441f1cc0bb41260",
+      "attempt_uuid": "7cd2faafa5c842f794bcc375a82df4ea",
+      "attempt_index": 1,
+      "evidence_id": "u24live_03_obs_01",
+      "base_theory_sha256": "1602bc6cbc94c370c98951e63b01abe2a26e2bc5f8fc3d5899ebd9bf7d91c8c1",
+      "request_sha256": "3c719ff011300ad4e8549c2c446fc3f9bdba6c34a4970fc08a545ce8d6fc2626",
+      "known_usage": {
+        "input_tokens": 11178,
+        "cached_input_tokens": 0,
+        "output_tokens": 1117,
+        "scope1_v2_cost_units": 15646.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15646.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2d1f6cdeaab309fb22c17c82d37dbe1011093384f8184f4982ab16306b3f0810",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_03__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "aafde35842a6324ff829aca3e0f8a1581601d0eec9ae2bb2729f0e05e6c0075c",
+  "mode": "live",
+  "prompt_tokens": 11178,
+  "uncached_prompt_tokens": 11178,
+  "cached_tokens": 0,
+  "completion_tokens": 1117,
+  "total_tokens": 12295,
+  "proxy_v1_u_025c_1o": 12295,
+  "proxy_v2_u_010c_4o": 15646,
+  "scope1_v2_cost_units": 15646.0,
+  "wall_ms": 197981.17,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show saturation, but the dom_0 donor cannot change sign at positive driver values. In dom_1, even predicting zero for the first two negative observations would contribute an RMSE of 0.052 over all 40 rows, already above tolerance. A dom_1 offset permits the observed crossing while retaining the donor\u2019s squared-driver dependence and leaving the verified dom_0 law unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1602bc6cbc94c370c98951e63b01abe2a26e2bc5f8fc3d5899ebd9bf7d91c8c1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0+A*(1-exp(-k1*q_n**2))",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1 the response rises from a negative baseline, and its gap to the plateau decays exponentially in q_n squared.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 < 0 with zero slope; its rise above c0 is proportional to q_n squared to leading order.",
+          "regime": "q_n approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A from below. Equal increments in q_n squared reduce the remaining gap by the same factor, independent of q_m.",
+          "regime": "Positive q_n across the rise and into saturation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3c719ff011300ad4e8549c2c446fc3f9bdba6c34a4970fc08a545ce8d6fc2626",
+  "started_at_utc": "2026-11-30T16:21:29.622806+00:00",
+  "ended_at_utc": "2026-11-30T16:24:42.056883+00:00"
+}

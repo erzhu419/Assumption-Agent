@@ -1,0 +1,155 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "1bd9e02254134307af3abb8a0231833d",
+  "run_id": "22cce8030316eaac",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_29_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "2d46bafc2f7545386779f08be806bb932ff92ba3c2f316a9c71e3dde4d9dafa6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_22cce8030316eaac_c0002_ysl_fipi",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1bd9e02254134307af3abb8a0231833d",
+      "attempt_uuid": "45e63375d0a44e9aba48d5f7bcb338b7",
+      "attempt_index": 1,
+      "evidence_id": "u24live_29_obs_01",
+      "base_theory_sha256": "2d46bafc2f7545386779f08be806bb932ff92ba3c2f316a9c71e3dde4d9dafa6",
+      "request_sha256": "4d20b8544c4241ed4c77fdbadb1acbe5bc64b8b69b8c3b3aecd36c14e1e910a7",
+      "known_usage": {
+        "input_tokens": 10912,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1254,
+        "scope1_v2_cost_units": 8785.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8785.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9fdb7a71665e5ef1752ec265808de9788ee075c4395dc8153cb05cfda76c83c2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_29__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "013678d90da5d053fba8857973b194a3d3fea356df2efe5a2db62ad30d9b70b9",
+  "mode": "live",
+  "prompt_tokens": 10912,
+  "uncached_prompt_tokens": 2976,
+  "cached_tokens": 7936,
+  "completion_tokens": 1254,
+  "total_tokens": 12166,
+  "proxy_v1_u_025c_1o": 6214,
+  "proxy_v2_u_010c_4o": 8785,
+  "scope1_v2_cost_units": 8785.6,
+  "wall_ms": 42533.91,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Historical data show an almost linear increase, whereas the extended driver range shows an almost linear decrease. A single turning-point law can explain both without separate guarded mechanisms. The offset is retained because the historical near-zero extrapolation is nonzero. The simpler hinge is ranked first; the smooth alternative tests whether rounding is compatible with all observations. Sampling near the inferred turnover is needed to distinguish them.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2d46bafc2f7545386779f08be806bb932ff92ba3c2f316a9c71e3dde4d9dafa6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*n_p + B*(n_p-k+abs(n_p-k))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.85,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A continuous two-slope law explains both the historical increase and the newly observed decrease.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases approximately linearly with n_p.",
+          "regime": "n_p below the fitted turning point"
+        },
+        {
+          "expected_behavior": "The response decreases approximately linearly, independently of n_q.",
+          "regime": "n_p above the fitted turning point within the observed range"
+        },
+        {
+          "expected_behavior": "The branches meet continuously near n_p = 1.3.",
+          "regime": "Between the historical and current sampling ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2d46bafc2f7545386779f08be806bb932ff92ba3c2f316a9c71e3dde4d9dafa6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*n_p + B*(n_p-k+sqrt((n_p-k)**2+s**2))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.85,
+          1.5
+        ],
+        "s": [
+          0.0001,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smoothly rounded turning point may connect the two approximately linear regimes without a sharp boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The historical positive slope transitions continuously into the current negative slope.",
+          "regime": "Near the fitted turning point"
+        },
+        {
+          "expected_behavior": "Curvature diminishes away from the turning point, recovering approximately linear branches with no n_q dependence.",
+          "regime": "Historical and current observed ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4d20b8544c4241ed4c77fdbadb1acbe5bc64b8b69b8c3b3aecd36c14e1e910a7",
+  "started_at_utc": "2026-11-30T17:50:47.258347+00:00",
+  "ended_at_utc": "2026-11-30T17:51:27.105302+00:00"
+}

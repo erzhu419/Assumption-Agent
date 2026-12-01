@@ -1,0 +1,159 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "1ae5b5de14c64ba1bada8802a5e490ce",
+  "run_id": "4e0c81dc0d4d8842",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_02_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4e0c81dc0d4d8842_c0001_lhnyre7b",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1ae5b5de14c64ba1bada8802a5e490ce",
+      "attempt_uuid": "9d6b6a85154340ccbbcb5907982c048d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "7ea380bf21b336a5bbda24bab87a40abc11c67cc279253b2876b4c6d5182b575",
+      "known_usage": {
+        "input_tokens": 10835,
+        "cached_input_tokens": 0,
+        "output_tokens": 1312,
+        "scope1_v2_cost_units": 16083.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16083.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5b47271a616c46d95a145a2e42b3eaf5d54c160dfffd1afe0193348c58beec90",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_02__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "675201a527b6b661357338a2b372c884b1bc528b30ca5f9ff9355b6a93acb03e",
+  "mode": "live",
+  "prompt_tokens": 10835,
+  "uncached_prompt_tokens": 10835,
+  "cached_tokens": 0,
+  "completion_tokens": 1312,
+  "total_tokens": 12147,
+  "proxy_v1_u_025c_1o": 12147,
+  "proxy_v2_u_010c_4o": 16083,
+  "scope1_v2_cost_units": 16083.0,
+  "wall_ms": 40184.95,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first batch shows a nearly linear rise at low f_0 and a slow approach to a plateau near 3 at high f_0, despite changes in the sign of f_1. The square-root denominator captures both regimes with two parameters. The smallest observations are consistent with a zero baseline, but there is no measurement at f_0 = 0, so a free baseline is a useful secondary test.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * f_0 / sqrt(K + f_0**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "K": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth saturation law in f_0 explains the steep initial rise and the gradual flattening. No offset or f_1 term is needed for the primary hypothesis.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with initial slope A / sqrt(K).",
+          "regime": "f_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A from below, and the gap to A decreases in proportion to 1 / f_0**2.",
+          "regime": "f_0 well above sqrt(K)"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * f_0 / sqrt(K + f_0**2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "K"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "K": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation curve with a free baseline tests whether the zero intercept is supported rather than imposed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 with initial slope A / sqrt(K).",
+          "regime": "f_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A from below with an inverse-square gap.",
+          "regime": "f_0 well above sqrt(K)"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7ea380bf21b336a5bbda24bab87a40abc11c67cc279253b2876b4c6d5182b575",
+  "started_at_utc": "2026-11-30T17:27:06.312415+00:00",
+  "ended_at_utc": "2026-11-30T17:27:46.497380+00:00"
+}

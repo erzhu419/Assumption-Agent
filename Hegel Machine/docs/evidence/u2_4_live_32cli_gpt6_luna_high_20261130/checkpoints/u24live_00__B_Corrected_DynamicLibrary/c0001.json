@@ -1,0 +1,113 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "a65fad7beda7402cbde8b36b1e2189a8",
+  "run_id": "098a1d9b585471a6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_00_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_098a1d9b585471a6_c0001_j1t6rp9s",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a65fad7beda7402cbde8b36b1e2189a8",
+      "attempt_uuid": "6822ba0a99984898bba90dd60a67e9f2",
+      "attempt_index": 1,
+      "evidence_id": "u24live_00_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "e79d16982861d4d2ffd321d8ed00432cb5d59bbfbb83f302d3bcb45d93b6fe2b",
+      "known_usage": {
+        "input_tokens": 10550,
+        "cached_input_tokens": 0,
+        "output_tokens": 1588,
+        "scope1_v2_cost_units": 16902.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16902.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3d437eb864ea29f72ba63bdbd96144c02ffd420c77b9119a00e356be1fd5bd46",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_00__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "efff587c716dccae6690e1148d10a5b1a0261dc9c556d48e6b021bbcb745b516",
+  "mode": "live",
+  "prompt_tokens": 10550,
+  "uncached_prompt_tokens": 10550,
+  "cached_tokens": 0,
+  "completion_tokens": 1588,
+  "total_tokens": 12138,
+  "proxy_v1_u_025c_1o": 12138,
+  "proxy_v2_u_010c_4o": 16902,
+  "scope1_v2_cost_units": 16902.0,
+  "wall_ms": 40418.23,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response rises from about 0.5 at the smallest m_0 to a broad maximum near 1.5, then declines to about 1.4 by m_0\u22483.8. A power-exponential response captures both the steep low-driver rise and the high-driver decline with one smooth law. No prior observations or active nodes require preservation; the observed scatter in m_1 does not show a consistent response effect.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * m_0**B * exp(-C * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "C"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.1,
+          2.0
+        ],
+        "C": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response depends on the positive driver m_0, rising as a power at low values and declining exponentially at high values; m_1 is incidental scatter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive m_0, the response peaks near m_0 = B/C and then declines; varying m_1 alone should not systematically shift the mean response.",
+          "regime": "Positive m_0 across and beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e79d16982861d4d2ffd321d8ed00432cb5d59bbfbb83f302d3bcb45d93b6fe2b",
+  "started_at_utc": "2026-11-30T17:15:58.997860+00:00",
+  "ended_at_utc": "2026-11-30T17:16:38.462664+00:00"
+}

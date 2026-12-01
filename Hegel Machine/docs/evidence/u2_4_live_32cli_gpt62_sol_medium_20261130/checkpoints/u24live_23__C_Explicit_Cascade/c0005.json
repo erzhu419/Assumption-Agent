@@ -1,0 +1,238 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "f5cc510401f64dde93b1102d5b2edc7e",
+  "run_id": "af0f560b16f106ce",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "73aa77c77662482106151fe1f90f91cdcdd41df30b69764e69b6b6bfc2bab25a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_af0f560b16f106ce_c0005_tmukfnlj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f5cc510401f64dde93b1102d5b2edc7e",
+      "attempt_uuid": "c3266fc68e4848b5aef7c14fe3848b66",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_04",
+      "base_theory_sha256": "73aa77c77662482106151fe1f90f91cdcdd41df30b69764e69b6b6bfc2bab25a",
+      "request_sha256": "c23d53b178939c2f97108a6b19d6c470771bd9ab3cdbf03863696c9b49f9e20e",
+      "known_usage": {
+        "input_tokens": 14867,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4942,
+        "scope1_v2_cost_units": 27147.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27147.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "55c0449eae067d4c1597b001f5bd58f766033f9b70702c08fdfbadbcbb4f676f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_23__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ff8c7516b9926e82dd5d82b4646d5188cf80a9472fc01d947393355b3128489b",
+  "mode": "live",
+  "prompt_tokens": 14867,
+  "uncached_prompt_tokens": 6547,
+  "cached_tokens": 8320,
+  "completion_tokens": 4942,
+  "total_tokens": 19809,
+  "proxy_v1_u_025c_1o": 13569,
+  "proxy_v2_u_010c_4o": 27147,
+  "scope1_v2_cost_units": 27147.0,
+  "wall_ms": 110141.65,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_0 batch samples only the near-linear rise at small g_a. The new batch extends that driver range and shows a smooth maximum near g_a = 1.4 followed by a sustained decline, with no clear discontinuity or systematic g_b effect. The candidates fit both regimes with one zero-intercept law and differ in how they model the decline. The validated c_01 law is monotone in its saturating input at fixed modulation, so its existing transfers should remain unchanged rather than be used to explain this turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "73aa77c77662482106151fe1f90f91cdcdd41df30b69764e69b6b6bfc2bab25a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a / (1 + K * g_a)**3",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.03,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A two-parameter roll-off law explains the historical near-linear rise and the new broad maximum without a regime boundary or a g_b term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A.",
+          "regime": "g_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has one maximum at g_a = 1/(2*K), then falls asymptotically as g_a**(-2).",
+          "regime": "Across and beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "73aa77c77662482106151fe1f90f91cdcdd41df30b69764e69b6b6bfc2bab25a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a / (1 + K * g_a)**N",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "N"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.03,
+          1.5
+        ],
+        "N": [
+          1.5,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fitted exponent lets the rise, turnover, and decline constrain the same smooth law without fixing the large-driver decay to an inverse square.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The historical response is the near-linear limit with initial slope A and no intercept.",
+          "regime": "Small positive g_a"
+        },
+        {
+          "expected_behavior": "There is one maximum at g_a = 1/(K*(N-1)), followed by a tail proportional to g_a**(1-N).",
+          "regime": "Across and beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "73aa77c77662482106151fe1f90f91cdcdd41df30b69764e69b6b6bfc2bab25a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a / (1 + K * g_a + Q * g_a**2)**2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "Q"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.0,
+          2.0
+        ],
+        "Q": [
+          0.001,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A squared quadratic denominator provides a smooth alternative: the square root of g_a divided by the response should be quadratic in g_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "sqrt(g_a/y) follows one quadratic across both batches, without systematic dependence on g_b.",
+          "regime": "Positive g_a across the historical and current ranges"
+        },
+        {
+          "expected_behavior": "The response eventually falls as g_a**(-3).",
+          "regime": "Large g_a, where the quadratic denominator term dominates"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "73aa77c77662482106151fe1f90f91cdcdd41df30b69764e69b6b6bfc2bab25a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a / (1 + K * g_a + Q * g_a**2 + R * g_a**3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "Q",
+        "R"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.0,
+          2.5
+        ],
+        "Q": [
+          0.0,
+          1.0
+        ],
+        "R": [
+          0.001,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic denominator lets the data fit early curvature and late attenuation independently while preserving a single smooth turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The inverse gain g_a/y follows one cubic across both batches and approaches 1/A near zero.",
+          "regime": "Positive g_a across the historical and current ranges"
+        },
+        {
+          "expected_behavior": "The response decreases after the single maximum and approaches an inverse-square tail.",
+          "regime": "Beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c23d53b178939c2f97108a6b19d6c470771bd9ab3cdbf03863696c9b49f9e20e",
+  "started_at_utc": "2026-11-30T17:36:54.251938+00:00",
+  "ended_at_utc": "2026-11-30T17:38:41.622505+00:00"
+}

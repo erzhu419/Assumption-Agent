@@ -1,0 +1,217 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "4ea87bf3f18543f2bded27c8cb827fb1",
+  "run_id": "027761c260509de3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "823a3e9229bf58c3e563d035ddcf00e96c412445cb019d0667aed1cf0b816981",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_027761c260509de3_c0007_zera1p4v",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4ea87bf3f18543f2bded27c8cb827fb1",
+      "attempt_uuid": "4ca48cdf86834be3bbce5e59c50e3db1",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_06",
+      "base_theory_sha256": "823a3e9229bf58c3e563d035ddcf00e96c412445cb019d0667aed1cf0b816981",
+      "request_sha256": "e96c125d3154ca4635b4b31c592955763a32329c8627817ad3cdf4b45bd775f7",
+      "known_usage": {
+        "input_tokens": 15109,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2555,
+        "scope1_v2_cost_units": 18186.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18186.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "65ac47587eb98217d3ff818205aa1e5631eba610b80785bea84e8418638c6870",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_16__C_Explicit_Cascade/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6a327a55456379cf35c99ed2feb13ed0c274a2ca7fa537317ec8c06b0d6017b5",
+  "mode": "live",
+  "prompt_tokens": 15109,
+  "uncached_prompt_tokens": 7173,
+  "cached_tokens": 7936,
+  "completion_tokens": 2555,
+  "total_tokens": 17664,
+  "proxy_v1_u_025c_1o": 11712,
+  "proxy_v2_u_010c_4o": 18186,
+  "scope1_v2_cost_units": 18186.6,
+  "wall_ms": 75649.6,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new range shows systematic decline, not scatter around a plateau. Slow attenuation can remain nearly invisible over the earlier range while explaining the turnover without a sharp boundary. Near-zero observations motivate the zero-baseline candidate first; the offset candidate relaxes that assumption. The shared-concept revision tests whether the same extension preserves dom_1, whose narrow range cannot independently establish attenuation. Unrelated c_02 explanations remain unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "823a3e9229bf58c3e563d035ddcf00e96c412445cb019d0667aed1cf0b816981",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) * exp(-k2 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The apparent saturation is an intermediate regime of saturating growth multiplied by slow exponential attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "c_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The response turns over smoothly and eventually decays rather than approaching a positive plateau.",
+          "regime": "c_0 exceeds the historical narrow range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "823a3e9229bf58c3e563d035ddcf00e96c412445cb019d0667aed1cf0b816981",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) * exp(-k2 * c_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same smooth attenuation law may require a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0.",
+          "regime": "c_0 approaches zero"
+        },
+        {
+          "expected_behavior": "For positive attenuation, the response eventually returns toward c0 after a smooth maximum.",
+          "regime": "large positive c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "823a3e9229bf58c3e563d035ddcf00e96c412445cb019d0667aed1cf0b816981",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(c_0)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Upgrade the shared saturation concept to include slow attenuation, retaining its existing domain adaptations subject to historical verification.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The revised concept preserves the earlier near-saturation fits within their tolerances.",
+          "regime": "historical dom_0 and dom_1 driver ranges"
+        },
+        {
+          "expected_behavior": "If the shared attenuation is positive, the adapted response also turns over rather than saturating indefinitely.",
+          "regime": "dom_1 extended to substantially larger s_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0)) * exp(-p2 * __a0)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.0,
+            20.0
+          ],
+          "p1": [
+            0.01,
+            10.0
+          ],
+          "p2": [
+            0.0,
+            1.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e96c125d3154ca4635b4b31c592955763a32329c8627817ad3cdf4b45bd775f7",
+  "started_at_utc": "2026-11-30T17:46:36.181293+00:00",
+  "ended_at_utc": "2026-11-30T17:47:49.642528+00:00"
+}

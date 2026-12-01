@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "097cdaa01a7a4fc5bc75b89921bb10fe",
+  "run_id": "a989e02c8f0c577d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "9c955796eb47b09d0f1479f29fba3eb031773275bd6736a6bae840862880e14f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a989e02c8f0c577d_c0005_abei305_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "097cdaa01a7a4fc5bc75b89921bb10fe",
+      "attempt_uuid": "5b4f945d31c64c17b88d935fed194792",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_04",
+      "base_theory_sha256": "9c955796eb47b09d0f1479f29fba3eb031773275bd6736a6bae840862880e14f",
+      "request_sha256": "73f85bec2cdc09e68f08700e1ac561ad9dcf7da31f9bc4d4ef9f7912cd788a62",
+      "known_usage": {
+        "input_tokens": 14771,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4130,
+        "scope1_v2_cost_units": 23803.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23803.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "78c81f3b9b68b4ad62dd0f957b4eddfd46f250d32e58df6bf330bccef5e7875d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_10__D_Full_Dialectical_Retrospective/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4d711aad0a3c50d59f15ce86697ffb43fcec4d2b7c0c2bc891640ab97e5555b6",
+  "mode": "live",
+  "prompt_tokens": 14771,
+  "uncached_prompt_tokens": 6451,
+  "cached_tokens": 8320,
+  "completion_tokens": 4130,
+  "total_tokens": 18901,
+  "proxy_v1_u_025c_1o": 12661,
+  "proxy_v2_u_010c_4o": 23803,
+  "scope1_v2_cost_units": 23803.0,
+  "wall_ms": 107847.39,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the dom_4 responses by c_01(f_0) reveals a declining gain whose reciprocal is nearly affine in f_1. This explains the lower response at the largest f_0 without changing the saturation kernel or introducing a sharp boundary. The smallest-f_0 row is consistent with a zero baseline. Neither the unmodulated donor nor the positively modulated c_02 donor directly explains this pattern, so the historical nodes and validated transfers are left unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9c955796eb47b09d0f1479f29fba3eb031773275bd6736a6bae840862880e14f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(f_0) / (1 + k1 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, the validated c_01 saturation kernel is driven by f_0 and attenuated by a reciprocal function of f_1. No additive baseline is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero quadratically as f_0 approaches zero.",
+          "regime": "Small f_0 at fixed nonnegative f_1"
+        },
+        {
+          "expected_behavior": "At fixed f_1 the response approaches a plateau. Across f_1 values, the reciprocal of that plateau is affine in f_1.",
+          "regime": "Large f_0 with f_1 varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9c955796eb47b09d0f1479f29fba3eb031773275bd6736a6bae840862880e14f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(k2 * f_0) / (1 + k1 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ],
+        "k2": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same reciprocal attenuation law may hold with a domain-specific horizontal rescaling of the shared saturation kernel.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The f_0 value at half the plateau is independent of f_1 but may differ from the unscaled c_01 prediction.",
+          "regime": "Independent f_0 sweeps at multiple fixed f_1 values"
+        },
+        {
+          "expected_behavior": "Normalized response curves coincide after division by their respective plateaus, with no nonzero intercept at f_0 = 0.",
+          "regime": "Sweeps spanning the onset and the plateau"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9c955796eb47b09d0f1479f29fba3eb031773275bd6736a6bae840862880e14f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the dom_4 law into a reusable divisive-saturation operator built on c_01. Transfer of the new modulation remains unverified.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At zero modifier the response reduces to a scaled c_01 curve; increasing the modifier lowers the plateau without changing the normalized driver-response shape.",
+          "regime": "A second domain with independently varied saturation driver and nonnegative inhibitory modifier"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_divisive_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * c_01(__a0) / (1 + p1 * __a1)",
+        "parameter_names": [
+          "p0",
+          "p1"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.0,
+            10.0
+          ],
+          "p1": [
+            0.0,
+            5.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a1",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "73f85bec2cdc09e68f08700e1ac561ad9dcf7da31f9bc4d4ef9f7912cd788a62",
+  "started_at_utc": "2026-11-30T15:28:11.552161+00:00",
+  "ended_at_utc": "2026-11-30T15:29:57.258677+00:00"
+}

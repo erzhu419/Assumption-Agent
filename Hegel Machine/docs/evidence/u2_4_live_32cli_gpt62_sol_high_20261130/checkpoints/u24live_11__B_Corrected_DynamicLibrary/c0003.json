@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "d1648278707840d284b75aa2d7cc523b",
+  "run_id": "fa09edc8c6c9f797",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "e956dc849ea3cc6d6ec20a19ec19e2d3e959492ae201b82ea99f65f16b05d3d6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fa09edc8c6c9f797_c0003_uchoxpjd",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d1648278707840d284b75aa2d7cc523b",
+      "attempt_uuid": "a6528402fa124d72817bc433cc9b3bed",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_02",
+      "base_theory_sha256": "e956dc849ea3cc6d6ec20a19ec19e2d3e959492ae201b82ea99f65f16b05d3d6",
+      "request_sha256": "84ebeba768791ba0839b87458ebee5792b21c1d05b2b5391601b71a14f2d023c",
+      "known_usage": {
+        "input_tokens": 13448,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2807,
+        "scope1_v2_cost_units": 17188.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17188.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "876eaadd8e0ae7f922c3309cf5ad9c2949e4ae5e1b4948e1ac97fe2e4fccc6fd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_11__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bd55b3d750c5ab975c75c7e120d2feb5c42006db1bc95d524549f48e1091f4fa",
+  "mode": "live",
+  "prompt_tokens": 13448,
+  "uncached_prompt_tokens": 5128,
+  "cached_tokens": 8320,
+  "completion_tokens": 2807,
+  "total_tokens": 16255,
+  "proxy_v1_u_025c_1o": 10015,
+  "proxy_v2_u_010c_4o": 17188,
+  "scope1_v2_cost_units": 17188.0,
+  "wall_ms": 67816.21,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the observed range, dividing the dom_2 response by c_01(d_m) makes it approximately affine in d_n. This favors smooth gain modulation over a sharp boundary or an unadapted donor transfer. The smallest d_m values are consistent with a zero intercept, though none directly measures it. The two earlier domains already validate constant-gain versions of the saturation curve, so no historical branch needs to change.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e956dc849ea3cc6d6ec20a19ec19e2d3e959492ae201b82ea99f65f16b05d3d6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * d_n) * c_01(d_m)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 shares the validated saturation curve, but d_n controls its gain. The existing single-driver donors cannot account for this gain variation without adaptation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed d_m, the response is affine in d_n. Dividing the response by c_01(d_m) gives the same straight line at every positive d_m.",
+          "regime": "Vary d_n at several fixed positive d_m values."
+        },
+        {
+          "expected_behavior": "The response tends to zero near the origin and approaches a plateau at large d_m. Changing d_n changes the plateau height, not the turnover scale.",
+          "regime": "Sweep d_m at fixed d_n."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e956dc849ea3cc6d6ec20a19ec19e2d3e959492ae201b82ea99f65f16b05d3d6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * d_n) * c_01(d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the shared gain-modulated curve needs a domain-specific baseline that the present data near the origin do not directly resolve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different d_n converge to the same baseline c0; a reproducible nonzero baseline distinguishes this law from the offset-free model.",
+          "regime": "Approach d_m = 0 at several fixed d_n values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e956dc849ea3cc6d6ec20a19ec19e2d3e959492ae201b82ea99f65f16b05d3d6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * d_n) * d_m / sqrt(k1 + d_m ** 2)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_2 shares the saturation family but needs its own turnover scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches half its fixed-d_n plateau at d_m = sqrt(k1 / 3), independent of d_n. A reproducible shift in that location relative to c_01 would distinguish this model from direct transfer.",
+          "regime": "Measure the plateau and the turnover at several fixed d_n values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e956dc849ea3cc6d6ec20a19ec19e2d3e959492ae201b82ea99f65f16b05d3d6",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_gain_saturation(d_m, A + B * d_n)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Package gain modulation as a reusable composition of c_01. Constant gain recovers the earlier domain forms; affine gain accounts for dom_2 without revising the validated concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At positive d_m, the ratio of responses at two fixed d_n levels is independent of d_m. A systematic ratio change through the turnover would reject gain-only modulation.",
+          "regime": "Compare d_m sweeps at two fixed d_n levels with nonzero gains."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a1 * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "84ebeba768791ba0839b87458ebee5792b21c1d05b2b5391601b71a14f2d023c",
+  "started_at_utc": "2026-11-30T15:25:19.833534+00:00",
+  "ended_at_utc": "2026-11-30T15:26:26.785147+00:00"
+}

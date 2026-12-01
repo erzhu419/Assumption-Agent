@@ -1,0 +1,218 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "13f15e41d35e483582c277415b018b06",
+  "run_id": "ddc820b03f4682f6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "c09aa593985985ad40b3b998aed0c756ee1742816ec86afdfa1c36c9a79ae387",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ddc820b03f4682f6_c0007_6cymrxju",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "13f15e41d35e483582c277415b018b06",
+      "attempt_uuid": "8b812f7362a34c86bf7cd8a4fac73784",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_06",
+      "base_theory_sha256": "c09aa593985985ad40b3b998aed0c756ee1742816ec86afdfa1c36c9a79ae387",
+      "request_sha256": "e8c3e02549d628c01ca17ac29ddd21aa2e98a502506e3864515851a0c8e2ddeb",
+      "known_usage": {
+        "input_tokens": 15054,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1707,
+        "scope1_v2_cost_units": 14739.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14739.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "39b03d9addba06c8cffe03573611fc785ed6d3527243eae743b15801c524b7f9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_18__C_Explicit_Cascade/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d11ae7feec57098e41c42c5aef395b8a6d793cfa4b3a98ba65340e54b5f29a0f",
+  "mode": "live",
+  "prompt_tokens": 15054,
+  "uncached_prompt_tokens": 7118,
+  "cached_tokens": 7936,
+  "completion_tokens": 1707,
+  "total_tokens": 16761,
+  "proxy_v1_u_025c_1o": 10809,
+  "proxy_v2_u_010c_4o": 14739,
+  "scope1_v2_cost_units": 14739.6,
+  "wall_ms": 37208.74,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new driver range reveals a smooth downturn that the previously validated saturating law cannot explain. The candidates preserve a zero response near zero and add competing smooth attenuation mechanisms; each must be fitted and checked against both earlier dom_0 batches. The other domains have only narrow driver coverage, so their existing validated explanations are left unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c09aa593985985ad40b3b998aed0c756ee1742816ec86afdfa1c36c9a79ae387",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a)) * exp(-k2 * k_a * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating growth is gradually attenuated at high driver values.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly near zero, reaches a broad maximum, and then declines.",
+          "regime": "Increasing k_a beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "c09aa593985985ad40b3b998aed0c756ee1742816ec86afdfa1c36c9a79ae387",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a)) / (1 + k2 * k_a * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating growth is attenuated by a quadratic denominator at high driver values.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response eventually decreases toward zero after a broad maximum.",
+          "regime": "Increasing k_a beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "c09aa593985985ad40b3b998aed0c756ee1742816ec86afdfa1c36c9a79ae387",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a)) - B * k_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating response has a competing linear attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At large k_a the response approaches a line with negative slope.",
+          "regime": "Increasing k_a beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "c09aa593985985ad40b3b998aed0c756ee1742816ec86afdfa1c36c9a79ae387",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a)) * exp(-k2 * k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating growth is exponentially attenuated as the driver increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After its maximum, the response remains positive and decays toward zero.",
+          "regime": "Increasing k_a beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e8c3e02549d628c01ca17ac29ddd21aa2e98a502506e3864515851a0c8e2ddeb",
+  "started_at_utc": "2026-11-30T17:12:26.143768+00:00",
+  "ended_at_utc": "2026-11-30T17:13:02.387611+00:00"
+}

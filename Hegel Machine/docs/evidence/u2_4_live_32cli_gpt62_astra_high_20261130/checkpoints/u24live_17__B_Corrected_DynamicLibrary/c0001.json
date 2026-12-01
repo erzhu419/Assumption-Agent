@@ -1,0 +1,208 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6817fbce5a6146d59431eb00ddbb9afa",
+  "run_id": "db565ca0f69e34f6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_db565ca0f69e34f6_c0001_2d4h0fmr",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6817fbce5a6146d59431eb00ddbb9afa",
+      "attempt_uuid": "d0957c4d26e04f7587feab2bbf4fbc18",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c7fd434975e91645109c2bf286d55e71194ea2689bc69bda1329478f3d4f6990",
+      "known_usage": {
+        "input_tokens": 9707,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1250,
+        "scope1_v2_cost_units": 7103.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7103.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0b4e27b3d29b90227c9a18b151d07d77eecf42e93095b52ead9c1c6734f744e1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_17__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "035e3c77fc4bdd2132beeba469cf19f3b903daa90a9e37cf2f27ec034e4a31ec",
+  "mode": "live",
+  "prompt_tokens": 9707,
+  "uncached_prompt_tokens": 1259,
+  "cached_tokens": 8448,
+  "completion_tokens": 1250,
+  "total_tokens": 10957,
+  "proxy_v1_u_025c_1o": 4621,
+  "proxy_v2_u_010c_4o": 7103,
+  "scope1_v2_cost_units": 7103.8,
+  "wall_ms": 35147.18,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no donor node. A straight line meets tolerance, but equal driver steps produce gains that fall from 0.172 to 0.118. Successive gains retain roughly 94% of the previous gain, favoring exponential saturation over constant curvature. Measurements beyond 0.32 would test whether that pattern persists; the plateau itself has not been observed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response is sufficient over the observed range at the stated tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response doubles when the driver doubles.",
+          "regime": "Positive u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law allows a nonzero baseline while retaining constant slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than necessarily vanishing.",
+          "regime": "u_x approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x + B * u_x**2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "B": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic correction tests whether the decreasing increments reflect approximately constant curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments decrease by a constant amount.",
+          "regime": "Equally spaced u_x values across and just above the measured range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * u_x))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero toward a plateau, with an exponentially decreasing slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Each response increment is the preceding increment multiplied by exp(-k1 * h).",
+          "regime": "Successive driver steps of equal width h"
+        },
+        {
+          "expected_behavior": "The response approaches A without turning downward.",
+          "regime": "u_x much larger than 1/k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c7fd434975e91645109c2bf286d55e71194ea2689bc69bda1329478f3d4f6990",
+  "started_at_utc": "2026-11-30T16:56:35.270395+00:00",
+  "ended_at_utc": "2026-11-30T16:57:09.135781+00:00"
+}

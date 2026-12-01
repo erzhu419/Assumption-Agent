@@ -1,0 +1,254 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "9c3aca6520314a1bac416a49b9606b5c",
+  "run_id": "c8c2d7b84cf98cb9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "9a84cca67eb21caa67cd5fa7a66a81f375febe0969a67f2f6127f2d1112a3eef",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c8c2d7b84cf98cb9_c0007_gais6b_n",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9c3aca6520314a1bac416a49b9606b5c",
+      "attempt_uuid": "43b631afe16148aba35734a018cd088e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_06",
+      "base_theory_sha256": "9a84cca67eb21caa67cd5fa7a66a81f375febe0969a67f2f6127f2d1112a3eef",
+      "request_sha256": "c44cd2497305dfcab07e0c9601ad773e75c1661fee34e0a5e2ea798898250e38",
+      "known_usage": {
+        "input_tokens": 15347,
+        "cached_input_tokens": 0,
+        "output_tokens": 4799,
+        "scope1_v2_cost_units": 34543.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 34543.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2b62df25ef4858423014351ee523a427f74771d9d1f3811e27e1f8cefb0d36df",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_17__B_Corrected_DynamicLibrary/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "48a8122006a69568a37bd83c4dbb418c61ae5707eb8d8921e0ec03b1cb438cef",
+  "mode": "live",
+  "prompt_tokens": 15347,
+  "uncached_prompt_tokens": 15347,
+  "cached_tokens": 0,
+  "completion_tokens": 4799,
+  "total_tokens": 20146,
+  "proxy_v1_u_025c_1o": 20146,
+  "proxy_v2_u_010c_4o": 34543,
+  "scope1_v2_cost_units": 34543.0,
+  "wall_ms": 116660.71,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new dom_0 batch extends u_x from a previous maximum of 0.92 to 5.8. Its 14 responses decline monotonically where c_01 predicts a plateau, indicating a systematic loss rather than scatter. The historical rise is consistent with a zero intercept, and every proposal preserves that limit. The loss is nearly linear across the new batch, but the unmeasured interval from 0.92 to 3.2 does not establish a sharp boundary. The local candidates preserve the existing transfers; the concept revision separately tests whether the same late loss also applies to dom_1. No change to c_02 is warranted by the available data.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9a84cca67eb21caa67cd5fa7a66a81f375febe0969a67f2f6127f2d1112a3eef",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(u_x) * (1 - B * u_x * sqrt(u_x))",
+      "linear_parameters": [
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          0.05
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single multiplicative attenuation term extends the validated short-range saturation curve across the full observed range of dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with the same initial slope as c_01.",
+          "regime": "u_x approaches zero from above"
+        },
+        {
+          "expected_behavior": "The deficit relative to c_01, divided by c_01, is proportional to u_x multiplied by its square root.",
+          "regime": "u_x from 3.2 to 5.8"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9a84cca67eb21caa67cd5fa7a66a81f375febe0969a67f2f6127f2d1112a3eef",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(u_x) - B * (log1p(exp(2 * (u_x - k1))) - log1p(exp(-2 * k1)))",
+      "linear_parameters": [
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          0.2
+        ],
+        "k1": [
+          0.8,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth additive loss explains why the deficit relative to the saturation curve grows almost linearly in the new batch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response turns over smoothly, with an interior maximum between the historical rise and the observed decline.",
+          "regime": "u_x between 0.92 and 3.2"
+        },
+        {
+          "expected_behavior": "Equal increments of the driver produce nearly equal increments in the deficit relative to c_01.",
+          "regime": "u_x above the fitted onset, within or just beyond the observed tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9a84cca67eb21caa67cd5fa7a66a81f375febe0969a67f2f6127f2d1112a3eef",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(u_x) / (1 + k1 * u_x ** k2)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          0.05
+        ],
+        "k2": [
+          1.0,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A positive divisive attenuation law provides an alternative whose declining tail eventually flattens rather than continuing at a constant negative slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The attenuation tends to one, so the initial rise agrees to first order with c_01.",
+          "regime": "u_x approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response stays positive and its declining slope eventually approaches zero.",
+          "regime": "u_x far beyond the measured range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9a84cca67eb21caa67cd5fa7a66a81f375febe0969a67f2f6127f2d1112a3eef",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(u_x)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Revise c_01 so its validated short-range behavior is the low-driver limit of a shared saturation curve with a smooth late loss. The existing dom_1 output scaling is retained as a transfer hypothesis to reverify.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The revised concept preserves the observed rise after the existing output scaling, within the historical tolerance.",
+          "regime": "dom_1 over its measured w_q range of 0.08 to 0.9"
+        },
+        {
+          "expected_behavior": "With the same output scaling, dom_1 also turns over smoothly as w_q enters the range where dom_0 declines.",
+          "regime": "dom_1 extended to higher w_q"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0)) - p2 * (log1p(exp(2 * (__a0 - p3))) - log1p(exp(-2 * p3)))",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2",
+          "p3"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            2.5,
+            3.8
+          ],
+          "p1": [
+            1.2,
+            2.2
+          ],
+          "p2": [
+            0.0,
+            0.2
+          ],
+          "p3": [
+            0.8,
+            2.5
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c44cd2497305dfcab07e0c9601ad773e75c1661fee34e0a5e2ea798898250e38",
+  "started_at_utc": "2026-11-30T17:34:05.168897+00:00",
+  "ended_at_utc": "2026-11-30T17:35:58.164777+00:00"
+}

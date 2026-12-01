@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "cac759b85ba14d22b1f648fd0eab13f3",
+  "run_id": "e92122ad6ad99c61",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e92122ad6ad99c61_c0001_culjn3zm",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cac759b85ba14d22b1f648fd0eab13f3",
+      "attempt_uuid": "635045e6329c4e04afce33b2a828388e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "bb148caf01262b1318c07c3edd69e344d6676a510df55e2064595f12acc5c27f",
+      "known_usage": {
+        "input_tokens": 9260,
+        "cached_input_tokens": 7424,
+        "output_tokens": 628,
+        "scope1_v2_cost_units": 5090.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 5090.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f68ad09c3868e93808a6e6a1bc164793a5de8f6f090aee0ffb5b1408ed679947",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_20__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "93333fd3791365d17ce9c520f741ff72fa0ead6e256c5aff51bf6422080045d4",
+  "mode": "live",
+  "prompt_tokens": 9260,
+  "uncached_prompt_tokens": 1836,
+  "cached_tokens": 7424,
+  "completion_tokens": 628,
+  "total_tokens": 9888,
+  "proxy_v1_u_025c_1o": 4320,
+  "proxy_v2_u_010c_4o": 5090,
+  "scope1_v2_cost_units": 5090.4,
+  "wall_ms": 20886.69,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is a new domain with no donors or historical obligations. Across the narrow observed range, even proportional scaling appears adequate relative to tolerance 0.06, including at both endpoints. The reported affine-fit RMSE is only 0.003642. Rank proportional scaling first and an offset alternative second; neither curvature nor dependence on w_q is presently necessary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*w_p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Over the observed range, the response is approximately proportional to w_p without requiring w_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response is approximately proportional to w_p and independent of w_q within tolerance.",
+          "regime": "Observed w_p range."
+        },
+        {
+          "expected_behavior": "Response approaches zero.",
+          "regime": "w_p approaches zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*w_p + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response permits a nonzero baseline while retaining independence from w_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response has constant slope with respect to w_p and no dependence on w_q.",
+          "regime": "Observed feature range."
+        },
+        {
+          "expected_behavior": "Response approaches the fitted baseline c0.",
+          "regime": "w_p approaches zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bb148caf01262b1318c07c3edd69e344d6676a510df55e2064595f12acc5c27f",
+  "started_at_utc": "2026-11-30T17:46:10.152143+00:00",
+  "ended_at_utc": "2026-11-30T17:46:30.003458+00:00"
+}

@@ -1,0 +1,239 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "6fb3fb40d73e4f7dade22bbf4871e0c5",
+  "run_id": "dbeaa8ce4b4aa6e3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "81f816c77afd7917fd81150eb5304b78dbcffa0e32063cdebe3ba4b0dd4b8526",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_dbeaa8ce4b4aa6e3_c0005_d2g28e_t",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6fb3fb40d73e4f7dade22bbf4871e0c5",
+      "attempt_uuid": "665fdba7fdaa4a5187039f7498c2f7c7",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_04",
+      "base_theory_sha256": "81f816c77afd7917fd81150eb5304b78dbcffa0e32063cdebe3ba4b0dd4b8526",
+      "request_sha256": "9401547017cef2b759330938ff40d891f8f2ba175ebdeeaa5bf8dcbf2e884413",
+      "known_usage": {
+        "input_tokens": 14325,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3843,
+        "scope1_v2_cost_units": 22209.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22209.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "91480b765d6ea8afdcec04f7458b511bf00bcdae660ffd063c3b40e1d6e3c910",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_08__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cfbbd8178aac0cb845e83a0263e4ec0085a4ffd8a712e708445678e0d241735",
+  "mode": "live",
+  "prompt_tokens": 14325,
+  "uncached_prompt_tokens": 6005,
+  "cached_tokens": 8320,
+  "completion_tokens": 3843,
+  "total_tokens": 18168,
+  "proxy_v1_u_025c_1o": 11928,
+  "proxy_v2_u_010c_4o": 22209,
+  "scope1_v2_cost_units": 22209.0,
+  "wall_ms": 87975.69,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The five dom_4 points make c_01(m_0) / y nearly affine in m_1, favoring reciprocal attenuation over a direct transfer of dom_3's increasing gain. The small-driver point is consistent with a zero baseline. Conversely, the dom_2 preview makes y / (c_01(k_a) * (1 + k_b)) nearly constant, making c_02 a plausible transfer to test on the full batch. These proposals leave the validated mechanisms in dom_0, dom_1, and dom_3 unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "81f816c77afd7917fd81150eb5304b78dbcffa0e32063cdebe3ba4b0dd4b8526",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(m_0) / (1 + B * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 retains the validated c_01 saturation curve, with a reciprocal gain controlled by m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The output approaches zero linearly in m_0, without an additive baseline.",
+          "regime": "m_0 approaches zero at fixed nonnegative m_1"
+        },
+        {
+          "expected_behavior": "The ratio c_01(m_0) / y is affine and increasing in m_1.",
+          "regime": "Independent variation of m_1 at fixed positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "81f816c77afd7917fd81150eb5304b78dbcffa0e32063cdebe3ba4b0dd4b8526",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_c_dom_3_10"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer dom_3's c_02 mechanism to the unresolved dom_2 batch, mapping k_a to the saturating input and k_b to the gain input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After output recalibration, dividing by 1 + k_b collapses the responses onto a single c_01 saturation curve in k_a.",
+          "regime": "The full historical dom_2 batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "81f816c77afd7917fd81150eb5304b78dbcffa0e32063cdebe3ba4b0dd4b8526",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_02(k_a, k_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If donor binding cannot omit dom_3's unused feature, instantiate its c_02 concept directly in dom_2 with only an output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is proportional to 1 + k_b, with no additional output offset.",
+          "regime": "Fixed positive k_a while k_b varies"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "81f816c77afd7917fd81150eb5304b78dbcffa0e32063cdebe3ba4b0dd4b8526",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_signed_gain(m_0, B * m_1, -1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor enhancement and attenuation into one reusable operator: a gain exponent of +1 gives affine enhancement, -1 gives reciprocal attenuation, and 0 recovers c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_1, the response tends to a finite plateau; the plateau height is divided by the same gain denominator as the low-driver slope.",
+          "regime": "m_0 well above the saturation scale"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_signed_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1",
+          "__a2"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1) ** __a2",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9401547017cef2b759330938ff40d891f8f2ba175ebdeeaa5bf8dcbf2e884413",
+  "started_at_utc": "2026-11-30T15:27:33.099933+00:00",
+  "ended_at_utc": "2026-11-30T15:28:59.094789+00:00"
+}

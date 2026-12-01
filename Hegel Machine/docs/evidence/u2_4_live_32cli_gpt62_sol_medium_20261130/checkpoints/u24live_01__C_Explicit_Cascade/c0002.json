@@ -1,0 +1,268 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "7b5ad1cca5ed40df8082171ffeb1b70b",
+  "run_id": "f51704c4369befc5",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "47248d911bcf7e3ec5eae6238f9305c5d38517fac7d1ab5f4535603f0a47ef7b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f51704c4369befc5_c0002_ayzpzolr",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7b5ad1cca5ed40df8082171ffeb1b70b",
+      "attempt_uuid": "98fa2e07164944b9b0256e1df98f6060",
+      "attempt_index": 1,
+      "evidence_id": "u24live_01_obs_01",
+      "base_theory_sha256": "47248d911bcf7e3ec5eae6238f9305c5d38517fac7d1ab5f4535603f0a47ef7b",
+      "request_sha256": "179b8b6ccdd5af8acb8fb74c41856ec0fd80d951e96816ad3192d5c436cc72d3",
+      "known_usage": {
+        "input_tokens": 11909,
+        "cached_input_tokens": 0,
+        "output_tokens": 2848,
+        "scope1_v2_cost_units": 23301.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23301.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fcb3f54c785c47107023346020a50ccd09a5509f22238e5473c73f9d9f7e4642",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_01__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9ea5d12db037ecbf8093283c5ff0808e02807e6ac259a40e0ae57d5183c51251",
+  "mode": "live",
+  "prompt_tokens": 11909,
+  "uncached_prompt_tokens": 11909,
+  "cached_tokens": 0,
+  "completion_tokens": 2848,
+  "total_tokens": 14757,
+  "proxy_v1_u_025c_1o": 14757,
+  "proxy_v2_u_010c_4o": 23301,
+  "scope1_v2_cost_units": 23301.0,
+  "wall_ms": 63728.58,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response follows v_b despite wide row-to-row variation in v_a. Its smooth trough near v_b = 1.6\u20131.8 and gradual recovery are consistent with a sign-reversed version of the dom_0 donor's peak. The steep slope at the lowest observed inputs suggests a nonzero baseline rather than a response forced through the origin. Test transfer with output calibration, then compare fixed- and free-exponent fits without disturbing the validated dom_0 law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "47248d911bcf7e3ec5eae6238f9305c5d38517fac7d1ab5f4535603f0a47ef7b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_3"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the donor's rise-and-attenuation law transfers from n_p to v_b. The transfer requires an output sign reversal and a baseline adjustment; the unchanged positive-output donor is not sufficient.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removing the domain-specific baseline and reversing the output sign, the response rises to a single peak and then declines, without systematic dependence on v_a.",
+          "regime": "Observed v_b sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "47248d911bcf7e3ec5eae6238f9305c5d38517fac7d1ab5f4535603f0a47ef7b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * v_b / (1 + k1 * v_b)**4",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fixed fourth-power attenuation term gives a compact model for the trough, with an independently fitted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 as v_b approaches zero and has a single minimum at v_b = 1/(3*k1).",
+          "regime": "Low and intermediate v_b"
+        },
+        {
+          "expected_behavior": "The response rises toward c0 from below, with the distance to baseline eventually decaying as v_b to the power -3.",
+          "regime": "Large positive v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "47248d911bcf7e3ec5eae6238f9305c5d38517fac7d1ab5f4535603f0a47ef7b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * v_b / (1 + k1 * v_b)**p",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.01,
+          3.0
+        ],
+        "p": [
+          1.05,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fit the attenuation exponent if the fixed fourth-power law leaves systematic residuals. This proposal leaves the validated dom_0 node unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The minimum occurs at v_b = 1/(k1*(p-1)), and residuals show no systematic dependence on v_a.",
+          "regime": "Observed sweep"
+        },
+        {
+          "expected_behavior": "The response returns toward c0 with a power-law exponent of 1-p.",
+          "regime": "Beyond the observed upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "47248d911bcf7e3ec5eae6238f9305c5d38517fac7d1ab5f4535603f0a47ef7b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_rise_attenuation(k1 * v_b, p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.01,
+          3.0
+        ],
+        "p": [
+          1.05,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor out the common shape. The existing dom_0 law is algebraically equivalent to a positively scaled call on n_p with no offset; dom_1 uses v_b, a negative scale, and a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For the same exponent p, the scaled driver reaches its extremum at 1/(p-1) in both domains, and the normalized responses follow the same curve.",
+          "regime": "Cross-domain comparison after input scaling and output normalization"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_attenuation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0)**__a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          },
+          {
+            "field": "__a1",
+            "op": ">",
+            "value": 1
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "179b8b6ccdd5af8acb8fb74c41856ec0fd80d951e96816ad3192d5c436cc72d3",
+  "started_at_utc": "2026-11-30T17:28:12.209028+00:00",
+  "ended_at_utc": "2026-11-30T17:29:14.114140+00:00"
+}

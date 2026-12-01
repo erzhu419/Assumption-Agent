@@ -1,0 +1,149 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "bd3d694975e44922ad044fe031504e9d",
+  "run_id": "e4238fcc78a19ba9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_26_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "5714fa7051dbbaa7b8ae088c0102ff53f91286f99cdb6d08f5173cda0606d675",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e4238fcc78a19ba9_c0002_051vdqu9",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bd3d694975e44922ad044fe031504e9d",
+      "attempt_uuid": "a2802567283f4a519283dae8c96d5e1c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_26_obs_01",
+      "base_theory_sha256": "5714fa7051dbbaa7b8ae088c0102ff53f91286f99cdb6d08f5173cda0606d675",
+      "request_sha256": "c11fcd9dbf485a661601443f35d63e4553d139891f2c3f9be10b6350d77343d9",
+      "known_usage": {
+        "input_tokens": 11848,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1576,
+        "scope1_v2_cost_units": 10664.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10664.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2238778940e8b8acb0059eb7f21ce4ac723990d68c4741902d1676a71436eda0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_26__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fc0e11a80e926a67ee940d4afb1ccfa5ca6ff474c754714dbe66ced8dd12c2da",
+  "mode": "live",
+  "prompt_tokens": 11848,
+  "uncached_prompt_tokens": 3528,
+  "cached_tokens": 8320,
+  "completion_tokens": 1576,
+  "total_tokens": 13424,
+  "proxy_v1_u_025c_1o": 7184,
+  "proxy_v2_u_010c_4o": 10664,
+  "scope1_v2_cost_units": 10664.0,
+  "wall_ms": 42032.74,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a steep initial rise followed by flattening. Mapping h_0 to n_q gives a reported cross-domain RMSE of 0.016776, below the dom_1 tolerance of 0.048, making direct reuse the first candidate. The smallest positive n_q values are consistent with an approximately proportional rise, and the upper end is consistent with a finite plateau, so the proposals omit an offset. Neither the zero intercept nor the asymptotic behavior has been measured directly; unification still requires historical re-verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5714fa7051dbbaa7b8ae088c0102ff53f91286f99cdb6d08f5173cda0606d675",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 saturation law can explain dom_1 after mapping its driver from h_0 to n_q and recalibrating the input and output scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_q, varying n_p does not systematically change the response.",
+          "regime": "Matched n_q within the observed range"
+        },
+        {
+          "expected_behavior": "The response is approximately proportional to n_q near zero and approaches a finite plateau from below at large positive n_q.",
+          "regime": "Positive driver values near zero and beyond the observed upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "5714fa7051dbbaa7b8ae088c0102ff53f91286f99cdb6d08f5173cda0606d675",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_algebraic_saturation(k1 * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable algebraic saturation operator captures the shared response shape, with domain-specific input and output scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With the driver scaled by k1 and the response divided by A, both domains follow the same curve and reach 1/sqrt(2) at scaled driver 1.",
+          "regime": "Comparison across domains after independent scale calibration"
+        },
+        {
+          "expected_behavior": "At sufficiently large positive n_q, doubling n_q reduces the remaining gap to the fitted plateau by approximately a factor of four.",
+          "regime": "Large positive n_q"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_algebraic_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / sqrt(1 + __a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c11fcd9dbf485a661601443f35d63e4553d139891f2c3f9be10b6350d77343d9",
+  "started_at_utc": "2026-11-30T15:50:37.910673+00:00",
+  "ended_at_utc": "2026-11-30T15:51:19.016893+00:00"
+}

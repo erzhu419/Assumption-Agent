@@ -1,0 +1,204 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b1a1fe74dbd4423c850533a2d803964b",
+  "run_id": "229c3701382ab931",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_229c3701382ab931_c0001_henoy05f",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b1a1fe74dbd4423c850533a2d803964b",
+      "attempt_uuid": "8c36dac818964f95a6fc0e0e64cdd848",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a1042716378a312f9af3007c012092903325b1a9ac4642c6e3f2c0134844142c",
+      "known_usage": {
+        "input_tokens": 10133,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1057,
+        "scope1_v2_cost_units": 6757.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6757.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a70d4bed02d9fc2b25b8ebc3a08c16ccc5f85fdddb06d0b5563991c29fe40ce3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_20__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "93333fd3791365d17ce9c520f741ff72fa0ead6e256c5aff51bf6422080045d4",
+  "mode": "live",
+  "prompt_tokens": 10133,
+  "uncached_prompt_tokens": 1685,
+  "cached_tokens": 8448,
+  "completion_tokens": 1057,
+  "total_tokens": 11190,
+  "proxy_v1_u_025c_1o": 4854,
+  "proxy_v2_u_010c_4o": 6757,
+  "scope1_v2_cost_units": 6757.8,
+  "wall_ms": 75139.06,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises smoothly with w_p despite fluctuations in w_q. The endpoint ratios y/w_p fall from about 3.41 to 3.11: small enough to test proportionality first at tolerance 0.06, but systematic enough to compare a baseline with curvature. Measurements near zero would test the baseline; a wider positive range would distinguish continued saturation from a quadratic downturn.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "On the observed range, a constant gain on w_p is sufficient at the stated tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling w_p doubles the predicted response, independent of w_q.",
+          "regime": "Both w_p and twice w_p lie in the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline plus a constant slope may explain the decline in y/w_p over this interval.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of w_p produce equal response increments, with y approaching c0 at zero.",
+          "regime": "From zero through the observed w_p range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p + B * w_p ** 2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "B": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response may vanish at zero but have a gain that decreases approximately linearly with w_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A plot of y/w_p against w_p follows a straight line with negative slope.",
+          "regime": "Positive w_p across and just beyond the sampled interval."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p / (1 + k1 * w_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response is an alternative explanation for the declining gain that does not require a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues rising toward A/k1 rather than turning downward; w_p/y is affine in w_p.",
+          "regime": "Positive w_p extending well above the sampled range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a1042716378a312f9af3007c012092903325b1a9ac4642c6e3f2c0134844142c",
+  "started_at_utc": "2026-11-30T16:58:27.922324+00:00",
+  "ended_at_utc": "2026-11-30T16:59:41.081165+00:00"
+}

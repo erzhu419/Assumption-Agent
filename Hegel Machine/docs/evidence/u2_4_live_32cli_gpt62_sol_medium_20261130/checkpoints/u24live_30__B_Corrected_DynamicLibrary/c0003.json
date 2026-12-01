@@ -1,0 +1,254 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "ec0381d59d9e491d9fbbfb76e5a0fcc0",
+  "run_id": "b5b07a5c62ab1d77",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_30_obs_02",
+  "step_index": 2,
+  "domain": "dom_1",
+  "base_theory_sha256": "6eb622d45404c3ccb9b8833003e41f00c856ef37b8d44f0bc88d77394c1b836f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b5b07a5c62ab1d77_c0003_4j_kq1ni",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ec0381d59d9e491d9fbbfb76e5a0fcc0",
+      "attempt_uuid": "ca29617fd6a148e9973b243c508a11c8",
+      "attempt_index": 1,
+      "evidence_id": "u24live_30_obs_02",
+      "base_theory_sha256": "6eb622d45404c3ccb9b8833003e41f00c856ef37b8d44f0bc88d77394c1b836f",
+      "request_sha256": "67847cc54983b58f7f0885ef512e29c18aac54a6d711968c71ad3c9ddd2b36f5",
+      "known_usage": {
+        "input_tokens": 12412,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3988,
+        "scope1_v2_cost_units": 20876.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20876.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9c1bec1b87f2a80e930481bd1da9e615a24431dce5742ba67a858a345a81a192",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_30__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3a854755da3d11f01b7eef7fb3ae7ee642be5b2fe8c85912240a0726265d072f",
+  "mode": "live",
+  "prompt_tokens": 12412,
+  "uncached_prompt_tokens": 4092,
+  "cached_tokens": 8320,
+  "completion_tokens": 3988,
+  "total_tokens": 16400,
+  "proxy_v1_u_025c_1o": 10160,
+  "proxy_v2_u_010c_4o": 20876,
+  "scope1_v2_cost_units": 20876.0,
+  "wall_ms": 94452.93,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1, the response rises and then falls smoothly with p_1, peaking around 1.4\u20131.6. Variation in p_0 shows no clear association with departures from that curve. Neither affine donor explains both limbs, and the separate linear regimes in dom_0 do not establish a shared smooth mechanism. The candidates therefore specialize dom_1 without changing dom_0. The low-drive samples are consistent with a zero intercept but do not measure it directly; the observed decline also does not distinguish algebraic from exponential decay.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6eb622d45404c3ccb9b8833003e41f00c856ef37b8d44f0bc88d77394c1b836f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*p_1/(1+k*p_1)**4",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear rise moderated by a fourth-power denominator accounts for the single broad peak in dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with finite positive slope as p_1 approaches zero.",
+          "regime": "Near-zero positive drive"
+        },
+        {
+          "expected_behavior": "The response peaks at p_1 = 1/(3*k) and then decreases, eventually approaching inverse-cubic decay.",
+          "regime": "Beyond the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6eb622d45404c3ccb9b8833003e41f00c856ef37b8d44f0bc88d77394c1b836f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*p_1/(1+k*p_1)**n",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "n"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.02,
+          2.0
+        ],
+        "n": [
+          1.1,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow the suppression exponent to vary if the fourth-power law leaves systematic residuals on the rising or falling limb.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has a single maximum at p_1 = 1/(k*(n-1)); measurements at higher drive approach a log-log slope of 1-n.",
+          "regime": "Turnover and high drive"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6eb622d45404c3ccb9b8833003e41f00c856ef37b8d44f0bc88d77394c1b836f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k*p_1))*exp(-b*p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "b"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.05,
+          5.0
+        ],
+        "b": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating activation followed by exponential attenuation is an alternative to an algebraic tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts with slope A*k, rises to one peak, and approaches a straight line with slope -b on a semilog plot after activation saturates.",
+          "regime": "From near-zero drive to well beyond the sampled maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6eb622d45404c3ccb9b8833003e41f00c856ef37b8d44f0bc88d77394c1b836f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0+A*p_1/(1+k*p_1)**n",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "n"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.02,
+          2.0
+        ],
+        "n": [
+          1.1,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline is an alternative if the zero-origin power law leaves persistent residuals near the ends of the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same fitted baseline c0 at zero drive and asymptotically at high drive.",
+          "regime": "Near zero and far beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "67847cc54983b58f7f0885ef512e29c18aac54a6d711968c71ad3c9ddd2b36f5",
+  "started_at_utc": "2026-11-30T17:37:47.031888+00:00",
+  "ended_at_utc": "2026-11-30T17:39:18.678496+00:00"
+}

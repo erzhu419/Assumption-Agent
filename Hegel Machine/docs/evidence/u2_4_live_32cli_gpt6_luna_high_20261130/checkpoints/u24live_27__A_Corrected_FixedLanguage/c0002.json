@@ -1,0 +1,149 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "d224085ea2d24f198b55f97b41c9f3cc",
+  "run_id": "fffffde16fecb2af",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_27_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fffffde16fecb2af_c0002_seoggmbv",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d224085ea2d24f198b55f97b41c9f3cc",
+      "attempt_uuid": "7b18e7f7683f4f12b4a194443fc379a5",
+      "attempt_index": 1,
+      "evidence_id": "u24live_27_obs_01",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "bae68c67edbcff6e189397dc6c164a765f092c7276f23241f1004c608e662644",
+      "known_usage": {
+        "input_tokens": 10562,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1412,
+        "scope1_v2_cost_units": 9528.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9528.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "174b517ca91ef776894dcf0954d91c1df80c5914d58a7b46adddb913a0a3720b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_27__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b1006345a7c1eb7c0d366778e1017ef189d8e8b24ecc6dc36d3aa089ec564b0b",
+  "mode": "live",
+  "prompt_tokens": 10562,
+  "uncached_prompt_tokens": 3138,
+  "cached_tokens": 7424,
+  "completion_tokens": 1412,
+  "total_tokens": 11974,
+  "proxy_v1_u_025c_1o": 6406,
+  "proxy_v2_u_010c_4o": 9528,
+  "scope1_v2_cost_units": 9528.4,
+  "wall_ms": 31388.44,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains have no active theory nodes, so they require fresh symbolic explanations. The dom_1 response rises and then declines across its observed driver range, while dom_0 shows a saturating rise. These distinct forms are proposed separately; f_0 and g_b vary without an evident response pattern in the supplied previews. Parameters are left for host fitting, and the offsets allow nonzero response near zero driver.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A*(1-exp(-k*f_1))*exp(-q*f_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "q"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          10.0
+        ],
+        "q": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the response depends on f_1, rising from a nonzero baseline, peaking, then decaying; f_0 is not required to explain the observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At small positive f_1, the response rises above c0; it reaches a peak and then declines as f_1 increases.",
+          "regime": "f_1 >= 0, including the observed range through 3.59"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*(1-exp(-k*g_a))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, the response saturates with increasing g_a; g_b is not required to explain the observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases with g_a and approaches a finite plateau; at g_a=0 it equals c0.",
+          "regime": "g_a >= 0, including the observed range through 3.74"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bae68c67edbcff6e189397dc6c164a765f092c7276f23241f1004c608e662644",
+  "started_at_utc": "2026-11-30T17:24:08.320492+00:00",
+  "ended_at_utc": "2026-11-30T17:24:38.722391+00:00"
+}

@@ -1,0 +1,148 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "4925e130633448cea26c6b21b746146b",
+  "run_id": "abcb65c5ea86395c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "f128cf71f0c7a2dbca9c4040e3a7521d4376066a7566a3baa863f053ba0a01e8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_abcb65c5ea86395c_c0005_u9ru93zu",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4925e130633448cea26c6b21b746146b",
+      "attempt_uuid": "d9509d3d2bbf4f30bb3db5e7d6de4a01",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_04",
+      "base_theory_sha256": "f128cf71f0c7a2dbca9c4040e3a7521d4376066a7566a3baa863f053ba0a01e8",
+      "request_sha256": "8c08dd4dc6a1f92465306b50ddf638cf47754f61c8a3f1ecf559f5c067c8dc74",
+      "known_usage": {
+        "input_tokens": 14104,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1401,
+        "scope1_v2_cost_units": 13026.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13026.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5e3aa3e016f5ec33e71d7b23aad707d0496b2647583ef834894ff827a22cb1a4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_09__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1e2007118db0220cce8dfb81cc535f017cff773e36e464083578fdb017b6bd33",
+  "mode": "live",
+  "prompt_tokens": 14104,
+  "uncached_prompt_tokens": 6680,
+  "cached_tokens": 7424,
+  "completion_tokens": 1401,
+  "total_tokens": 15505,
+  "proxy_v1_u_025c_1o": 9937,
+  "proxy_v2_u_010c_4o": 13026,
+  "scope1_v2_cost_units": 13026.4,
+  "wall_ms": 39710.26,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response rises and then declines with n_p, while variation with n_q suggests a decreasing amplitude. The existing covariate-dependent donor is a parsimonious first test; inverse amplitude dependence is a complementary alternative if its affine covariate dependence fails.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f128cf71f0c7a2dbca9c4040e3a7521d4376066a7566a3baa863f053ba0a01e8",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_9"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain may share the rise-and-decay mechanism with a covariate-dependent amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The donor mechanism, after domain-specific calibration, predicts all five observations within tolerance.",
+          "regime": "Observed n_p and n_q ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f128cf71f0c7a2dbca9c4040e3a7521d4376066a7566a3baa863f053ba0a01e8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)/(1+k3*n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ],
+        "k3": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a rise-and-decay curve in n_p with an amplitude inversely dependent on n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_p, the response decreases with n_q when k3 is positive.",
+          "regime": "Nonnegative n_p and n_q"
+        },
+        {
+          "expected_behavior": "The response approaches zero as n_p approaches zero.",
+          "regime": "Small n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8c08dd4dc6a1f92465306b50ddf638cf47754f61c8a3f1ecf559f5c067c8dc74",
+  "started_at_utc": "2026-11-30T17:09:52.589763+00:00",
+  "ended_at_utc": "2026-11-30T17:10:31.257727+00:00"
+}

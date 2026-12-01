@@ -1,0 +1,230 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "8f6d73217a1043b1985603f56ec13ac4",
+  "run_id": "2b3e3a8526b70229",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "34219599ae90eaeaac5ae91bee3f0b2f61ed3a0db4e3d30fe68c4298d50978a7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2b3e3a8526b70229_c0005_634pj5nx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8f6d73217a1043b1985603f56ec13ac4",
+      "attempt_uuid": "99fc32ddb71a4c9596d199a665440903",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_04",
+      "base_theory_sha256": "34219599ae90eaeaac5ae91bee3f0b2f61ed3a0db4e3d30fe68c4298d50978a7",
+      "request_sha256": "69ccafcb31229dfa448fe630b3189c6582568f2474dc2c37c759bb13fb2fe527",
+      "known_usage": {
+        "input_tokens": 14440,
+        "cached_input_tokens": 7552,
+        "output_tokens": 2638,
+        "scope1_v2_cost_units": 18195.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18195.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7d5ed64599b49030c5cf480a17502c74dc60e1c24bf979a4ad3e28b79e5abed6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_08__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cfbbd8178aac0cb845e83a0263e4ec0085a4ffd8a712e708445678e0d241735",
+  "mode": "live",
+  "prompt_tokens": 14440,
+  "uncached_prompt_tokens": 6888,
+  "cached_tokens": 7552,
+  "completion_tokens": 2638,
+  "total_tokens": 17078,
+  "proxy_v1_u_025c_1o": 11414,
+  "proxy_v2_u_010c_4o": 18195,
+  "scope1_v2_cost_units": 18195.2,
+  "wall_ms": 65685.07,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response falls from 1.945 to 1.242 between two rows in which both inputs increase. That contradicts direct transfer of the nondecreasing donor laws under either feature assignment. Dividing a rising saturation by an increasing function of m_1 can explain that reversal without changing any historical branch. The candidates test one saturation component before adding a second, first with a shared amplitude and then with independent amplitudes. Zero response at m_0 = 0 is a parsimonious prediction, not an observed fact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "34219599ae90eaeaac5ae91bee3f0b2f61ed3a0db4e3d30fe68c4298d50978a7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*(1-exp(-k1*m_0))/(1+k3*m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.2,
+          4.0
+        ],
+        "k3": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturation in m_0, divided by a gain denominator that increases with m_1, is the simplest candidate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero and rises toward a finite plateau.",
+          "regime": "Increase m_0 at fixed nonnegative m_1."
+        },
+        {
+          "expected_behavior": "The reciprocal response increases linearly with m_1.",
+          "regime": "Vary m_1 at fixed positive m_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "34219599ae90eaeaac5ae91bee3f0b2f61ed3a0db4e3d30fe68c4298d50978a7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*(tanh(k1*m_0)+1-exp(-k2*m_0))/(1+k3*m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.7,
+          4.0
+        ],
+        "k2": [
+          0.05,
+          1.3
+        ],
+        "k3": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two saturation components seen in earlier domains may also describe dom_4, with a shared amplitude and a suppressive rather than amplifying gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The initial slope is A*(k1+k2)/(1+k3*m_1), and the large-m_0 plateau is 2*A/(1+k3*m_1).",
+          "regime": "Measure the response near zero and at large m_0 with m_1 held fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "34219599ae90eaeaac5ae91bee3f0b2f61ed3a0db4e3d30fe68c4298d50978a7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A*tanh(k1*m_0)+B*(1-exp(-k2*m_0)))/(1+k3*m_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.7,
+          4.0
+        ],
+        "k2": [
+          0.05,
+          1.3
+        ],
+        "k3": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Independent amplitudes test whether dom_4 needs a different balance of the early tanh rise and the longer exponential tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Multiplying each response by 1+k3*m_1 collapses the measurements onto one zero-origin saturation curve.",
+          "regime": "Sweep m_0 at several fixed levels of m_1."
+        },
+        {
+          "expected_behavior": "The response tends to (A+B)/(1+k3*m_1).",
+          "regime": "Increase m_0 beyond the observed range while holding m_1 fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "69ccafcb31229dfa448fe630b3189c6582568f2474dc2c37c759bb13fb2fe527",
+  "started_at_utc": "2026-11-30T17:30:56.082510+00:00",
+  "ended_at_utc": "2026-11-30T17:31:59.869771+00:00"
+}

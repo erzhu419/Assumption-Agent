@@ -1,0 +1,239 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6edbd309893443e18e7a104a45a8d8bc",
+  "run_id": "797ff61dde42fbfe",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_27_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_797ff61dde42fbfe_c0001_wzwh59kf",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6edbd309893443e18e7a104a45a8d8bc",
+      "attempt_uuid": "bc26df8b550e4c14887da38f15b2a4ad",
+      "attempt_index": 1,
+      "evidence_id": "u24live_27_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "b99d39aa40d358ec6a0b67b4719ab56df076703a7b6da3fdff9f0df532cf3958",
+      "known_usage": {
+        "input_tokens": 10703,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2688,
+        "scope1_v2_cost_units": 13851.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13851.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ea056f8df5a3d45fb82e3298d7a7250ec0964d9e20bc15e497e8518ae057feaf",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_27__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "924e470451cbddfc362f731431ab67b7ceaf04eb29fd0b2c7373178435419ee4",
+  "mode": "live",
+  "prompt_tokens": 10703,
+  "uncached_prompt_tokens": 2255,
+  "cached_tokens": 8448,
+  "completion_tokens": 2688,
+  "total_tokens": 13391,
+  "proxy_v1_u_025c_1o": 7055,
+  "proxy_v2_u_010c_4o": 13851,
+  "scope1_v2_cost_units": 13851.8,
+  "wall_ms": 83844.11,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises from 0.635 at g_a = 0.142 to about 2.28 near g_a = 1.4, then declines smoothly to 1.70 at g_a = 3.74. Changes in g_b across the peak do not produce comparable changes in the response. A single smooth law in g_a is therefore preferable to separate rising and falling branches. Measurements farther down the declining branch would distinguish exponential attenuation from a constant loss per unit increase in g_a; measurements close to zero would test the baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*g_a))*exp(-k2*g_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation followed by exponential attenuation accounts for the rise and broad maximum in g_a without a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A*k1.",
+          "regime": "g_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response stays positive and its logarithmic slope approaches -k2.",
+          "regime": "g_a well beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*g_a))-B*g_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative is a saturating response minus a loss proportional to g_a, consistent with the nearly constant slope at the upper end of the batch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curvature remains negative and the slope approaches -B rather than returning to zero.",
+          "regime": "Increasing g_a past the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*g_a*exp(-k2*g_a)/(1+k1*g_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Rational saturation multiplied by exponential attenuation provides a competing explanation of the peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After correcting for attenuation, g_a divided by the corrected response is affine in g_a: g_a*exp(-k2*g_a)/y = (1+k1*g_a)/A.",
+          "regime": "Across the rising and falling branches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*g_a))*exp(-k2*g_a)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline may remain beneath the attenuated response; neither endpoint of the observed range directly measures it.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both limits approach the same value c0, which need not be zero.",
+          "regime": "Near zero and at very large g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b99d39aa40d358ec6a0b67b4719ab56df076703a7b6da3fdff9f0df532cf3958",
+  "started_at_utc": "2026-11-30T17:03:17.505027+00:00",
+  "ended_at_utc": "2026-11-30T17:04:38.845133+00:00"
+}

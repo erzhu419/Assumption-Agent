@@ -1,0 +1,280 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "aad8f5e61f0341df8be75fa79228ab7a",
+  "run_id": "d163c2b433976662",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d163c2b433976662_c0001_bayqpf64",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "aad8f5e61f0341df8be75fa79228ab7a",
+      "attempt_uuid": "3734090a79184f62bb20cbcbbf688026",
+      "attempt_index": 1,
+      "evidence_id": "u24live_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9ea4a0b1f7fd8e99360e59f6316335c42ae4986a51dc76bc994e8dadfdf187d9",
+      "known_usage": {
+        "input_tokens": 10144,
+        "cached_input_tokens": 0,
+        "output_tokens": 2699,
+        "scope1_v2_cost_units": 20940.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20940.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2ff060aad3db53bbe5f8fe44b2ed41931ef90c23db1c0190043030b666d41449",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_01__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a0419403e93635ffc171d1cf9cd5344fc9e815bde497c348603b49124bec30c8",
+  "mode": "live",
+  "prompt_tokens": 10144,
+  "uncached_prompt_tokens": 10144,
+  "cached_tokens": 0,
+  "completion_tokens": 2699,
+  "total_tokens": 12843,
+  "proxy_v1_u_025c_1o": 12843,
+  "proxy_v2_u_010c_4o": 20940,
+  "scope1_v2_cost_units": 20940.0,
+  "wall_ms": 69802.13,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises nearly linearly at small n_p, peaks near 1.7, and declines smoothly through the largest observed n_p. Nearby rows with substantially different n_q generally follow the same curve, so the initial candidates omit n_q. There is no historical batch or donor node. The candidates test distinct decline shapes; the final candidate relaxes the zero-intercept assumption because n_p = 0 was not measured.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*n_p/(1+k1*n_p+k2*n_p**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "k1": [
+          0.0,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A positive quadratic denominator can explain both the initial rise and the decline with one smooth law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "There is one maximum at n_p = 1/sqrt(k2), followed by a decline that approaches inverse-proportional scaling.",
+          "regime": "n_p extends beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          20.0
+        ],
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation explains the peak without requiring a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has zero intercept and initial slope A*k1.",
+          "regime": "n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The slope of log response approaches the constant -k2 as the rising factor saturates.",
+          "regime": "n_p is well beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*n_p*exp(-k1*n_p+k2*n_p**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "k1": [
+          0.35,
+          1.5
+        ],
+        "k2": [
+          0.005,
+          0.12
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 4
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observed curvature in log response per unit driver may be captured by a quadratic over the measured range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero and the ratio of response to n_p approaches A.",
+          "regime": "n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The log of response divided by n_p has constant positive curvature, distinguishing this fit from attenuation models whose curvature decreases.",
+          "regime": "Positive n_p within the measured range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-k1*n_p))*exp(-k2*n_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          20.0
+        ],
+        "c0": [
+          -0.25,
+          0.25
+        ],
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Adding a baseline to the saturating-rise model tests whether the response truly vanishes at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than necessarily vanishing.",
+          "regime": "n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches the same c0 from above as the transient decays.",
+          "regime": "n_p is well beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9ea4a0b1f7fd8e99360e59f6316335c42ae4986a51dc76bc994e8dadfdf187d9",
+  "started_at_utc": "2026-11-30T17:27:06.224114+00:00",
+  "ended_at_utc": "2026-11-30T17:28:15.177507+00:00"
+}

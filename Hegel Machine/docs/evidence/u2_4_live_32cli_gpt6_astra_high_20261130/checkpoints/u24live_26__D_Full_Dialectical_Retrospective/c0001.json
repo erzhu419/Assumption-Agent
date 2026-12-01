@@ -1,0 +1,155 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "66bec0f950e34a2d8288245e842ea0f5",
+  "run_id": "4b58669467e41d4a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_26_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4b58669467e41d4a_c0001__b2kulvl",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "66bec0f950e34a2d8288245e842ea0f5",
+      "attempt_uuid": "af72a1d8aec64c26b8cf9786a8e8cbed",
+      "attempt_index": 1,
+      "evidence_id": "u24live_26_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9db3c204310c9cab10b1398c060cd45370de92128a5b1d02f3b89c00507acf4f",
+      "known_usage": {
+        "input_tokens": 10433,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1183,
+        "scope1_v2_cost_units": 8022.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8022.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "72d2addbd579b9bba15e08279e850b4f31d5b9f46df12d0dc22dbddc1274710d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_26__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1b7b4d70b6faaefd1e4100400d5e8118594b294a9dac66891e91e81c4a8d9d0c",
+  "mode": "live",
+  "prompt_tokens": 10433,
+  "uncached_prompt_tokens": 2497,
+  "cached_tokens": 7936,
+  "completion_tokens": 1183,
+  "total_tokens": 11616,
+  "proxy_v1_u_025c_1o": 5664,
+  "proxy_v2_u_010c_4o": 8022,
+  "scope1_v2_cost_units": 8022.6,
+  "wall_ms": 40440.58,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first batch shows nearly linear growth near zero followed by smooth saturation with a persistent tail. Square-root saturation plausibly explains the entire observed range using two parameters. The near-zero observation supports trying a zero baseline first; the second candidate allows a baseline correction. There are no historical batches or donor nodes, and the data do not motivate an h_1 term or a regime boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 / sqrt(1 + k1 * h_0**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows smooth square-root saturation driven by h_0, with no detectable dependence on h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly with slope A.",
+          "regime": "h_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "For positive k1, the response approaches A/sqrt(k1), with an inverse-square saturation deficit.",
+          "regime": "Large positive h_0"
+        },
+        {
+          "expected_behavior": "Changing h_1 at fixed h_0 does not change the predicted response.",
+          "regime": "Observed h_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 / sqrt(1 + k1 * h_0**2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation law may include a constant baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 with initial slope A.",
+          "regime": "h_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "For positive k1, the response approaches c0 + A/sqrt(k1), independently of h_1.",
+          "regime": "Large positive h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9db3c204310c9cab10b1398c060cd45370de92128a5b1d02f3b89c00507acf4f",
+  "started_at_utc": "2026-11-30T17:49:55.853236+00:00",
+  "ended_at_utc": "2026-11-30T17:50:35.236547+00:00"
+}

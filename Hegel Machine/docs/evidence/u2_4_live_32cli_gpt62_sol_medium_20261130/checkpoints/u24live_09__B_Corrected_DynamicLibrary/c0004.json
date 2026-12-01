@@ -1,0 +1,191 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "d282e27de64f439e93789c1f34b67b6e",
+  "run_id": "5879181409f15b97",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "03fa623beca5dadb85a399b21de46f922f07ddb67639b679b77bcc04ddd7d55f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5879181409f15b97_c0004_obshvvew",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d282e27de64f439e93789c1f34b67b6e",
+      "attempt_uuid": "e6b99f79234f41f6ba277444b59d93c8",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_03",
+      "base_theory_sha256": "03fa623beca5dadb85a399b21de46f922f07ddb67639b679b77bcc04ddd7d55f",
+      "request_sha256": "c9813ecaef4f610f1ad9fffabdba78c53d61917ac5213101515be732a6ca5d22",
+      "known_usage": {
+        "input_tokens": 13276,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2430,
+        "scope1_v2_cost_units": 15508.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15508.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "14ab491683981bdc9cfed13ff865b22799f94c9affb4deae1b8e8702acc2065d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_09__B_Corrected_DynamicLibrary/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d065583320dffdc09fc8c8454d386258e2cc62fcd592931b3e19a741cf04083f",
+  "mode": "live",
+  "prompt_tokens": 13276,
+  "uncached_prompt_tokens": 4956,
+  "cached_tokens": 8320,
+  "completion_tokens": 2430,
+  "total_tokens": 15706,
+  "proxy_v1_u_025c_1o": 9466,
+  "proxy_v2_u_010c_4o": 15508,
+  "scope1_v2_cost_units": 15508.0,
+  "wall_ms": 62927.4,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the five dom_3 responses by c_01(h_1) gives gains that are nearly affine in h_2. The unresolved dom_2 preview shows the same pattern for y / c_01(s_0) versus s_1, with different gain coefficients. A constant gain is the limiting case already validated in dom_0 and dom_1, so neither established fit needs revision. The separate bindings let the host test both batches, while the reusable operator tests whether one response shape suffices across domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "03fa623beca5dadb85a399b21de46f922f07ddb67639b679b77bcc04ddd7d55f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * h_2) * c_01(h_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, h_1 drives the existing rise-and-decay response, h_2 scales its amplitude affinely, and h_0 is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive h_1, the response increases linearly with h_2 and is unchanged by varying h_0 alone.",
+          "regime": "Independent variation of h_2 and h_0 at fixed h_1"
+        },
+        {
+          "expected_behavior": "The response approaches zero and does not require an additive output offset.",
+          "regime": "h_1 approaches zero from above at fixed h_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "03fa623beca5dadb85a399b21de46f922f07ddb67639b679b77bcc04ddd7d55f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * s_1) * c_01(s_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 observations are consistent with the same response shape driven by s_0, with a domain-specific affine gain in s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of the response to c_01(s_0) follows one increasing affine relation with s_1 across the entire historical batch, including the rows outside the preview.",
+          "regime": "Historical dom_2 rows with positive s_0"
+        },
+        {
+          "expected_behavior": "Changing s_1 changes the peak height but not the s_0 value at which the response peaks.",
+          "regime": "Sweeps of s_0 at different fixed s_1 values with positive gain"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "03fa623beca5dadb85a399b21de46f922f07ddb67639b679b77bcc04ddd7d55f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c_gain_response(h_1, A + B * h_2)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One reusable operator can represent both modulated domains: its first input drives the validated response, and its second input supplies a domain-specific gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After division by each domain's fitted affine gain, the responses follow c_01 without an input shift, a change in peak location, or an output offset.",
+          "regime": "dom_2 and dom_3 at positive gain, with driver bindings s_0 and h_1 respectively"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_response",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * __a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c9813ecaef4f610f1ad9fffabdba78c53d61917ac5213101515be732a6ca5d22",
+  "started_at_utc": "2026-11-30T17:30:55.148268+00:00",
+  "ended_at_utc": "2026-11-30T17:31:56.177851+00:00"
+}

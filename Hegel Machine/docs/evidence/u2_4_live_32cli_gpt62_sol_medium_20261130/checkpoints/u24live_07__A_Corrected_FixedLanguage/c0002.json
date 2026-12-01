@@ -1,0 +1,113 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "066728d5deda4dd1928fa2d66df4d30c",
+  "run_id": "c6638d8c76983249",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "794b73546911f038ff3eb8ae6937b28797553596ce03956457fe0a66114fb4fd",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c6638d8c76983249_c0002_ulvypevk",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "066728d5deda4dd1928fa2d66df4d30c",
+      "attempt_uuid": "6afe4825ddf2433bb70fa92a96cdcaaf",
+      "attempt_index": 1,
+      "evidence_id": "u24live_07_obs_01",
+      "base_theory_sha256": "794b73546911f038ff3eb8ae6937b28797553596ce03956457fe0a66114fb4fd",
+      "request_sha256": "bdc5795afb780ee8f3407afaceda7557d8695e1b0668713710bd11ddb86a47ef",
+      "known_usage": {
+        "input_tokens": 11167,
+        "cached_input_tokens": 0,
+        "output_tokens": 864,
+        "scope1_v2_cost_units": 14623.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14623.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "da2411da34e0c615efae3603554859033a0c3e9e2a5e8cef0d0f7ae8ba7320b6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_07__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "92244f92d832ab65d7df9c590d85dfce6110a50c49911c1fd375896dee67d8ed",
+  "mode": "live",
+  "prompt_tokens": 11167,
+  "uncached_prompt_tokens": 11167,
+  "cached_tokens": 0,
+  "completion_tokens": 864,
+  "total_tokens": 12031,
+  "proxy_v1_u_025c_1o": 12031,
+  "proxy_v2_u_010c_4o": 14623,
+  "scope1_v2_cost_units": 14623.0,
+  "wall_ms": 24575.92,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a smooth quadratic-exponential approach to a plateau, but dom_1 requires a negative baseline as well as a reversal in amplitude. With the plateau fixed near -3.815, the donor's zero-baseline form would require a rate near 4 at k_b = 0.158 and near 0.84 at k_b = 1.013. Adding a baseline allows one rate to explain the full dom_1 range while leaving the validated dom_0 law unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "794b73546911f038ff3eb8ae6937b28797553596ce03956457fe0a66114fb4fd",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k * k_b**2))",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_1 follows a quadratic-exponential saturation law in k_b with a negative baseline and amplitude. The donor's zero-baseline form cannot match both the low-driver values and the approach to the plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a nonzero negative baseline with zero slope.",
+          "regime": "k_b approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response decreases toward c0 + A, with the remaining gap decaying exponentially in k_b squared.",
+          "regime": "k_b increases beyond the observed plateau"
+        },
+        {
+          "expected_behavior": "The predicted response does not change.",
+          "regime": "k_a varies at fixed k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bdc5795afb780ee8f3407afaceda7557d8695e1b0668713710bd11ddb86a47ef",
+  "started_at_utc": "2026-11-30T17:27:45.931400+00:00",
+  "ended_at_utc": "2026-11-30T17:28:09.658584+00:00"
+}

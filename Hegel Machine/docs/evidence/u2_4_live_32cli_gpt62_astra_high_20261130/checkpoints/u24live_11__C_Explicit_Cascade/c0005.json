@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "f1d4d26b7fca4d51b70685311c20a7ee",
+  "run_id": "eea90e307f42e1d9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "9f4a60011a95deefb6ba5f2f094b154fef480180d209a469572e2fbd17153386",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_eea90e307f42e1d9_c0005_zu2r9y62",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f1d4d26b7fca4d51b70685311c20a7ee",
+      "attempt_uuid": "ca726c54b1b6440cbab0fa0c49554ba0",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_03",
+      "base_theory_sha256": "9f4a60011a95deefb6ba5f2f094b154fef480180d209a469572e2fbd17153386",
+      "request_sha256": "9119883dd31a187c7e41a7842664601eeefa505c6e751398593f9d98557ee379",
+      "known_usage": {
+        "input_tokens": 13832,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1051,
+        "scope1_v2_cost_units": 10432.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10432.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7d71231ce5536c278d7d7fc9c841036af18fdc785c441b690f1f5cd6dcc17898",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_11__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fb8a49cb5b5dec33a448ce6b3a6ffac98d341b77833b25386d5f814a01ee3000",
+  "mode": "live",
+  "prompt_tokens": 13832,
+  "uncached_prompt_tokens": 5384,
+  "cached_tokens": 8448,
+  "completion_tokens": 1051,
+  "total_tokens": 14883,
+  "proxy_v1_u_025c_1o": 8547,
+  "proxy_v2_u_010c_4o": 10432,
+  "scope1_v2_cost_units": 10432.8,
+  "wall_ms": 56850.24,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the five responses by c_01(m_1) gives a gain that tracks m_2 almost linearly: about 1.97 at m_2 = 0.35, 3.20 at 1.15, and 4.60 at 2.05. This supports transferring the validated two-input dom_2 concept before introducing any new structure. Separate gain scales can be tested in dom_3 without revising the historical laws.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9f4a60011a95deefb6ba5f2f094b154fef480180d209a469572e2fbd17153386",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_c_dom_2_9"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_3 shares the dom_2 mechanism: m_1 is the saturating driver and m_2 modulates its gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_2, the response rises toward a plateau as m_1 increases; the plateau is higher at larger m_2.",
+          "regime": "Sweep m_1 at two fixed positive values of m_2."
+        },
+        {
+          "expected_behavior": "The predicted response does not change.",
+          "regime": "Vary m_0 while holding m_1 and m_2 fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9f4a60011a95deefb6ba5f2f094b154fef480180d209a469572e2fbd17153386",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_modulated(m_1, k1 * m_2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If direct donor transfer is too restrictive, retain the same concept with a dom_3 output gain and a separate scale for m_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every finite m_2.",
+          "regime": "Take m_1 toward zero from above."
+        },
+        {
+          "expected_behavior": "The ratio y / c_01(m_1) follows the same straight line in m_2 at every positive m_1.",
+          "regime": "Independently vary m_1 and m_2."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9119883dd31a187c7e41a7842664601eeefa505c6e751398593f9d98557ee379",
+  "started_at_utc": "2026-11-30T16:54:51.669472+00:00",
+  "ended_at_utc": "2026-11-30T16:55:46.921358+00:00"
+}

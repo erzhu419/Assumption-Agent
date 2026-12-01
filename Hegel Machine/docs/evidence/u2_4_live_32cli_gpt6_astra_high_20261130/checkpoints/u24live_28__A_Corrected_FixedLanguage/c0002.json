@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a11567445c0e40c89fa5e86057e273cc",
+  "run_id": "632bb911044c0048",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_28_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_632bb911044c0048_c0002_jge1xn7x",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a11567445c0e40c89fa5e86057e273cc",
+      "attempt_uuid": "1ac9a561247a4afcac0ea191ada0619e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_28_obs_01",
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "request_sha256": "d906bf4d2e835190a30d23585a59b9c9ab566d21e096390b39eade3e1dcf6576",
+      "known_usage": {
+        "input_tokens": 10325,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1616,
+        "scope1_v2_cost_units": 10107.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10107.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "33b1a2ddce5b6b0ab3e19e5b4dec89ba4e0de8c7efba6d33eccabb051333ddcc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_28__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a68e411ed94ca387f0eec07db88902e592e0fe3afd7a72ab8df5b72bfc6c95c5",
+  "mode": "live",
+  "prompt_tokens": 10325,
+  "uncached_prompt_tokens": 2901,
+  "cached_tokens": 7424,
+  "completion_tokens": 1616,
+  "total_tokens": 11941,
+  "proxy_v1_u_025c_1o": 6373,
+  "proxy_v2_u_010c_4o": 10107,
+  "scope1_v2_cost_units": 10107.4,
+  "wall_ms": 49896.59,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Historical responses increase nearly affinely, whereas the extended driver range shows an almost affine decline. A single continuous turnover law can explain both. The first candidate tests whether the small historical intercept is dispensable within tolerance; the second retains it. Because the transition itself is unobserved, the third tests a smooth alternative rather than asserting a sharp boundary. No supplied evidence motivates dependence on m_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*m_0+B*(m_0-k1+abs(m_0-k1))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A continuous hinge law explains the increasing historical branch and decreasing current branch without separate domain guards.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases approximately linearly and extrapolates to zero.",
+          "regime": "m_0 below k1"
+        },
+        {
+          "expected_behavior": "The response decreases approximately linearly, independently of m_1.",
+          "regime": "m_0 above k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*m_0+B*(m_0-k1+abs(m_0-k1))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset continuous hinge preserves the historical affine baseline while allowing the observed slope reversal.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response follows c0+A*m_0, including a potentially nonzero zero-driver intercept.",
+          "regime": "m_0 below k1"
+        },
+        {
+          "expected_behavior": "The response remains continuous at k1 and has slope A+2*B above it.",
+          "regime": "Across and above k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*m_0+B*(m_0-k1+sqrt((m_0-k1)**2+w**2))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "w"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          2.0
+        ],
+        "w": [
+          0.001,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth rounded hinge explains both affine regimes without assuming a sharp transition in the unsampled interval.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope changes continuously from positive to negative rather than jumping.",
+          "regime": "Near m_0=k1"
+        },
+        {
+          "expected_behavior": "The response approaches affine branches with slopes A and A+2*B and has no systematic dependence on m_1.",
+          "regime": "Far below or above k1 relative to w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d906bf4d2e835190a30d23585a59b9c9ab566d21e096390b39eade3e1dcf6576",
+  "started_at_utc": "2026-11-30T17:50:23.738964+00:00",
+  "ended_at_utc": "2026-11-30T17:51:12.082256+00:00"
+}

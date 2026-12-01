@@ -1,0 +1,244 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "9e9cfe12e3184b8e9dd828d7be793192",
+  "run_id": "992f6f7e9da2f7b1",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "739ea44ffa22d82f48cc086d0340d5f3c3287eab3573ca01d803c923264fc0ac",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_992f6f7e9da2f7b1_c0007_ehikfo0u",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9e9cfe12e3184b8e9dd828d7be793192",
+      "attempt_uuid": "c3d12a83282c4907b968ab3eb7d95189",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_06",
+      "base_theory_sha256": "739ea44ffa22d82f48cc086d0340d5f3c3287eab3573ca01d803c923264fc0ac",
+      "request_sha256": "3501ec6c90d526991a16cae6f2defec4472e93ac97d16c8698c7c107ce167fa7",
+      "known_usage": {
+        "input_tokens": 15404,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2148,
+        "scope1_v2_cost_units": 16392.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16392.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dc2d45d45bba6a8655fc07f5b16328301a0b68692762b87b630f19beb80307e3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_16__B_Corrected_DynamicLibrary/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6a327a55456379cf35c99ed2feb13ed0c274a2ca7fa537317ec8c06b0d6017b5",
+  "mode": "live",
+  "prompt_tokens": 15404,
+  "uncached_prompt_tokens": 6956,
+  "cached_tokens": 8448,
+  "completion_tokens": 2148,
+  "total_tokens": 17552,
+  "proxy_v1_u_025c_1o": 11216,
+  "proxy_v2_u_010c_4o": 16392,
+  "scope1_v2_cost_units": 16392.8,
+  "wall_ms": 95528.35,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 response rises through c_0 = 0.92 but falls at every measured step from 3.2 to 5.8. Rescaling a monotone saturation alone cannot reproduce that reversal. The nearly constant late slope motivates testing a linear loss first. Multiplicative attenuation instead predicts a positive tail. All candidates pass through zero, consistent with the early rise. Only the shared-concept candidate predicts a dom_1 turnover; the existing dom_1 observations do not establish one.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "739ea44ffa22d82f48cc086d0340d5f3c3287eab3573ca01d803c923264fc0ac",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(c_0) - B * c_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear loss in c_0 can outweigh the diminishing gain from the existing saturation law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has one smooth maximum as the slope of the scaled saturation term falls below B.",
+          "regime": "Between the rising and declining dom_0 batches"
+        },
+        {
+          "expected_behavior": "The slope approaches the constant -B.",
+          "regime": "Beyond c_0 = 5.8"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "739ea44ffa22d82f48cc086d0340d5f3c3287eab3573ca01d803c923264fc0ac",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) - B * c_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The early apparent saturation rate may differ from the underlying rise rate because a linear loss was omitted from the early fit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero with slope A*k1 - B.",
+          "regime": "c_0 near zero"
+        },
+        {
+          "expected_behavior": "The difference between the response and the line A - B*c_0 decays exponentially at the same rate k1 that governs the rise.",
+          "regime": "Large c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "739ea44ffa22d82f48cc086d0340d5f3c3287eab3573ca01d803c923264fc0ac",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(c_0)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Weak exponential attenuation of a saturating response could explain the dom_0 turnover while remaining small over the validated dom_1 range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After the peak, fractional loss per unit c_0 approaches a constant; the response stays positive.",
+          "regime": "dom_0 well beyond the measured range"
+        },
+        {
+          "expected_behavior": "Under the validated output scaling, dom_1 also turns over at the same driver value as dom_0.",
+          "regime": "Extension of s_1 past the dom_0 peak"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0)) * exp(-p2 * __a0)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.0,
+            20.0
+          ],
+          "p1": [
+            0.05,
+            6.0
+          ],
+          "p2": [
+            0.0,
+            0.5
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "739ea44ffa22d82f48cc086d0340d5f3c3287eab3573ca01d803c923264fc0ac",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) / (1 + k2 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation is an alternative to exponential attenuation, with a more slowly declining positive tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The initial slope is A*k1, independent of the attenuation coefficient k2.",
+          "regime": "c_0 near zero"
+        },
+        {
+          "expected_behavior": "For positive k2, c_0 times the response approaches A/k2 rather than zero.",
+          "regime": "c_0 large compared with both inverse rates"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3501ec6c90d526991a16cae6f2defec4472e93ac97d16c8698c7c107ce167fa7",
+  "started_at_utc": "2026-11-30T17:00:32.271800+00:00",
+  "ended_at_utc": "2026-11-30T17:02:05.364362+00:00"
+}

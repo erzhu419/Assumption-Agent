@@ -1,0 +1,164 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "3eff206ec9774d66a38362be8018eb8b",
+  "run_id": "2cbd600e05c34e08",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_24_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2cbd600e05c34e08_c0002_tihy0bvk",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3eff206ec9774d66a38362be8018eb8b",
+      "attempt_uuid": "f5e7aa1d33dc47d89ebf7031ae52b8f2",
+      "attempt_index": 1,
+      "evidence_id": "u24live_24_obs_01",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "97b33c58ad68fe60ee02bbb1f4fda0d536ac44d898084ef6e6cf47a444f3f9f1",
+      "known_usage": {
+        "input_tokens": 11159,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1955,
+        "scope1_v2_cost_units": 11836.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11836.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4690b59958be4a7ab03a651d2b9eaea46db18ce08719b36330c8f3181f6247ba",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_24__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e43fda32ce41c457ef5610b19471f486a86b75101ebba7fec92e0c3046ab0ebd",
+  "mode": "live",
+  "prompt_tokens": 11159,
+  "uncached_prompt_tokens": 3223,
+  "cached_tokens": 7936,
+  "completion_tokens": 1955,
+  "total_tokens": 13114,
+  "proxy_v1_u_025c_1o": 7162,
+  "proxy_v2_u_010c_4o": 11836,
+  "scope1_v2_cost_units": 11836.6,
+  "wall_ms": 43030.6,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains are new and have no active nodes. The dom_0 preview is consistent with a saturating response to its positive-range driver, while dom_1 shows a rise-and-fall pattern over g_b that a cubic can represent without introducing an unsupported sharp regime boundary. The separate laws avoid asserting a shared form across domains with qualitatively different observed trends.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k1 * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          null
+        ],
+        "c0": [
+          null,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_0 response is a saturating function of w_p; w_q does not materially affect the response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with w_p and approaches a finite plateau; changing w_q at fixed w_p has little effect.",
+          "regime": "Across the observed positive w_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * g_b + B * g_b**2 + C * g_b**3",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "c0": [
+          null,
+          null
+        ],
+        "A": [
+          null,
+          null
+        ],
+        "B": [
+          null,
+          null
+        ],
+        "C": [
+          null,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response is a smooth, non-monotonic function of g_b; g_a is not needed to explain the observed trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises at low g_b, reaches an interior maximum, then declines; g_a variation at fixed g_b has little systematic effect.",
+          "regime": "Across the observed g_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "97b33c58ad68fe60ee02bbb1f4fda0d536ac44d898084ef6e6cf47a444f3f9f1",
+  "started_at_utc": "2026-11-30T17:23:34.739023+00:00",
+  "ended_at_utc": "2026-11-30T17:24:16.177856+00:00"
+}

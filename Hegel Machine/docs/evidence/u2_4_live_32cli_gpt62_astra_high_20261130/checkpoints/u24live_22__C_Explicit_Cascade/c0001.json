@@ -1,0 +1,205 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f0346e8186494e11a55d94e8c6b2eb5a",
+  "run_id": "c1b1bbc4e4fb4a8c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c1b1bbc4e4fb4a8c_c0001_ukfz65s6",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f0346e8186494e11a55d94e8c6b2eb5a",
+      "attempt_uuid": "a566769ae8be4d9084ebfe0000be8031",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c89a69f56ba9d9e043e625534ceff473dae2bf7c126f4148cc5b5be1c2dbb0be",
+      "known_usage": {
+        "input_tokens": 10151,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1311,
+        "scope1_v2_cost_units": 7791.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7791.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b33ddd67748084836ddc9f541164ef1e97b0f671354b0894d1c88f9daf5fab18",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_22__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "64cd40782fb86a4e7da48c5db40ef5c1dff8fbf5e944a2d2b114d25118a0afb3",
+  "mode": "live",
+  "prompt_tokens": 10151,
+  "uncached_prompt_tokens": 1703,
+  "cached_tokens": 8448,
+  "completion_tokens": 1311,
+  "total_tokens": 11462,
+  "proxy_v1_u_025c_1o": 5126,
+  "proxy_v2_u_010c_4o": 7791,
+  "scope1_v2_cost_units": 7791.8,
+  "wall_ms": 48246.07,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "As h_0 rises from 0.020 to 0.156, y rises but y/h_0 falls from about 4.97 to 4.39. There is no comparable trend with h_1. The linear candidates test whether curvature is needed at the stated tolerance. The saturating candidates preserve a zero baseline while predicting different behavior at larger h_0; the current batch does not establish a plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Over the observed range, the response is approximately proportional to h_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling h_0 doubles the predicted response, regardless of h_1.",
+          "regime": "Both driver values lie in the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response allows the observed decrease in y/h_0 without requiring curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0, while the incremental slope remains A.",
+          "regime": "h_0 approaches zero from above."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 / (1 + k1 * h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          50.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-baseline saturating response can explain the declining gain with a rational law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "h_0/y is affine in h_0; doubling a sufficiently large driver approximately halves the remaining gap to the plateau A/k1.",
+          "regime": "Positive h_0 extending beyond the current range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * h_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          50.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, the incremental slope may decay exponentially from a finite initial value.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Each equal increment in h_0 removes the same fraction of the remaining gap to A, rather than a diminishing fraction as in the rational law.",
+          "regime": "A sequence of equally spaced positive driver values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c89a69f56ba9d9e043e625534ceff473dae2bf7c126f4148cc5b5be1c2dbb0be",
+  "started_at_utc": "2026-11-30T17:00:01.512218+00:00",
+  "ended_at_utc": "2026-11-30T17:00:47.810526+00:00"
+}

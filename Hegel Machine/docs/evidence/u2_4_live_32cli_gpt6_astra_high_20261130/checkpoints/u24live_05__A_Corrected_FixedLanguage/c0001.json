@@ -1,0 +1,220 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "700bf677da5b4b3e9cbbc365a6657d56",
+  "run_id": "f7341d9b38f41b70",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_05_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f7341d9b38f41b70_c0001_i5lq32tv",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "700bf677da5b4b3e9cbbc365a6657d56",
+      "attempt_uuid": "b9b6725da3b8442c891bdf7330e86b4d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_05_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c6a35b44cfba29907a053348a42b6da3ff4164ecf9019384e0a2ca667cd56345",
+      "known_usage": {
+        "input_tokens": 9955,
+        "cached_input_tokens": 7424,
+        "output_tokens": 2946,
+        "scope1_v2_cost_units": 15057.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15057.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "919ea8e25df498331467faa1dff3ab78bf9f5f93ecdd85874a623c1d29e93bcb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_05__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "66456845ea7f041b8982dd0179b07e70e5767b3d15ab78c172edd5e9dd7c0bc7",
+  "mode": "live",
+  "prompt_tokens": 9955,
+  "uncached_prompt_tokens": 2531,
+  "cached_tokens": 7424,
+  "completion_tokens": 2946,
+  "total_tokens": 12901,
+  "proxy_v1_u_025c_1o": 7333,
+  "proxy_v2_u_010c_4o": 15057,
+  "scope1_v2_cost_units": 15057.4,
+  "wall_ms": 109198.45,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The available batch shows a smooth rise, a maximum near p_0=1.4, and gradual decline, without evident dependence on p_1. These candidates explain the entire observed range without a regime boundary. Zero-baseline forms are prioritized; an offset remains testable because neither limiting baseline was observed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*exp(-k1*p_0)*(1-exp(-k2*p_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a saturating rise multiplied by exponential attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "p_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response declines toward zero after a single maximum, independently of p_1.",
+          "regime": "Large positive p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*p_0*exp(-k1*p_0)/(1+k2*p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponentially attenuated rational response provides an alternative smooth single-maximum law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with finite initial slope A.",
+          "regime": "p_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response decays toward zero without dependence on p_1.",
+          "regime": "Large positive p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*exp(-k1*p_0)*(1-exp(-k2*p_0))+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating-rise attenuation law may require a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline c0 at both limits.",
+          "regime": "p_0 approaches zero or becomes large and positive"
+        },
+        {
+          "expected_behavior": "One smooth maximum occurs, with no systematic response to p_1.",
+          "regime": "Positive p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c6a35b44cfba29907a053348a42b6da3ff4164ecf9019384e0a2ca667cd56345",
+  "started_at_utc": "2026-11-30T17:39:29.708282+00:00",
+  "ended_at_utc": "2026-11-30T17:41:16.024391+00:00"
+}

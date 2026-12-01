@@ -1,0 +1,235 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "dbd0651cdede4e22b34f054ffdbb6ae5",
+  "run_id": "8106369ad1ae274c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8106369ad1ae274c_c0001_skusghtx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dbd0651cdede4e22b34f054ffdbb6ae5",
+      "attempt_uuid": "1e598b1ae9f84a04900bc927bbdd20b4",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "81a13441b6fa624eef32f4efc187e6d7862b3dae57a50fefa51adff6518fd7e8",
+      "known_usage": {
+        "input_tokens": 10135,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2540,
+        "scope1_v2_cost_units": 12807.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12807.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "56e50a69eaec0166803312d4dd03384fa895299b1303bfcf295306f71ec4f234",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_21__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "07f829e5e6e283da6e72c2be298d1269e98673f9360e545023a9408540e5f1cc",
+  "mode": "live",
+  "prompt_tokens": 10135,
+  "uncached_prompt_tokens": 1815,
+  "cached_tokens": 8320,
+  "completion_tokens": 2540,
+  "total_tokens": 12675,
+  "proxy_v1_u_025c_1o": 6435,
+  "proxy_v2_u_010c_4o": 12807,
+  "scope1_v2_cost_units": 12807.0,
+  "wall_ms": 67852.85,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch for dom_0, and there is no donor node to reuse. The response rises with d_m, while response per unit d_m falls from about 3.95 to 3.49. The proportional law is the simplest candidate at the stated tolerance; the affine law tests a baseline because zero was not observed. The two curved laws test whether the falling ratio persists, with different predictions at larger d_m. The batch does not establish a separate effect of d_n.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to d_m is sufficient at the stated tolerance over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero, and the ratio of response to d_m remains constant up to measurement error.",
+          "regime": "New measurements at smaller positive d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response tests whether a nonzero baseline improves on the proportional model.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted intercept rather than being constrained to vanish.",
+          "regime": "d_m approaching zero"
+        },
+        {
+          "expected_behavior": "Equal increments of d_m still produce equal increments in response.",
+          "regime": "d_m above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m / (1 + k1 * d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-baseline rational response explains the declining response per unit d_m as the onset of saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response grows nearly proportionally with d_m and tends to zero.",
+          "regime": "d_m much smaller than 1/k1"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau at A/k1.",
+          "regime": "d_m much larger than 1/k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * log1p(k1 * d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A logarithmic response offers a smooth alternative in which the slope declines without a finite plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response vanishes at zero with initial slope A*k1.",
+          "regime": "d_m approaching zero"
+        },
+        {
+          "expected_behavior": "Successive doublings of d_m add approximately the same amount to the response, rather than approaching a fixed ceiling.",
+          "regime": "d_m much larger than 1/k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "81a13441b6fa624eef32f4efc187e6d7862b3dae57a50fefa51adff6518fd7e8",
+  "started_at_utc": "2026-11-30T15:49:35.126230+00:00",
+  "ended_at_utc": "2026-11-30T15:50:42.372892+00:00"
+}

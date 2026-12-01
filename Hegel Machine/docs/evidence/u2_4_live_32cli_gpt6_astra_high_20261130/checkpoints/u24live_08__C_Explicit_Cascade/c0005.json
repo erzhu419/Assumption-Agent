@@ -1,0 +1,239 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "cc5c6c708633492f8e2fe8552993aad7",
+  "run_id": "b75028d83878f7e4",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "129da98dede76f839d6de2541cc42b42ad637dad8bd9af40ee375201f95b0475",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b75028d83878f7e4_c0005_8eu1o2zd",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cc5c6c708633492f8e2fe8552993aad7",
+      "attempt_uuid": "a505852774484a3e9adfcbd8802726f6",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_04",
+      "base_theory_sha256": "129da98dede76f839d6de2541cc42b42ad637dad8bd9af40ee375201f95b0475",
+      "request_sha256": "94423db5f55dd8faa98835b33d02e34df7cbe3e13b06a1e8d367780a9192a240",
+      "known_usage": {
+        "input_tokens": 13696,
+        "cached_input_tokens": 7936,
+        "output_tokens": 3544,
+        "scope1_v2_cost_units": 20729.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20729.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "38cfe290e9f6d869968b8b83549e98d179e85ce5b5999398ab0106f238243854",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_08__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cfbbd8178aac0cb845e83a0263e4ec0085a4ffd8a712e708445678e0d241735",
+  "mode": "live",
+  "prompt_tokens": 13696,
+  "uncached_prompt_tokens": 5760,
+  "cached_tokens": 7936,
+  "completion_tokens": 3544,
+  "total_tokens": 17240,
+  "proxy_v1_u_025c_1o": 11288,
+  "proxy_v2_u_010c_4o": 20729,
+  "scope1_v2_cost_units": 20729.6,
+  "wall_ms": 110964.94,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, c_01(m_0)/y is approximately affine in m_1, supporting reciprocal modulation rather than univariate donor reuse. The zero-baseline model comes first; an offset remains testable because zero input was not observed. In dom_2, y/(1+k_b) closely follows scaled c_01(k_a), resolving the open debt through a reusable concept whose form also matches the dom_3 preview. Existing validated explanations and c_01 remain unchanged; full-history verification is required.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "129da98dede76f839d6de2541cc42b42ad637dad8bd9af40ee375201f95b0475",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(m_0) / (1 + B * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturated response is attenuated by a reciprocal gain controlled by m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero.",
+          "regime": "m_0 approaches zero with m_1 fixed"
+        },
+        {
+          "expected_behavior": "Response decreases reciprocally with m_1 and saturates with increasing m_0.",
+          "regime": "Nonnegative inputs"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "129da98dede76f839d6de2541cc42b42ad637dad8bd9af40ee375201f95b0475",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_gain_saturation(k_a, k_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable gain-modulated saturation law explains the unresolved dom_2 observations and plausibly transfers to dom_3.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response is proportional to 1 + k_b.",
+          "regime": "Fixed k_a"
+        },
+        {
+          "expected_behavior": "Response divided by 1 + k_b follows a scaled c_01 curve across the historical driver range.",
+          "regime": "All historical dom_2 batches"
+        },
+        {
+          "expected_behavior": "A separately scaled instantiation with inputs d_n and d_l explains the observations without d_m.",
+          "regime": "Cross-domain transfer to dom_3"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "129da98dede76f839d6de2541cc42b42ad637dad8bd9af40ee375201f95b0475",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(m_0) / (1 + B * m_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal gain modulation may include an independent baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches c0 rather than necessarily zero.",
+          "regime": "m_0 approaches zero or m_1 grows without bound"
+        },
+        {
+          "expected_behavior": "Baseline-subtracted response follows reciprocal attenuation and saturates with m_0.",
+          "regime": "Nonnegative inputs"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "94423db5f55dd8faa98835b33d02e34df7cbe3e13b06a1e8d367780a9192a240",
+  "started_at_utc": "2026-11-30T17:44:25.436264+00:00",
+  "ended_at_utc": "2026-11-30T17:46:13.292971+00:00"
+}

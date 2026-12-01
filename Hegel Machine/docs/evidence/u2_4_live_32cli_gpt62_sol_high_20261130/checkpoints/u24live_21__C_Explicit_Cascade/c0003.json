@@ -1,0 +1,242 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "e3e9c1e4a45c43418be01fa8d03a9245",
+  "run_id": "8106369ad1ae274c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "2370965fd0b1b7d14239509ab92391838e9427d0a3646020b1cb9e4fd39fb8b3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8106369ad1ae274c_c0003_2jqxl2ab",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e3e9c1e4a45c43418be01fa8d03a9245",
+      "attempt_uuid": "0a714c30857f47f08d50cf205c8bba0c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_02",
+      "base_theory_sha256": "2370965fd0b1b7d14239509ab92391838e9427d0a3646020b1cb9e4fd39fb8b3",
+      "request_sha256": "9c2de3b3d8675dfc4a60b66f0f37c6aab0569094769535928600565eb59ae282",
+      "known_usage": {
+        "input_tokens": 12264,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4522,
+        "scope1_v2_cost_units": 22864.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22864.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cf804f954d24f779fa52fec0af0ae4103c6be7d15f51ccc911624f18129d45e7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_21__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6df58584a8162be9f18f7aafee0d6a6b1a565b0c73d5427003cd86904908daad",
+  "mode": "live",
+  "prompt_tokens": 12264,
+  "uncached_prompt_tokens": 3944,
+  "cached_tokens": 8320,
+  "completion_tokens": 4522,
+  "total_tokens": 16786,
+  "proxy_v1_u_025c_1o": 10546,
+  "proxy_v2_u_010c_4o": 22864,
+  "scope1_v2_cost_units": 22864.0,
+  "wall_ms": 99908.02,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, y/b_u varies strongly with b_v and generally falls with b_u at comparable b_v. Neither single-driver donor captures the gain modulation, so direct unification is not warranted. The earlier domains are already well explained by their local linear fits, but their declining response per unit driver is consistent with mild saturation. A shared saturation shape is therefore worth testing without replacing either validated fit or assuming that second-feature modulation transfers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2370965fd0b1b7d14239509ab92391838e9427d0a3646020b1cb9e4fd39fb8b3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "b_u * (A + B * b_v)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The simplest local law is a response proportional to b_u, with a gain that varies linearly with b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed b_v, doubling b_u doubles the response, and the response tends to zero as b_u tends to zero.",
+          "regime": "Nonnegative b_u at fixed b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2370965fd0b1b7d14239509ab92391838e9427d0a3646020b1cb9e4fd39fb8b3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "b_u * (A + B * b_v) / (1 + k1 * b_u)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common saturation factor explains why the response per unit b_u declines as b_u increases, while b_v modulates the gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is nearly proportional to b_u near zero. For positive fitted k1 and gain, y/b_u then declines smoothly as b_u increases.",
+          "regime": "A sweep of b_u at fixed b_v"
+        },
+        {
+          "expected_behavior": "The response is affine in b_v, and its slope approaches a finite limit as b_u increases beyond the observed range if k1 is positive.",
+          "regime": "Matched b_v sweeps at several fixed b_u levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2370965fd0b1b7d14239509ab92391838e9427d0a3646020b1cb9e4fd39fb8b3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + b_u * (A + B * b_v) / (1 + k1 * b_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline is a testable extension because the observations approach but do not reach b_u = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses measured at different b_v values converge to the same fitted baseline c0 as b_u tends to zero. Convergence to zero favors the simpler law.",
+          "regime": "Measurements closer to b_u = 0 at several b_v values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2370965fd0b1b7d14239509ab92391838e9427d0a3646020b1cb9e4fd39fb8b3",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * b_v) * c_driver_saturate(k1 * b_u)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable saturation operator captures the driver response. In dom_2 its output gain depends on b_v; in dom_0 and dom_1 a constant gain may suffice.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed b_v, dividing the response by its fitted gain yields the same saturation curve across b_v levels.",
+          "regime": "Overlapping b_u sweeps at several b_v levels"
+        },
+        {
+          "expected_behavior": "If the operator transfers, each earlier domain should show smooth downward curvature at larger driver values after its own input and output rescaling, without requiring a second-feature gain.",
+          "regime": "Expanded d_m sweeps in dom_0 and m_1 sweeps in dom_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_driver_saturate",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9c2de3b3d8675dfc4a60b66f0f37c6aab0569094769535928600565eb59ae282",
+  "started_at_utc": "2026-11-30T15:50:55.125693+00:00",
+  "ended_at_utc": "2026-11-30T15:52:33.471759+00:00"
+}

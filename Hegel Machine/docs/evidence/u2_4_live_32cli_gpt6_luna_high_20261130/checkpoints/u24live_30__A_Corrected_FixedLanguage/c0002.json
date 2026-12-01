@@ -1,0 +1,104 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "58498db5265241c4af9b6c5ad806a088",
+  "run_id": "c582f67c3e9462a2",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_30_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c582f67c3e9462a2_c0002__3kq2piw",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "58498db5265241c4af9b6c5ad806a088",
+      "attempt_uuid": "9350df809b0a4bde91d214e76b64a8f1",
+      "attempt_index": 1,
+      "evidence_id": "u24live_30_obs_01",
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "request_sha256": "4e3368b94214e08f0d5cbb32d2bb6150d4f91d14e1f424e682b580a631c27f87",
+      "known_usage": {
+        "input_tokens": 10336,
+        "cached_input_tokens": 7424,
+        "output_tokens": 2242,
+        "scope1_v2_cost_units": 12622.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12622.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e96a6ca9515bc3ad44a71bf63b508fec6571494a2c900974795d11bfcc198b81",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_30__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ef22518e45ed0cabf494a1bb604b2d1479d97f49a7a76c4cbbeb43cc1ebf0b6d",
+  "mode": "live",
+  "prompt_tokens": 10336,
+  "uncached_prompt_tokens": 2912,
+  "cached_tokens": 7424,
+  "completion_tokens": 2242,
+  "total_tokens": 12578,
+  "proxy_v1_u_025c_1o": 7010,
+  "proxy_v2_u_010c_4o": 12622,
+  "scope1_v2_cost_units": 12622.4,
+  "wall_ms": 96192.88,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical batch is increasing over f_0\u22480.11\u20130.95, while the current batch is decreasing over f_0\u22481.53\u20133.16, with a gap between the observed regimes. A global refit would sacrifice the accurately explained historical data. A guarded high-regime line captures the current trend while preserving the existing low-regime mechanism; the proposed boundary lies within the unobserved gap.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A + B*f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">",
+          "value": 1.2
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, use a separate decreasing linear mechanism above the observed gap in f_0; retain the existing mechanism below the guard.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For f_0 > 1.2, predictions decrease approximately linearly with f_0 and are insensitive to f_1.",
+          "regime": "high f_0"
+        },
+        {
+          "expected_behavior": "For f_0 <= 1.2, the existing increasing mechanism remains responsible for predictions.",
+          "regime": "low f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4e3368b94214e08f0d5cbb32d2bb6150d4f91d14e1f424e682b580a631c27f87",
+  "started_at_utc": "2026-11-30T17:24:15.121256+00:00",
+  "ended_at_utc": "2026-11-30T17:25:48.104187+00:00"
+}

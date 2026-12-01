@@ -1,0 +1,140 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "2dc5496b9ca9481fb71241442b3c2eed",
+  "run_id": "cafab1d4ade11f36",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_30_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cafab1d4ade11f36_c0002_qxd0ebme",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2dc5496b9ca9481fb71241442b3c2eed",
+      "attempt_uuid": "7180e00b2e694adea623a9184263887e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_30_obs_01",
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "request_sha256": "b0eee1f5a3e3d8c4cfd795750f44852217d3bc4116fe2dcf6b8cc8e59620393b",
+      "known_usage": {
+        "input_tokens": 10951,
+        "cached_input_tokens": 8064,
+        "output_tokens": 872,
+        "scope1_v2_cost_units": 7181.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7181.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a6f890d6794c34e29480a039b2a85343889b317bed5e0c4fbbaacaa3495652cb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_30__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ef22518e45ed0cabf494a1bb604b2d1479d97f49a7a76c4cbbeb43cc1ebf0b6d",
+  "mode": "live",
+  "prompt_tokens": 10951,
+  "uncached_prompt_tokens": 2887,
+  "cached_tokens": 8064,
+  "completion_tokens": 872,
+  "total_tokens": 11823,
+  "proxy_v1_u_025c_1o": 5775,
+  "proxy_v2_u_010c_4o": 7181,
+  "scope1_v2_cost_units": 7181.4,
+  "wall_ms": 29715.79,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical response is nearly linear and increasing, while the new observations are nearly linear and decreasing. A fitted continuous hinge tests whether one compact law explains both regimes; a guarded linear branch is an alternative if the transition is genuinely sharp.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A + B * f_0 + C * abs(f_0 - k1)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          1.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A continuous two-slope law explains the change in response across the observed driver range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear with a positive slope.",
+          "regime": "Below the fitted transition in f_0"
+        },
+        {
+          "expected_behavior": "The response is approximately linear with a negative slope, joining continuously to the lower regime.",
+          "regime": "Above the fitted transition in f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A + B * f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 1.5
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The extended range follows a separate approximately linear declining regime.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response declines linearly as f_0 increases.",
+          "regime": "Above the proposed boundary"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b0eee1f5a3e3d8c4cfd795750f44852217d3bc4116fe2dcf6b8cc8e59620393b",
+  "started_at_utc": "2026-11-30T17:14:01.016011+00:00",
+  "ended_at_utc": "2026-11-30T17:14:29.360378+00:00"
+}

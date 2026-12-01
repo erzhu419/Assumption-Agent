@@ -1,0 +1,258 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "31da7ad4ffdb48a7ab076c16af97fcc9",
+  "run_id": "8106369ad1ae274c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "7b9cb648bdbe2b4006db2bba1f290611c2846f413aae801dc47d0e03dc764f16",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8106369ad1ae274c_c0005_b7ytpdc4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "31da7ad4ffdb48a7ab076c16af97fcc9",
+      "attempt_uuid": "02f04ea1c98a435683094c4c24edf2b4",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_04",
+      "base_theory_sha256": "7b9cb648bdbe2b4006db2bba1f290611c2846f413aae801dc47d0e03dc764f16",
+      "request_sha256": "35f6623a1de6298801f535d258f2e4b1f0b819a937b227098d1f5329ab67bc1d",
+      "known_usage": {
+        "input_tokens": 14841,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7294,
+        "scope1_v2_cost_units": 36529.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 36529.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8fa3485187cf1d5298190d40990e8e5cd23397b25ba8f3b1ee58470522e9552f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_21__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ce351567d540f15b3f33538c55b78bf348166819da7b568d44938de3f4379bfd",
+  "mode": "live",
+  "prompt_tokens": 14841,
+  "uncached_prompt_tokens": 6521,
+  "cached_tokens": 8320,
+  "completion_tokens": 7294,
+  "total_tokens": 22135,
+  "proxy_v1_u_025c_1o": 15895,
+  "proxy_v2_u_010c_4o": 36529,
+  "scope1_v2_cost_units": 36529.0,
+  "wall_ms": 164424.42,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 batch sampled only the near-linear rise. The wider batch shows a smooth maximum near d_m = 1.35 and a sustained decline, with no clear evidence of a sharp boundary or an effect of d_n. The small-d_m observations support a response that tends to zero; the large-d_m observations require a declining term rather than continued linear growth. The candidates differ mainly in curvature and tail behavior. The other domains remain unchanged: dom_1 has not sampled a turnover, and the validated c_01 transfers do not establish a shared declining mechanism.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7b9cb648bdbe2b4006db2bba1f290611c2846f413aae801dc47d0e03dc764f16",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m / (1 + k1 * d_m) ** k2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          4.0
+        ],
+        "k2": [
+          1.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth response, linear near zero and suppressed at larger d_m, can replace the narrow-range linear fit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with a finite positive initial slope and is unchanged by varying d_n at fixed d_m.",
+          "regime": "d_m near zero"
+        },
+        {
+          "expected_behavior": "The response has one maximum near the observed turnover, then declines with a power-law tail.",
+          "regime": "d_m near and beyond the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7b9cb648bdbe2b4006db2bba1f290611c2846f413aae801dc47d0e03dc764f16",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m / (1 + k1 * d_m + k2 * d_m ** 2 + k3 * d_m ** 3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ],
+        "k3": [
+          1e-05,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic rational denominator can fit the rise and decline without tying the low-range curvature to a single power.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is asymptotically proportional to d_m, with no additive offset.",
+          "regime": "d_m near zero"
+        },
+        {
+          "expected_behavior": "There is one smooth maximum, followed eventually by inverse-square decay.",
+          "regime": "d_m beyond the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7b9cb648bdbe2b4006db2bba1f290611c2846f413aae801dc47d0e03dc764f16",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m * exp(-k3 * d_m) / (1 + k1 * d_m + k2 * d_m ** 2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ],
+        "k2": [
+          1e-05,
+          3.0
+        ],
+        "k3": [
+          1e-05,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational response with exponential attenuation provides a smooth alternative with a faster far-tail decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements between the two batches trace a smooth rise into the observed peak, without a jump.",
+          "regime": "d_m between the historical and current ranges"
+        },
+        {
+          "expected_behavior": "Sufficiently far beyond the observed range, the response declines faster than any inverse power.",
+          "regime": "large positive d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7b9cb648bdbe2b4006db2bba1f290611c2846f413aae801dc47d0e03dc764f16",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m / (1 + k1 * d_m + k2 * d_m ** 2 + k3 * d_m ** 3 + k4 * d_m ** 4)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3",
+        "k4"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ],
+        "k3": [
+          0.0,
+          1.0
+        ],
+        "k4": [
+          1e-06,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quartic rational denominator tests whether the decline needs additional curvature while retaining the same linear onset and single maximum.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response joins the historical rise and the current decline smoothly, with neither a discontinuity nor a second peak.",
+          "regime": "nonnegative d_m across and between the two batches"
+        },
+        {
+          "expected_behavior": "Once the quartic term dominates, the response approaches inverse-cube decay.",
+          "regime": "large positive d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "35f6623a1de6298801f535d258f2e4b1f0b819a937b227098d1f5329ab67bc1d",
+  "started_at_utc": "2026-11-30T15:53:23.137724+00:00",
+  "ended_at_utc": "2026-11-30T15:56:04.290370+00:00"
+}

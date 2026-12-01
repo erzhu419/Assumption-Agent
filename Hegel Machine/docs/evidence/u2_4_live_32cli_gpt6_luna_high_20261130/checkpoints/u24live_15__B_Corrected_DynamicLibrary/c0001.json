@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b70917a8fbb44c0bbd60658dfab0113c",
+  "run_id": "f6d56adfd6ede323",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f6d56adfd6ede323_c0001_p41zyz4a",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b70917a8fbb44c0bbd60658dfab0113c",
+      "attempt_uuid": "9730aa68e02e43a5b305febf22ee6553",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f0aec693cb0f41c97bc0987917b12099e18263d5c24339479b44fcde52c210cd",
+      "known_usage": {
+        "input_tokens": 10431,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2628,
+        "scope1_v2_cost_units": 13800.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13800.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e1936bd3ffce51557a609eedc3160014a5a471ab4f20df9772e0dfc019a926a0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_15__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "776ca7f3e4746ea270b256c4b568867641307cc3ff035f8ecfb514e09878cf29",
+  "mode": "live",
+  "prompt_tokens": 10431,
+  "uncached_prompt_tokens": 2495,
+  "cached_tokens": 7936,
+  "completion_tokens": 2628,
+  "total_tokens": 13059,
+  "proxy_v1_u_025c_1o": 7107,
+  "proxy_v2_u_010c_4o": 13800,
+  "scope1_v2_cost_units": 13800.6,
+  "wall_ms": 55534.2,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observation shows a smooth rise to a maximum near s_0 \u2248 1.4 followed by a gradual decline, while s_1 varies without an apparent systematic relation to y. A saturating component plus a decaying transient can produce this overshoot and a nonzero high-s_0 asymptote. The more flexible alternative adds a transient hump and offset. Both are proposed as symbolic laws with host-fitted parameters; no fitted weights are hardcoded.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0)) + B * exp(-k2 * s_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "s_0",
+          "op": "<=",
+          "value": 4
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating baseline plus a decaying transient explains the rise, overshoot, and decline in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches A at large s_0; the transient term decays toward zero.",
+          "regime": "s_0 substantially above the observed range"
+        },
+        {
+          "expected_behavior": "The fitted curve can rise to a single overshoot and then decline toward its asymptote.",
+          "regime": "s_0 within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0)) + B * s_0 * exp(-k2 * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "s_0",
+          "op": "<=",
+          "value": 4
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response with a transient hump provides a more flexible alternative if a decaying offset alone cannot capture the curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The baseline saturates while the transient contribution eventually vanishes.",
+          "regime": "s_0 substantially above the observed range"
+        },
+        {
+          "expected_behavior": "The transient contribution can shift the location and height of the response peak.",
+          "regime": "s_0 within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f0aec693cb0f41c97bc0987917b12099e18263d5c24339479b44fcde52c210cd",
+  "started_at_utc": "2026-11-30T17:18:20.382835+00:00",
+  "ended_at_utc": "2026-11-30T17:19:13.998921+00:00"
+}

@@ -1,0 +1,209 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "49f51348cc7f40b08643a07c5b194904",
+  "run_id": "dbeaa8ce4b4aa6e3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "fd7edfd640046781497a8e628f080df33cb39a54a4b509c3c7393ecd0a58b615",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_dbeaa8ce4b4aa6e3_c0004_xzgu4hk5",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "49f51348cc7f40b08643a07c5b194904",
+      "attempt_uuid": "e4f3643e7d414857962a74dbe73a70c7",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_03",
+      "base_theory_sha256": "fd7edfd640046781497a8e628f080df33cb39a54a4b509c3c7393ecd0a58b615",
+      "request_sha256": "bc681e74e2c054e0e9d72bb08331e5ffea50eaef8f8a0ed1f069f6d1689eef50",
+      "known_usage": {
+        "input_tokens": 13228,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4580,
+        "scope1_v2_cost_units": 24060.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24060.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "83e1bb33380e1f8bdeede1a64744e9f990f0c12ae102effd3ae7f87b4e46bf2b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_08__B_Corrected_DynamicLibrary/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "89f24143cf36307c104bf28b87f0738ec9c43a78f253b132e1ac9b26d1cf454b",
+  "mode": "live",
+  "prompt_tokens": 13228,
+  "uncached_prompt_tokens": 4908,
+  "cached_tokens": 8320,
+  "completion_tokens": 4580,
+  "total_tokens": 17808,
+  "proxy_v1_u_025c_1o": 11568,
+  "proxy_v2_u_010c_4o": 24060,
+  "scope1_v2_cost_units": 24060.0,
+  "wall_ms": 111627.21,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the current responses by c_01(d_n) makes them nearly affine in d_l, with no evident need for d_m. The dom_2 preview shows the same pattern after dividing by c_01(k_a) and using k_b as the modulator. In both domains the normalized gain is close to proportional to one plus the modulator. This motivates testing a shared two-input operator on the full batches while leaving the validated dom_0 and dom_1 explanations unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "fd7edfd640046781497a8e628f080df33cb39a54a4b509c3c7393ecd0a58b615",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c_02(d_n, d_l)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the validated saturation curve inside a two-input operator with an affine gain. Test whether dom_2 and dom_3 differ only by output scale after binding the roles to (k_a, k_b) and (d_n, d_l), respectively.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Dividing the response by the saturation curve and by one plus the modulator gives a constant within each domain, including the dom_2 rows not shown in the preview.",
+          "regime": "Across the observed positive driver ranges in dom_2 and dom_3"
+        },
+        {
+          "expected_behavior": "Changing d_m alone has no effect. At a fixed modulator, the response tends to zero near zero driver and levels off at large positive driver values.",
+          "regime": "At fixed d_l in dom_3"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_02",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * c_01(__a0) * (1 + __a1)",
+        "parameter_names": [
+          "p0"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.0,
+            10.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "fd7edfd640046781497a8e628f080df33cb39a54a4b509c3c7393ecd0a58b615",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c_03(d_n, d_l)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the shared saturating driver but fit the ratio of the modulator slope to the baseline gain instead of fixing it to one.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response divided by c_01 is affine in the modulator in both domains. After output rescaling, the fitted lines coincide across the full batches.",
+          "regime": "Sweep k_b or d_l at fixed nonzero driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_03",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (p0 + p1 * __a1)",
+        "parameter_names": [
+          "p0",
+          "p1"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.0,
+            10.0
+          ],
+          "p1": [
+            0.0,
+            10.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "fd7edfd640046781497a8e628f080df33cb39a54a4b509c3c7393ecd0a58b615",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c_01(d_n) * (A + B * d_l)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fit the same interaction locally if the full dom_2 batch does not verify shared gain coefficients.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in d_l give equal increments in response at fixed d_n; changes in d_m do not affect the response.",
+          "regime": "At fixed positive d_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bc681e74e2c054e0e9d72bb08331e5ffea50eaef8f8a0ed1f069f6d1689eef50",
+  "started_at_utc": "2026-11-30T15:25:42.860684+00:00",
+  "ended_at_utc": "2026-11-30T15:27:32.260969+00:00"
+}

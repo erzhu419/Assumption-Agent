@@ -1,0 +1,102 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "ddbcd956d865486ebda9157e72252871",
+  "run_id": "eaf5942ca62e8f5c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_30_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_eaf5942ca62e8f5c_c0001_05ohropy",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ddbcd956d865486ebda9157e72252871",
+      "attempt_uuid": "21ae83045b5042c5bb4f11686fe8f6f4",
+      "attempt_index": 1,
+      "evidence_id": "u24live_30_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5d03ea727c0f5fec7fbc0322b58418270e8cba6e30e81eb25009e994b44dc757",
+      "known_usage": {
+        "input_tokens": 9585,
+        "cached_input_tokens": 7680,
+        "output_tokens": 361,
+        "scope1_v2_cost_units": 4117.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 4117.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d5e6e00fa8249b38fde10238ef1be9ff183153fd09a56e79ece034c84c70fad2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_30__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9261a570e968dcedbe6208db0364334a721aeb2839efa11978a35d449dd4f826",
+  "mode": "live",
+  "prompt_tokens": 9585,
+  "uncached_prompt_tokens": 1905,
+  "cached_tokens": 7680,
+  "completion_tokens": 361,
+  "total_tokens": 9946,
+  "proxy_v1_u_025c_1o": 4186,
+  "proxy_v2_u_010c_4o": 4117,
+  "scope1_v2_cost_units": 4117.0,
+  "wall_ms": 19672.1,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The endpoint slope is about 2.33, implying an intercept near \u22120.13, and the intermediate rows follow the same line as f_1 varies. Forcing the line through zero would overpredict the low-f_0 responses. There is no existing node to reuse.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*f_0 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": -1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, the response is affine in f_0 with positive slope and negative intercept. No f_1 term is needed at the observed tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in f_0 produce equal increases in the mean response, regardless of f_1.",
+          "regime": "Within the observed feature ranges"
+        },
+        {
+          "expected_behavior": "The mean response approaches a negative intercept rather than zero.",
+          "regime": "As f_0 approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5d03ea727c0f5fec7fbc0322b58418270e8cba6e30e81eb25009e994b44dc757",
+  "started_at_utc": "2026-11-30T17:04:09.208539+00:00",
+  "ended_at_utc": "2026-11-30T17:04:28.039717+00:00"
+}

@@ -1,0 +1,170 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "3b585a10e4244c318d1692fe9b6ba669",
+  "run_id": "9910d5f993194ef7",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "980592c02689ccc03ce28a7d901bef2b39b208a28b916bce4e5bdb82870261e3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9910d5f993194ef7_c0002_mqca_rkw",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3b585a10e4244c318d1692fe9b6ba669",
+      "attempt_uuid": "8d59c9716c814c729e320ddc6b6b0f5a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_00_obs_01",
+      "base_theory_sha256": "980592c02689ccc03ce28a7d901bef2b39b208a28b916bce4e5bdb82870261e3",
+      "request_sha256": "8ed9059093ecc3a7d6119cc4a44df0a5420f8bd7c33944efeaf81b9da6c3c35b",
+      "known_usage": {
+        "input_tokens": 12043,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3341,
+        "scope1_v2_cost_units": 17919.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17919.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "18a6e1574e775a0e71dcf86469b579f13de603eb85e4513b6b6e3f05a3ab48ae",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_00__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fb845ce7fd70056237ef948fb7e02fdf2253ed3fafde34d8af4ebb995d6457b7",
+  "mode": "live",
+  "prompt_tokens": 12043,
+  "uncached_prompt_tokens": 3723,
+  "cached_tokens": 8320,
+  "completion_tokens": 3341,
+  "total_tokens": 15384,
+  "proxy_v1_u_025c_1o": 9144,
+  "proxy_v2_u_010c_4o": 17919,
+  "scope1_v2_cost_units": 17919.0,
+  "wall_ms": 86414.12,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response has a smooth trough in b_v, consistent with a sign reversal of the validated dom_0 peak. The reported affine donor match has RMSE 0.040986, below but close to the 0.045 tolerance, so test direct unification first. The second candidate preserves the same mechanism while allowing separate driver scales and a shifted origin. The shift can account for a nonzero near-origin response without adding a constant that would also shift the far-tail limit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "980592c02689ccc03ce28a7d901bef2b39b208a28b916bce4e5bdb82870261e3",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the dom_0 rise-and-decay law with its driver mapped to b_v and an affine adaptation that reverses the response sign.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has a single trough near b_v = 1.4 and rises on the observed right flank.",
+          "regime": "Observed b_v range"
+        },
+        {
+          "expected_behavior": "At fixed b_v, changing b_u does not systematically change the response.",
+          "regime": "Matched b_v with varying b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "980592c02689ccc03ce28a7d901bef2b39b208a28b916bce4e5bdb82870261e3",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_decay(k1 * (b_v + s), k2 * (b_v + s))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.005,
+          1.0
+        ],
+        "s": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Represent saturating rise times exponential decay as a reusable operator with separate rise and decay scales. The existing dom_0 law is its unshifted, positive-amplitude case; dom_1 can use a negative amplitude and a shifted input origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A nonzero fitted shift gives a finite negative response at b_v = 0 without an additive output offset.",
+          "regime": "As b_v approaches zero from above"
+        },
+        {
+          "expected_behavior": "Beyond the trough, the response approaches zero from below, with an approximately exponential tail once the rise factor saturates.",
+          "regime": "b_v beyond the observed upper range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8ed9059093ecc3a7d6119cc4a44df0a5420f8bd7c33944efeaf81b9da6c3c35b",
+  "started_at_utc": "2026-11-30T15:20:47.826821+00:00",
+  "ended_at_utc": "2026-11-30T15:22:11.471699+00:00"
+}

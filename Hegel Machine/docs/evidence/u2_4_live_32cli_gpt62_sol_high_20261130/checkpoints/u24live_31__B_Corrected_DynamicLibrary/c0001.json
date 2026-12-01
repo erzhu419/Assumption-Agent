@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "bffd6ea33c554747b5e6d053f7e8301d",
+  "run_id": "f83dcc484beac673",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_31_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f83dcc484beac673_c0001_uzf6v4zc",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bffd6ea33c554747b5e6d053f7e8301d",
+      "attempt_uuid": "8b583900372541b0b47569667fb2272d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_31_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "b81cd7d695d6898f0e5d3b3f5ab52f2f0afad511778816e03d8c14a7f487a6ac",
+      "known_usage": {
+        "input_tokens": 10248,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1065,
+        "scope1_v2_cost_units": 7020.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7020.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "61d331a1e658374ec2661c777d4fd63c637e8c37d19f748c014e148e8495e89e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_31__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "08b0360f8b0e4a404e0446d33920139f7d4de9db9c47297d68a7426bce6b3e4d",
+  "mode": "live",
+  "prompt_tokens": 10248,
+  "uncached_prompt_tokens": 1928,
+  "cached_tokens": 8320,
+  "completion_tokens": 1065,
+  "total_tokens": 11313,
+  "proxy_v1_u_025c_1o": 5073,
+  "proxy_v2_u_010c_4o": 7020,
+  "scope1_v2_cost_units": 7020.0,
+  "wall_ms": 30935.78,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no prior batch or donor theory. The response is nearly proportional to b_u from the smallest to the largest observed value, with no clear dependence on b_v. The deviations from proportionality are small relative to the 0.035 tolerance, so the one-parameter law comes first. The affine alternative tests whether a small baseline improves the fit enough to justify an extra parameter; measurements closer to zero would distinguish the two laws more directly.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * b_u",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to b_u is sufficient at the stated tolerance without using b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero in proportion to b_u.",
+          "regime": "New measurements as b_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "Equal increments in b_u yield equal increments in the response, regardless of the starting value or b_v.",
+          "regime": "Repeated b_u increments across the observed range at different b_v values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * b_u + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline can account for the small positive offset from proportionality suggested by the observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0, independently of b_v.",
+          "regime": "New measurements at or near b_u equal to zero"
+        },
+        {
+          "expected_behavior": "Changing b_v alone does not shift the mean response.",
+          "regime": "Matched b_u measurements spanning the observed b_v range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b81cd7d695d6898f0e5d3b3f5ab52f2f0afad511778816e03d8c14a7f487a6ac",
+  "started_at_utc": "2026-11-30T15:53:08.834468+00:00",
+  "ended_at_utc": "2026-11-30T15:53:39.124412+00:00"
+}

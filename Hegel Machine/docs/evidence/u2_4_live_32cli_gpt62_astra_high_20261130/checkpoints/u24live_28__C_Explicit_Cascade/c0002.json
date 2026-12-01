@@ -1,0 +1,179 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a386bb9ee5404bac95fe52388780f450",
+  "run_id": "2ccaa38c174ca2be",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_28_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2ccaa38c174ca2be_c0002_18vk3mel",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a386bb9ee5404bac95fe52388780f450",
+      "attempt_uuid": "91488600e6264943a12e4b864737f9ae",
+      "attempt_index": 1,
+      "evidence_id": "u24live_28_obs_01",
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "request_sha256": "87f9f94fc23c517c78c1fd6640bcfd6c863029d03430668120e07ddc3f3dea16",
+      "known_usage": {
+        "input_tokens": 11202,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1237,
+        "scope1_v2_cost_units": 8546.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8546.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dc7cddba5c7ee10db305921aa73e7b722ecde6c8fba80da0c611ecc8c3a15a76",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_28__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a68e411ed94ca387f0eec07db88902e592e0fe3afd7a72ab8df5b72bfc6c95c5",
+  "mode": "live",
+  "prompt_tokens": 11202,
+  "uncached_prompt_tokens": 2754,
+  "cached_tokens": 8448,
+  "completion_tokens": 1237,
+  "total_tokens": 12439,
+  "proxy_v1_u_025c_1o": 6103,
+  "proxy_v2_u_010c_4o": 8546,
+  "scope1_v2_cost_units": 8546.8,
+  "wall_ms": 80423.95,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical slope is about +2.06, whereas the new endpoints imply a slope of about \u22120.43, with little curvature between them. Extrapolating the two lines puts their intersection near m_0 = 1.68, making a continuous slope change a testable explanation for both batches. The historical intercept is small but appreciable relative to the residual scatter, so the second candidate frees it. The guarded alternative tests a switch at the start of the observed upper range; that boundary is not established by the data.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*m_0 + B*((m_0-k1) + abs(m_0-k1))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.55,
+          1.77
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A continuous broken line through the origin changes from a positive slope to a negative slope at one turning point.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a positive slope.",
+          "regime": "m_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks at k1 without a jump, then declines at a constant slope.",
+          "regime": "m_0 crosses k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*m_0 + B*((m_0-k1) + abs(m_0-k1))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.55,
+          1.77
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two affine trends meet at one turning point, with a free baseline to preserve the historical intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The historical rising line continues up to the intersection with the declining line, with no jump in response.",
+          "regime": "Densely sampled m_0 near k1"
+        },
+        {
+          "expected_behavior": "The response approaches c0 rather than being forced to zero.",
+          "regime": "m_0 approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "10ead52d3af30d8ac6ab55a01e669772bbfc6b21add3776dc716f361bb87620e",
+      "operation": "Specialize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*m_0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 1.76
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, the upper range follows a separate declining line that need not join the historical line continuously.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements follow the historical rising line just below the guard and the independently fitted declining line just above it.",
+          "regime": "Paired measurements on either side of m_0 = 1.76"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "87f9f94fc23c517c78c1fd6640bcfd6c863029d03430668120e07ddc3f3dea16",
+  "started_at_utc": "2026-11-30T17:04:33.100009+00:00",
+  "ended_at_utc": "2026-11-30T17:05:51.860010+00:00"
+}

@@ -1,0 +1,197 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "aebc9507849c4e40ad5d902ccabbedfb",
+  "run_id": "c18be0ecb9a5fe26",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "0024d1bec1c641a07ebe241048b1e25821930cd660788f097f4bc091b94221b8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c18be0ecb9a5fe26_c0005_tuuc43z2",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "aebc9507849c4e40ad5d902ccabbedfb",
+      "attempt_uuid": "00489a63b1c74c5e8f5bc804cfd8c364",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_04",
+      "base_theory_sha256": "0024d1bec1c641a07ebe241048b1e25821930cd660788f097f4bc091b94221b8",
+      "request_sha256": "190c0e29e2403415490388d18f68cdb53930caf059c03059ccd16a9a68f6c35f",
+      "known_usage": {
+        "input_tokens": 14056,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1350,
+        "scope1_v2_cost_units": 12774.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12774.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "310f5815607ae6005726f0ed39ff465b6a89aca4c4e9152467c548ff8f8577dd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_12__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "171831178da5b9dd6a19ddd2920ac3081ce16be260ac2b1507213a45d0e95f23",
+  "mode": "live",
+  "prompt_tokens": 14056,
+  "uncached_prompt_tokens": 6632,
+  "cached_tokens": 7424,
+  "completion_tokens": 1350,
+  "total_tokens": 15406,
+  "proxy_v1_u_025c_1o": 9838,
+  "proxy_v2_u_010c_4o": 12774,
+  "scope1_v2_cost_units": 12774.4,
+  "wall_ms": 55104.31,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Relative to the established activation\u2013attenuation shape, the five new responses suggest an amplitude whose reciprocal grows approximately linearly with v_b. Existing donors lack this inhibitory modulation, so direct unification is not supported. These new-domain candidates preserve every historical explanation. The zero-background form is preferred; the offset alternative tests an unresolved baseline without asserting that five observations establish it.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0024d1bec1c641a07ebe241048b1e25821930cd660788f097f4bc091b94221b8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*(1-exp(-k1*v_a))*exp(-k2*v_a)/(1+k3*v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          100.0
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          3.0
+        ],
+        "k3": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating activation and exponential attenuation in v_a are modulated by reciprocal inhibition in v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "v_a approaches zero at fixed nonnegative v_b"
+        },
+        {
+          "expected_behavior": "The response decreases reciprocally with v_b.",
+          "regime": "Increasing v_b at fixed positive v_a"
+        },
+        {
+          "expected_behavior": "The response eventually decreases toward zero.",
+          "regime": "Large v_a at fixed nonnegative v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "0024d1bec1c641a07ebe241048b1e25821930cd660788f097f4bc091b94221b8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*(1-exp(-k1*v_a))*exp(-k2*v_a)/(1+k3*v_b)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          100.0
+        ],
+        "c0": [
+          -10.0,
+          10.0
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          3.0
+        ],
+        "k3": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The reciprocal-inhibition mechanism may include a constant background response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than necessarily zero.",
+          "regime": "v_a approaches zero or becomes large at fixed nonnegative v_b"
+        },
+        {
+          "expected_behavior": "The response above c0 decreases reciprocally toward zero.",
+          "regime": "Increasing v_b at fixed positive v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "190c0e29e2403415490388d18f68cdb53930caf059c03059ccd16a9a68f6c35f",
+  "started_at_utc": "2026-11-30T17:44:36.840306+00:00",
+  "ended_at_utc": "2026-11-30T17:45:29.861750+00:00"
+}

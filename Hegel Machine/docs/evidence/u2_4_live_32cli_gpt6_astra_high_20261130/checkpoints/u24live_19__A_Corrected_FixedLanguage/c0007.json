@@ -1,0 +1,212 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "56a214d2fba34d3a996e33453cd2a25b",
+  "run_id": "3d5063ca47525658",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "c96f2e7b782cdccf50d4177e7c234bace8c539def7a38f435729205a51f74cde",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3d5063ca47525658_c0007_34jf0fw9",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "56a214d2fba34d3a996e33453cd2a25b",
+      "attempt_uuid": "fa8eb7f1843446cb9870393befb0701c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_06",
+      "base_theory_sha256": "c96f2e7b782cdccf50d4177e7c234bace8c539def7a38f435729205a51f74cde",
+      "request_sha256": "89a13434fa3e379708bbf9c8dfc9373f0bb28145c632c2275cf3229fc9a842e9",
+      "known_usage": {
+        "input_tokens": 14324,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1855,
+        "scope1_v2_cost_units": 15062.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15062.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e0e245301ce4b9ac79201bfe3211f536635aaae6390d2218ef5b029787b3bc7e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_19__A_Corrected_FixedLanguage/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81af993bc846f0377d2cdefd5af71dbb2fe28348eb348dd175f30006d56bdc0b",
+  "mode": "live",
+  "prompt_tokens": 14324,
+  "uncached_prompt_tokens": 6900,
+  "cached_tokens": 7424,
+  "completion_tokens": 1855,
+  "total_tokens": 16179,
+  "proxy_v1_u_025c_1o": 10611,
+  "proxy_v2_u_010c_4o": 15062,
+  "scope1_v2_cost_units": 15062.4,
+  "wall_ms": 55219.54,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended driver range reveals a systematic decline incompatible with positive exponential saturation alone. Smooth attenuation can remain nearly invisible over the earlier 0.05\u20130.92 range while explaining the new turnover without a boundary. Near-zero observations support trying zero-baseline laws first, followed by an offset alternative. Reciprocal attenuation also has structural precedent in dom_2, but transferring its fitted parameters or merging domains is not justified. All candidates require refitting and historical verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c96f2e7b782cdccf50d4177e7c234bace8c539def7a38f435729205a51f74cde",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_9"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0)) / (1 + k2 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          100.0
+        ],
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential activation with smooth reciprocal self-attenuation explains both the earlier rise and the newly observed decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A*k1.",
+          "regime": "s_0 approaches zero"
+        },
+        {
+          "expected_behavior": "Positive k2 produces a smooth maximum followed by decay asymptotic to A/(k2*s_0).",
+          "regime": "Large positive s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "c96f2e7b782cdccf50d4177e7c234bace8c539def7a38f435729205a51f74cde",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_9"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0)) * exp(-k2 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          100.0
+        ],
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation is an alternative smooth mechanism for the turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A*k1.",
+          "regime": "s_0 approaches zero"
+        },
+        {
+          "expected_behavior": "For positive k2, the response eventually decays exponentially rather than reciprocally.",
+          "regime": "s_0 substantially exceeds 5.8"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "c96f2e7b782cdccf50d4177e7c234bace8c539def7a38f435729205a51f74cde",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_9"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0)) / (1 + k2 * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          100.0
+        ],
+        "c0": [
+          -1.0,
+          1.0
+        ],
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal self-attenuation may require a nonzero baseline, to be retained only if historical verification justifies it.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than necessarily zero.",
+          "regime": "s_0 approaches zero"
+        },
+        {
+          "expected_behavior": "For positive k2, the response approaches c0 with a reciprocal tail.",
+          "regime": "Large positive s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "89a13434fa3e379708bbf9c8dfc9373f0bb28145c632c2275cf3229fc9a842e9",
+  "started_at_utc": "2026-11-30T17:47:58.395876+00:00",
+  "ended_at_utc": "2026-11-30T17:48:52.444941+00:00"
+}

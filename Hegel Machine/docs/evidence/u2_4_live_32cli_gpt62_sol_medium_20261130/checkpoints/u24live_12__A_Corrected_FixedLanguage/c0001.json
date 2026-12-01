@@ -1,0 +1,220 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "98587befa9824f379dc183ae4422e463",
+  "run_id": "dfc7bd31373a1176",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_dfc7bd31373a1176_c0001__y2i7w8d",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "98587befa9824f379dc183ae4422e463",
+      "attempt_uuid": "abfdea9613c0451688bb07f886877b35",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "094bfd346e2ec1a9da5c75e017c88cad3d4e49c31ab0adb8be19ecd7d2d02e23",
+      "known_usage": {
+        "input_tokens": 10047,
+        "cached_input_tokens": 0,
+        "output_tokens": 2833,
+        "scope1_v2_cost_units": 21379.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21379.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "649fce6f98b98231606aeb050f145ca52dabdbdc8e7f9260e7fd6765ef0e8fbd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_12__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "523bfc6b9d004507192c05ae9019768b61e1d1859df066c747ffd4a9135e9477",
+  "mode": "live",
+  "prompt_tokens": 10047,
+  "uncached_prompt_tokens": 10047,
+  "cached_tokens": 0,
+  "completion_tokens": 2833,
+  "total_tokens": 12880,
+  "proxy_v1_u_025c_1o": 12880,
+  "proxy_v2_u_010c_4o": 21379,
+  "scope1_v2_cost_units": 21379.0,
+  "wall_ms": 65029.81,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first batch shows a steep rise with c_0, a broad maximum near 1.5, and a smooth decline through the largest observed values. Nearby rows with substantially different c_1 values do not show a consistent response shift. With no donor node or evidence of a sharp boundary, the candidates each cover the full observed range with one smooth law. The low-driver trend is compatible with a zero intercept but does not establish it. The candidates distinguish exponential decline, power-law decline, and decline toward a fitted baseline; the observed range does not establish the far-tail behavior.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*c_0))*exp(-k2*c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation explains the rise, broad peak, and decline with one smooth law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero and initially rises linearly with positive slope.",
+          "regime": "c_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response turns over smoothly near c_0 = 1.5, then declines; at sufficiently large c_0 its logarithm approaches a straight line with negative slope.",
+          "regime": "Around and beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_0/(1+k1*c_0)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.02,
+          3.0
+        ],
+        "p": [
+          1.05,
+          16.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear rise with smooth power-law attenuation is a comparably compact alternative with a different large-driver limit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises linearly from zero and has exactly one maximum at c_0 = 1/(k1*(p-1)).",
+          "regime": "From zero through the turnover"
+        },
+        {
+          "expected_behavior": "The log-log slope approaches 1-p, while the slope of log response against c_0 approaches zero.",
+          "regime": "c_0 well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*c_0))*exp(-k2*c_0)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The exponential rise-and-fall law can be extended with a constant baseline if the data require one.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at zero and the limiting response far beyond the peak equal the same fitted baseline.",
+          "regime": "Near zero and at sufficiently large c_0"
+        },
+        {
+          "expected_behavior": "The response above baseline decreases monotonically after the single smooth maximum.",
+          "regime": "Beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "094bfd346e2ec1a9da5c75e017c88cad3d4e49c31ab0adb8be19ecd7d2d02e23",
+  "started_at_utc": "2026-11-30T17:28:55.880349+00:00",
+  "ended_at_utc": "2026-11-30T17:29:59.043918+00:00"
+}

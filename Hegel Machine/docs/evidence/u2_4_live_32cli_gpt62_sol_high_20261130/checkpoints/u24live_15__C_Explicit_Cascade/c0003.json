@@ -1,0 +1,204 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "5eef190b47ca4451949587dddfb77092",
+  "run_id": "3bc1a9279bafaf29",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "323e986117d855f3aaae898feef3d7313945722f86adb65a5b91838f279e3f8e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3bc1a9279bafaf29_c0003_h_gcfuik",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5eef190b47ca4451949587dddfb77092",
+      "attempt_uuid": "4a0356c345f44e449b00fa2922aa53f6",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_02",
+      "base_theory_sha256": "323e986117d855f3aaae898feef3d7313945722f86adb65a5b91838f279e3f8e",
+      "request_sha256": "91d45b3ee1d2c1d336e57e8333085073b578efbd9887f723a119d95f6a105726",
+      "known_usage": {
+        "input_tokens": 13480,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4076,
+        "scope1_v2_cost_units": 22296.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22296.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1055cecd878db7a3eaea52fce26217f152e4887c03f71164962ec7e88fcdbec5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_15__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "327180d24c3c82e4854d62ef0b65018db9d52331ec8652def1d2e0826b8f7771",
+  "mode": "live",
+  "prompt_tokens": 13480,
+  "uncached_prompt_tokens": 5160,
+  "cached_tokens": 8320,
+  "completion_tokens": 4076,
+  "total_tokens": 17556,
+  "proxy_v1_u_025c_1o": 11316,
+  "proxy_v2_u_010c_4o": 22296,
+  "scope1_v2_cost_units": 22296.0,
+  "wall_ms": 89075.81,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, dividing the response by 1 + n_q largely removes the scatter around the rise, peak, and decline captured by c_01. The two donor nodes are unary, so direct unification would omit the observed gain dependence. The candidates preserve both validated historical instantiations and test whether dom_2 needs only an overall scale or a separately fitted gain slope. The gain law predicts a zero response as n_p approaches zero and a declining response at fixed n_q near the upper measured n_p range, so no additive output offset is introduced.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "323e986117d855f3aaae898feef3d7313945722f86adb65a5b91838f279e3f8e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) * (1 + n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 reuses the established response to n_p, multiplied by a gain proportional to 1 + n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The output is linear in n_q; increasing n_q from q1 to q2 changes the output by the ratio (1 + q2)/(1 + q1).",
+          "regime": "Fixed positive n_p, with n_q varied across its observed range"
+        },
+        {
+          "expected_behavior": "The output approaches zero at n_p = 0, peaks near n_p = 1.46, and then declines through the upper observed range.",
+          "regime": "Fixed n_q in its observed range, with n_p swept from near zero through 3.73"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "323e986117d855f3aaae898feef3d7313945722f86adb65a5b91838f279e3f8e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_01(n_p) * (A + B * n_q)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same response curve governs n_p, but baseline amplitude and sensitivity to n_q need not be equal.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of output to c_01(n_p) follows one straight line in n_q across the n_p sweep, with no requirement that its slope equal its intercept.",
+          "regime": "Joint sweep over positive n_p and the observed n_q range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "323e986117d855f3aaae898feef3d7313945722f86adb65a5b91838f279e3f8e",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_gain_01(n_p, n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 response is a reusable composition of c_01 and a multiplicative gain. Zero gain input recovers the backbone already used by dom_0 and dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After amplitude calibration, setting n_q to zero recovers c_01(n_p); changing n_q rescales the curve without moving its peak.",
+          "regime": "Independent sweeps of n_p at several fixed n_q levels, including zero if accessible"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_01",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "91d45b3ee1d2c1d336e57e8333085073b578efbd9887f723a119d95f6a105726",
+  "started_at_utc": "2026-11-30T15:31:43.273700+00:00",
+  "ended_at_utc": "2026-11-30T15:33:11.113728+00:00"
+}

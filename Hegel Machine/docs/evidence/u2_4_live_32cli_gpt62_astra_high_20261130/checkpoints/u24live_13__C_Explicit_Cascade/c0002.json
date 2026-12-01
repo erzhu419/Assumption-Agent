@@ -1,0 +1,149 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "d6603849fcc2412ab535243579f1dd9f",
+  "run_id": "604dc68cf25a3502",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "14ee3c27f3305942688f7c65f90d9eb44365e1cb436b29825cf01e1237167c50",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_604dc68cf25a3502_c0002_s_ypyql_",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d6603849fcc2412ab535243579f1dd9f",
+      "attempt_uuid": "596920cfecbe47bb830add68c51694c1",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_01",
+      "base_theory_sha256": "14ee3c27f3305942688f7c65f90d9eb44365e1cb436b29825cf01e1237167c50",
+      "request_sha256": "ff9790b18c87e2853dd94a041c7aaaa5f98c87e98b5f92e1130ed8852fe90669",
+      "known_usage": {
+        "input_tokens": 11737,
+        "cached_input_tokens": 8448,
+        "output_tokens": 847,
+        "scope1_v2_cost_units": 7521.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7521.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "acf4fabfc4be87ede49c6f2e18471de71fab61052c1f58802bfe6bdbfa13a011",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_13__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4cd4109bb9ddf7a7e055106423d2c7b2d2518b45495004fc26bc2da0b8217fbc",
+  "mode": "live",
+  "prompt_tokens": 11737,
+  "uncached_prompt_tokens": 3289,
+  "cached_tokens": 8448,
+  "completion_tokens": 847,
+  "total_tokens": 12584,
+  "proxy_v1_u_025c_1o": 6248,
+  "proxy_v2_u_010c_4o": 7521,
+  "scope1_v2_cost_units": 7521.8,
+  "wall_ms": 63626.24,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The plateaus differ (about 2.87 versus 4.08), but both responses reach roughly half their plateau at a driver value near 0.92. In dom_1 the low-driver response also grows approximately as w_q squared. These checks favor transferring the dom_0 law before introducing an independent input scale; neither an offset nor a w_p term is indicated.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "14ee3c27f3305942688f7c65f90d9eb44365e1cb436b29825cf01e1237167c50",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 law transfers to dom_1 with w_q in the role of u_x and a domain-specific plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling w_q approximately quadruples the response, regardless of w_p.",
+          "regime": "Small positive w_q"
+        },
+        {
+          "expected_behavior": "After normalizing each response by its own plateau, the two domains reach half-height at approximately the same driver value.",
+          "regime": "Intermediate driver values in both domains"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "14ee3c27f3305942688f7c65f90d9eb44365e1cb436b29825cf01e1237167c50",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_quad_sat(k1 * w_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains follow the same normalized saturation curve when the response and driver are scaled separately.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The negative logarithm of the remaining fractional gap to the plateau is proportional to the squared driver, with no intercept.",
+          "regime": "From onset through mid-rise, where the plateau gap exceeds the noise"
+        },
+        {
+          "expected_behavior": "The response remains near the same plateau as w_p varies.",
+          "regime": "Large w_q in dom_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_quad_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-(__a0**2))",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ff9790b18c87e2853dd94a041c7aaaa5f98c87e98b5f92e1130ed8852fe90669",
+  "started_at_utc": "2026-11-30T16:57:36.705722+00:00",
+  "ended_at_utc": "2026-11-30T16:58:38.648522+00:00"
+}

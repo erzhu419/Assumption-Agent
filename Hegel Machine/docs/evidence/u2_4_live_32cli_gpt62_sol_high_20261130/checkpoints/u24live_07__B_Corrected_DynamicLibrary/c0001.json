@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "466c69b8e00343b4b9293011eefa7c93",
+  "run_id": "1ee2ce1a1cfa8064",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_07_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1ee2ce1a1cfa8064_c0001_ka22wfoe",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "466c69b8e00343b4b9293011eefa7c93",
+      "attempt_uuid": "147094cdacca4109ba57a2d4dcdff2c9",
+      "attempt_index": 1,
+      "evidence_id": "u24live_07_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ea8fc4ee5d9888205271a54b7f4b87c6cdfa1cc74fa460f796013f48aab90421",
+      "known_usage": {
+        "input_tokens": 10826,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1378,
+        "scope1_v2_cost_units": 8850.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8850.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8558c6f1a8d45b90f2c7839898b66b490880f983bfa6bcb1e72c490545be1ef5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_07__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2038bd73f6ae7b3c941b8fa4ee69f3e3eab6b58bf89b35d3cc84d85b2ba168d7",
+  "mode": "live",
+  "prompt_tokens": 10826,
+  "uncached_prompt_tokens": 2506,
+  "cached_tokens": 8320,
+  "completion_tokens": 1378,
+  "total_tokens": 12204,
+  "proxy_v1_u_025c_1o": 5964,
+  "proxy_v2_u_010c_4o": 8850,
+  "scope1_v2_cost_units": 8850.0,
+  "wall_ms": 35743.53,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The only observed batch spans both the initial rise and a plateau near 2.885. Across the transition, the negative log of the fractional deficit from that plateau is approximately proportional to r_u squared. A zero-baseline law explains the low-end values without adding an offset; the offset variant tests that assumption because the batch does not reach zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * r_u**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response starts at zero, grows quadratically at small r_u, and approaches a plateau exponentially in r_u squared. No r_w term is needed to explain this batch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Halving a sufficiently small positive r_u reduces the response by approximately a factor of four.",
+          "regime": "Near zero"
+        },
+        {
+          "expected_behavior": "The log of the remaining fraction of the response, log(1 - y/A), is linear in r_u squared wherever the plateau deficit is measurable.",
+          "regime": "Approach to saturation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k * r_u**2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation law may have a constant baseline. The current batch does not require one, but it contains no measurement at r_u = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response converges to c0, with the excess above c0 growing quadratically for small positive r_u.",
+          "regime": "Near zero"
+        },
+        {
+          "expected_behavior": "The response converges to c0 + A and does not change systematically with r_w at fixed r_u.",
+          "regime": "Saturation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ea8fc4ee5d9888205271a54b7f4b87c6cdfa1cc74fa460f796013f48aab90421",
+  "started_at_utc": "2026-11-30T15:21:57.007473+00:00",
+  "ended_at_utc": "2026-11-30T15:22:31.602938+00:00"
+}

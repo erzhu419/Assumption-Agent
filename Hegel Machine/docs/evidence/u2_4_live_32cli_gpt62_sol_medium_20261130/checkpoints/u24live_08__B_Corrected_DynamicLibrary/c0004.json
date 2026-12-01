@@ -1,0 +1,221 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "68e97c4f6e7741b8a9cbe3ea08575544",
+  "run_id": "6f3169ed9a817f97",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "098edec8c3a727cf7812f991c5c3994376f224e79563c1a1784937099d0fc88f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6f3169ed9a817f97_c0004_osb08ju3",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "68e97c4f6e7741b8a9cbe3ea08575544",
+      "attempt_uuid": "086faa0a60144a1391f9c287919785bb",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_03",
+      "base_theory_sha256": "098edec8c3a727cf7812f991c5c3994376f224e79563c1a1784937099d0fc88f",
+      "request_sha256": "22ffbf6948c3e24d60328107218f4cef1cf191954f28474919f032939d0b268e",
+      "known_usage": {
+        "input_tokens": 13225,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2457,
+        "scope1_v2_cost_units": 15565.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15565.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2ae3132dac2bcb5ad018e13c071a45ae6b7678659926c4c1c03d74bbcf49d3d9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_08__B_Corrected_DynamicLibrary/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "89f24143cf36307c104bf28b87f0738ec9c43a78f253b132e1ac9b26d1cf454b",
+  "mode": "live",
+  "prompt_tokens": 13225,
+  "uncached_prompt_tokens": 4905,
+  "cached_tokens": 8320,
+  "completion_tokens": 2457,
+  "total_tokens": 15682,
+  "proxy_v1_u_025c_1o": 9442,
+  "proxy_v2_u_010c_4o": 15565,
+  "scope1_v2_cost_units": 15565.0,
+  "wall_ms": 57000.5,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the dom_3 response by c_01(d_n) gives an approximately affine function of d_l; dividing the dom_2 preview by c_01(k_a) gives the same pattern in k_b. Both previews support testing a gain proportional to one plus the modulator before fitting separate baseline and slope terms. A direct single-input donor transfer would omit this modulation. The proposed laws preserve the validated c_01 mechanism in dom_0 and dom_1 and predict zero output at zero saturating input even when the gain is nonzero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "098edec8c3a727cf7812f991c5c3994376f224e79563c1a1784937099d0fc88f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * (1 + d_l) * c_01(d_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, d_n drives the validated saturating response and d_l scales its amplitude. The preview does not require d_m or an additive output offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed d_l, the response approaches zero as d_n approaches zero and levels off as d_n increases.",
+          "regime": "A sweep of d_n at fixed d_l"
+        },
+        {
+          "expected_behavior": "At fixed d_n, the response divided by 1 + d_l stays constant as d_l or d_m varies.",
+          "regime": "Independent variation of d_l and d_m at fixed positive d_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "098edec8c3a727cf7812f991c5c3994376f224e79563c1a1784937099d0fc88f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 + k_b) * c_01(k_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 batch shows the same multiplicative structure, with k_a as the saturating driver and k_b as the gain input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio y / ((1 + k_b) * c_01(k_a)) is constant within measurement error across the full batch.",
+          "regime": "Held-out dom_2 rows with positive k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "098edec8c3a727cf7812f991c5c3994376f224e79563c1a1784937099d0fc88f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * k_b) * c_01(k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the fixed gain ratio fails on the full dom_2 batch, independently fit baseline gain and gain sensitivity without changing the saturation law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio y / c_01(k_a) is affine in k_b, with the same intercept and slope across the observed range of k_a.",
+          "regime": "Held-out dom_2 rows spanning both drivers"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "098edec8c3a727cf7812f991c5c3994376f224e79563c1a1784937099d0fc88f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_gain_sat(d_n, k1 + d_l)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable two-input concept multiplies the validated saturating response by a gain. Instantiate it in dom_3 with an affine gain input; the analogous dom_2 binding uses k_a and an affine function of k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing the gain input rescales the saturation curve without shifting its bend along the driver axis.",
+          "regime": "Driver sweeps at several fixed gain settings"
+        },
+        {
+          "expected_behavior": "The same concept fits both domains with separate gain calibrations and no changes to c_01.",
+          "regime": "Full-history verification in dom_2 and independent observations in dom_3"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a1 * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "22ffbf6948c3e24d60328107218f4cef1cf191954f28474919f032939d0b268e",
+  "started_at_utc": "2026-11-30T17:29:33.918071+00:00",
+  "ended_at_utc": "2026-11-30T17:30:29.027887+00:00"
+}

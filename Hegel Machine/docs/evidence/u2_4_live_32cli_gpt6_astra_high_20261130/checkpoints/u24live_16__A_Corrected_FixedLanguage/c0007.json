@@ -1,0 +1,208 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "f88f4d6f881d477b83601cecd7872a56",
+  "run_id": "8ac314c1402a8cd9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "a8cff7900bec9b310cc3c3e4c9ec5d8d8bcba412487926e31dc6236b6c3ac0a8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8ac314c1402a8cd9_c0007_b1432647",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f88f4d6f881d477b83601cecd7872a56",
+      "attempt_uuid": "68d03cdc96d9454dbbf94329f8cea68b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_06",
+      "base_theory_sha256": "a8cff7900bec9b310cc3c3e4c9ec5d8d8bcba412487926e31dc6236b6c3ac0a8",
+      "request_sha256": "3a4c48fbf7a2d01ea659c29598e6d57c0c7c85b3b342d4fe869a17b6f8176e7a",
+      "known_usage": {
+        "input_tokens": 14355,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1622,
+        "scope1_v2_cost_units": 14161.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14161.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8f9e73418c1709507a405c34cb6658024e4f681d11354d436fca3a8b3c5f583c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_16__A_Corrected_FixedLanguage/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6a327a55456379cf35c99ed2feb13ed0c274a2ca7fa537317ec8c06b0d6017b5",
+  "mode": "live",
+  "prompt_tokens": 14355,
+  "uncached_prompt_tokens": 6931,
+  "cached_tokens": 7424,
+  "completion_tokens": 1622,
+  "total_tokens": 15977,
+  "proxy_v1_u_025c_1o": 10409,
+  "proxy_v2_u_010c_4o": 14161,
+  "scope1_v2_cost_units": 14161.4,
+  "wall_ms": 45151.44,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The driver extends from a historical maximum of 0.92 to 5.8, revealing systematic decline incompatible with positive-amplitude monotone saturation. Smooth attenuation can preserve the earlier limiting behavior without introducing a boundary. Small-driver observations support testing zero-baseline forms first, but do not establish the exact intercept. Divisive and exponential attenuation make distinct extrapolation predictions. Other domains lack comparable high-driver evidence, so their validated explanations remain unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a8cff7900bec9b310cc3c3e4c9ec5d8d8bcba412487926e31dc6236b6c3ac0a8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) / (1 + k2 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating activation with weak driver-dependent divisive attenuation can explain both the historical rise and the newly observed decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A*k1.",
+          "regime": "c_0 approaches zero"
+        },
+        {
+          "expected_behavior": "For positive k2, the response eventually declines approximately as A/(k2*c_0).",
+          "regime": "Large positive c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a8cff7900bec9b310cc3c3e4c9ec5d8d8bcba412487926e31dc6236b6c3ac0a8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) * exp(-k2 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation provides an alternative smooth explanation of the turnover while retaining approximately unattenuated saturation over the historical range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A*k1.",
+          "regime": "c_0 approaches zero"
+        },
+        {
+          "expected_behavior": "For positive k2, the response eventually decays exponentially rather than inversely with the driver.",
+          "regime": "c_0 substantially exceeds the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a8cff7900bec9b310cc3c3e4c9ec5d8d8bcba412487926e31dc6236b6c3ac0a8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) / (1 + k2 * c_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A baseline-extended divisive attenuation law allows a nonzero response floor if joint historical verification requires one.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than necessarily zero.",
+          "regime": "c_0 approaches zero"
+        },
+        {
+          "expected_behavior": "For positive k2, the response approaches c0 with an inverse-driver excess.",
+          "regime": "Large positive c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3a4c48fbf7a2d01ea659c29598e6d57c0c7c85b3b342d4fe869a17b6f8176e7a",
+  "started_at_utc": "2026-11-30T17:45:57.367385+00:00",
+  "ended_at_utc": "2026-11-30T17:46:41.483453+00:00"
+}

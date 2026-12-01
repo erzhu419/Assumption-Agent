@@ -1,0 +1,201 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "ca63960daa9648c48afaad0c3679ad6b",
+  "run_id": "434da5e67e84cd6f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "837c38fbf83f220bea29df76d62e3a77fa96a5f2440cd53d5266b181247d48e9",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_434da5e67e84cd6f_c0005_m515rk9e",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ca63960daa9648c48afaad0c3679ad6b",
+      "attempt_uuid": "bf6184bcd93141f4ba44f473ce9c7e5d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_04",
+      "base_theory_sha256": "837c38fbf83f220bea29df76d62e3a77fa96a5f2440cd53d5266b181247d48e9",
+      "request_sha256": "fa2fbf88fd2fd42d119494dfd7157e3c9b98ea26c994a71c7e4961c66e6593d2",
+      "known_usage": {
+        "input_tokens": 13856,
+        "cached_input_tokens": 7424,
+        "output_tokens": 3462,
+        "scope1_v2_cost_units": 21022.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21022.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7334abe0cf2254155fa4ff42274cf8cb15ce8bd2cae30f29f1b80ce9d243ee0f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_21__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ce351567d540f15b3f33538c55b78bf348166819da7b568d44938de3f4379bfd",
+  "mode": "live",
+  "prompt_tokens": 13856,
+  "uncached_prompt_tokens": 6432,
+  "cached_tokens": 7424,
+  "completion_tokens": 3462,
+  "total_tokens": 17318,
+  "proxy_v1_u_025c_1o": 11750,
+  "proxy_v2_u_010c_4o": 21022,
+  "scope1_v2_cost_units": 21022.4,
+  "wall_ms": 112437.33,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The expanded driver range reveals a smooth peak and decline, not a sharp regime boundary. A generalized rational response can retain the historical near-zero linear behavior while explaining the new observations. The zero-baseline form is preferred first; an offset and an alternative denominator test structural uncertainty. Other domains remain unchanged because their narrow observed ranges do not identify their large-driver behavior.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "837c38fbf83f220bea29df76d62e3a77fa96a5f2440cd53d5266b181247d48e9",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*d_m/(1+k1*d_m)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "p": [
+          1.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The historical linear response is the small-driver limit of a smooth response that peaks and then decays.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A.",
+          "regime": "d_m approaches zero"
+        },
+        {
+          "expected_behavior": "The response peaks at d_m = 1/(k1*(p-1)) and subsequently decays; changing d_n has no effect.",
+          "regime": "Positive d_m spanning and exceeding the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "837c38fbf83f220bea29df76d62e3a77fa96a5f2440cd53d5266b181247d48e9",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*d_m/(1+k1*d_m)**p",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "p": [
+          1.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same smooth turnover law permits a nonzero baseline if required by joint historical verification.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than necessarily zero.",
+          "regime": "d_m approaches zero"
+        },
+        {
+          "expected_behavior": "After its peak, the response approaches c0 with a power-law decaying excess.",
+          "regime": "Large positive d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "837c38fbf83f220bea29df76d62e3a77fa96a5f2440cd53d5266b181247d48e9",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*d_m/(1+k1*d_m+k2*d_m**2+k3*d_m**3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ],
+        "k3": [
+          1e-06,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A polynomial inhibition denominator provides an alternative smooth explanation of the initial rise and subsequent decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately A*d_m and independent of d_n.",
+          "regime": "Small positive d_m"
+        },
+        {
+          "expected_behavior": "The response eventually decays proportionally to 1/d_m**2.",
+          "regime": "d_m sufficiently large for the cubic denominator term to dominate"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fa2fbf88fd2fd42d119494dfd7157e3c9b98ea26c994a71c7e4961c66e6593d2",
+  "started_at_utc": "2026-11-30T17:48:36.490249+00:00",
+  "ended_at_utc": "2026-11-30T17:50:25.268256+00:00"
+}

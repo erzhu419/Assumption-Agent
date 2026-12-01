@@ -1,0 +1,109 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "4ba67b029e63409ea9358ad1f91ec0ee",
+  "run_id": "982cc8d802691ad4",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_982cc8d802691ad4_c0001_lkfxo7j3",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4ba67b029e63409ea9358ad1f91ec0ee",
+      "attempt_uuid": "1bf2e90d17e6408281c65e307b4c6c15",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "2d4c77854d18a60ce57b9475753c0a1dbedd835fef319f7bf49199cd0c3b25fd",
+      "known_usage": {
+        "input_tokens": 9841,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1312,
+        "scope1_v2_cost_units": 8407.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8407.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "01eda4919f9235bf67f5033008beb17a51c1668713dd16ebcf9af3ddf1fe7f1a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_09__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6eba6e31098e75a395aaf8cc320a5c9b2982e3bc325592c0291ec0d1bfd54238",
+  "mode": "live",
+  "prompt_tokens": 9841,
+  "uncached_prompt_tokens": 2417,
+  "cached_tokens": 7424,
+  "completion_tokens": 1312,
+  "total_tokens": 11153,
+  "proxy_v1_u_025c_1o": 5585,
+  "proxy_v2_u_010c_4o": 8407,
+  "scope1_v2_cost_units": 8407.4,
+  "wall_ms": 30142.36,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There are no active nodes or compatible donors, so propose a symbolic law for the new domain. The ordered observations show a rise followed by a broad peak and gradual decline as p_0 increases; this can be captured parsimoniously by a saturating rise minus a linear trend. p_1 varies broadly without an apparent systematic relationship to the response. The zero-offset form is consistent with extrapolation toward zero response as p_0 approaches zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*p_0))-B*p_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from near zero and then declines approximately linearly after a saturating increase, primarily as a function of p_0; p_1 contributes no systematic effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Predictions should be approximately invariant to changes in p_1 when p_0 is held fixed.",
+          "regime": "Across the observed p_1 range at fixed p_0"
+        },
+        {
+          "expected_behavior": "The response initially increases with p_0, reaches a maximum, and then declines as the saturating term flattens while the negative linear term continues.",
+          "regime": "Increasing p_0 from near zero through and beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2d4c77854d18a60ce57b9475753c0a1dbedd835fef319f7bf49199cd0c3b25fd",
+  "started_at_utc": "2026-11-30T17:17:19.356860+00:00",
+  "ended_at_utc": "2026-11-30T17:17:48.530595+00:00"
+}

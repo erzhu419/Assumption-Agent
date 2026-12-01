@@ -1,0 +1,143 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "726a4bb5cd87475b9b4a6806595e46fa",
+  "run_id": "e9a66a67876731a1",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "16078e69ab689db7270e058229f64f0f9c3f7607448ed94f8dfe8afd230d978e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e9a66a67876731a1_c0005_xq8v8nl_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "726a4bb5cd87475b9b4a6806595e46fa",
+      "attempt_uuid": "ce890d7a6b314681b99519040218222e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_04",
+      "base_theory_sha256": "16078e69ab689db7270e058229f64f0f9c3f7607448ed94f8dfe8afd230d978e",
+      "request_sha256": "e7e8864f3a598114f010412ffe6e080dae8082329b9ab1454ca54dd096e1646b",
+      "known_usage": {
+        "input_tokens": 13642,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1373,
+        "scope1_v2_cost_units": 11646.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11646.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cb898384e3c7dd69be949ccf237d34163f331a1c8617e204116a4ee919eed625",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_17__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3ff71a8d3c5c69e9886068864f5114c6f1aa119e050d8e128ea9a0273008640e",
+  "mode": "live",
+  "prompt_tokens": 13642,
+  "uncached_prompt_tokens": 5322,
+  "cached_tokens": 8320,
+  "completion_tokens": 1373,
+  "total_tokens": 15015,
+  "proxy_v1_u_025c_1o": 8775,
+  "proxy_v2_u_010c_4o": 11646,
+  "scope1_v2_cost_units": 11646.0,
+  "wall_ms": 37105.16,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new dom_2 batch varies g_b for the first time while keeping g_a within its historical range. The ratio of the historical saturation prediction to the observed response is approximately linear in g_b with intercept one, supporting reciprocal attenuation rather than an additive offset or a sharp regime boundary. The first candidate recovers the historical g_b = 0 law and preserves c_01 in the other domains. The second tests whether dom_2 needs an independently fitted saturation rate.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "16078e69ab689db7270e058229f64f0f9c3f7607448ed94f8dfe8afd230d978e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_27"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(g_a) / (1 + k1 * g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing saturation curve still explains dom_2 at g_b = 0. Positive g_b suppresses the response by a reciprocal factor without changing the curve's shape in g_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of the response at g_b = 0 to the response at positive g_b is linear in g_b with intercept one and the same slope at every positive g_a.",
+          "regime": "Matched g_b sweeps at several fixed positive g_a values"
+        },
+        {
+          "expected_behavior": "The response approaches zero as g_a approaches zero; increasing g_b lowers the saturation plateau but does not change the g_a value at half of that plateau.",
+          "regime": "Drive sweeps at fixed nonnegative g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "16078e69ab689db7270e058229f64f0f9c3f7607448ed94f8dfe8afd230d978e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_27"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * g_a)) / (1 + k2 * g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ],
+        "k2": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation still connects both dom_2 batches if dom_2 has its own saturation rate rather than inheriting the rate of c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After correcting for reciprocal attenuation, both batches follow one zero-origin exponential saturation curve. Extending the g_a sweep tests whether its half-saturation point differs from that of c_01.",
+          "regime": "Overlapping g_a sweeps at zero and positive g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e7e8864f3a598114f010412ffe6e080dae8082329b9ab1454ca54dd096e1646b",
+  "started_at_utc": "2026-11-30T15:37:53.908875+00:00",
+  "ended_at_utc": "2026-11-30T15:38:30.120312+00:00"
+}

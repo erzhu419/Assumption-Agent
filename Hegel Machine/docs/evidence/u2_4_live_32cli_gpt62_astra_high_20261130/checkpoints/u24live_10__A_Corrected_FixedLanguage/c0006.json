@@ -1,0 +1,138 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "d606ab0e51be4fa18bcaa296a24a76f7",
+  "run_id": "77a0c35c45c2c6f8",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "f5dca1b7bf2a619c31ed6420c4da9b40c97c67252218cbf4375a49b760546b69",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_77a0c35c45c2c6f8_c0006_3q6ukrey",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d606ab0e51be4fa18bcaa296a24a76f7",
+      "attempt_uuid": "9043a5f018c3491b8b812d13dfefbbb4",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_04",
+      "base_theory_sha256": "f5dca1b7bf2a619c31ed6420c4da9b40c97c67252218cbf4375a49b760546b69",
+      "request_sha256": "9054b193debf7d88981e7414ba7fde9689c59ac310127ed660630c16db4a4fc6",
+      "known_usage": {
+        "input_tokens": 13915,
+        "cached_input_tokens": 7680,
+        "output_tokens": 838,
+        "scope1_v2_cost_units": 10355.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10355.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ebeaf903b1effa1b32f432b619612da18b78c101e528fe095829e6def62df0f0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_10__A_Corrected_FixedLanguage/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4d711aad0a3c50d59f15ce86697ffb43fcec4d2b7c0c2bc891640ab97e5555b6",
+  "mode": "live",
+  "prompt_tokens": 13915,
+  "uncached_prompt_tokens": 6235,
+  "cached_tokens": 7680,
+  "completion_tokens": 838,
+  "total_tokens": 14753,
+  "proxy_v1_u_025c_1o": 8993,
+  "proxy_v2_u_010c_4o": 10355,
+  "scope1_v2_cost_units": 10355.0,
+  "wall_ms": 131072.89,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the five responses by the dom_2 saturation factor gives implied plateaus of about 3.11, 2.43, 1.95, 1.76 and 1.51 in order of increasing f_1. This supports testing the existing modulated donor first. The decline is steeper at low f_1, however, and the inverse plateaus are nearly affine in f_1. Reciprocal modulation tests that curvature without changing the historical nodes or introducing a regime boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f5dca1b7bf2a619c31ed6420c4da9b40c97c67252218cbf4375a49b760546b69",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_9"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_4 shares the dom_2 saturation law, with f_0 as the driver and f_1 lowering the plateau linearly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in f_1 produce equal decreases in the plateau.",
+          "regime": "Large f_0 with f_1 varied across its observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f5dca1b7bf2a619c31ed6420c4da9b40c97c67252218cbf4375a49b760546b69",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*(1-exp(-k1*f_0**2))/(1+k2*f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates in f_0 squared, but the reciprocal of the plateau, rather than the plateau itself, is affine in f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling f_0 approximately quadruples the response, with no additive baseline.",
+          "regime": "Small positive f_0 at fixed f_1"
+        },
+        {
+          "expected_behavior": "Equal increments in f_1 produce equal increases in the inverse plateau and progressively smaller decreases in the plateau itself.",
+          "regime": "Large f_0 with f_1 varied across its observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9054b193debf7d88981e7414ba7fde9689c59ac310127ed660630c16db4a4fc6",
+  "started_at_utc": "2026-11-30T16:55:29.007388+00:00",
+  "ended_at_utc": "2026-11-30T16:57:36.412172+00:00"
+}

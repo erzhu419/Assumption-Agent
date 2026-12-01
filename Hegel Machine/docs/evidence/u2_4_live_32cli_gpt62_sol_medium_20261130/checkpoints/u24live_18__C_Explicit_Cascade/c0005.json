@@ -1,0 +1,155 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "1a5d2bc0b77b4de1bd89fb8735216989",
+  "run_id": "cbc035b8c382a313",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "112e7274c7b1e2e20047196b21f7b54669067e1e1c2194d9a04e9fdeb726f89e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cbc035b8c382a313_c0005_754z9fz1",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1a5d2bc0b77b4de1bd89fb8735216989",
+      "attempt_uuid": "95095178426c4b209581c22c60b5a9bc",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_04",
+      "base_theory_sha256": "112e7274c7b1e2e20047196b21f7b54669067e1e1c2194d9a04e9fdeb726f89e",
+      "request_sha256": "e507f49709b32088705f2e0260623f1af031ff9ec4d7268c63b9fbfccdac4528",
+      "known_usage": {
+        "input_tokens": 13741,
+        "cached_input_tokens": 0,
+        "output_tokens": 1133,
+        "scope1_v2_cost_units": 18273.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18273.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "98596610febfe28d2513bfd6a8a0c3247eabf7d7bfcfff1cfe37434070e68cba",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_18__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1506864a3fb89d25868d9c2f7b51059524612bc402c657cb48de5dbd4753c0e7",
+  "mode": "live",
+  "prompt_tokens": 13741,
+  "uncached_prompt_tokens": 13741,
+  "cached_tokens": 0,
+  "completion_tokens": 1133,
+  "total_tokens": 14874,
+  "proxy_v1_u_025c_1o": 14874,
+  "proxy_v2_u_010c_4o": 18273,
+  "scope1_v2_cost_units": 18273.0,
+  "wall_ms": 29363.63,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new batch extends m_1 beyond the historical zero slice while staying within the historical m_0 range. At nearly equal m_0, the response declines as m_1 increases. Across the new rows, the ratio of the historical baseline to the observed response is approximately affine in m_1 with an intercept near one, supporting smooth multiplicative attenuation rather than a threshold or additive offset. The first candidate repairs only the dom_2 transfer and preserves the shared concept and its other validated uses. The second tests whether dom_2 also needs a different saturation rate.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "112e7274c7b1e2e20047196b21f7b54669067e1e1c2194d9a04e9fdeb726f89e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_26"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(m_0) / (1 + K * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "K": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 transfer preserves the c_01 response to m_0 but needs an output scale that decreases with m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At m_1 = 0 the response reduces to the historical scaled c_01 curve.",
+          "regime": "Historical zero-modifier slice"
+        },
+        {
+          "expected_behavior": "At fixed positive m_0, the reciprocal response is affine in m_1; if K is positive, the response is half its zero-modifier value at m_1 = 1/K, independently of m_0.",
+          "regime": "Vary m_1 at several fixed positive values of m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "112e7274c7b1e2e20047196b21f7b54669067e1e1c2194d9a04e9fdeb726f89e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_26"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-B * m_0)) / (1 + K * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B",
+        "K"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.05,
+          8.0
+        ],
+        "K": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the borrowed saturation rate is too restrictive, dom_2 has its own rate while retaining the same multiplicative attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as m_0 approaches zero and rises toward A / (1 + K * m_1) as m_0 increases.",
+          "regime": "Sweep m_0 at fixed nonnegative m_1"
+        },
+        {
+          "expected_behavior": "The m_0 value at which the response reaches half of its plateau is log1p(1) / B at every m_1.",
+          "regime": "Compare saturation curves at different m_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e507f49709b32088705f2e0260623f1af031ff9ec4d7268c63b9fbfccdac4528",
+  "started_at_utc": "2026-11-30T17:33:11.241359+00:00",
+  "ended_at_utc": "2026-11-30T17:33:39.667689+00:00"
+}

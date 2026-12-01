@@ -1,0 +1,217 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "fbdb6accfddf4af2912765fc127c5330",
+  "run_id": "0d8b9186af9719e7",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "f310f531c6df6c941d138605370d33dd4331eed7856577de6e61865a647846f4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0d8b9186af9719e7_c0005_bdcyuznp",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fbdb6accfddf4af2912765fc127c5330",
+      "attempt_uuid": "bad47b08ecfe444a8edcd5571ecd9f4d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_04",
+      "base_theory_sha256": "f310f531c6df6c941d138605370d33dd4331eed7856577de6e61865a647846f4",
+      "request_sha256": "c372b8527a5675a7bfad406c4ce9f0f62192f9d2afe2eddd5a0905aaba2867cb",
+      "known_usage": {
+        "input_tokens": 14773,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1948,
+        "scope1_v2_cost_units": 15077.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15077.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "640ab68c6be5fa2b53cac2fb1a8b695ab5eeacb7b3126e0230f39a576ccf3289",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_10__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4d711aad0a3c50d59f15ce86697ffb43fcec4d2b7c0c2bc891640ab97e5555b6",
+  "mode": "live",
+  "prompt_tokens": 14773,
+  "uncached_prompt_tokens": 6453,
+  "cached_tokens": 8320,
+  "completion_tokens": 1948,
+  "total_tokens": 16721,
+  "proxy_v1_u_025c_1o": 10481,
+  "proxy_v2_u_010c_4o": 15077,
+  "scope1_v2_cost_units": 15077.0,
+  "wall_ms": 48062.35,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the dom_4 responses by the validated c_01(f_0) profile reveals a decreasing amplitude whose reciprocal is nearly affine in f_1. The driver-only donors omit this modulation, while c_02 has an increasing affine modulator, so direct unification is not supported. The smallest-driver response is consistent with a zero baseline, and reciprocal attenuation accounts for the two largest-driver responses without an offset. The alternatives test a shifted saturation scale or an additive baseline without changing any historical explanation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f310f531c6df6c941d138605370d33dd4331eed7856577de6e61865a647846f4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(f_0) / (1 + k1 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated quadratic-to-saturating response transfers to dom_4 with reciprocal attenuation by f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_1, the response vanishes quadratically as f_0 approaches zero and approaches a finite plateau at large f_0.",
+          "regime": "Sweep f_0 at fixed nonnegative f_1."
+        },
+        {
+          "expected_behavior": "At fixed positive f_0, the response decreases with f_1, and its reciprocal is affine in f_1.",
+          "regime": "Sweep f_1 at fixed positive f_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f310f531c6df6c941d138605370d33dd4331eed7856577de6e61865a647846f4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(k2 * f_0) / (1 + k1 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          5.0
+        ],
+        "k2": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturation shape transfers, but dom_4 may have its own driver scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After normalization by each sweep's plateau, the curves coincide across f_1, but the common saturation onset may differ from that of the donor concept.",
+          "regime": "Measure f_0 sweeps through the saturation transition at several fixed f_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f310f531c6df6c941d138605370d33dd4331eed7856577de6e61865a647846f4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(f_0) / (1 + k1 * f_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant background may remain after accounting for reciprocal attenuation of the transferred response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All f_1 levels converge to the same baseline as f_0 approaches zero; after baseline subtraction, reciprocal response is affine in f_1 at fixed positive f_0.",
+          "regime": "Measure near-zero f_0 and repeat f_1 sweeps at positive f_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c372b8527a5675a7bfad406c4ce9f0f62192f9d2afe2eddd5a0905aaba2867cb",
+  "started_at_utc": "2026-11-30T17:30:52.367469+00:00",
+  "ended_at_utc": "2026-11-30T17:31:38.532006+00:00"
+}

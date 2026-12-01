@@ -1,0 +1,161 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "b8c9ced74bef4836a6004d5c51a5263c",
+  "run_id": "b85f1bf318b591a1",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "fb90d0f7f8ef4f45fb48fb01bd9f4d39cbd9cc8ef6c8f52b87278cc392560481",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b85f1bf318b591a1_c0005_w3piqhnx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b8c9ced74bef4836a6004d5c51a5263c",
+      "attempt_uuid": "5cac2713303946a2bf39c37ff39097d6",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_04",
+      "base_theory_sha256": "fb90d0f7f8ef4f45fb48fb01bd9f4d39cbd9cc8ef6c8f52b87278cc392560481",
+      "request_sha256": "4ecbcb4ebd344974a0d04beed309acfce6caa5d8d1e0aaec40217a95fc534914",
+      "known_usage": {
+        "input_tokens": 13971,
+        "cached_input_tokens": 7552,
+        "output_tokens": 1367,
+        "scope1_v2_cost_units": 12642.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12642.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bb8a08e26454996df24427431acd55d898b66d0da770711c6efaea13472989e2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_14__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2efc6cc0a0aea29c05a23d6b26a0792edc97734f2c640f9469a568be59346e0e",
+  "mode": "live",
+  "prompt_tokens": 13971,
+  "uncached_prompt_tokens": 6419,
+  "cached_tokens": 7552,
+  "completion_tokens": 1367,
+  "total_tokens": 15338,
+  "proxy_v1_u_025c_1o": 9674,
+  "proxy_v2_u_010c_4o": 12642,
+  "scope1_v2_cost_units": 12642.2,
+  "wall_ms": 33168.61,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the dom_4 responses by the q_m saturation factor from the earlier domains yields inferred plateaus whose reciprocals are nearly linear in q_n. The one-driver donor misses the nonmonotonic ordering in q_m, and the affine-plateau donor misses the curvature in the inferred plateaus. A dom_4 specialization can retain the shared saturation shape without changing any validated historical branch. The zero-baseline form comes first because the smallest-q_m observation is consistent with it; measurements nearer zero can distinguish the offset alternative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "fb90d0f7f8ef4f45fb48fb01bd9f4d39cbd9cc8ef6c8f52b87278cc392560481",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*k1*q_m/(sqrt(1+(k1*q_m)**2)*(1+k2*q_n))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 retains the smooth saturation shape seen in the other domains, but q_n reduces the plateau through reciprocal attenuation rather than an affine change.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed q_n, the response approaches zero linearly as q_m approaches zero and rises toward a finite plateau as q_m increases.",
+          "regime": "A q_m sweep at fixed q_n"
+        },
+        {
+          "expected_behavior": "At fixed positive q_m, the reciprocal of the response is affine and increasing in q_n.",
+          "regime": "A q_n sweep at fixed positive q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "fb90d0f7f8ef4f45fb48fb01bd9f4d39cbd9cc8ef6c8f52b87278cc392560481",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+A*k1*q_m/(sqrt(1+(k1*q_m)**2)*(1+k2*q_n))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline is a testable extension because the current batch does not sample q_m at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the same baseline c0 at every q_n as q_m approaches zero.",
+          "regime": "Near-zero q_m at several q_n levels"
+        },
+        {
+          "expected_behavior": "At fixed positive q_m, the reciprocal of the baseline-subtracted response is affine in q_n.",
+          "regime": "A q_n sweep at fixed positive q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4ecbcb4ebd344974a0d04beed309acfce6caa5d8d1e0aaec40217a95fc534914",
+  "started_at_utc": "2026-11-30T17:30:57.794307+00:00",
+  "ended_at_utc": "2026-11-30T17:31:30.020408+00:00"
+}

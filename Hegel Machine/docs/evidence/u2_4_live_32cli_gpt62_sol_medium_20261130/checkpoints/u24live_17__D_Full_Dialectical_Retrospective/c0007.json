@@ -1,0 +1,265 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "89c24ec7fde74567a1b293e87f0e6e13",
+  "run_id": "f29c350e5fa4057d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "035b5a414a447a5f2d1d848707380d9132e3ba548e6e38bb378cb5b29aa746c6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f29c350e5fa4057d_c0007_83_dyklm",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "89c24ec7fde74567a1b293e87f0e6e13",
+      "attempt_uuid": "2879c194e70e450ebf38bd258e9ba857",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_06",
+      "base_theory_sha256": "035b5a414a447a5f2d1d848707380d9132e3ba548e6e38bb378cb5b29aa746c6",
+      "request_sha256": "409c36880b10d56663e973d4c98912492e955a69dd9f950a6183edafc74b5a2b",
+      "known_usage": {
+        "input_tokens": 15430,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3127,
+        "scope1_v2_cost_units": 20450.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20450.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b869f13d58286d277f231d58f8700f0ff71a053b4d427bcbe73dc6e6362801f1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_17__D_Full_Dialectical_Retrospective/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "48a8122006a69568a37bd83c4dbb418c61ae5707eb8d8921e0ec03b1cb438cef",
+  "mode": "live",
+  "prompt_tokens": 15430,
+  "uncached_prompt_tokens": 7110,
+  "cached_tokens": 8320,
+  "completion_tokens": 3127,
+  "total_tokens": 18557,
+  "proxy_v1_u_025c_1o": 12317,
+  "proxy_v2_u_010c_4o": 20450,
+  "scope1_v2_cost_units": 20450.0,
+  "wall_ms": 100624.31,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_0 batches follow a near-zero-origin exponential rise, but the extended driver sweep declines throughout, ruling out a monotone saturation law. The gap between the sampled ranges does not establish a sharp boundary, so the first three candidates test smooth whole-history laws with different attenuation profiles. The final candidate tests whether the turnover is shared with dom_1, whose validated transfer has only been tested on the rising limb. The two-input concept is left unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "035b5a414a447a5f2d1d848707380d9132e3ba548e6e38bb378cb5b29aa746c6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(u_x) * (A + B * u_x)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing exponential rise can be retained if its amplitude decreases approximately linearly over the observed driver range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and rises approximately linearly.",
+          "regime": "u_x approaches zero from above"
+        },
+        {
+          "expected_behavior": "Once the rise has nearly saturated, equal driver increments produce approximately equal absolute decreases.",
+          "regime": "Upper end of the sampled u_x range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "035b5a414a447a5f2d1d848707380d9132e3ba548e6e38bb378cb5b29aa746c6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * u_x)) * exp(-k2 * u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fast exponential rise and a slower exponential attenuation explain the turnover without an offset or a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curve has a single smooth maximum and then falls across the newly sampled range.",
+          "regime": "Between the early rising data and the late declining data"
+        },
+        {
+          "expected_behavior": "The response remains positive and tends to zero; equal driver increments give approximately equal fractional decreases.",
+          "regime": "Well beyond the initial rise"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "035b5a414a447a5f2d1d848707380d9132e3ba548e6e38bb378cb5b29aa746c6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * u_x)) / (1 + k2 * u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation is a smooth alternative to exponential attenuation, with a slower far-tail decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response returns continuously toward zero at the origin and turns over smoothly before the declining batch.",
+          "regime": "Near zero and in the gap between sampled ranges"
+        },
+        {
+          "expected_behavior": "The reciprocal response becomes approximately linear in the driver, rather than the log response becoming linear.",
+          "regime": "Far beyond the rising regime"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "035b5a414a447a5f2d1d848707380d9132e3ba548e6e38bb378cb5b29aa746c6",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(u_x)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The slow attenuation may belong to the shared one-input concept: dom_1 has only sampled the rising limb and may still use the same shape with its validated output scaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The revised shape stays within historical tolerance after applying the existing output scale.",
+          "regime": "Previously sampled dom_1 range"
+        },
+        {
+          "expected_behavior": "The response turns over at the same driver value as in dom_0, with the output rescaled.",
+          "regime": "A future dom_1 sweep through and beyond the dom_0 turnover"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0)) * exp(-p2 * __a0)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.0,
+            20.0
+          ],
+          "p1": [
+            0.1,
+            8.0
+          ],
+          "p2": [
+            0.0,
+            0.3
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "409c36880b10d56663e973d4c98912492e955a69dd9f950a6183edafc74b5a2b",
+  "started_at_utc": "2026-11-30T17:34:13.740226+00:00",
+  "ended_at_utc": "2026-11-30T17:35:51.641486+00:00"
+}

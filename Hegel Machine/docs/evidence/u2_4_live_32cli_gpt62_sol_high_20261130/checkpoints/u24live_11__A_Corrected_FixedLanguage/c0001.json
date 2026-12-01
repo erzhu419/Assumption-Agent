@@ -1,0 +1,155 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "e7188455caca47b08565fbb9cca51af2",
+  "run_id": "98e65f39a437dd9b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_98e65f39a437dd9b_c0001_os6zw6iq",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e7188455caca47b08565fbb9cca51af2",
+      "attempt_uuid": "64c364cd1af64dc5bf711130e6fc18ad",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "db2ca24065ba333050954cf2d0f239e02e8fab0d242afbae5c170ea2b6323825",
+      "known_usage": {
+        "input_tokens": 10038,
+        "cached_input_tokens": 7552,
+        "output_tokens": 1401,
+        "scope1_v2_cost_units": 8845.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8845.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "77f5e0147d8e3da6e1c939e3b3faf3dead802778442c6d06c9db0c15d57ab68c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_11__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "58b22406d2a25903adc047c5f0167f328a56f7b6854d8b695ac8216a70849c08",
+  "mode": "live",
+  "prompt_tokens": 10038,
+  "uncached_prompt_tokens": 2486,
+  "cached_tokens": 7552,
+  "completion_tokens": 1401,
+  "total_tokens": 11439,
+  "proxy_v1_u_025c_1o": 5775,
+  "proxy_v2_u_010c_4o": 8845,
+  "scope1_v2_cost_units": 8845.2,
+  "wall_ms": 43695.45,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response is nearly proportional to r_u at the low end and flattens smoothly at the high end. Both regimes are consistent with one square-root saturation law; neither a sharp boundary nor a systematic r_w effect is apparent. The zero-baseline form comes first because it accounts for both ends of the observed range without an intercept. The offset variant tests that assumption because no row samples r_u = 0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * r_u / sqrt(k1 + r_u**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          16.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single square-root saturation law in r_u explains the rise and flattening without an offset or an r_w term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with a finite positive slope.",
+          "regime": "r_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau from below, with the remaining gap decreasing as 1/r_u**2.",
+          "regime": "r_u extends well above the observed range"
+        },
+        {
+          "expected_behavior": "Changing r_w produces no systematic change in the response.",
+          "regime": "Fixed r_u with varying r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * r_u / sqrt(k1 + r_u**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          16.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation law with a free baseline tests whether the response is nonzero at r_u = 0, which was not sampled.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline c0 rather than being forced to zero.",
+          "regime": "r_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A from below and retains the inverse-square approach to the plateau.",
+          "regime": "r_u extends well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "db2ca24065ba333050954cf2d0f239e02e8fab0d242afbae5c170ea2b6323825",
+  "started_at_utc": "2026-11-30T15:23:03.620424+00:00",
+  "ended_at_utc": "2026-11-30T15:23:46.810737+00:00"
+}

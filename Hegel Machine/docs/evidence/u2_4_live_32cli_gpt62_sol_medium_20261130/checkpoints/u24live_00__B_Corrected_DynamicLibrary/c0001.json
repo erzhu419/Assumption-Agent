@@ -1,0 +1,218 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "5194304cc2b54c628f1c4bc02163deb2",
+  "run_id": "8deec023e6b83606",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_00_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8deec023e6b83606_c0001_d26foieh",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5194304cc2b54c628f1c4bc02163deb2",
+      "attempt_uuid": "638f6c2f09df4f5c858eff72b18ca537",
+      "attempt_index": 1,
+      "evidence_id": "u24live_00_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "e79d16982861d4d2ffd321d8ed00432cb5d59bbfbb83f302d3bcb45d93b6fe2b",
+      "known_usage": {
+        "input_tokens": 10825,
+        "cached_input_tokens": 0,
+        "output_tokens": 3146,
+        "scope1_v2_cost_units": 23409.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23409.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "35763c35a35d1eb252e9f125a5a92f99d56b8ccc126c28f622126bd8f5531eed",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_00__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "efff587c716dccae6690e1148d10a5b1a0261dc9c556d48e6b021bbcb745b516",
+  "mode": "live",
+  "prompt_tokens": 10825,
+  "uncached_prompt_tokens": 10825,
+  "cached_tokens": 0,
+  "completion_tokens": 3146,
+  "total_tokens": 13971,
+  "proxy_v1_u_025c_1o": 13971,
+  "proxy_v2_u_010c_4o": 23409,
+  "scope1_v2_cost_units": 23409.0,
+  "wall_ms": 74333.8,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first batch rises steeply with m_0, peaks smoothly near 1.4, and declines more gradually. There is no clear evidence that m_1 is needed. A single rise-and-decay law is more parsimonious than separate laws on either side of the peak. The smallest observed m_0 is about 0.125 and the tail is still declining at the largest observed value, so neither endpoint is measured directly. The ranked candidates test a zero baseline, a shared fitted baseline, and distinct endpoint values.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * exp(-k1 * m_0) * (1 - exp(-k2 * m_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          0.7
+        ],
+        "k2": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay explains the observed peak using m_0 alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly as m_0 approaches zero from above.",
+          "regime": "Below the observed m_0 range"
+        },
+        {
+          "expected_behavior": "After a single smooth peak near m_0 = 1.4, the response declines toward zero.",
+          "regime": "Near the observed peak and beyond it"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * exp(-k1 * m_0) * (1 - exp(-k2 * m_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          0.7
+        ],
+        "k2": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise-and-decay law may sit above or below a constant baseline; the observed range does not directly identify that baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolated to m_0 = 0 equals the far-tail baseline.",
+          "regime": "Measurements near zero and far above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * exp(-k1 * m_0) - B * exp(-k2 * m_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          0.7
+        ],
+        "k2": [
+          0.71,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fast and slow exponential components may have unequal amplitudes, allowing the near-zero response and the far-tail baseline to differ.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at zero is c0 + A - B, while the large-m_0 response approaches c0 from above at the slower rate k1.",
+          "regime": "Measurements near zero and far above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e79d16982861d4d2ffd321d8ed00432cb5d59bbfbb83f302d3bcb45d93b6fe2b",
+  "started_at_utc": "2026-11-30T17:27:06.188377+00:00",
+  "ended_at_utc": "2026-11-30T17:28:19.673452+00:00"
+}

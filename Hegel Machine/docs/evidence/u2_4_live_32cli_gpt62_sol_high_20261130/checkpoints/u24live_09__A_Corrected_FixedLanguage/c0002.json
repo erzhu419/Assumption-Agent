@@ -1,0 +1,276 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "5932ad18d9ad4dc9b146d8081845d45e",
+  "run_id": "d0e84c673acbf43c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d0e84c673acbf43c_c0002__afz78vh",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5932ad18d9ad4dc9b146d8081845d45e",
+      "attempt_uuid": "5ea8432dd6dd4961a2d73d4693629718",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "2d4c77854d18a60ce57b9475753c0a1dbedd835fef319f7bf49199cd0c3b25fd",
+      "known_usage": {
+        "input_tokens": 10042,
+        "cached_input_tokens": 7552,
+        "output_tokens": 8936,
+        "scope1_v2_cost_units": 38989.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 38989.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "eb221d038cd3f93ac1624f5ab1302ab7440cbe2c64bef0c1b5b7ea5070799b30",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_09__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "6eba6e31098e75a395aaf8cc320a5c9b2982e3bc325592c0291ec0d1bfd54238",
+  "mode": "live",
+  "prompt_tokens": 10042,
+  "uncached_prompt_tokens": 2490,
+  "cached_tokens": 7552,
+  "completion_tokens": 8936,
+  "total_tokens": 18978,
+  "proxy_v1_u_025c_1o": 13314,
+  "proxy_v2_u_010c_4o": 38989,
+  "scope1_v2_cost_units": 38989.2,
+  "wall_ms": 219922.41,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first batch shows a smooth rise, a broad maximum near p_0 = 1.7, and a gradual decline, with no clear dependence on p_1 or evidence for a sharp boundary. The nearly linear observed tail is compatible with both constant loss and slow exponential decay over this range. The simpler zero-baseline laws come first; the offset and variable-rate alternatives test whether the data warrant extra structure. Measurements closer to zero and beyond the current upper range would best distinguish them.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*p_0))-B*p_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential rise opposed by a linear loss explains the single peak without an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with a finite positive slope.",
+          "regime": "p_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "Beyond the peak near p_0 = 1.7, the slope approaches a constant negative value.",
+          "regime": "p_0 beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*p_0))*exp(-k2*p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.15,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The peak reflects fast activation multiplied by slower exponential decay, rather than a constant loss.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly from zero and has a single maximum.",
+          "regime": "From p_0 near zero through the observed peak"
+        },
+        {
+          "expected_behavior": "The response stays positive and tends to zero; far enough past the peak, equal increments of p_0 produce approximately equal fractional decreases.",
+          "regime": "p_0 well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-k1*p_0))*exp(-k2*p_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.15,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The damped activation law may sit on a constant baseline that the sampled range does not independently identify.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The zero-driver response and the far-tail asymptote equal the same fitted baseline.",
+          "regime": "p_0 near zero and well beyond the observed range"
+        },
+        {
+          "expected_behavior": "Changing p_1 at fixed p_0 does not shift either the baseline or the peak.",
+          "regime": "Matched p_0 with varied p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*p_0-k2*p_0**2))-B*p_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A driver-dependent saturation rate can account for curvature around the peak while retaining a linear loss.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The quadratic rate correction does not change the leading linear response at zero.",
+          "regime": "p_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "If k2 is positive, the gap to the descending line shrinks faster than a single exponential.",
+          "regime": "p_0 above the peak and into the upper tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2d4c77854d18a60ce57b9475753c0a1dbedd835fef319f7bf49199cd0c3b25fd",
+  "started_at_utc": "2026-11-30T15:53:30.662689+00:00",
+  "ended_at_utc": "2026-11-30T15:57:06.677961+00:00"
+}

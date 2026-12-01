@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "eaef748cfe2b48e986a6e1e2f759624a",
+  "run_id": "2624d085a1c8b85e",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "37896931ee0081cb3d71d3570ca18480fce96e5a39e861ec1b608c3fa732ae10",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2624d085a1c8b85e_c0005_pzt3o_xy",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "eaef748cfe2b48e986a6e1e2f759624a",
+      "attempt_uuid": "90f25bc46d4c41dca9e5296c95ba11af",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_04",
+      "base_theory_sha256": "37896931ee0081cb3d71d3570ca18480fce96e5a39e861ec1b608c3fa732ae10",
+      "request_sha256": "d188bcc535881141a64f0d7dabf3fd8537be6a635326e68aab04330d7cb929a7",
+      "known_usage": {
+        "input_tokens": 14049,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1287,
+        "scope1_v2_cost_units": 12515.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12515.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "93467b6e672d538de2c005f90cf01b5f936f575415e93f8cb6c0a1e8c3e43012",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_15__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f143e2e40e5e7503657a9af91a9dfb66e0006e6b18d7f6ee1cf775c7cae27d38",
+  "mode": "live",
+  "prompt_tokens": 14049,
+  "uncached_prompt_tokens": 6625,
+  "cached_tokens": 7424,
+  "completion_tokens": 1287,
+  "total_tokens": 15336,
+  "proxy_v1_u_025c_1o": 9768,
+  "proxy_v2_u_010c_4o": 12515,
+  "scope1_v2_cost_units": 12515.4,
+  "wall_ms": 44141.14,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Relative to the historical activation\u2013attenuation shape, the new response suggests suppression by r_w, unlike the donors' absent or positive affine modulation. Reciprocal suppression is therefore proposed without merging historical domains. Both candidates vanish at zero driver and decay at large driver; no baseline offset is presently supported. Five observations do not establish shared kinetic parameters.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "37896931ee0081cb3d71d3570ca18480fce96e5a39e861ec1b608c3fa732ae10",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * (1 - exp(-k1 * r_u)) * exp(-k2 * r_u) / (1 + r_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Activation and attenuation in r_u are modulated by reciprocal suppression from r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "r_u approaches zero with r_w fixed and nonnegative"
+        },
+        {
+          "expected_behavior": "The response decreases inversely with 1 + r_w.",
+          "regime": "Increasing r_w at fixed positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "37896931ee0081cb3d71d3570ca18480fce96e5a39e861ec1b608c3fa732ae10",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * (1 - exp(-k1 * r_u)) * exp(-k2 * r_u) / (1 + k3 * r_w)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          3.0
+        ],
+        "k3": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The reciprocal suppression strength is independently adjustable while retaining zero-baseline activation and attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "r_u approaches zero with r_w fixed and nonnegative"
+        },
+        {
+          "expected_behavior": "The reciprocal response is affine in r_w.",
+          "regime": "Varying r_w at fixed positive r_u"
+        },
+        {
+          "expected_behavior": "The response eventually decays toward zero.",
+          "regime": "Large positive r_u at fixed nonnegative r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d188bcc535881141a64f0d7dabf3fd8537be6a635326e68aab04330d7cb929a7",
+  "started_at_utc": "2026-11-30T17:45:43.505152+00:00",
+  "ended_at_utc": "2026-11-30T17:46:26.610924+00:00"
+}

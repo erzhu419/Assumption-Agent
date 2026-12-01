@@ -1,0 +1,169 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "90f159482da4485c818b8718bd9f6ca7",
+  "run_id": "77d6de45d7d2a6cc",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "187fa283933164fff27f7aaf8b8a8fe7ef7274520d5539b4d6d390c7e2e30e78",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_77d6de45d7d2a6cc_c0005_r3oefohb",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "90f159482da4485c818b8718bd9f6ca7",
+      "attempt_uuid": "5ba33d90c1654492a6018a2c7b30f36b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_04",
+      "base_theory_sha256": "187fa283933164fff27f7aaf8b8a8fe7ef7274520d5539b4d6d390c7e2e30e78",
+      "request_sha256": "e0b7629c470d0f62460f0b0d23b041d2fa04e259f12faff6d8d21e9664e060a9",
+      "known_usage": {
+        "input_tokens": 14002,
+        "cached_input_tokens": 7552,
+        "output_tokens": 1345,
+        "scope1_v2_cost_units": 12585.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12585.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "942c61ddd254f8167ed65b1f4c1a523257e01de8a2421b962dc11403571afc09",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_11__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9c918cbdda0d6bcf4f5d985939516943bced4d8713028fa29b9809145c0e8a74",
+  "mode": "live",
+  "prompt_tokens": 14002,
+  "uncached_prompt_tokens": 6450,
+  "cached_tokens": 7552,
+  "completion_tokens": 1345,
+  "total_tokens": 15347,
+  "proxy_v1_u_025c_1o": 9683,
+  "proxy_v2_u_010c_4o": 12585,
+  "scope1_v2_cost_units": 12585.2,
+  "wall_ms": 32789.01,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Removing the b_u saturation factor at the historical scale reveals an effective amplitude that decreases with b_v and whose reciprocal is nearly linear in b_v. The donor nodes either omit modulation or use an increasing affine amplitude, so neither transfers directly. A new dom_4 branch preserves the validated historical explanations. The zero-intercept form comes first; measurements closer to b_u = 0 would distinguish it from a constant baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "187fa283933164fff27f7aaf8b8a8fe7ef7274520d5539b4d6d390c7e2e30e78",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*b_u/(sqrt(k1+b_u**2)*(1+k2*b_v))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0001,
+          16.0
+        ],
+        "k2": [
+          0.0,
+          16.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 retains the earlier smooth saturation shape in b_u, but its saturation level decreases reciprocally with b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly, with a smaller slope at larger b_v.",
+          "regime": "b_u approaches zero at fixed nonnegative b_v"
+        },
+        {
+          "expected_behavior": "At each fixed b_v, the response increases toward a plateau. The reciprocal of that plateau is affine in b_v.",
+          "regime": "b_u increases beyond the observed range at several fixed b_v values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "187fa283933164fff27f7aaf8b8a8fe7ef7274520d5539b4d6d390c7e2e30e78",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+A*b_u/(sqrt(k1+b_u**2)*(1+k2*b_v))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0001,
+          16.0
+        ],
+        "k2": [
+          0.0,
+          16.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline is an alternative to the zero-intercept law; the current observations do not establish that it is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response converges to the same baseline c0 for every b_v.",
+          "regime": "b_u approaches zero at several fixed nonnegative b_v values"
+        },
+        {
+          "expected_behavior": "After subtracting c0, the reciprocal plateau is affine in b_v.",
+          "regime": "b_u is large at several fixed nonnegative b_v values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e0b7629c470d0f62460f0b0d23b041d2fa04e259f12faff6d8d21e9664e060a9",
+  "started_at_utc": "2026-11-30T17:30:23.563465+00:00",
+  "ended_at_utc": "2026-11-30T17:30:55.385534+00:00"
+}

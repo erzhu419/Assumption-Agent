@@ -1,0 +1,265 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "cd44bffe656f4bb693f0ceef3f52ac2a",
+  "run_id": "013516c0821a0ba5",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_05",
+  "step_index": 5,
+  "domain": "dom_3",
+  "base_theory_sha256": "e5ecfec348be39f1d44cb6ab0611ba4d5393db076c93ed3cd95bc29e8e41d12b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_013516c0821a0ba5_c0006_9nyrv6lb",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cd44bffe656f4bb693f0ceef3f52ac2a",
+      "attempt_uuid": "271545595f2644f3b2765bc2f03ad699",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_05",
+      "base_theory_sha256": "e5ecfec348be39f1d44cb6ab0611ba4d5393db076c93ed3cd95bc29e8e41d12b",
+      "request_sha256": "e406a97a947c77b03f5f24730a4f7efdd4a84294a239cd308c3337e462814608",
+      "known_usage": {
+        "input_tokens": 13943,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1985,
+        "scope1_v2_cost_units": 14395.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14395.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "39d7fa8b0caf35a4eddc5037a9ae8ec404cc36c5e64b4b5636d499a1ac4bd337",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_16__C_Explicit_Cascade/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f2b1f7f6fe941ba938ee1700a2e0551a1cf1a580448a47d4d54c1585416c386a",
+  "mode": "live",
+  "prompt_tokens": 13943,
+  "uncached_prompt_tokens": 5623,
+  "cached_tokens": 8320,
+  "completion_tokens": 1985,
+  "total_tokens": 15928,
+  "proxy_v1_u_025c_1o": 9688,
+  "proxy_v2_u_010c_4o": 14395,
+  "scope1_v2_cost_units": 14395.0,
+  "wall_ms": 46825.6,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dividing the five dom_3 responses by c_01(n_q) leaves a factor whose reciprocal is nearly affine in n_r, as predicted by the dom_2 attenuation law. This supports testing donor transfer first. The zero-offset form is consistent with the lowest-drive point after attenuation correction. The five rows do not independently establish that n_p is irrelevant or that the saturation rate is shared, so the alternatives test those assumptions without requiring changes to the validated historical fits.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e5ecfec348be39f1d44cb6ab0611ba4d5393db076c93ed3cd95bc29e8e41d12b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_37"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_2 law by mapping h_0 to n_q and h_1 to n_r, leaving n_p unused and allowing a domain-specific output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_q, the response falls with n_r; after correcting for this attenuation, the response follows the dom_2 saturation curve up to an output scale.",
+          "regime": "Independent variation of n_q and n_r"
+        },
+        {
+          "expected_behavior": "Changing n_p alone does not systematically change the response.",
+          "regime": "Matched n_q and n_r"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e5ecfec348be39f1d44cb6ab0611ba4d5393db076c93ed3cd95bc29e8e41d12b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(n_q) / (1 + k1 * n_r)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "n_r",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the validated saturation concept with a domain-specific amplitude and reciprocal attenuation by n_r.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_r, the response approaches zero as n_q approaches zero and rises toward a plateau as n_q increases.",
+          "regime": "Sweep n_q from near zero through and beyond the observed range"
+        },
+        {
+          "expected_behavior": "At fixed positive n_q, inverse response is affine in n_r.",
+          "regime": "Sweep n_r independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e5ecfec348be39f1d44cb6ab0611ba4d5393db076c93ed3cd95bc29e8e41d12b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * (1 - exp(-k2 * n_q)) / (1 + k1 * n_r)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ],
+        "k2": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "n_r",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the reciprocal attenuation law but allow dom_3 to have its own saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The attenuation-corrected curves collapse to one exponential saturation curve. A reproducible difference in curvature from c_01 would favor the free-rate model.",
+          "regime": "Dense n_q sweeps at several fixed n_r values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e5ecfec348be39f1d44cb6ab0611ba4d5393db076c93ed3cd95bc29e8e41d12b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_loaded_sat(n_q, k1 * n_r)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "n_r",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor reciprocal attenuation of c_01 into a reusable operator. Zero effective load recovers the original saturation concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After domain-specific amplitude and load scaling, dom_2 and dom_3 should follow the same response surface; its zero-load slice should recover c_01.",
+          "regime": "Cross-domain comparisons at matched driver values and effective loads"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_loaded_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) / (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0.0
+          },
+          {
+            "field": "__a1",
+            "op": ">=",
+            "value": 0.0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e406a97a947c77b03f5f24730a4f7efdd4a84294a239cd308c3337e462814608",
+  "started_at_utc": "2026-11-30T17:33:27.961790+00:00",
+  "ended_at_utc": "2026-11-30T17:34:12.908295+00:00"
+}

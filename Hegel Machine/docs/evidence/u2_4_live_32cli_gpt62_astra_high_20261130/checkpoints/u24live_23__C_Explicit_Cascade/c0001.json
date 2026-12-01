@@ -1,0 +1,204 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f0164c852be24c60b6e8fa1fc233200a",
+  "run_id": "45303f2ea28cabbc",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_45303f2ea28cabbc_c0001_mbxo8crq",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f0164c852be24c60b6e8fa1fc233200a",
+      "attempt_uuid": "9305650841184c56855c8f2bec5eda2e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "816dd43a24c8832b8e26c7bd8220e6080cb6b8e92a017b483080b613bfc0f12c",
+      "known_usage": {
+        "input_tokens": 10138,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1422,
+        "scope1_v2_cost_units": 8222.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8222.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f3300f24db051f0c6c1a3bde41b28f5c5f3233906ab68528a14e9578837f887a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_23__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5f53d6143c0d272e64e55ba8d51c17f508721cdd0afa9e37f7af8c92c3ee2434",
+  "mode": "live",
+  "prompt_tokens": 10138,
+  "uncached_prompt_tokens": 1690,
+  "cached_tokens": 8448,
+  "completion_tokens": 1422,
+  "total_tokens": 11560,
+  "proxy_v1_u_025c_1o": 5224,
+  "proxy_v2_u_010c_4o": 8222,
+  "scope1_v2_cost_units": 8222.8,
+  "wall_ms": 72795.31,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no prior node to reuse. The reported linear-fit RMSE (0.005659) is well below tolerance (0.06), so a line is the first test. However, the response gained per unit of g_a falls from about 4.20 between the first and fifth rows to 3.53 between the sixteenth and last. A baseline can change the response-to-driver ratio but cannot explain that slope change. The curved candidates test it directly; only a wider driver sweep can establish whether the response plateaus.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Over the sampled range, a response proportional to g_a may suffice without a contribution from g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling g_a doubles the predicted response at fixed g_b.",
+          "regime": "Both driver values within the sampled range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response allows a baseline to account for the declining ratio of response to g_a without requiring curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of g_a produce equal response increments, including near zero where the response tends to c0.",
+          "regime": "Nonnegative g_a at fixed g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a + B * g_a**2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "B": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic correction can capture diminishing slope while retaining zero response at zero driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive g_a, the ratio of response to g_a declines linearly with g_a; equally spaced driver values give constant negative second differences.",
+          "regime": "A denser sweep across the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * g_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The diminishing slope may be the onset of exponential saturation rather than constant quadratic curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments shrink by the same factor exp(-k1*h) for driver step h, and the response approaches A without turning downward.",
+          "regime": "Equally spaced positive g_a extending beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "816dd43a24c8832b8e26c7bd8220e6080cb6b8e92a017b483080b613bfc0f12c",
+  "started_at_utc": "2026-11-30T17:00:46.592893+00:00",
+  "ended_at_utc": "2026-11-30T17:01:57.744283+00:00"
+}

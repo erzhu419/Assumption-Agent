@@ -1,0 +1,110 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "fcfefc7d38db4b04820adf41e71b117d",
+  "run_id": "416039b62b589c2b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_24_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_416039b62b589c2b_c0001_8ttcqi2f",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fcfefc7d38db4b04820adf41e71b117d",
+      "attempt_uuid": "aba27032126d463d8f843400e2884416",
+      "attempt_index": 1,
+      "evidence_id": "u24live_24_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "06d4924f007d66288291c8a25c82c2d96ef9bd63da9b0c221c77edf6742cd33e",
+      "known_usage": {
+        "input_tokens": 9838,
+        "cached_input_tokens": 7424,
+        "output_tokens": 2607,
+        "scope1_v2_cost_units": 13584.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13584.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7298a6248d90057ce6505b0b53ce1936e562183af309822340c2ee34d5a31ff9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_24__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "88471e84e942c697e7859d7e8b646e9c321f2b519ce7c529a0946fed2a705214",
+  "mode": "live",
+  "prompt_tokens": 9838,
+  "uncached_prompt_tokens": 2414,
+  "cached_tokens": 7424,
+  "completion_tokens": 2607,
+  "total_tokens": 12445,
+  "proxy_v1_u_025c_1o": 6877,
+  "proxy_v2_u_010c_4o": 13584,
+  "scope1_v2_cost_units": 13584.4,
+  "wall_ms": 55544.4,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There are no active nodes or historical batches to reuse. The observations show a smooth single-peaked dependence on w_p, while w_q varies without an apparent systematic relationship to y. A saturating rise multiplied by exponential decay captures both the initial increase and the later decline, with c0 allowing a nonzero baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*w_p))*exp(-k2*w_p)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rises from a baseline with w_p and then decays; w_q contributes no systematic effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The output rises at small w_p, reaches one peak, then declines toward c0; changing w_q alone does not systematically change it.",
+          "regime": "w_p >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "06d4924f007d66288291c8a25c82c2d96ef9bd63da9b0c221c77edf6742cd33e",
+  "started_at_utc": "2026-11-30T17:22:46.075584+00:00",
+  "ended_at_utc": "2026-11-30T17:23:40.493028+00:00"
+}

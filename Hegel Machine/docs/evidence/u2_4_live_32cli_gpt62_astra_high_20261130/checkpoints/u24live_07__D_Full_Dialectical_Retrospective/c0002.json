@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "fa68c49476b843a7bfe766101c627742",
+  "run_id": "2b313f18996c181a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "8aa06ada6e44a8fee7400e4fabbffab72617674b26792759dfaa1726634ed08c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2b313f18996c181a_c0002_0dxszp5j",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fa68c49476b843a7bfe766101c627742",
+      "attempt_uuid": "ef2e64bf2cfd4ce2b27b0a9be21936ff",
+      "attempt_index": 1,
+      "evidence_id": "u24live_07_obs_01",
+      "base_theory_sha256": "8aa06ada6e44a8fee7400e4fabbffab72617674b26792759dfaa1726634ed08c",
+      "request_sha256": "bef170b48f62da2341f27358b60e850b35a3a25d935f12522dfe40cc4ef67541",
+      "known_usage": {
+        "input_tokens": 11852,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1360,
+        "scope1_v2_cost_units": 9688.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9688.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "78aeced86a874e03835560e152ba6bc4b83a3bdd093f51f07c1032c8010dbad4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_07__D_Full_Dialectical_Retrospective/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "92244f92d832ab65d7df9c590d85dfce6110a50c49911c1fd375896dee67d8ed",
+  "mode": "live",
+  "prompt_tokens": 11852,
+  "uncached_prompt_tokens": 3404,
+  "cached_tokens": 8448,
+  "completion_tokens": 1360,
+  "total_tokens": 13212,
+  "proxy_v1_u_025c_1o": 6876,
+  "proxy_v2_u_010c_4o": 9688,
+  "scope1_v2_cost_units": 9688.8,
+  "wall_ms": 144085.26,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 plateau is near -3.815. At k_b of 0.50, 1.01 and 1.85, the gaps to it are about 2.92, 1.62 and 0.26. The log-gap slopes against k_b squared are about -0.75 on both successive intervals, matching the shape of the historical r_u law. Extrapolating that trend to zero suggests a negative baseline rather than zero. This motivates testing donor reuse first, then retaining the shared shape while allowing an output offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8aa06ada6e44a8fee7400e4fabbffab72617674b26792759dfaa1726634ed08c",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 saturation law transfers with k_b in the role of r_u. The direction of the response reverses, and the low-k_b observations test whether the donor's zero baseline can be retained.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If rescaling the donor without an offset suffices, the response approaches zero quadratically.",
+          "regime": "k_b approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8aa06ada6e44a8fee7400e4fabbffab72617674b26792759dfaa1726634ed08c",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_square_saturation(k1 * k_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains have the same normalized saturation curve. A signed amplitude and a free baseline let dom_1 decrease toward its plateau without requiring its response to vanish at the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 with zero slope; its leading change from c0 is proportional to k_b squared.",
+          "regime": "Small positive k_b"
+        },
+        {
+          "expected_behavior": "Intervals with equal increments in squared driver multiply the remaining plateau gap by the same factor within each domain.",
+          "regime": "Either domain, where the plateau gap is larger than the measurement scatter"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_square_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-(__a0**2))",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8aa06ada6e44a8fee7400e4fabbffab72617674b26792759dfaa1726634ed08c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * exp(-k1 * k_b**2)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "As a domain-local alternative, the distance from the dom_1 plateau decays exponentially in k_b squared, independently of k_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Varying k_a does not shift the mean response.",
+          "regime": "Fixed k_b"
+        },
+        {
+          "expected_behavior": "The response approaches c0 without crossing it; the remaining gap has magnitude abs(A) * exp(-k1 * k_b**2).",
+          "regime": "Increasing positive k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bef170b48f62da2341f27358b60e850b35a3a25d935f12522dfe40cc4ef67541",
+  "started_at_utc": "2026-11-30T16:30:22.669239+00:00",
+  "ended_at_utc": "2026-11-30T16:32:43.594914+00:00"
+}

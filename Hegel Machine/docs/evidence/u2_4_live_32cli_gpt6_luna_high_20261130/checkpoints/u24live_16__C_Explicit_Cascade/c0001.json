@@ -1,0 +1,98 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "69d1d2609119425a9ddddece1e638494",
+  "run_id": "be542cc54493f913",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_be542cc54493f913_c0001_mt0scgvw",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "69d1d2609119425a9ddddece1e638494",
+      "attempt_uuid": "d06a924f236f40cb81b8e1fb957dd0c2",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ec145b1c1e106564bd15b1f0547ce4239c040e45b44549618b4340bc3976a0a9",
+      "known_usage": {
+        "input_tokens": 9415,
+        "cached_input_tokens": 0,
+        "output_tokens": 1015,
+        "scope1_v2_cost_units": 13475.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13475.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "84887f12c42036e0b0115d8794d97a3c5f9efe699f21198d1a605164c8c3b394",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_16__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "36214ddfdf389dec6c9c1c19a66f8176617f98d23325c139b830d2a830ae8918",
+  "mode": "live",
+  "prompt_tokens": 9415,
+  "uncached_prompt_tokens": 9415,
+  "cached_tokens": 0,
+  "completion_tokens": 1015,
+  "total_tokens": 10430,
+  "proxy_v1_u_025c_1o": 10430,
+  "proxy_v2_u_010c_4o": 13475,
+  "scope1_v2_cost_units": 13475.0,
+  "wall_ms": 23950.44,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response is increasing and concave over c_0 in [0.05, 0.32]. A linear-plus-quadratic law captures that curvature parsimoniously and extrapolates to zero response at zero driver; both coefficients are left for host fitting.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_0 + B * c_0**2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth concave quadratic response explains the observed increase without requiring a nonzero offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as c_0 approaches zero and increases with diminishing slope over the observed range.",
+          "regime": "c_0 >= 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ec145b1c1e106564bd15b1f0547ce4239c040e45b44549618b4340bc3976a0a9",
+  "started_at_utc": "2026-11-30T17:20:08.748907+00:00",
+  "ended_at_utc": "2026-11-30T17:20:31.554120+00:00"
+}

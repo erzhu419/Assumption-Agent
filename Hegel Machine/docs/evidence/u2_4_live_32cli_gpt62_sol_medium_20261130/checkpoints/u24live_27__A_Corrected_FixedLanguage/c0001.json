@@ -1,0 +1,276 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "13f312e1b31341f0b2ac4659ac3efb6f",
+  "run_id": "3c0d04aadec2caf8",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_27_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3c0d04aadec2caf8_c0001_rdoi_wc2",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "13f312e1b31341f0b2ac4659ac3efb6f",
+      "attempt_uuid": "fc3d55a59276464e8cade3a9befdb6dd",
+      "attempt_index": 1,
+      "evidence_id": "u24live_27_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "3d301a4012ca0b5e359c0d835b28b24e178a5b687a433961a17c71ccc4bdd187",
+      "known_usage": {
+        "input_tokens": 10035,
+        "cached_input_tokens": 7552,
+        "output_tokens": 3743,
+        "scope1_v2_cost_units": 18210.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18210.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4d48b2db640f84931e21fbd3dc0341e95ded2fb20827bfe3add3b8ec8456fd73",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_27__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "924e470451cbddfc362f731431ab67b7ceaf04eb29fd0b2c7373178435419ee4",
+  "mode": "live",
+  "prompt_tokens": 10035,
+  "uncached_prompt_tokens": 2483,
+  "cached_tokens": 7552,
+  "completion_tokens": 3743,
+  "total_tokens": 13778,
+  "proxy_v1_u_025c_1o": 8114,
+  "proxy_v2_u_010c_4o": 18210,
+  "scope1_v2_cost_units": 18210.2,
+  "wall_ms": 91114.6,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first batch shows one smooth turnover: the response rises steeply with g_a, peaks near 1.4\u20131.5, and then declines. The irregular variation in g_b does not track any clear departures from that curve, so the candidates use g_a alone. The increase in curvature of g_a divided by the response motivates testing a cubic denominator against the simpler quadratic. Because no observations reach zero or extend far beyond the peak, the baseline and asymptotic tail remain predictions to test.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*g_a/(1 + k1*g_a + k2*g_a**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          4.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic denominator is the simplest rational form that gives a near-linear onset, a single peak, and a declining tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero approximately linearly.",
+          "regime": "g_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The curve peaks once at g_a = 1/sqrt(k2), then declines toward zero with an inverse-g_a tail.",
+          "regime": "From the observed turnover into the upper range and beyond"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1 - exp(-k1*g_a))*exp(-k2*g_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation gives an alternative single-peak law with a faster asymptotic decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The initial slope tends to A*k1 and the response tends to zero.",
+          "regime": "g_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "Once the rising factor is saturated, equally spaced increments of g_a produce approximately equal fractional decreases.",
+          "regime": "g_a well above the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*g_a/(1 + k1*g_a + k2*g_a**2 + k3*g_a**3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          4.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ],
+        "k3": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic denominator can capture the increase in curvature of g_a divided by the response without adding a baseline or a second driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly from zero and turns over only once.",
+          "regime": "g_a from zero through the peak"
+        },
+        {
+          "expected_behavior": "If the fitted cubic term is positive, the decline eventually approaches inverse-square scaling.",
+          "regime": "g_a large enough for the cubic denominator term to dominate"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*g_a/(1 + k1*g_a + k2*g_a**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          4.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset tests whether the apparent rise from zero instead sits on a constant baseline, which the measured range does not directly constrain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0 rather than necessarily vanishing.",
+          "regime": "g_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches the same baseline from above after passing through a single peak.",
+          "regime": "g_a well above the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3d301a4012ca0b5e359c0d835b28b24e178a5b687a433961a17c71ccc4bdd187",
+  "started_at_utc": "2026-11-30T17:35:58.273252+00:00",
+  "ended_at_utc": "2026-11-30T17:37:26.365230+00:00"
+}

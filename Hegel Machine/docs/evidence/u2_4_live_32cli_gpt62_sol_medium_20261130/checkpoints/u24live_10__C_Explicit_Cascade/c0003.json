@@ -1,0 +1,200 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "23b31c75160346999442fd2904d1d236",
+  "run_id": "0d8b9186af9719e7",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "bfe3dd92c4b01fb69980f62c6495125a1e03a2c569b395103e34833a9523ae91",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0d8b9186af9719e7_c0003_dor9w0cy",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "23b31c75160346999442fd2904d1d236",
+      "attempt_uuid": "80a1f34496d540c8926ea436ac07f2f7",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_02",
+      "base_theory_sha256": "bfe3dd92c4b01fb69980f62c6495125a1e03a2c569b395103e34833a9523ae91",
+      "request_sha256": "70d4e9094e95731e76a365638215533c6eb9c2f2fa0dd3ae2192e1ed2d70cf53",
+      "known_usage": {
+        "input_tokens": 13449,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1622,
+        "scope1_v2_cost_units": 12449.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12449.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "37944dfe1a2e4c1f946664704da59e0d6614c31132fb7ed2e9ed869be7c056ff",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_10__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "dfd660e49718f805ccf56768f61beaac695d9ad82e383c85c1225e3b3f6f678a",
+  "mode": "live",
+  "prompt_tokens": 13449,
+  "uncached_prompt_tokens": 5129,
+  "cached_tokens": 8320,
+  "completion_tokens": 1622,
+  "total_tokens": 15071,
+  "proxy_v1_u_025c_1o": 8831,
+  "proxy_v2_u_010c_4o": 12449,
+  "scope1_v2_cost_units": 12449.0,
+  "wall_ms": 39185.26,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At large w_p, the response still varies strongly with w_q and is approximately affine in it. At small w_p, the response is near zero even when w_q is large. This favors modulation of the saturation height over an additive baseline or unchanged transfer from either one-input donor. The first candidate tests reuse of the validated c_01 curve without altering either historical domain. The second expresses the same law as a reusable operator; the third tests whether dom_2 needs a different saturation rate.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "bfe3dd92c4b01fb69980f62c6495125a1e03a2c569b395103e34833a9523ae91",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * w_q) * c_01(w_p)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 reuses the validated c_01 saturation curve. The second feature changes the plateau height through an affine gain, rather than adding a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed w_q, the response approaches zero quadratically as w_p approaches zero.",
+          "regime": "Small positive w_p"
+        },
+        {
+          "expected_behavior": "At fixed w_p the response is affine in w_q. Its slope follows c_01(w_p) and approaches a constant as w_p increases.",
+          "regime": "Vary w_q at several fixed values of w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "bfe3dd92c4b01fb69980f62c6495125a1e03a2c569b395103e34833a9523ae91",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_gain_sat(w_p, k1 * w_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable gain-modulated saturation operator composes c_01 with a dimensionless gain input. The existing one-input law is recovered at zero gain input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After dividing by each curve's plateau height, curves at different fixed w_q values coincide with the normalized c_01 curve.",
+          "regime": "Sweep w_p separately at multiple fixed w_q values"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "bfe3dd92c4b01fb69980f62c6495125a1e03a2c569b395103e34833a9523ae91",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * w_q) * (1 - exp(-k1 * w_p ** 2))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 may share the squared-exponential saturation form without sharing the historical saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The plateau height varies affinely with w_q, but the w_p value at half of the plateau is independent of w_q and may differ from that of c_01.",
+          "regime": "Sweep through the saturation transition at multiple fixed w_q values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "70d4e9094e95731e76a365638215533c6eb9c2f2fa0dd3ae2192e1ed2d70cf53",
+  "started_at_utc": "2026-11-30T17:29:29.711604+00:00",
+  "ended_at_utc": "2026-11-30T17:30:07.973135+00:00"
+}

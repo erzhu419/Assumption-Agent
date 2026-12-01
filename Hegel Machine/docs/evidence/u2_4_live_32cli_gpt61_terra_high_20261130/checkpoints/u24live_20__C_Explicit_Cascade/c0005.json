@@ -1,0 +1,223 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "047ac2e8acdf4a8f9de5f4f7ead7756a",
+  "run_id": "1da83790b10a6ba7",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "7cc989e3ed20a3eddedc3661e93d59cc5225d9da5340cd05479d3851d24eb618",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1da83790b10a6ba7_c0005_685kercb",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "047ac2e8acdf4a8f9de5f4f7ead7756a",
+      "attempt_uuid": "3ee75e8b7372486e9f5bd93577968148",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_04",
+      "base_theory_sha256": "7cc989e3ed20a3eddedc3661e93d59cc5225d9da5340cd05479d3851d24eb618",
+      "request_sha256": "a06308ffa14b0388ffa62aadb86b466d8c3bd14fde10995628c237b413e1758f",
+      "known_usage": {
+        "input_tokens": 14599,
+        "cached_input_tokens": 0,
+        "output_tokens": 2369,
+        "scope1_v2_cost_units": 24075.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24075.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fe07b5a45ce03ffb927641222540d6b79cb18cc1896cc2b613793d4d4e313818",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_20__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d7ae87874b07ab68613cf1ffcb0f86663087c267741e8a793ac9c948cba1dfc2",
+  "mode": "live",
+  "prompt_tokens": 14599,
+  "uncached_prompt_tokens": 14599,
+  "cached_tokens": 0,
+  "completion_tokens": 2369,
+  "total_tokens": 16968,
+  "proxy_v1_u_025c_1o": 16968,
+  "proxy_v2_u_010c_4o": 24075,
+  "scope1_v2_cost_units": 24075.0,
+  "wall_ms": 52283.08,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended driver range shows a smooth peak and decline, while the earlier narrow-range data are approximately linear near zero. These candidate laws preserve that limiting behavior without introducing an unsupported sharp boundary; the host must verify them against both batches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7cc989e3ed20a3eddedc3661e93d59cc5225d9da5340cd05479d3851d24eb618",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p * exp(-k1 * w_p) / (1 + k2 * w_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises approximately linearly near zero and then decays through a saturating exponential mechanism.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as w_p approaches zero and eventually declines.",
+          "regime": "Positive w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7cc989e3ed20a3eddedc3661e93d59cc5225d9da5340cd05479d3851d24eb618",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p / (1 + k1 * w_p) ** k2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          1.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A power-law saturation factor accounts for the turnover while preserving a linear small-input limit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear near zero and turns over if k2 exceeds one.",
+          "regime": "Positive w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7cc989e3ed20a3eddedc3661e93d59cc5225d9da5340cd05479d3851d24eb618",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p * exp(-k1 * w_p ** k2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A stretched exponential attenuation generalizes the initial linear response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly at small inputs and declines toward zero at large inputs.",
+          "regime": "Positive w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7cc989e3ed20a3eddedc3661e93d59cc5225d9da5340cd05479d3851d24eb618",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p * exp(-k1 * w_p) / (1 + k2 * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating exponential response with a baseline allows for a nonzero offset if the data require it.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline as w_p approaches zero or becomes very large.",
+          "regime": "Positive w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a06308ffa14b0388ffa62aadb86b466d8c3bd14fde10995628c237b413e1758f",
+  "started_at_utc": "2026-11-30T17:12:05.057958+00:00",
+  "ended_at_utc": "2026-11-30T17:12:55.471310+00:00"
+}

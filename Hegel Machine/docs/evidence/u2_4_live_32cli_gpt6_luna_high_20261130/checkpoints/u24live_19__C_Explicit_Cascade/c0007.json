@@ -1,0 +1,105 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "6da52e7e7a804cb782358af471b17ab8",
+  "run_id": "15f6445da8be30e3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "5dbf02281296a69531c84820695bcfbc235cbed13198e87cb80c83481dc6d74e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_15f6445da8be30e3_c0007_j6bwzkz3",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6da52e7e7a804cb782358af471b17ab8",
+      "attempt_uuid": "ceee6844d98043aa8ca148cd99b3c33b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_06",
+      "base_theory_sha256": "5dbf02281296a69531c84820695bcfbc235cbed13198e87cb80c83481dc6d74e",
+      "request_sha256": "0ffff2b5ba5d1a6d1832e19b8e1b7c06df5f201e88e6990bc8ca873884d8f79b",
+      "known_usage": {
+        "input_tokens": 15096,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1486,
+        "scope1_v2_cost_units": 13897.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13897.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "550479e21bd1b29c0538c2ca73687cd73b9239c525ce3616a3c8e5d368297b1c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_19__C_Explicit_Cascade/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81af993bc846f0377d2cdefd5af71dbb2fe28348eb348dd175f30006d56bdc0b",
+  "mode": "live",
+  "prompt_tokens": 15096,
+  "uncached_prompt_tokens": 7160,
+  "cached_tokens": 7936,
+  "completion_tokens": 1486,
+  "total_tokens": 16582,
+  "proxy_v1_u_025c_1o": 10630,
+  "proxy_v2_u_010c_4o": 13897,
+  "scope1_v2_cost_units": 13897.6,
+  "wall_ms": 33543.58,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current observations extend s_0 beyond the previously explained range and show y declining where c_01 predicts continued saturation. A single smooth rise-and-decay law can capture that high-range behavior while retaining the near-zero rise and fitting the historical batches; no offset is indicated by the low-s_0 observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5dbf02281296a69531c84820695bcfbc235cbed13198e87cb80c83481dc6d74e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_8"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * s_0)) * exp(-k2 * s_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ],
+        "k2": [
+          0.001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Generalize dom_0 from a saturating rise to a rise followed by smooth exponential decay, explaining both earlier low-s_0 observations and the new high-s_0 decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After an initial rise, y peaks and declines smoothly as s_0 increases; near zero, y approaches zero.",
+          "regime": "Across the observed s_0 range, including the newly observed high-s_0 regime."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0ffff2b5ba5d1a6d1832e19b8e1b7c06df5f201e88e6990bc8ca873884d8f79b",
+  "started_at_utc": "2026-11-30T17:23:32.190714+00:00",
+  "ended_at_utc": "2026-11-30T17:24:04.142529+00:00"
+}

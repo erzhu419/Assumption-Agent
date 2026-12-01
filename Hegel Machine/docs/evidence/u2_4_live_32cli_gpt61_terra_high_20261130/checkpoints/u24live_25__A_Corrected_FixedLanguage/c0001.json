@@ -1,0 +1,205 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "dd42af81800c49aa86d49d27ea0463aa",
+  "run_id": "2165a9f06bc6ad92",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_25_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2165a9f06bc6ad92_c0001_h8xzoiuh",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dd42af81800c49aa86d49d27ea0463aa",
+      "attempt_uuid": "d63f3b3efc024679868b6d9f3d977963",
+      "attempt_index": 1,
+      "evidence_id": "u24live_25_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f018f90538b95f1a7624178214682d75277d76019a53783e7a6c3e6fa82cfcf4",
+      "known_usage": {
+        "input_tokens": 9864,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1072,
+        "scope1_v2_cost_units": 7470.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 7470.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f079130d4cd343d96b9006e8be55d0d0714e967555d47595069ec1e790dc7da7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_25__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2b5e75b044882224df26de34e96177a7c80b3f0d3804e5bb391f3789e4612e1f",
+  "mode": "live",
+  "prompt_tokens": 9864,
+  "uncached_prompt_tokens": 2440,
+  "cached_tokens": 7424,
+  "completion_tokens": 1072,
+  "total_tokens": 10936,
+  "proxy_v1_u_025c_1o": 5368,
+  "proxy_v2_u_010c_4o": 7470,
+  "scope1_v2_cost_units": 7470.4,
+  "wall_ms": 34464.52,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response rises approximately quadratically near zero and flattens toward a plateau, while variation in d_n does not visibly track the response. A squared-driver exponential saturation is the simplest candidate; the alternatives allow a baseline or a different exponent.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*d_m**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": -100.0
+        },
+        {
+          "field": "d_m",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response saturates with the square of d_m; d_n is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically as d_m approaches zero.",
+          "regime": "Small absolute d_m"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau as d_m increases.",
+          "regime": "Large positive d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-k1*d_m**2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": -100.0
+        },
+        {
+          "field": "d_m",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturating squared-driver law may have a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a fitted baseline as d_m approaches zero and a finite plateau at large d_m.",
+          "regime": "Near-zero and large positive d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*abs(d_m)**k2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          10.0
+        ],
+        "k2": [
+          0.5,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": -100.0
+        },
+        {
+          "field": "d_m",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating stretched-exponential law permits the driver exponent to differ from two.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response follows a power law near zero and approaches a finite plateau at large d_m.",
+          "regime": "Small and large positive d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f018f90538b95f1a7624178214682d75277d76019a53783e7a6c3e6fa82cfcf4",
+  "started_at_utc": "2026-11-30T17:12:55.704031+00:00",
+  "ended_at_utc": "2026-11-30T17:13:29.229710+00:00"
+}

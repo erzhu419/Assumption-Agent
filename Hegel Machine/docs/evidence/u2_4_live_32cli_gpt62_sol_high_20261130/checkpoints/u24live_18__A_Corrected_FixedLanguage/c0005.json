@@ -1,0 +1,157 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "61eebf24fcad4cefb20952248cc6e684",
+  "run_id": "61d375e45e6f2849",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_18_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "f6188e41f892043bfe2f437c8b810f9cb357bdc7f4cb26fcc0225f2f37dc7d4a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_61d375e45e6f2849_c0005_gfb9vf_b",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "61eebf24fcad4cefb20952248cc6e684",
+      "attempt_uuid": "3e5d307954744b388ae402bbd480a283",
+      "attempt_index": 1,
+      "evidence_id": "u24live_18_obs_04",
+      "base_theory_sha256": "f6188e41f892043bfe2f437c8b810f9cb357bdc7f4cb26fcc0225f2f37dc7d4a",
+      "request_sha256": "6118f45d5635a6132d203d69033c8bd0784141e3c694ae0fe6ff768f4ff76419",
+      "known_usage": {
+        "input_tokens": 12976,
+        "cached_input_tokens": 7552,
+        "output_tokens": 1510,
+        "scope1_v2_cost_units": 12219.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12219.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7155e72bf4a1993afed83c1244e026a8625ce7663c301ff8858c801bbc03fa1c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_18__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1506864a3fb89d25868d9c2f7b51059524612bc402c657cb48de5dbd4753c0e7",
+  "mode": "live",
+  "prompt_tokens": 12976,
+  "uncached_prompt_tokens": 5424,
+  "cached_tokens": 7552,
+  "completion_tokens": 1510,
+  "total_tokens": 14486,
+  "proxy_v1_u_025c_1o": 8822,
+  "proxy_v2_u_010c_4o": 12219,
+  "scope1_v2_cost_units": 12219.2,
+  "wall_ms": 42575.94,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new batch extends m_1 away from zero while staying within the historical m_0 range. At nearly the same m_0 (about 0.50), the response falls from 1.278 to 0.881 as m_1 rises from 0.68 to 1.54. Across the new rows, the ratio of the old saturation prediction to the observed response is approximately linear in m_1 with a unit intercept, including at the largest observed m_0. This favors smooth reciprocal attenuation over a regime split. The historical low-m_0 curve is consistent with a zero baseline, so the offset is a secondary test. Neither candidate changes dom_0 or dom_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f6188e41f892043bfe2f437c8b810f9cb357bdc7f4cb26fcc0225f2f37dc7d4a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unify_dom_2_26"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A*(1-exp(-k1*m_0))/(1+k2*m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, m_1 attenuates the amplitude of the existing m_0 saturation law without changing its rate. The historical law is recovered exactly at m_1 = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same fit recovers the historical zero-baseline saturation curve over m_0 from 0.1 to 0.9.",
+          "regime": "m_1 = 0"
+        },
+        {
+          "expected_behavior": "The ratio of the unattenuated response to the observed response is affine in m_1, with intercept 1 and a slope independent of m_0.",
+          "regime": "Fixed positive m_0 with varying nonnegative m_1"
+        },
+        {
+          "expected_behavior": "The response approaches zero for every fixed nonnegative m_1.",
+          "regime": "m_0 approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f6188e41f892043bfe2f437c8b810f9cb357bdc7f4cb26fcc0225f2f37dc7d4a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unify_dom_2_26"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "c0+A*(1-exp(-k1*m_0))/(1+k2*m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If dom_2 has a nonzero background, one constant offset should explain it in both batches without changing the reciprocal attenuation of the saturation component.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves at different m_1 values approach the same intercept c0.",
+          "regime": "m_0 approaches zero at several fixed m_1 values"
+        },
+        {
+          "expected_behavior": "After subtraction of c0, the response follows the same exponential saturation form, with amplitude inversely proportional to 1+k2*m_1.",
+          "regime": "Positive m_0 across both batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6118f45d5635a6132d203d69033c8bd0784141e3c694ae0fe6ff768f4ff76419",
+  "started_at_utc": "2026-11-30T15:36:36.550476+00:00",
+  "ended_at_utc": "2026-11-30T15:37:18.431038+00:00"
+}

@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "157a32346c5744dba0f6d41d686ac951",
+  "run_id": "6f92f85ed8826a06",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_00_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6f92f85ed8826a06_c0001_jvfhd1z2",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "157a32346c5744dba0f6d41d686ac951",
+      "attempt_uuid": "5dceaf274b2641abb346606eab58e366",
+      "attempt_index": 1,
+      "evidence_id": "u24live_00_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "e79d16982861d4d2ffd321d8ed00432cb5d59bbfbb83f302d3bcb45d93b6fe2b",
+      "known_usage": {
+        "input_tokens": 10831,
+        "cached_input_tokens": 0,
+        "output_tokens": 2825,
+        "scope1_v2_cost_units": 22131.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22131.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "40821acb759d29ffeec5f55e8c393fd79b3ae3ed54bef276bae517b9d4db7eed",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_dev_smoke4_gpt62_sol_high_20261130/raw_events/u24live_00__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "efff587c716dccae6690e1148d10a5b1a0261dc9c556d48e6b021bbcb745b516",
+  "mode": "live",
+  "prompt_tokens": 10831,
+  "uncached_prompt_tokens": 10831,
+  "cached_tokens": 0,
+  "completion_tokens": 2825,
+  "total_tokens": 13656,
+  "proxy_v1_u_025c_1o": 13656,
+  "proxy_v2_u_010c_4o": 22131,
+  "scope1_v2_cost_units": 22131.0,
+  "wall_ms": 81967.82,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across all 44 rows, the response rises steeply, peaks smoothly near m_0 = 1.4\u20131.5, then declines while remaining positive at the largest observed m_0. A saturating rise multiplied by exponential decay accounts for all three regimes without a split. The low-end trend is consistent with a zero intercept, and the upper end shows no clear flattening to a nonzero baseline, so the zero-background form comes first. The offset variant tests that assumption because neither limit is observed directly.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-K * m_0)) * exp(-R * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "R"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.05,
+          8.0
+        ],
+        "R": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is the product of a saturating rise and an exponential decay in m_0. No contribution from m_1 is needed to explain this batch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly with initial slope A*K.",
+          "regime": "m_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "There is one smooth maximum. Beyond it, the response stays positive and its logarithmic slope approaches -R.",
+          "regime": "At and beyond the peak, including m_0 above the observed range"
+        },
+        {
+          "expected_behavior": "Changing m_1 does not systematically change the response.",
+          "regime": "Fixed m_0 and varying m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-K * m_0)) * exp(-R * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "R"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.05,
+          8.0
+        ],
+        "R": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise and decay may sit on a constant background; the observed range does not directly measure either limiting baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 at zero and rises initially with slope A*K.",
+          "regime": "m_0 below the smallest observed value"
+        },
+        {
+          "expected_behavior": "The response approaches the same c0 from above, with an exponentially decaying excess.",
+          "regime": "m_0 well above the largest observed value"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e79d16982861d4d2ffd321d8ed00432cb5d59bbfbb83f302d3bcb45d93b6fe2b",
+  "started_at_utc": "2026-11-30T15:13:38.626688+00:00",
+  "ended_at_utc": "2026-11-30T15:14:58.561759+00:00"
+}

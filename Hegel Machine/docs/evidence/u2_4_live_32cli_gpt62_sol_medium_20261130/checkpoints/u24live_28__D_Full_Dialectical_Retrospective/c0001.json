@@ -1,0 +1,133 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "c9ad1c8fe6df4fab9b28481edfc53bc0",
+  "run_id": "3f59931965ed9166",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_28_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3f59931965ed9166_c0001_niwcm0ip",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c9ad1c8fe6df4fab9b28481edfc53bc0",
+      "attempt_uuid": "04da9f06b51f4160b620213cb9efab72",
+      "attempt_index": 1,
+      "evidence_id": "u24live_28_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a9805cddaa285ac9f7a971eabf914de571a21e6b0ad6f9d6d6c6db1481de0a7f",
+      "known_usage": {
+        "input_tokens": 10256,
+        "cached_input_tokens": 8320,
+        "output_tokens": 885,
+        "scope1_v2_cost_units": 6308.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6308.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2a781134fcd94d9d4bc73e095c07744ab57040c966ce8d23a21b96239cc5e26b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_28__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "96f56230d99c40c64dcb01250fceb2ec98483b0628c7bf852015140238caa667",
+  "mode": "live",
+  "prompt_tokens": 10256,
+  "uncached_prompt_tokens": 1936,
+  "cached_tokens": 8320,
+  "completion_tokens": 885,
+  "total_tokens": 11141,
+  "proxy_v1_u_025c_1o": 4901,
+  "proxy_v2_u_010c_4o": 6308,
+  "scope1_v2_cost_units": 6308.0,
+  "wall_ms": 27272.5,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first batch shows a nearly constant slope in m_0 and no clear effect of m_1. The proportional baseline may meet tolerance, but the low-end readings favor an affine fit. Because no measurements reach zero, the intercept remains an extrapolation to test.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * m_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to m_0 is a minimal baseline, although the lowest m_0 readings suggest a small negative offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as m_0 approaches zero, with no systematic dependence on m_1.",
+          "regime": "New measurements below the observed m_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * m_0 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single affine law in m_0 accounts for the low-end deficit while preserving the nearly constant slope across the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a small negative intercept rather than zero.",
+          "regime": "New measurements near m_0 = 0"
+        },
+        {
+          "expected_behavior": "Varying m_1 at fixed m_0 produces no systematic response change.",
+          "regime": "Matched measurements within the observed feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a9805cddaa285ac9f7a971eabf914de571a21e6b0ad6f9d6d6c6db1481de0a7f",
+  "started_at_utc": "2026-11-30T17:36:40.913525+00:00",
+  "ended_at_utc": "2026-11-30T17:37:07.040202+00:00"
+}

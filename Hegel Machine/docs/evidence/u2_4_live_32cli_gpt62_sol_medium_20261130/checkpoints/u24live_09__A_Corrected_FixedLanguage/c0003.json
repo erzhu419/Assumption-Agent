@@ -1,0 +1,159 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "1f8663eca6eb4643803d0cdb4e02da25",
+  "run_id": "5ad5dfab97b5934d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_09_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "e7408500f60f08d99417065b91f9f8d6bf29063a3f3ea5de5a229111efadc86a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5ad5dfab97b5934d_c0003_utql049s",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1f8663eca6eb4643803d0cdb4e02da25",
+      "attempt_uuid": "9951604fa19945b0975dfe534a33caf4",
+      "attempt_index": 1,
+      "evidence_id": "u24live_09_obs_02",
+      "base_theory_sha256": "e7408500f60f08d99417065b91f9f8d6bf29063a3f3ea5de5a229111efadc86a",
+      "request_sha256": "4b06816bfa325cb4cb3676e1cf132c0e9e18325cf875b56c6de207e853c762a6",
+      "known_usage": {
+        "input_tokens": 12832,
+        "cached_input_tokens": 7552,
+        "output_tokens": 1610,
+        "scope1_v2_cost_units": 12475.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12475.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ae77df817f9a297f6cbb5eff287f1d77dcc03e89cacbe3b4a41694ec46f8de12",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_09__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cad439af8d9128ac423fbeb0fda55c3444e756807347387c87161c27f73596e7",
+  "mode": "live",
+  "prompt_tokens": 12832,
+  "uncached_prompt_tokens": 5280,
+  "cached_tokens": 7552,
+  "completion_tokens": 1610,
+  "total_tokens": 14442,
+  "proxy_v1_u_025c_1o": 8778,
+  "proxy_v2_u_010c_4o": 12475,
+  "scope1_v2_cost_units": 12475.2,
+  "wall_ms": 39106.05,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly equal s_0 values, the response changes substantially with s_1, ruling out direct reuse of the one-driver donor. Dividing by the donor's rise-and-decay shape makes the dom_2 response approximately affine in s_1 across the observed s_0 range. Both candidates leave the verified historical branches unchanged. The zero-baseline form comes first because the low-s_0 data do not require an offset, though no row directly tests s_0 = 0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e7408500f60f08d99417065b91f9f8d6bf29063a3f3ea5de5a229111efadc86a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * s_1) * (1 - exp(-k1 * s_0)) * exp(-k2 * s_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise-and-decay shape seen in the earlier domains also describes dom_2, but its amplitude increases approximately linearly with s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed s_0, the response increases linearly with s_1. The slope is largest near the peak of the s_0 response.",
+          "regime": "Vary s_1 at several fixed positive values of s_0."
+        },
+        {
+          "expected_behavior": "At fixed s_1, the response approaches zero linearly as s_0 approaches zero, peaks near s_0 = 1.7 if the earlier rate estimates carry over, and declines at larger s_0. The peak location does not depend on s_1.",
+          "regime": "Sweep s_0 at multiple fixed s_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e7408500f60f08d99417065b91f9f8d6bf29063a3f3ea5de5a229111efadc86a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + (A + B * s_1) * (1 - exp(-k1 * s_0)) * exp(-k2 * s_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline allows a nonzero response at s_0 = 0 without changing how s_1 modulates the rise-and-decay curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different fixed s_1 levels converge to the same baseline as s_0 approaches zero. The offset is warranted only if that baseline is detectably nonzero.",
+          "regime": "Measure close to s_0 = 0 at several s_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4b06816bfa325cb4cb3676e1cf132c0e9e18325cf875b56c6de207e853c762a6",
+  "started_at_utc": "2026-11-30T17:29:33.963240+00:00",
+  "ended_at_utc": "2026-11-30T17:30:12.145561+00:00"
+}

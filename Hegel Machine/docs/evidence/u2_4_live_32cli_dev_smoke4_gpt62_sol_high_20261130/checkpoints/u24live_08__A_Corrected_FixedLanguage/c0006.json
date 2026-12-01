@@ -1,0 +1,184 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "fa4134ee2ed34369bb9f3081774e6ab7",
+  "run_id": "1d7a6ad4ab41e556",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "b84f1f2b747019a28fe78e99940fa5603279fa567e9651a7d41127a42205ed3f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1d7a6ad4ab41e556_c0006_xj772lrj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fa4134ee2ed34369bb9f3081774e6ab7",
+      "attempt_uuid": "3ead030ca8674b2d9efb7185b6884bc0",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_04",
+      "base_theory_sha256": "b84f1f2b747019a28fe78e99940fa5603279fa567e9651a7d41127a42205ed3f",
+      "request_sha256": "7381885bf6be7721171dbfb706d88106180b1efbe6fa3a8e916024cf228e60d2",
+      "known_usage": {
+        "input_tokens": 14321,
+        "cached_input_tokens": 7552,
+        "output_tokens": 2663,
+        "scope1_v2_cost_units": 18176.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18176.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b08d961dec1a790a8d9ac6c49ac173e8b18f436be06c628f2019a47f8bf831ca",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_dev_smoke4_gpt62_sol_high_20261130/raw_events/u24live_08__A_Corrected_FixedLanguage/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cfbbd8178aac0cb845e83a0263e4ec0085a4ffd8a712e708445678e0d241735",
+  "mode": "live",
+  "prompt_tokens": 14321,
+  "uncached_prompt_tokens": 6769,
+  "cached_tokens": 7552,
+  "completion_tokens": 2663,
+  "total_tokens": 16984,
+  "proxy_v1_u_025c_1o": 11320,
+  "proxy_v2_u_010c_4o": 18176,
+  "scope1_v2_cost_units": 18176.2,
+  "wall_ms": 61894.35,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "After dividing the five dom_4 responses by the dom_0 saturation curve evaluated at m_0, the ratios fall from about 1.10 at m_1 = 0.3 to 0.51 at m_1 = 2.0. That trend supports attenuation rather than the increasing gain of the two-input donors or the constant gain implied by ignoring m_1. Reciprocal attenuation gives a smooth, saturating curve in m_0 without changing any historical node. There is no measurement at the origin, so zero response there is a testable hypothesis motivated by the earlier domains, not an observed constraint. With only five rows, the single exponential comes first.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b84f1f2b747019a28fe78e99940fa5603279fa567e9651a7d41127a42205ed3f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) / (1 + k3 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k3": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential in m_0 with reciprocal attenuation in m_1 is the simplest model that accounts for the observed rise and the lower responses at larger m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "m_0 approaches zero at fixed nonnegative m_1"
+        },
+        {
+          "expected_behavior": "The response decreases, and its reciprocal is affine in m_1.",
+          "regime": "m_1 varies at fixed positive m_0"
+        },
+        {
+          "expected_behavior": "The response approaches A / (1 + k3 * m_1) with a single exponential tail.",
+          "regime": "m_0 extends above the observed range at fixed m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b84f1f2b747019a28fe78e99940fa5603279fa567e9651a7d41127a42205ed3f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A * (1 - exp(-k1 * m_0)) + B * tanh(k2 * m_0)) / (1 + k3 * m_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.1,
+          4.0
+        ],
+        "k3": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The exponential-plus-tanh shape observed in earlier domains may carry over even though the gain law does not. The second term lets the initial bend and the upper tail vary independently.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Multiplying the response by 1 + k3 * m_1 at the fitted k3 collapses measurements onto a single m_0 curve.",
+          "regime": "A crossed grid of m_0 and m_1 values"
+        },
+        {
+          "expected_behavior": "The response approaches zero with slope (A * k1 + B * k2) / (1 + k3 * m_1).",
+          "regime": "m_0 approaches zero at fixed nonnegative m_1"
+        },
+        {
+          "expected_behavior": "The response approaches (A + B) / (1 + k3 * m_1); held-out measurements across the bend and tail can test whether the extra term improves on the single exponential.",
+          "regime": "Additional m_0 measurements through the bend and beyond the observed range, at fixed m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7381885bf6be7721171dbfb706d88106180b1efbe6fa3a8e916024cf228e60d2",
+  "started_at_utc": "2026-11-30T15:46:04.109640+00:00",
+  "ended_at_utc": "2026-11-30T15:47:05.326028+00:00"
+}

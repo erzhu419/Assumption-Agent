@@ -1,0 +1,159 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "38cca7c3dcd84cffa678d9e99baa87e6",
+  "run_id": "4f4c86e17cb6dc4b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_06_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "1e97e4d20a5cb9e8949df658ffccf8a9e8a38a40542172793c519677be4a8a5c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4f4c86e17cb6dc4b_c0003_z58njpgs",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "38cca7c3dcd84cffa678d9e99baa87e6",
+      "attempt_uuid": "7a2d116b6c96435fa6d714174f8d501a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_06_obs_02",
+      "base_theory_sha256": "1e97e4d20a5cb9e8949df658ffccf8a9e8a38a40542172793c519677be4a8a5c",
+      "request_sha256": "5baf08abc80eb01280ab44ecd86c1c36446522ed82b2cd0e9177218c2b8cc732",
+      "known_usage": {
+        "input_tokens": 11015,
+        "cached_input_tokens": 0,
+        "output_tokens": 1770,
+        "scope1_v2_cost_units": 18095.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18095.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1be3ac2ff6986cf2910f27098a8f331da140de46c92b0515a95785bae1dae0b2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_06__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ad280efe022a33daad8eda403f9a3f3d44db59d2b32e97d377e3fb938341936c",
+  "mode": "live",
+  "prompt_tokens": 11015,
+  "uncached_prompt_tokens": 11015,
+  "cached_tokens": 0,
+  "completion_tokens": 1770,
+  "total_tokens": 12785,
+  "proxy_v1_u_025c_1o": 12785,
+  "proxy_v2_u_010c_4o": 18095,
+  "scope1_v2_cost_units": 18095.0,
+  "wall_ms": 177186.75,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Transforming w_r to w_r/sqrt(1+w_r**2) gives nearly equal secant slopes across all three adjacent pairs (about 4.7), but the resulting line does not pass through the origin. The dom_1 preview shows the same pattern in u_y with the slope reversed. This supports sharing the driver transformation, not forcing a common gain or zero offset. The existing dom_0 law is the zero-offset case and needs no revision.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1e97e4d20a5cb9e8949df658ffccf8a9e8a38a40542172793c519677be4a8a5c",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the donor's saturation curve transfers from q_m to w_r with a domain-specific output calibration. A gain change alone is insufficient.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope of y against w_r/sqrt(1+w_r**2) stays constant across intervals, even as the slope against w_r decreases.",
+          "regime": "Additional positive w_r values between the four observations"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1e97e4d20a5cb9e8949df658ffccf8a9e8a38a40542172793c519677be4a8a5c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*w_r/sqrt(1+w_r**2)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_r",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, the donor curve with a positive gain and a negative offset explains the rise and flattening without using w_p or w_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response crosses zero below the smallest observed w_r and tends to c0, not zero.",
+          "regime": "w_r decreasing toward zero"
+        },
+        {
+          "expected_behavior": "The response approaches c0+A from below.",
+          "regime": "Large positive w_r"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "1e97e4d20a5cb9e8949df658ffccf8a9e8a38a40542172793c519677be4a8a5c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*u_y/sqrt(1+u_y**2)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_1 batch follows the same curve in u_y, with a negative gain and a positive offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases toward c0+A, with diminishing changes per unit increase in u_y and no systematic dependence on u_x.",
+          "regime": "Increasing positive u_y with u_x varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5baf08abc80eb01280ab44ecd86c1c36446522ed82b2cd0e9177218c2b8cc732",
+  "started_at_utc": "2026-11-30T16:31:15.386478+00:00",
+  "ended_at_utc": "2026-11-30T16:34:08.546726+00:00"
+}

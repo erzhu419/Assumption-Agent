@@ -1,0 +1,116 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "b9453960d61546c891f5f9fe09688e88",
+  "run_id": "fe792a5bbdb4fc80",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "dd54bef27f7569c679231c46cf8e11a92170beafd116b51ea6102ede4e8fa871",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fe792a5bbdb4fc80_c0003_f5131mhr",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b9453960d61546c891f5f9fe09688e88",
+      "attempt_uuid": "510b837092b74b7f9b0f59670e0ddb3d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_02",
+      "base_theory_sha256": "dd54bef27f7569c679231c46cf8e11a92170beafd116b51ea6102ede4e8fa871",
+      "request_sha256": "4b04c25daed1909627a3e30396c7dcce038708131a54fa98e4cebfe20b549bfe",
+      "known_usage": {
+        "input_tokens": 12620,
+        "cached_input_tokens": 7424,
+        "output_tokens": 2359,
+        "scope1_v2_cost_units": 15374.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15374.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3060ecb86c620079959204377a408fc0fe8e75477a4436930ac384397e37ee0e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_15__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "327180d24c3c82e4854d62ef0b65018db9d52331ec8652def1d2e0826b8f7771",
+  "mode": "live",
+  "prompt_tokens": 12620,
+  "uncached_prompt_tokens": 5196,
+  "cached_tokens": 7424,
+  "completion_tokens": 2359,
+  "total_tokens": 14979,
+  "proxy_v1_u_025c_1o": 9411,
+  "proxy_v2_u_010c_4o": 15374,
+  "scope1_v2_cost_units": 15374.4,
+  "wall_ms": 50441.93,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "dom_2 has no active node, and its output varies with both observed features, so reusing a donor mechanism that excludes a second driver is not justified. A saturating-plus-linear response in n_p is a plausible shared structural form, with a linear n_q contribution added to account for systematic variation at comparable n_p. The guard spans the observed n_p range.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "dd54bef27f7569c679231c46cf8e11a92170beafd116b51ea6102ede4e8fa871",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*tanh(k*n_p) + B*n_p + C*n_q + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 4.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a saturating-and-linear dependence on n_p with an additive linear dependence on n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_q, the n_p contribution initially rises and then bends or declines as the saturating and linear terms balance.",
+          "regime": "n_p across the observed range 0.18\u20133.73"
+        },
+        {
+          "expected_behavior": "At fixed n_p, changing n_q shifts the predicted response linearly.",
+          "regime": "n_q across the observed range 0.37\u20132.18"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4b04c25daed1909627a3e30396c7dcce038708131a54fa98e4cebfe20b549bfe",
+  "started_at_utc": "2026-11-30T17:19:13.578645+00:00",
+  "ended_at_utc": "2026-11-30T17:20:01.745865+00:00"
+}

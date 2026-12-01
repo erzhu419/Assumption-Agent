@@ -1,0 +1,191 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "cd62ee15876f42e9b32aafc7a129841b",
+  "run_id": "192be7db3eeaaebf",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "959732400c227d07f6578bc3443b1500b7d662d8c6e63dbee4c82684bae49e8d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_192be7db3eeaaebf_c0005_cp7fp33e",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cd62ee15876f42e9b32aafc7a129841b",
+      "attempt_uuid": "ca82998a756d4e089fff992590f6a32e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_04",
+      "base_theory_sha256": "959732400c227d07f6578bc3443b1500b7d662d8c6e63dbee4c82684bae49e8d",
+      "request_sha256": "ae5add51c1752af2af29da554cc78d4b0f2b07f3aa736ff61aa42eaf4dd8712f",
+      "known_usage": {
+        "input_tokens": 14086,
+        "cached_input_tokens": 0,
+        "output_tokens": 3241,
+        "scope1_v2_cost_units": 27050.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27050.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "290042b7ef935f1838880cb87e54cc631859d8678ddb5cfac26c617ed5dbf7f4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_23__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ff8c7516b9926e82dd5d82b4646d5188cf80a9472fc01d947393355b3128489b",
+  "mode": "live",
+  "prompt_tokens": 14086,
+  "uncached_prompt_tokens": 14086,
+  "cached_tokens": 0,
+  "completion_tokens": 3241,
+  "total_tokens": 17327,
+  "proxy_v1_u_025c_1o": 17327,
+  "proxy_v2_u_010c_4o": 27050,
+  "scope1_v2_cost_units": 27050.0,
+  "wall_ms": 80330.77,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_0 batch samples a narrow, nearly linear rise. The extended batch reveals a smooth maximum near g_a = 1.4 followed by a sustained decline, with no evident sharp boundary or systematic g_b effect. A power-denominator law can explain both batches: its numerator gives the low-driver rise, while a denominator exponent above one produces a turnover. Test the fixed cubic first, then free the exponent, then test an offset. The active dom_2 and dom_3 saturation laws are monotone in their driver at fixed modulation and do not explain the observed turnover, so leave those domains unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "959732400c227d07f6578bc3443b1500b7d662d8c6e63dbee4c82684bae49e8d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*g_a/(1 + k1*g_a)**3",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic denominator is a low-complexity test of whether one smooth law can explain both the early near-linear response and the later decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly with g_a, without a systematic dependence on g_b.",
+          "regime": "Historical low-g_a batch"
+        },
+        {
+          "expected_behavior": "The response peaks at g_a = 1/(2*k1), then declines toward an inverse-square tail.",
+          "regime": "Peak and extended high-g_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "959732400c227d07f6578bc3443b1500b7d662d8c6e63dbee4c82684bae49e8d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*g_a/(1 + k1*g_a)**k2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          3.0
+        ],
+        "k2": [
+          1.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fitted decay exponent lets the observed peak and declining tail constrain the same law without imposing a cubic denominator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The leading response is A*g_a, with smooth downward curvature as g_a increases.",
+          "regime": "Historical low-g_a batch"
+        },
+        {
+          "expected_behavior": "The response has one maximum at g_a = 1/(k1*(k2 - 1)) and declines thereafter; at fixed g_a, varying g_b does not shift it.",
+          "regime": "Extended g_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "959732400c227d07f6578bc3443b1500b7d662d8c6e63dbee4c82684bae49e8d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*g_a/(1 + k1*g_a)**k2",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          3.0
+        ],
+        "k2": [
+          1.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline tests whether the response departs from zero at the origin; the positive intercept of the old narrow-range fit is not sufficient evidence for such a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline c0 rather than being forced to zero.",
+          "regime": "g_a approaching zero"
+        },
+        {
+          "expected_behavior": "The descending branch approaches the same baseline c0, so the low-driver and high-driver limits must agree.",
+          "regime": "g_a well above the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ae5add51c1752af2af29da554cc78d4b0f2b07f3aa736ff61aa42eaf4dd8712f",
+  "started_at_utc": "2026-11-30T17:36:08.132191+00:00",
+  "ended_at_utc": "2026-11-30T17:37:25.440335+00:00"
+}

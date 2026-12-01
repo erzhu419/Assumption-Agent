@@ -1,0 +1,149 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "bc37bdb4802f41d18eccc1226ba8fd39",
+  "run_id": "2608f0bece412beb",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_25_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "287d84691dd76ab0abee7d14b334405f82e28035669c005d180a3982af2f6964",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2608f0bece412beb_c0002_lclf1828",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bc37bdb4802f41d18eccc1226ba8fd39",
+      "attempt_uuid": "d97f493da499485398da829da5cf0dcb",
+      "attempt_index": 1,
+      "evidence_id": "u24live_25_obs_01",
+      "base_theory_sha256": "287d84691dd76ab0abee7d14b334405f82e28035669c005d180a3982af2f6964",
+      "request_sha256": "c6c19e2a2dc68fd3927c32e346e9126b828874ad703a20a9f7a6d216f5902297",
+      "known_usage": {
+        "input_tokens": 11738,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1378,
+        "scope1_v2_cost_units": 9762.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9762.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0df4ecc9d955ab63672fc28ef9bdf5af77aa5969f81a2cd78685fd6a64e3608a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_25__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4829e6e59fa3c26d5cfbbb8e5a36453337447522c936daabb1cece544ad4b24d",
+  "mode": "live",
+  "prompt_tokens": 11738,
+  "uncached_prompt_tokens": 3418,
+  "cached_tokens": 8320,
+  "completion_tokens": 1378,
+  "total_tokens": 13116,
+  "proxy_v1_u_025c_1o": 6876,
+  "proxy_v2_u_010c_4o": 9762,
+  "scope1_v2_cost_units": 9762.0,
+  "wall_ms": 35870.97,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises smoothly with m_1 despite fluctuations in m_0. Its near-zero values and normalized rise are consistent with the quadratic-onset saturation law already validated in dom_0, but its plateau is higher. Test direct transfer first, then a reusable kernel with domain-specific input and output scales. Neither an offset nor a regime split is indicated.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "287d84691dd76ab0abee7d14b334405f82e28035669c005d180a3982af2f6964",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_0 response shape from d_m to m_1, allowing dom_1 its own response amplitude. Do not require the two domains to share a plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After dividing each response by its own fitted plateau, the two domains should follow the same curve within observation tolerance.",
+          "regime": "Matched driver values in the overlap of the observed ranges"
+        },
+        {
+          "expected_behavior": "At fixed m_1, varying m_0 should not systematically change the response.",
+          "regime": "Independent variation of m_0 within its observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "287d84691dd76ab0abee7d14b334405f82e28035669c005d180a3982af2f6964",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_quadratic_saturation(k1 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Define a reusable quadratic-onset saturation kernel. Instantiate it on m_1 in dom_1; the existing dom_0 law is the same kernel instantiated on d_m with its own scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero, and doubling a sufficiently small positive m_1 approximately quadruples the response.",
+          "regime": "Near zero driver"
+        },
+        {
+          "expected_behavior": "The response approaches its fitted plateau from below, with the remaining gap decaying exponentially in m_1 squared.",
+          "regime": "Upper observed range and larger positive m_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_quadratic_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-(__a0 ** 2))",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c6c19e2a2dc68fd3927c32e346e9126b828874ad703a20a9f7a6d216f5902297",
+  "started_at_utc": "2026-11-30T16:04:35.858535+00:00",
+  "ended_at_utc": "2026-11-30T16:05:10.843708+00:00"
+}

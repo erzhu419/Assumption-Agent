@@ -1,0 +1,171 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "b56d2a62170f4a60a0a8ac394c7405c1",
+  "run_id": "5b49bd3f9712d3fd",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "d396f315d35e1de7a3754e9938ca899e1091c5ae8dc4fa4e8e2390bc60dc5d8c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5b49bd3f9712d3fd_c0002_tvrdo93n",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b56d2a62170f4a60a0a8ac394c7405c1",
+      "attempt_uuid": "72ad0ff6df184ed28b3c2898b5531ec8",
+      "attempt_index": 1,
+      "evidence_id": "u24live_07_obs_01",
+      "base_theory_sha256": "d396f315d35e1de7a3754e9938ca899e1091c5ae8dc4fa4e8e2390bc60dc5d8c",
+      "request_sha256": "382eb7a80a117a7de173370682f91fa39a636194a5ad2e3eba5999a3a1e447cd",
+      "known_usage": {
+        "input_tokens": 11629,
+        "cached_input_tokens": 0,
+        "output_tokens": 931,
+        "scope1_v2_cost_units": 15353.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15353.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b5a7308b78138195082e788fac63ce6ec024e89115300e015be71e8242235050",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_07__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "92244f92d832ab65d7df9c590d85dfce6110a50c49911c1fd375896dee67d8ed",
+  "mode": "live",
+  "prompt_tokens": 11629,
+  "uncached_prompt_tokens": 11629,
+  "cached_tokens": 0,
+  "completion_tokens": 931,
+  "total_tokens": 12560,
+  "proxy_v1_u_025c_1o": 12560,
+  "proxy_v2_u_010c_4o": 15353,
+  "scope1_v2_cost_units": 15353.0,
+  "wall_ms": 22629.4,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain exhibits a negative, initially steepening response that levels off near a plateau, consistent with a sigmoid in k_b. Its low-driver behavior differs from the existing domain's squared-exponential law, so a shared form is not assumed. The offset-free candidate is ranked first; the second permits a nonzero baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d396f315d35e1de7a3754e9938ca899e1091c5ae8dc4fa4e8e2390bc60dc5d8c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A / (1 + exp(-k1 * (k_b - k2)))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1e-06,
+          100.0
+        ],
+        "k2": [
+          -100.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "k_b",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a saturating sigmoid in k_b, independently of k_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as k_b decreases far below the transition and approaches a negative plateau as k_b increases.",
+          "regime": "Outside the observed transition range"
+        },
+        {
+          "expected_behavior": "Changing k_a at fixed k_b does not systematically change the response.",
+          "regime": "Controlled variation of k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d396f315d35e1de7a3754e9938ca899e1091c5ae8dc4fa4e8e2390bc60dc5d8c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A / (1 + exp(-k1 * (k_b - k2)))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1e-06,
+          100.0
+        ],
+        "k2": [
+          -100.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "k_b",
+          "op": "<=",
+          "value": 100
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows a saturating sigmoid in k_b with a free lower-regime offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches distinct plateaus on either side of the transition.",
+          "regime": "k_b far below or above the observed transition"
+        },
+        {
+          "expected_behavior": "Changing k_a at fixed k_b does not systematically change the response.",
+          "regime": "Controlled variation of k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "382eb7a80a117a7de173370682f91fa39a636194a5ad2e3eba5999a3a1e447cd",
+  "started_at_utc": "2026-11-30T17:07:30.038662+00:00",
+  "ended_at_utc": "2026-11-30T17:07:51.707112+00:00"
+}

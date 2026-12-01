@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "5cd51c1f098c4e5b9cbb057021354dd8",
+  "run_id": "06825a663f59c5d5",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_06825a663f59c5d5_c0002_0y_kliue",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5cd51c1f098c4e5b9cbb057021354dd8",
+      "attempt_uuid": "0ab9f38ebfca4123b4c26d40e1efcb04",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_01",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "950fcd787f3ba6d9e3a243fafa4285ee30ba4a5c1f602ac399bda141e29c72de",
+      "known_usage": {
+        "input_tokens": 11170,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2839,
+        "scope1_v2_cost_units": 15383.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15383.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "44fb5304d084038c8de2e2431350e9fc4271f5a44d25737cfca762f9ed06e701",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_12__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "73c2a82901e740f03aba7fc323308a2b3a168213470e5fd9665abb359733f0ff",
+  "mode": "live",
+  "prompt_tokens": 11170,
+  "uncached_prompt_tokens": 3234,
+  "cached_tokens": 7936,
+  "completion_tokens": 2839,
+  "total_tokens": 14009,
+  "proxy_v1_u_025c_1o": 8057,
+  "proxy_v2_u_010c_4o": 15383,
+  "scope1_v2_cost_units": 15383.6,
+  "wall_ms": 58059.19,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current domain has no active explanation or donor node, so specialize it with symbolic response candidates. The observed response rises steeply at low s_1, levels near a peak around the middle of the range, then declines at larger s_1. A saturating-rise times exponential-decay form captures that shape parsimoniously; the offset extension is a secondary alternative if the response does not extrapolate to zero. s_0 varies substantially without an apparent systematic relationship to y. The unresolved dom_0 observations are from a separate domain and lack sufficient public rows for a justified cross-domain law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * s_1)) * exp(-k2 * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise followed by a smooth exponential decline explains the response across the observed s_1 range; s_0 contributes no systematic effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As s_1 approaches zero, the predicted response approaches zero; the response rises at low s_1, peaks, and declines at sufficiently large s_1.",
+          "regime": "s_1 below and beyond the observed range"
+        },
+        {
+          "expected_behavior": "Changing s_0 alone does not systematically change the predicted response.",
+          "regime": "Across the observed s_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * s_1)) * exp(-k2 * s_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "c0": [
+          null,
+          null
+        ],
+        "k1": [
+          0.1,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset extension of the saturating-rise and exponential-decline response allows a nonzero limiting value at s_1=0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After accounting for the offset, the response rises at low s_1, peaks, and declines at sufficiently large s_1.",
+          "regime": "s_1 below and beyond the observed range"
+        },
+        {
+          "expected_behavior": "Changing s_0 alone does not systematically change the predicted response.",
+          "regime": "Across the observed s_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "950fcd787f3ba6d9e3a243fafa4285ee30ba4a5c1f602ac399bda141e29c72de",
+  "started_at_utc": "2026-11-30T17:18:25.231599+00:00",
+  "ended_at_utc": "2026-11-30T17:19:22.319034+00:00"
+}

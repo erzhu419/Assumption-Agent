@@ -1,0 +1,175 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "edd144a1582e48ef9194aa1166d3b1ce",
+  "run_id": "896b85cff1680651",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "425f7db065a5fd521e94e903e6174797250987c4c66d6ff91db2a42d40b45c27",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_896b85cff1680651_c0005_f3vpxiuo",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "edd144a1582e48ef9194aa1166d3b1ce",
+      "attempt_uuid": "d231febc10104fc5a02160332190f729",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_04",
+      "base_theory_sha256": "425f7db065a5fd521e94e903e6174797250987c4c66d6ff91db2a42d40b45c27",
+      "request_sha256": "32969f3eedf346a71cbfec1fc81e637b9f3de726d550cf44091781206e2e9ccb",
+      "known_usage": {
+        "input_tokens": 13697,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1213,
+        "scope1_v2_cost_units": 11867.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11867.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "806dd16ba99157e298d1a431775e03e938e13e19ddcc8a2abd187653f0b759bc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_11__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9c918cbdda0d6bcf4f5d985939516943bced4d8713028fa29b9809145c0e8a74",
+  "mode": "live",
+  "prompt_tokens": 13697,
+  "uncached_prompt_tokens": 6273,
+  "cached_tokens": 7424,
+  "completion_tokens": 1213,
+  "total_tokens": 14910,
+  "proxy_v1_u_025c_1o": 9342,
+  "proxy_v2_u_010c_4o": 11867,
+  "scope1_v2_cost_units": 11867.4,
+  "wall_ms": 38402.69,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain suggests the established algebraic saturation shape, but its normalized gain decreases approximately reciprocally with b_v rather than remaining constant or affine as in existing donors. Propose reciprocal inhibition without merging incompatible gain structures. Rank the zero-origin form first; retain an offset alternative because no zero-driver measurement establishes the baseline. Existing historical explanations remain unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "425f7db065a5fd521e94e903e6174797250987c4c66d6ff91db2a42d40b45c27",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*b_u/(sqrt(1+k1*b_u**2)*(1+k2*b_v))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Algebraic saturation in b_u is attenuated by reciprocal inhibition in b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly.",
+          "regime": "b_u approaches zero at fixed nonnegative b_v"
+        },
+        {
+          "expected_behavior": "The response approaches A/(sqrt(k1)*(1+k2*b_v)).",
+          "regime": "Large positive b_u"
+        },
+        {
+          "expected_behavior": "The reciprocal response is affine in b_v.",
+          "regime": "Fixed positive b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "425f7db065a5fd521e94e903e6174797250987c4c66d6ff91db2a42d40b45c27",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0+A*b_u/(sqrt(1+k1*b_u**2)*(1+k2*b_v))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          100.0
+        ],
+        "k2": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation and reciprocal inhibition may include an additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0, independently of b_v.",
+          "regime": "b_u approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches c0+A/(sqrt(k1)*(1+k2*b_v)).",
+          "regime": "Large positive b_u at fixed nonnegative b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "32969f3eedf346a71cbfec1fc81e637b9f3de726d550cf44091781206e2e9ccb",
+  "started_at_utc": "2026-11-30T17:43:03.886586+00:00",
+  "ended_at_utc": "2026-11-30T17:43:40.338811+00:00"
+}

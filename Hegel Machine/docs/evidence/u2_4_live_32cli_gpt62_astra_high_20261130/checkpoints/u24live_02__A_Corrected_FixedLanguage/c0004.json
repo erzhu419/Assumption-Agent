@@ -1,0 +1,134 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "20325dd8584f4846804b810cae48b484",
+  "run_id": "6c1d36f505be4ea5",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_02_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "e341e4177bf8347d251d5fee8df93c57f200cdd0d39c65c6cf0253d7505dc4ad",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6c1d36f505be4ea5_c0004_cs216bae",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "20325dd8584f4846804b810cae48b484",
+      "attempt_uuid": "d9ccc05f950e4aa3a9684f76b9988cb9",
+      "attempt_index": 1,
+      "evidence_id": "u24live_02_obs_02",
+      "base_theory_sha256": "e341e4177bf8347d251d5fee8df93c57f200cdd0d39c65c6cf0253d7505dc4ad",
+      "request_sha256": "34fe46970fcf11ba8e8091842fc84412a78077b42303bdf938e2f8d4fafc27e9",
+      "known_usage": {
+        "input_tokens": 11104,
+        "cached_input_tokens": 0,
+        "output_tokens": 1138,
+        "scope1_v2_cost_units": 15656.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15656.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ea1bb542cd29a6b163f3e803983763e78302e383c8036dda01da6179c09f1002",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_02__A_Corrected_FixedLanguage/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "474710d82efaa5247cdc6385897ba865c96206679105a588032599884d620133",
+  "mode": "live",
+  "prompt_tokens": 11104,
+  "uncached_prompt_tokens": 11104,
+  "cached_tokens": 0,
+  "completion_tokens": 1138,
+  "total_tokens": 12242,
+  "proxy_v1_u_025c_1o": 12242,
+  "proxy_v2_u_010c_4o": 15656,
+  "scope1_v2_cost_units": 15656.0,
+  "wall_ms": 80791.61,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Applying the donor's square-root transform to c_2 makes the three successive response increments nearly proportional to the transformed driver increments. This favors testing the donor before fitting a new curve to four rows. The implied intercept is positive, so an offset is the minimal fallback if zero-baseline reuse fails. The unresolved dom_1 preview shows a similar pattern in p_1 but suggests a negative intercept; it supports testing shared curvature, not imposing identical response levels.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e341e4177bf8347d251d5fee8df93c57f200cdd0d39c65c6cf0253d7505dc4ad",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test the dom_0 saturation law with c_2 as the driver in dom_2. The evidence supports a shared curve shape, not necessarily a shared response scale or baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling, response differences between pairs of c_2 values follow the donor curve's differences; the slope decreases as c_2 increases.",
+          "regime": "New positive c_2 values, with c_0 and c_1 varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e341e4177bf8347d251d5fee8df93c57f200cdd0d39c65c6cf0253d7505dc4ad",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "B+A*c_2/sqrt(1+k1*c_2**2)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_2",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If direct donor reuse misses the response level, a constant baseline and a rescaled square-root saturation term explain dom_2 without using c_0 or c_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline B with initial slope A, rather than tending to zero.",
+          "regime": "c_2 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches B + A/sqrt(k1) from below, with the gap shrinking in proportion to 1/c_2**2.",
+          "regime": "c_2 well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "34fe46970fcf11ba8e8091842fc84412a78077b42303bdf938e2f8d4fafc27e9",
+  "started_at_utc": "2026-11-30T16:53:28.565093+00:00",
+  "ended_at_utc": "2026-11-30T16:54:47.734284+00:00"
+}

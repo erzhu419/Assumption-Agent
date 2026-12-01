@@ -1,0 +1,234 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "194296dd5e394eb2a66dd141f0afcf91",
+  "run_id": "3b2991b627b1ace0",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "5b216e8c19fce1e16ed3d352bbefa93a773217bfbf768a8f66f3f2ce8ad22def",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3b2991b627b1ace0_c0006_kn9zfs36",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "194296dd5e394eb2a66dd141f0afcf91",
+      "attempt_uuid": "af90a38e780a44b9a754681f952ace7e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_04",
+      "base_theory_sha256": "5b216e8c19fce1e16ed3d352bbefa93a773217bfbf768a8f66f3f2ce8ad22def",
+      "request_sha256": "d351205ff5351aac49d88032fa1b214a922c1ef8eab1bcd4d64d6ef72bc37e9c",
+      "known_usage": {
+        "input_tokens": 14854,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6420,
+        "scope1_v2_cost_units": 33046.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 33046.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "69b73331ea6aeca6d0237642539593bff82bd3162fca8c8bed26e11a2eca77ef",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_dev_smoke4_gpt62_sol_high_20261130/raw_events/u24live_20__C_Explicit_Cascade/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d7ae87874b07ab68613cf1ffcb0f86663087c267741e8a793ac9c948cba1dfc2",
+  "mode": "live",
+  "prompt_tokens": 14854,
+  "uncached_prompt_tokens": 6534,
+  "cached_tokens": 8320,
+  "completion_tokens": 6420,
+  "total_tokens": 21274,
+  "proxy_v1_u_025c_1o": 15034,
+  "proxy_v2_u_010c_4o": 33046,
+  "scope1_v2_cost_units": 33046.0,
+  "wall_ms": 144460.98,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_0 batch is nearly linear at small w_p, while the extended sweep peaks near w_p = 1.6 and then declines smoothly. The observations are consistent with a gradual turnover, not evidence of a sharp boundary, and variation in w_q does not visibly disrupt the curve. The candidates therefore fit both dom_0 batches with one law, starting with the simplest zero-baseline form. The validated c_01 instances remain unchanged: their positive-driver response at fixed second input is monotone and cannot explain the dom_0 turnover by direct transfer.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5b216e8c19fce1e16ed3d352bbefa93a773217bfbf768a8f66f3f2ce8ad22def",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*w_p/(1 + k1*w_p)**5",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single rise-and-decay law replaces the narrow-range linear fit in dom_0. Its leading behavior is linear, but attenuation produces a smooth peak and decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as w_p approaches zero and does not depend on w_q.",
+          "regime": "Small positive w_p"
+        },
+        {
+          "expected_behavior": "The response peaks at w_p = 1/(4*k1), then declines smoothly with a far-tail decay proportional to w_p**(-4).",
+          "regime": "Extended positive w_p sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "5b216e8c19fce1e16ed3d352bbefa93a773217bfbf768a8f66f3f2ce8ad22def",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*w_p/(1 + k1*w_p)**m",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "m"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          1.0
+        ],
+        "m": [
+          2.0,
+          9.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same smooth turnover holds, but the data determine the attenuation exponent rather than fixing it at five.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The historical and current batches lie on a single curve with one peak at w_p = 1/((m - 1)*k1).",
+          "regime": "Positive w_p across both observed ranges and the gap between them"
+        },
+        {
+          "expected_behavior": "The far-tail log-log slope approaches 1 - m.",
+          "regime": "w_p well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "5b216e8c19fce1e16ed3d352bbefa93a773217bfbf768a8f66f3f2ce8ad22def",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*w_p/(1 + k1*w_p + k2*w_p**2)**2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          2.0
+        ],
+        "k2": [
+          0.001,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A squared quadratic denominator provides a distinct smooth explanation, with separate linear and quadratic attenuation and no baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curve rises from zero and has exactly one positive peak, where k1*w_p + 3*k2*w_p**2 equals one.",
+          "regime": "Positive w_p sweep"
+        },
+        {
+          "expected_behavior": "The response decays proportionally to w_p**(-3) once the quadratic term dominates.",
+          "regime": "Far beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "5b216e8c19fce1e16ed3d352bbefa93a773217bfbf768a8f66f3f2ce8ad22def",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*w_p/(1 + k1*w_p)**m",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "m"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          1.0
+        ],
+        "m": [
+          2.0,
+          9.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline tests whether the smooth rise-and-decay law needs a nonzero offset; neither endpoint is directly observed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than necessarily approaching zero.",
+          "regime": "w_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "The declining response eventually approaches the same baseline c0.",
+          "regime": "w_p well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d351205ff5351aac49d88032fa1b214a922c1ef8eab1bcd4d64d6ef72bc37e9c",
+  "started_at_utc": "2026-11-30T15:44:11.545232+00:00",
+  "ended_at_utc": "2026-11-30T15:46:34.216740+00:00"
+}

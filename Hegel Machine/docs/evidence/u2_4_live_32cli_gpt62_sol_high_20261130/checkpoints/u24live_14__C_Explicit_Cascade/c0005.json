@@ -1,0 +1,187 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "fa95cd25b24b4ef0bc489a2334d97ca3",
+  "run_id": "cf6d12b46be94c2a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "bbcd7d0f124969f6c0135a8c73f1e236284511a9e1a13fb6be41e82073a0e31d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cf6d12b46be94c2a_c0005_t6qnppix",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fa95cd25b24b4ef0bc489a2334d97ca3",
+      "attempt_uuid": "505c1c0f82624f2784d2d7123e49e216",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_04",
+      "base_theory_sha256": "bbcd7d0f124969f6c0135a8c73f1e236284511a9e1a13fb6be41e82073a0e31d",
+      "request_sha256": "4b10412ff46c7b990a87d250d82eeb6a3e4774795c674c0ba12b3c32d3a3e78f",
+      "known_usage": {
+        "input_tokens": 14811,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2365,
+        "scope1_v2_cost_units": 16783.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16783.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a5a539609e71749083a1377978fda45c74be2ca86672243f5937e1dba04bfe06",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_14__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2efc6cc0a0aea29c05a23d6b26a0792edc97734f2c640f9469a568be59346e0e",
+  "mode": "live",
+  "prompt_tokens": 14811,
+  "uncached_prompt_tokens": 6491,
+  "cached_tokens": 8320,
+  "completion_tokens": 2365,
+  "total_tokens": 17176,
+  "proxy_v1_u_025c_1o": 10936,
+  "proxy_v2_u_010c_4o": 16783,
+  "scope1_v2_cost_units": 16783.0,
+  "wall_ms": 65908.18,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the five dom_4 rows, c_01(q_m) divided by the observed response is nearly affine in q_n with a positive slope. This supports reuse of the saturation curve with a new attenuation factor, rather than unification with an unchanged donor. The ratio pattern does not call for an additive offset; the predicted zero response at q_m = 0 remains untested. Both candidates leave the historical nodes and concepts unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "bbcd7d0f124969f6c0135a8c73f1e236284511a9e1a13fb6be41e82073a0e31d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(q_m) / (1 + K * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_4 reuses the validated saturation curve for q_m, with reciprocal attenuation by q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as q_m approaches zero and levels off at large q_m.",
+          "regime": "Hold q_n fixed and vary q_m."
+        },
+        {
+          "expected_behavior": "The reciprocal response increases linearly with q_n.",
+          "regime": "Hold q_m fixed at a positive value and vary q_n."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "bbcd7d0f124969f6c0135a8c73f1e236284511a9e1a13fb6be41e82073a0e31d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_attenuated_saturation(q_m, K * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the same law into a reusable operator that applies reciprocal attenuation to the validated saturation curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Setting the normalized attenuation input to zero recovers the unattenuated c_01 curve up to output scaling.",
+          "regime": "Set q_n to zero and sweep q_m."
+        },
+        {
+          "expected_behavior": "Doubling one plus the normalized attenuation input halves the response.",
+          "regime": "Hold q_m fixed at a positive value and vary q_n."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) / (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a1",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4b10412ff46c7b990a87d250d82eeb6a3e4774795c674c0ba12b3c32d3a3e78f",
+  "started_at_utc": "2026-11-30T15:34:55.332354+00:00",
+  "ended_at_utc": "2026-11-30T15:35:59.970220+00:00"
+}

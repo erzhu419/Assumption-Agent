@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "c9a649b0f0bc4d839dd45f4f8abfe5ac",
+  "run_id": "9667ad70dfa78390",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_03_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "e57e8817e0b909076d5ba62afce24ab6166aea871c2ec989cf47bf51a5f2b3b6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9667ad70dfa78390_c0002_svoqnciy",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c9a649b0f0bc4d839dd45f4f8abfe5ac",
+      "attempt_uuid": "11dbb09f77e14df1b22c4a39854f7a84",
+      "attempt_index": 1,
+      "evidence_id": "u24live_03_obs_01",
+      "base_theory_sha256": "e57e8817e0b909076d5ba62afce24ab6166aea871c2ec989cf47bf51a5f2b3b6",
+      "request_sha256": "89f10c4a418d9263aa72610e0eb30ee89b36dd7c1f73b48578bd70ff04545c25",
+      "known_usage": {
+        "input_tokens": 11625,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1038,
+        "scope1_v2_cost_units": 8519.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8519.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "862df1ef8bf58232d963a1cb03da6ef940e313932360322f90044a1a5532ae18",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_03__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "aafde35842a6324ff829aca3e0f8a1581601d0eec9ae2bb2729f0e05e6c0075c",
+  "mode": "live",
+  "prompt_tokens": 11625,
+  "uncached_prompt_tokens": 3561,
+  "cached_tokens": 8064,
+  "completion_tokens": 1038,
+  "total_tokens": 12663,
+  "proxy_v1_u_025c_1o": 6615,
+  "proxy_v2_u_010c_4o": 8519,
+  "scope1_v2_cost_units": 8519.4,
+  "wall_ms": 24888.4,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The existing domain follows exponential saturation in the squared driver. The new response has a similar sigmoidal saturation but a negative near-zero baseline, motivating an affine output offset. The host should verify whether donor unification permits the necessary domain-specific adaptation and preserves the historical fit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e57e8817e0b909076d5ba62afce24ab6166aea871c2ec989cf47bf51a5f2b3b6",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain may share the existing squared-input saturation law after domain-specific adaptation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a plateau as the magnitude of the relevant driver increases.",
+          "regime": "Large q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e57e8817e0b909076d5ba62afce24ab6166aea871c2ec989cf47bf51a5f2b3b6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * q_n**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          100.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": -1000000.0
+        },
+        {
+          "field": "q_n",
+          "op": "<=",
+          "value": 1000000.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is an offset exponential saturation in the square of q_n; q_m is not required.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 as q_n approaches zero.",
+          "regime": "Small q_n"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A for positive k1.",
+          "regime": "Large magnitude q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "e57e8817e0b909076d5ba62afce24ab6166aea871c2ec989cf47bf51a5f2b3b6",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_sat_sq(k1 * q_n) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable squared-input saturation operator can express both domains with domain-specific scaling and offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After affine output and input-scale adaptation, both domains follow the same saturation shape.",
+          "regime": "Across the observed driver ranges"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat_sq",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "89f10c4a418d9263aa72610e0eb30ee89b36dd7c1f73b48578bd70ff04545c25",
+  "started_at_utc": "2026-11-30T17:07:30.856815+00:00",
+  "ended_at_utc": "2026-11-30T17:07:54.784260+00:00"
+}

@@ -1,0 +1,209 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "87ee362cb8004c3890c5c758b9e3dfe1",
+  "run_id": "a29086ab7d77ab5e",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a29086ab7d77ab5e_c0001_x7d7swkr",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "87ee362cb8004c3890c5c758b9e3dfe1",
+      "attempt_uuid": "79c8bfdd7ea5494e9cbbcb47833b3591",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a1042716378a312f9af3007c012092903325b1a9ac4642c6e3f2c0134844142c",
+      "known_usage": {
+        "input_tokens": 10139,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1925,
+        "scope1_v2_cost_units": 10351.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10351.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c6af4a40f6add93dfb87c6bdff2649ad5a86cb52599d0ed00f80cb77434c4bef",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_20__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "93333fd3791365d17ce9c520f741ff72fa0ead6e256c5aff51bf6422080045d4",
+  "mode": "live",
+  "prompt_tokens": 10139,
+  "uncached_prompt_tokens": 1819,
+  "cached_tokens": 8320,
+  "completion_tokens": 1925,
+  "total_tokens": 12064,
+  "proxy_v1_u_025c_1o": 5824,
+  "proxy_v2_u_010c_4o": 10351,
+  "scope1_v2_cost_units": 10351.0,
+  "wall_ms": 55963.99,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch for dom_0, and there is no active donor. The response is nearly proportional to w_p, but y / w_p falls from roughly 3.4 to 3.1 across the observed range. The reported linear error is already well below tolerance, so the proportionate and affine laws come first. The two curved alternatives test whether the declining gain reflects smooth curvature rather than an offset. The data neither establish a nonzero baseline nor distinguish a finite plateau from continued slow growth. No separate w_q term is justified by the visible pattern in this batch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to w_p is the simplest candidate for the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero and y / w_p remains constant.",
+          "regime": "Positive w_p approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response tests whether a free baseline explains the declining y / w_p without requiring curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in w_p produce equal increases in y, and the response approaches c0 as w_p approaches zero.",
+          "regime": "A sweep of nonnegative w_p at fixed w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * w_p / (1 + k1 * w_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational saturation law explains the declining gain while preserving a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio w_p / y is affine in w_p.",
+          "regime": "Positive w_p with measurable response"
+        },
+        {
+          "expected_behavior": "The response levels off toward A / k1 if the law continues to hold.",
+          "regime": "w_p well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * log1p(k1 * w_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A logarithmic law is a zero-baseline alternative with diminishing gain but no finite plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to rise, and successive doublings of w_p yield approximately equal positive response increments.",
+          "regime": "w_p large compared with 1 / k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a1042716378a312f9af3007c012092903325b1a9ac4642c6e3f2c0134844142c",
+  "started_at_utc": "2026-11-30T15:47:20.875345+00:00",
+  "ended_at_utc": "2026-11-30T15:48:16.118204+00:00"
+}

@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "5fb846ff7c2c42279962d84ae1d76dd9",
+  "run_id": "7e740b315147875d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "05c1ed1d56ec24dbee537a5ee98d81f38b8fda8bc53e59ff9083c7847db8c8a2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7e740b315147875d_c0002_6ol_q4xl",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5fb846ff7c2c42279962d84ae1d76dd9",
+      "attempt_uuid": "87a6fecf55cb4613b55bfe36fecb8cca",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_01",
+      "base_theory_sha256": "05c1ed1d56ec24dbee537a5ee98d81f38b8fda8bc53e59ff9083c7847db8c8a2",
+      "request_sha256": "a39753e4b79c1e02f09ea842d3ef1cd04ea4687827c71540c3a7a7313fafa620",
+      "known_usage": {
+        "input_tokens": 11645,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1428,
+        "scope1_v2_cost_units": 10214.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10214.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "84e82a68ada6c4e26c20c98a0d1ae30c9a4e3923ba1dc96d047c69cff81470c5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_12__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "73c2a82901e740f03aba7fc323308a2b3a168213470e5fd9665abb359733f0ff",
+  "mode": "live",
+  "prompt_tokens": 11645,
+  "uncached_prompt_tokens": 3709,
+  "cached_tokens": 7936,
+  "completion_tokens": 1428,
+  "total_tokens": 13073,
+  "proxy_v1_u_025c_1o": 7121,
+  "proxy_v2_u_010c_4o": 10214,
+  "scope1_v2_cost_units": 10214.6,
+  "wall_ms": 43147.11,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show smooth activation followed by attenuation. Test donor reuse first, but its reported affine-match RMSE slightly exceeds the current tolerance, motivating independent-rate fallbacks that leave dom_0 unchanged. The low-input rise supports testing a zero baseline first; neither zero input nor the asymptotic tail has been observed, so an offset remains a secondary hypothesis.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "05c1ed1d56ec24dbee537a5ee98d81f38b8fda8bc53e59ff9083c7847db8c8a2",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing activation\u2013attenuation mechanism transfers to dom_1 through an affine adaptation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred mechanism explains the rise, peak, and decline within tolerance while preserving dom_0.",
+          "regime": "All observed batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "05c1ed1d56ec24dbee537a5ee98d81f38b8fda8bc53e59ff9083c7847db8c8a2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * s_1)) * exp(-k2 * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          100.0
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If affine transfer fails, dom_1 follows saturating activation with independently fitted exponential attenuation driven by s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a positive initial slope.",
+          "regime": "s_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "A single maximum is followed by exponential decay; s_0 has no systematic effect.",
+          "regime": "Positive s_1, including the observed declining branch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "05c1ed1d56ec24dbee537a5ee98d81f38b8fda8bc53e59ff9083c7847db8c8a2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * s_1)) * exp(-k2 * s_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          100.0
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline may accompany the activation\u2013attenuation response if the zero-baseline model fails.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 at both zero input and asymptotically large input.",
+          "regime": "s_1 approaches zero or grows beyond the observed range"
+        },
+        {
+          "expected_behavior": "The response retains a single smooth peak independent of s_0.",
+          "regime": "Observed positive s_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a39753e4b79c1e02f09ea842d3ef1cd04ea4687827c71540c3a7a7313fafa620",
+  "started_at_utc": "2026-11-30T17:42:49.221629+00:00",
+  "ended_at_utc": "2026-11-30T17:43:31.416528+00:00"
+}

@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "80fa58ddbd8c43088a2cb5589ff9f7d6",
+  "run_id": "1d7a6ad4ab41e556",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1d7a6ad4ab41e556_c0002_1l739ac2",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "80fa58ddbd8c43088a2cb5589ff9f7d6",
+      "attempt_uuid": "c7c9677b032d43a8a0ae52dccaac61ce",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "55bd1c2f3a033710c7d8e2192dea487c935d6aa5a3f9eb31b0daa4dfd22e04ea",
+      "known_usage": {
+        "input_tokens": 10043,
+        "cached_input_tokens": 7552,
+        "output_tokens": 5345,
+        "scope1_v2_cost_units": 24626.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24626.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c4aeab5f4a9c3d892e817b96db9658986c41f18338926085c9cfeaf90a14ea4d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_dev_smoke4_gpt62_sol_high_20261130/raw_events/u24live_08__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c4b283abba92a4bbd04896fbea0c899fac6da4ebc895f8fa89f790eb2c157f0d",
+  "mode": "live",
+  "prompt_tokens": 10043,
+  "uncached_prompt_tokens": 2491,
+  "cached_tokens": 7552,
+  "completion_tokens": 5345,
+  "total_tokens": 15388,
+  "proxy_v1_u_025c_1o": 9724,
+  "proxy_v2_u_010c_4o": 24626,
+  "scope1_v2_cost_units": 24626.2,
+  "wall_ms": 151699.51,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The sole batch shows a smooth rise with v_a that flattens near the upper end. Variation in v_b does not visibly interrupt that trend. With no donor node or evidence of a sharp boundary, all three candidates cover the same nonnegative v_a regime. They test, in order, whether one saturation rate suffices, whether an offset improves the fit, and whether a different curvature can explain the full batch without an offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * v_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential saturation is the simplest baseline for dom_0. It uses v_a alone and assumes a zero response at the origin, which was not sampled.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly.",
+          "regime": "v_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau, and the remaining gap shrinks at a constant fractional rate per unit increase in v_a.",
+          "regime": "v_a extends above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k * v_a))",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fitted offset lets the smallest observed responses sit lower without sacrificing the fit to the bend and plateau. The batch does not establish whether that offset persists at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than being forced to zero.",
+          "regime": "New measurements below the sampled v_a range"
+        },
+        {
+          "expected_behavior": "The logarithm of the gap to the fitted plateau is linear in v_a.",
+          "regime": "Measurements through the bend and upper tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a)) + B * tanh(k2 * v_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential plus a tanh term lets the bend and the upper tail have different shapes while preserving a zero response at the origin. The two terms are descriptive, not evidence of separate mechanisms.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with a finite slope, unlike a model with a nonzero fitted offset.",
+          "regime": "v_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "There is no systematic response to v_b at fixed v_a.",
+          "regime": "Repeated measurements at fixed v_a with varied v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "55bd1c2f3a033710c7d8e2192dea487c935d6aa5a3f9eb31b0daa4dfd22e04ea",
+  "started_at_utc": "2026-11-30T15:41:04.245539+00:00",
+  "ended_at_utc": "2026-11-30T15:43:33.869698+00:00"
+}

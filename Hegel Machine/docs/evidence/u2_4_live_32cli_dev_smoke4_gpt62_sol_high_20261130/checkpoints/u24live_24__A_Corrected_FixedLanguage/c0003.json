@@ -1,0 +1,99 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "e4816bddb3114e10b5405adc2de10005",
+  "run_id": "234b13cfdec6184c",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_24_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "c967babe2d51275df11701e4e98d305d98f886ed3f48180ba255e25205677f5d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_234b13cfdec6184c_c0003_5h7f0zcx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e4816bddb3114e10b5405adc2de10005",
+      "attempt_uuid": "66fa28b26eec46109da16f04fef0bb0c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_24_obs_01",
+      "base_theory_sha256": "c967babe2d51275df11701e4e98d305d98f886ed3f48180ba255e25205677f5d",
+      "request_sha256": "81e72f4e7e191725d40bb74e45b6837156919e3cd94e3732b6d4bfb45065bd3c",
+      "known_usage": {
+        "input_tokens": 11207,
+        "cached_input_tokens": 0,
+        "output_tokens": 762,
+        "scope1_v2_cost_units": 14255.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14255.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "153e90fe055f8059d44f45cf1919f68235927ab565cf6d159206ade7993c0ff3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_dev_smoke4_gpt62_sol_high_20261130/raw_events/u24live_24__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e43fda32ce41c457ef5610b19471f486a86b75101ebba7fec92e0c3046ab0ebd",
+  "mode": "live",
+  "prompt_tokens": 11207,
+  "uncached_prompt_tokens": 11207,
+  "cached_tokens": 0,
+  "completion_tokens": 762,
+  "total_tokens": 11969,
+  "proxy_v1_u_025c_1o": 11969,
+  "proxy_v2_u_010c_4o": 14255,
+  "scope1_v2_cost_units": 14255.0,
+  "wall_ms": 26959.32,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a steep rise, a broad peak near the same driver value, and a declining tail. The proposed affine-scale transfer has a diagnostic RMSE of 0.027469, below dom_1's tolerance of 0.048. This favors testing the shared law before adding a separate branch, but acceptance still requires historical reverification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c967babe2d51275df11701e4e98d305d98f886ed3f48180ba255e25205677f5d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The domains share a saturating rise followed by exponential decay. In dom_1, g_b plays the role of w_p under the proposed affine-scale mapping; g_a is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises to a single broad peak near g_b = 1.3 and then declines through the observed upper range.",
+          "regime": "New dom_1 observations spanning the rise and tail"
+        },
+        {
+          "expected_behavior": "Varying g_a at fixed g_b does not systematically change the response.",
+          "regime": "Matched dom_1 observations at fixed g_b"
+        },
+        {
+          "expected_behavior": "The unified law keeps dom_0 RMSE at or below 0.045 and dom_1 RMSE at or below 0.048.",
+          "regime": "Reverification of both batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "81e72f4e7e191725d40bb74e45b6837156919e3cd94e3732b6d4bfb45065bd3c",
+  "started_at_utc": "2026-11-30T15:42:46.821981+00:00",
+  "ended_at_utc": "2026-11-30T15:43:13.781319+00:00"
+}

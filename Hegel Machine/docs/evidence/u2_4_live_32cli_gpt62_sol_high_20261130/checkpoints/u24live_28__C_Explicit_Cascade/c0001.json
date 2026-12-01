@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "c2c001267e274c1b83019480c9d614c9",
+  "run_id": "e4939f9d7b8ed49a",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_28_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e4939f9d7b8ed49a_c0001_ah_pvpsi",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c2c001267e274c1b83019480c9d614c9",
+      "attempt_uuid": "67a5c59dd37f4d9a888404e002c029a4",
+      "attempt_index": 1,
+      "evidence_id": "u24live_28_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a9805cddaa285ac9f7a971eabf914de571a21e6b0ad6f9d6d6c6db1481de0a7f",
+      "known_usage": {
+        "input_tokens": 10260,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1374,
+        "scope1_v2_cost_units": 8268.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8268.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b00eb9a9f93e784967a7659e160564a0e97169984112c65d8e8304394e4532b0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_28__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "96f56230d99c40c64dcb01250fceb2ec98483b0628c7bf852015140238caa667",
+  "mode": "live",
+  "prompt_tokens": 10260,
+  "uncached_prompt_tokens": 1940,
+  "cached_tokens": 8320,
+  "completion_tokens": 1374,
+  "total_tokens": 11634,
+  "proxy_v1_u_025c_1o": 5394,
+  "proxy_v2_u_010c_4o": 8268,
+  "scope1_v2_cost_units": 8268.0,
+  "wall_ms": 39032.56,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch in dom_0, and there is no donor node. The response rises nearly linearly with m_0, with no clear dependence on m_1. The largest observed m_0 values do not require curvature, but the low-end values favor a small negative intercept. Testing both forms lets the host weigh the residual improvement against the cost of one extra parameter. Measurements nearer zero would distinguish the two predictions directly.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * m_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to m_0 is a one-parameter baseline within the current tolerance, though it tends to overpredict at the low end.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero in proportion to m_0.",
+          "regime": "As m_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "Changing m_1 does not systematically change the response.",
+          "regime": "At fixed m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * m_0 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A small negative intercept explains the low-end discrepancy without adding curvature or dependence on m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a small negative intercept rather than zero.",
+          "regime": "As m_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "Equal increments in m_0 produce equal increments in the response, with no systematic shift as m_1 varies.",
+          "regime": "Across the sampled m_0 range, including its upper end"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a9805cddaa285ac9f7a971eabf914de571a21e6b0ad6f9d6d6c6db1481de0a7f",
+  "started_at_utc": "2026-11-30T15:53:10.309833+00:00",
+  "ended_at_utc": "2026-11-30T15:53:48.674160+00:00"
+}

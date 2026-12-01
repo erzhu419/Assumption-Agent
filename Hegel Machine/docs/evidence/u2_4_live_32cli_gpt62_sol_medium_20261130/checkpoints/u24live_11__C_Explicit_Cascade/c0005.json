@@ -1,0 +1,228 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "788363967a6b4ba78574e8c8e7c5edab",
+  "run_id": "c6a31b20cf8682b8",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "c78a7e09e565e1dd04f09ce06509f9fb560f47e8ff32d38891456a6128e70039",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c6a31b20cf8682b8_c0005_jk7ty4_m",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "788363967a6b4ba78574e8c8e7c5edab",
+      "attempt_uuid": "679cd46bcd5c481dbf7961f556bc37a4",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_04",
+      "base_theory_sha256": "c78a7e09e565e1dd04f09ce06509f9fb560f47e8ff32d38891456a6128e70039",
+      "request_sha256": "97f940ef89a14f4d4958ad64b14e175c7d22b7752d1cf69540fa673c4dd537b8",
+      "known_usage": {
+        "input_tokens": 14801,
+        "cached_input_tokens": 0,
+        "output_tokens": 2918,
+        "scope1_v2_cost_units": 26473.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26473.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d04c62daa6b583cf8fbe45a1390c92065bbced120f5eb3931607706d4094538b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_11__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9c918cbdda0d6bcf4f5d985939516943bced4d8713028fa29b9809145c0e8a74",
+  "mode": "live",
+  "prompt_tokens": 14801,
+  "uncached_prompt_tokens": 14801,
+  "cached_tokens": 0,
+  "completion_tokens": 2918,
+  "total_tokens": 17719,
+  "proxy_v1_u_025c_1o": 17719,
+  "proxy_v2_u_010c_4o": 26473,
+  "scope1_v2_cost_units": 26473.0,
+  "wall_ms": 65513.39,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the five dom_4 rows, c_01(b_u) divided by the observed response is nearly affine in b_v. This supports reusing the validated driver shape with a new attenuation factor rather than transferring either donor unchanged. The simplest candidate leaves all historical explanations intact. The alternatives test whether the coupling merits a reusable operator and whether dom_4 needs its own saturation scale. The zero response at zero driver is a prediction, not an observed fact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c78a7e09e565e1dd04f09ce06509f9fb560f47e8ff32d38891456a6128e70039",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(b_u) / (1 + B * b_v)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 retains the validated c_01 saturation shape in b_u, with an amplitude reduced by a reciprocal-affine factor in b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal response increases linearly with b_v.",
+          "regime": "Hold b_u fixed at a positive value and vary b_v."
+        },
+        {
+          "expected_behavior": "The response approaches zero linearly at small b_u and approaches a finite plateau at large b_u.",
+          "regime": "Hold b_v fixed and sweep b_u from near zero to beyond the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "c78a7e09e565e1dd04f09ce06509f9fb560f47e8ff32d38891456a6128e70039",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c_divisive_sat(b_u, b_v)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation of c_01 is a reusable two-input operator. At a fixed modulator value it reduces to an output-rescaled c_01; the attenuation itself is not yet validated outside dom_4.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of responses at the two modulator settings is independent of the positive driver value.",
+          "regime": "Measure several b_u values at each of two fixed b_v settings."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_divisive_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * c_01(__a0) / (1 + p1 * __a1)",
+        "parameter_names": [
+          "p0",
+          "p1"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.0,
+            10.0
+          ],
+          "p1": [
+            0.0,
+            10.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "c78a7e09e565e1dd04f09ce06509f9fb560f47e8ff32d38891456a6128e70039",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * b_u / (sqrt(1 + (K * b_u) ** 2) * (1 + B * b_v))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "K",
+        "B"
+      ],
+      "parameter_constraints": {
+        "K": [
+          0.05,
+          10.0
+        ],
+        "B": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain reciprocal-affine attenuation, but allow dom_4 to have a different driver saturation scale from c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The driver value at half the plateau is the same across b_v settings, but may differ from the c_01 value.",
+          "regime": "Sweep b_u through the onset of saturation at two fixed b_v settings."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "97f940ef89a14f4d4958ad64b14e175c7d22b7752d1cf69540fa673c4dd537b8",
+  "started_at_utc": "2026-11-30T17:31:06.566097+00:00",
+  "ended_at_utc": "2026-11-30T17:32:10.166275+00:00"
+}

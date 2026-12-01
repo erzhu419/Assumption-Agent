@@ -1,0 +1,197 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "d787d85390ab49c999699640d3ec1cd9",
+  "run_id": "72252df7132a1e35",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "15c27e8fbbd3fbdff0c2239fcc5fce7e1b82e166dc917aa302c1b1879ca8c4ff",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_72252df7132a1e35_c0003_w1orfsz4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d787d85390ab49c999699640d3ec1cd9",
+      "attempt_uuid": "1c46e9b2cd1d4dccb49d941ed0e8cda2",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_02",
+      "base_theory_sha256": "15c27e8fbbd3fbdff0c2239fcc5fce7e1b82e166dc917aa302c1b1879ca8c4ff",
+      "request_sha256": "527f35824c618d4d196077aad83e6b55314d4aba4cf42785b7516e402949157e",
+      "known_usage": {
+        "input_tokens": 13447,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1820,
+        "scope1_v2_cost_units": 13239.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13239.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9156f31a1e3a8477d45a410fa65b2644ce806ae145300f0e9f0e2ab46bec1f09",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_13__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "822247cbfc8162b60190afa2d446a88801b8fc1b22c463a3ca431fe63dca28d0",
+  "mode": "live",
+  "prompt_tokens": 13447,
+  "uncached_prompt_tokens": 5127,
+  "cached_tokens": 8320,
+  "completion_tokens": 1820,
+  "total_tokens": 15267,
+  "proxy_v1_u_025c_1o": 9027,
+  "proxy_v2_u_010c_4o": 13239,
+  "scope1_v2_cost_units": 13239.0,
+  "wall_ms": 46024.32,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At large g_a, dom_2 responses vary approximately linearly with g_b rather than approaching a single plateau. Dividing by that affine plateau gives a rise consistent with c_01 at the observed g_a values. The smallest-g_a responses are consistent with quadratic onset and do not require an additive offset. Reusing c_01 as a component preserves both validated historical fits; a unary donor alone cannot account for the gain variation in dom_2.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "15c27e8fbbd3fbdff0c2239fcc5fce7e1b82e166dc917aa302c1b1879ca8c4ff",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * g_b) * c_01(g_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, g_b changes the amplitude of the validated c_01 response without changing its saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_b, the response approaches zero quadratically as g_a approaches zero.",
+          "regime": "Small positive g_a"
+        },
+        {
+          "expected_behavior": "At fixed g_b, the response approaches a plateau. Across g_b values, the plateau height is affine in g_b.",
+          "regime": "Large g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "15c27e8fbbd3fbdff0c2239fcc5fce7e1b82e166dc917aa302c1b1879ca8c4ff",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * g_b) * c_01(k1 * g_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_2 shares the c_01 response shape but may require a domain-specific input scale as well as a gain that depends on g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Dividing the response by its plateau collapses curves at different fixed g_b values onto one curve. That curve may be horizontally rescaled relative to the historical c_01 curve.",
+          "regime": "Sweeps of g_a at several fixed g_b values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "15c27e8fbbd3fbdff0c2239fcc5fce7e1b82e166dc917aa302c1b1879ca8c4ff",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(p2 + p3 * g_b) * c_01(g_a)",
+      "linear_parameters": [
+        "p2",
+        "p3"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable two-input concept composes the existing saturation response with an affine gain. Constant gain recovers a scaled unary response without revising c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At each fixed g_a, the response is linear in g_b, with a slope that rises with g_a and saturates with the same shape as c_01.",
+          "regime": "Independent variation of the driver and gain-control input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_affine_gain_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(p2 + p3 * __a1) * c_01(__a0)",
+        "parameter_names": [
+          "p2",
+          "p3"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "527f35824c618d4d196077aad83e6b55314d4aba4cf42785b7516e402949157e",
+  "started_at_utc": "2026-11-30T17:30:12.137680+00:00",
+  "ended_at_utc": "2026-11-30T17:30:57.195071+00:00"
+}

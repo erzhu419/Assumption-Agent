@@ -1,0 +1,147 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "e3ed74370865418d9bdd13424c53bf34",
+  "run_id": "15cfe74c99b976d2",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "73aaf5994288c0fa42016c0f841c4e609bd055925f6ca96c4789c0506c81718c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_15cfe74c99b976d2_c0002_7y0sgjql",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e3ed74370865418d9bdd13424c53bf34",
+      "attempt_uuid": "8a4ae2c27d3b4a3485e40bc0b5e560ae",
+      "attempt_index": 1,
+      "evidence_id": "u24live_01_obs_01",
+      "base_theory_sha256": "73aaf5994288c0fa42016c0f841c4e609bd055925f6ca96c4789c0506c81718c",
+      "request_sha256": "903175efc022e40563c0724955b30edc63b68e6547a4946514dcbf221d2ef7e0",
+      "known_usage": {
+        "input_tokens": 11035,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1009,
+        "scope1_v2_cost_units": 8389.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8389.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c9c25934b06e925c653a810c92dbd702165ade238511ef89eaf3f70d1edf1881",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_01__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9ea5d12db037ecbf8093283c5ff0808e02807e6ac259a40e0ae57d5183c51251",
+  "mode": "live",
+  "prompt_tokens": 11035,
+  "uncached_prompt_tokens": 3611,
+  "cached_tokens": 7424,
+  "completion_tokens": 1009,
+  "total_tokens": 12044,
+  "proxy_v1_u_025c_1o": 6476,
+  "proxy_v2_u_010c_4o": 8389,
+  "scope1_v2_cost_units": 8389.4,
+  "wall_ms": 31739.39,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The smooth negative trough qualitatively resembles the donor's positive peak, motivating a transfer test first. However, the near-zero observations suggest a nonzero baseline, and the donor constrains amplitude to be positive. The second candidate permits the required orientation and baseline while preserving dom_0 unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "73aaf5994288c0fa42016c0f841c4e609bd055925f6ca96c4789c0506c81718c",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing rise-and-attenuation mechanism transfers to dom_1 with reversed response orientation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has one smooth minimum and is independent of v_a.",
+          "regime": "Across the observed v_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "73aaf5994288c0fa42016c0f841c4e609bd055925f6ca96c4789c0506c81718c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*v_b))*exp(-k2*v_b)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A baseline-shifted, negative rise-and-attenuation response explains dom_1 without dependence on v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 with initial slope A*k1.",
+          "regime": "v_b approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response passes through one minimum and then increases toward c0.",
+          "regime": "Positive v_b extending beyond the observed minimum"
+        },
+        {
+          "expected_behavior": "Changing v_a does not change the predicted response.",
+          "regime": "Fixed v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "903175efc022e40563c0724955b30edc63b68e6547a4946514dcbf221d2ef7e0",
+  "started_at_utc": "2026-11-30T17:41:05.616791+00:00",
+  "ended_at_utc": "2026-11-30T17:41:36.280573+00:00"
+}

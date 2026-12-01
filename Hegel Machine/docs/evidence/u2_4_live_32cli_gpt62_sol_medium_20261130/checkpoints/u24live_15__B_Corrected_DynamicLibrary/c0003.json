@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "21e8eec12c174541b5366dc25503d958",
+  "run_id": "3a5606724c22ff87",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_15_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "a8b3569a3230bfd0adcd55957d4e88d20c37e32f8f63f12bf74a51ac10a2d66e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3a5606724c22ff87_c0003_f5l8v6in",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "21e8eec12c174541b5366dc25503d958",
+      "attempt_uuid": "a0e30d0cc0884e978212d7f6f6635dd9",
+      "attempt_index": 1,
+      "evidence_id": "u24live_15_obs_02",
+      "base_theory_sha256": "a8b3569a3230bfd0adcd55957d4e88d20c37e32f8f63f12bf74a51ac10a2d66e",
+      "request_sha256": "1b9d2b33472dd701e42b29c81cba37672d6c85a5ced3179b6f3af5b883664c73",
+      "known_usage": {
+        "input_tokens": 13492,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2236,
+        "scope1_v2_cost_units": 14948.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14948.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "af840085fedbf2ce04a016d70e1f904d3b9a96c02fdf7680cb7afc4fbabaa507",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_15__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "327180d24c3c82e4854d62ef0b65018db9d52331ec8652def1d2e0826b8f7771",
+  "mode": "live",
+  "prompt_tokens": 13492,
+  "uncached_prompt_tokens": 5172,
+  "cached_tokens": 8320,
+  "completion_tokens": 2236,
+  "total_tokens": 15728,
+  "proxy_v1_u_025c_1o": 9488,
+  "proxy_v2_u_010c_4o": 14948,
+  "scope1_v2_cost_units": 14948.0,
+  "wall_ms": 53120.89,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, dividing the response by c_01(n_p) gives an approximately affine trend in n_q. A direct single-input transfer would miss that variation. The multiplicative model accounts for the rise and decline across n_p without an additive offset; a zero response at n_p = 0 is a prediction, not an observation. All candidates leave the two validated historical branches intact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a8b3569a3230bfd0adcd55957d4e88d20c37e32f8f63f12bf74a51ac10a2d66e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) + B * n_q * c_01(n_p)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated c_01 response shape transfers to dom_2 with a gain that varies affinely with n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive n_p, the response increases linearly with n_q.",
+          "regime": "Vary n_q independently at several fixed n_p values."
+        },
+        {
+          "expected_behavior": "Changing n_q rescales the response without moving its peak in n_p. The response tends to zero as n_p approaches zero.",
+          "regime": "Sweep n_p at fixed n_q, including values below the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a8b3569a3230bfd0adcd55957d4e88d20c37e32f8f63f12bf74a51ac10a2d66e",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) + B * c_gain_response(n_p, n_q)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Gain modulation of c_01 is a reusable two-input operation. A constant gain recovers the form already validated in the earlier domains without changing their nodes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference between the two response curves is proportional to c_01(n_p) across the entire n_p sweep.",
+          "regime": "Compare matched n_p sweeps at two fixed n_q levels."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_response",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * __a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a8b3569a3230bfd0adcd55957d4e88d20c37e32f8f63f12bf74a51ac10a2d66e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * n_q) * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the transferred rates leave systematic residuals, dom_2 may share the same rise-and-decay form but have different rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The peak stays at the same n_p across n_q levels but may differ from the c_01 peak. The response approaches zero at both the low and high ends of a sufficiently wide sweep.",
+          "regime": "Sweep n_p from near zero to beyond the observed maximum at multiple fixed n_q levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1b9d2b33472dd701e42b29c81cba37672d6c85a5ced3179b6f3af5b883664c73",
+  "started_at_utc": "2026-11-30T17:31:29.599975+00:00",
+  "ended_at_utc": "2026-11-30T17:32:20.807654+00:00"
+}

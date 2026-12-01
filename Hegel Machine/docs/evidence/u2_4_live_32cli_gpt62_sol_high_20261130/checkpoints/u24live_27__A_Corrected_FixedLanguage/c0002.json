@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "57614aa9f97e4dd3a8252d8bb23181a9",
+  "run_id": "360c0a9a3116ff15",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_27_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_360c0a9a3116ff15_c0002_c43zbioh",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "57614aa9f97e4dd3a8252d8bb23181a9",
+      "attempt_uuid": "00c910e6a4c14951adbf8410a01a8e40",
+      "attempt_index": 1,
+      "evidence_id": "u24live_27_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "3d301a4012ca0b5e359c0d835b28b24e178a5b687a433961a17c71ccc4bdd187",
+      "known_usage": {
+        "input_tokens": 10037,
+        "cached_input_tokens": 7552,
+        "output_tokens": 3426,
+        "scope1_v2_cost_units": 16944.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16944.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6e80df5c04feac4a81137d58cff95d4f2b612c1f09f0170dee15e472e8ca8f57",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_27__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "924e470451cbddfc362f731431ab67b7ceaf04eb29fd0b2c7373178435419ee4",
+  "mode": "live",
+  "prompt_tokens": 10037,
+  "uncached_prompt_tokens": 2485,
+  "cached_tokens": 7552,
+  "completion_tokens": 3426,
+  "total_tokens": 13463,
+  "proxy_v1_u_025c_1o": 7799,
+  "proxy_v2_u_010c_4o": 16944,
+  "scope1_v2_cost_units": 16944.2,
+  "wall_ms": 84882.83,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first batch for dom_0 shows a steep rise, a rounded crest near g_a = 1.4, and a gradual decline through g_a = 3.74. Changes in g_b show no obvious corresponding departures from that curve. With no donor node or prior batch, a single smooth law is preferable to splitting the domain. The zero-baseline form comes first because the low-g_a trend is compatible with it; the baseline variant tests an assumption the observed range does not settle.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*g_a))*exp(-k2*g_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.005,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation explains the smooth turnover in g_a without a regime boundary or a g_b term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and initially rises approximately linearly with g_a.",
+          "regime": "g_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has one smooth maximum, near the observed crest around g_a = 1.4, and then declines without a second turning point.",
+          "regime": "g_a spans the observed crest and extends beyond it"
+        },
+        {
+          "expected_behavior": "Varying g_b alone does not systematically shift the response.",
+          "regime": "g_a held fixed while g_b varies"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*(1-exp(-k1*g_a))*exp(-k2*g_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.005,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise-and-decay law can accommodate a constant baseline if the unmeasured response at g_a = 0 is not zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline c0 rather than being forced through zero.",
+          "regime": "g_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches the same baseline c0 from above, with an exponentially decreasing excess.",
+          "regime": "g_a extends well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3d301a4012ca0b5e359c0d835b28b24e178a5b687a433961a17c71ccc4bdd187",
+  "started_at_utc": "2026-11-30T16:43:32.311249+00:00",
+  "ended_at_utc": "2026-11-30T16:44:55.474035+00:00"
+}

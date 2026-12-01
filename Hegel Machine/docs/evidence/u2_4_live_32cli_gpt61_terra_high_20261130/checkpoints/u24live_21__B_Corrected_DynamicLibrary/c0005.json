@@ -1,0 +1,153 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "3935e5cebb8a4180851e33468698ee1e",
+  "run_id": "69b8e25aab2ec465",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "d353d8af716b159be93a10be09d37623047926bdf97037b3cef28478623e2274",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_69b8e25aab2ec465_c0005_rgdiz6bx",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3935e5cebb8a4180851e33468698ee1e",
+      "attempt_uuid": "3bb805fc64a94e8ca1d679c1406e3171",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_04",
+      "base_theory_sha256": "d353d8af716b159be93a10be09d37623047926bdf97037b3cef28478623e2274",
+      "request_sha256": "489ef10187339f4f9b62e4846d97ddf7dcc4fcf05dbcce4cd2c822444c7e1176",
+      "known_usage": {
+        "input_tokens": 14555,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1258,
+        "scope1_v2_cost_units": 12444.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12444.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "27ebdb33afb3abce9249da865393e6791f0eb7cbb20129c421e46c7d82b276fe",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_21__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ce351567d540f15b3f33538c55b78bf348166819da7b568d44938de3f4379bfd",
+  "mode": "live",
+  "prompt_tokens": 14555,
+  "uncached_prompt_tokens": 6619,
+  "cached_tokens": 7936,
+  "completion_tokens": 1258,
+  "total_tokens": 15813,
+  "proxy_v1_u_025c_1o": 9861,
+  "proxy_v2_u_010c_4o": 12444,
+  "scope1_v2_cost_units": 12444.6,
+  "wall_ms": 33021.22,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended d_m range reveals a smooth peak and decline that the historical linear fit cannot capture. A saturating factor times exponential attenuation is approximately linear near zero and can produce the observed turnover without a regime boundary. The baseline-free form is proposed first; an offset is included as a fallback.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d353d8af716b159be93a10be09d37623047926bdf97037b3cef28478623e2274",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * d_m)) * exp(-k2 * d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response with exponential attenuation explains the rise and subsequent decline across the observed driver range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly as d_m approaches zero.",
+          "regime": "Small positive d_m"
+        },
+        {
+          "expected_behavior": "The response reaches a single maximum and then declines toward zero.",
+          "regime": "Increasing d_m beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d353d8af716b159be93a10be09d37623047926bdf97037b3cef28478623e2274",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * d_m)) * exp(-k2 * d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating, attenuated response with a fitted baseline explains both historical and extended observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a fitted baseline as d_m approaches zero.",
+          "regime": "Small positive d_m"
+        },
+        {
+          "expected_behavior": "The response declines toward the baseline beyond its peak.",
+          "regime": "Large positive d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "489ef10187339f4f9b62e4846d97ddf7dcc4fcf05dbcce4cd2c822444c7e1176",
+  "started_at_utc": "2026-11-30T17:12:19.752267+00:00",
+  "ended_at_utc": "2026-11-30T17:12:51.868670+00:00"
+}

@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "80e9bbb4e5304cf48e2f0d027e18d7a0",
+  "run_id": "0c59babf80e9cedb",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "717b09ca3e1b9febe833e0a3a95c541316cf5c0ca6ed5ac8eaad918c93279f38",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0c59babf80e9cedb_c0005_33j84vv0",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "80e9bbb4e5304cf48e2f0d027e18d7a0",
+      "attempt_uuid": "5cb704bd6f284a4787316d696bcd4409",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_04",
+      "base_theory_sha256": "717b09ca3e1b9febe833e0a3a95c541316cf5c0ca6ed5ac8eaad918c93279f38",
+      "request_sha256": "a148b199bd077f8dfb375694c73c86ffa7e4bba1ac5e2f55db74d2826442672b",
+      "known_usage": {
+        "input_tokens": 13853,
+        "cached_input_tokens": 7424,
+        "output_tokens": 2786,
+        "scope1_v2_cost_units": 18315.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18315.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c89c193bfdcf6914f4585ad9d25ce6ca3e5c30750017a1e98b7103224df4d359",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_21__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ce351567d540f15b3f33538c55b78bf348166819da7b568d44938de3f4379bfd",
+  "mode": "live",
+  "prompt_tokens": 13853,
+  "uncached_prompt_tokens": 6429,
+  "cached_tokens": 7424,
+  "completion_tokens": 2786,
+  "total_tokens": 16639,
+  "proxy_v1_u_025c_1o": 11071,
+  "proxy_v2_u_010c_4o": 18315,
+  "scope1_v2_cost_units": 18315.4,
+  "wall_ms": 61426.82,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_0 observations cover only small d_m, where a peaked response can appear linear. The extended observations show a smooth rise and decline with no apparent dependence on d_n, motivating whole-domain generalizations rather than a sharp regime split. These candidate forms have different large-driver behavior and should be checked against both batches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "717b09ca3e1b9febe833e0a3a95c541316cf5c0ca6ed5ac8eaad918c93279f38",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*d_m*exp(-k1*d_m)/(1+k2*d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises approximately linearly near zero, then decays as the driver grows.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as d_m approaches zero and declines after a single peak.",
+          "regime": "Nonnegative d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "717b09ca3e1b9febe833e0a3a95c541316cf5c0ca6ed5ac8eaad918c93279f38",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*d_m/(1+k1*d_m)**k2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          1.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A power-law denominator produces a single-peaked response with a linear small-driver limit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly near zero and declines at large d_m if k2 exceeds one.",
+          "regime": "Nonnegative d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "717b09ca3e1b9febe833e0a3a95c541316cf5c0ca6ed5ac8eaad918c93279f38",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*d_m*exp(-k1*d_m**k2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A stretched-exponential attenuation produces a single-peaked response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear near zero and tends toward zero at large d_m.",
+          "regime": "Nonnegative d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "717b09ca3e1b9febe833e0a3a95c541316cf5c0ca6ed5ac8eaad918c93279f38",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*d_m/(1+k1*d_m+k2*d_m**2+k3*d_m**3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ],
+        "k3": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational response with a cubic denominator accounts for both the initial rise and the subsequent decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly near zero and declines at large d_m when the higher-order denominator terms are positive.",
+          "regime": "Nonnegative d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a148b199bd077f8dfb375694c73c86ffa7e4bba1ac5e2f55db74d2826442672b",
+  "started_at_utc": "2026-11-30T17:12:21.040937+00:00",
+  "ended_at_utc": "2026-11-30T17:13:20.598035+00:00"
+}

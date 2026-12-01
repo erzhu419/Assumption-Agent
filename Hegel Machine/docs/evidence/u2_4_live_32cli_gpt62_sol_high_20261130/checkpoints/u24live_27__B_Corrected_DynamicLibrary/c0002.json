@@ -1,0 +1,161 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "4cb3d3eb8afa4eff95feebd79bdb9216",
+  "run_id": "a2afad845ee8eab3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_27_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "8a2a9d438f759a56122d570db0d15857eafad24f0349169e924107fcea456ea3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a2afad845ee8eab3_c0002_e2t6aa17",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4cb3d3eb8afa4eff95feebd79bdb9216",
+      "attempt_uuid": "b60691a27867441087f65536b67a0483",
+      "attempt_index": 1,
+      "evidence_id": "u24live_27_obs_01",
+      "base_theory_sha256": "8a2a9d438f759a56122d570db0d15857eafad24f0349169e924107fcea456ea3",
+      "request_sha256": "2773a939adda00ff388617128155eb300f89f884080baa6198b3622ee38a5abc",
+      "known_usage": {
+        "input_tokens": 11888,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2128,
+        "scope1_v2_cost_units": 12912.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12912.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3f5f0605f196e84cd37fd1ebde8c907d4ea80535a81f51055afd1e9bcf27c666",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_27__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b1006345a7c1eb7c0d366778e1017ef189d8e8b24ecc6dc36d3aa089ec564b0b",
+  "mode": "live",
+  "prompt_tokens": 11888,
+  "uncached_prompt_tokens": 3568,
+  "cached_tokens": 8320,
+  "completion_tokens": 2128,
+  "total_tokens": 14016,
+  "proxy_v1_u_025c_1o": 7776,
+  "proxy_v2_u_010c_4o": 12912,
+  "scope1_v2_cost_units": 12912.0,
+  "wall_ms": 54957.74,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a rapid rise, one broad peak, and a slower decline. The reported affine transfer RMSE of 0.045478 is below the dom_1 tolerance of 0.048, so test direct reuse first. The reusable operator is a fallback that preserves the common form without imposing the donor's rate ratio. The dom_1 rise is consistent with a zero intercept, though no row measures f_1 = 0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8a2a9d438f759a56122d570db0d15857eafad24f0349169e924107fcea456ea3",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 rise-and-decay law transfers to dom_1 by mapping g_a to f_1 and rescaling the input and output.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The adapted donor curve meets the dom_1 tolerance while retaining the verified dom_0 fit.",
+          "regime": "Historical dom_0 and current dom_1 batches"
+        },
+        {
+          "expected_behavior": "Changing f_0 does not systematically shift the response at fixed f_1.",
+          "regime": "Matched f_1 with varying f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "8a2a9d438f759a56122d570db0d15857eafad24f0349169e924107fcea456ea3",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_decay_difference(k1 * f_1, k2 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          0.7
+        ],
+        "k2": [
+          0.8,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains share a difference-of-decays mechanism. If one input rescaling is too restrictive, the same operator can represent both domains with independently calibrated rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with an approximately linear rise; a reproducible nonzero intercept would reject this form.",
+          "regime": "f_1 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The curve has one maximum and its declining tail is governed by the slower exponential.",
+          "regime": "Beyond the peak"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_decay_difference",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "exp(-__a0) - exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2773a939adda00ff388617128155eb300f89f884080baa6198b3622ee38a5abc",
+  "started_at_utc": "2026-11-30T15:51:24.249093+00:00",
+  "ended_at_utc": "2026-11-30T15:52:18.269427+00:00"
+}

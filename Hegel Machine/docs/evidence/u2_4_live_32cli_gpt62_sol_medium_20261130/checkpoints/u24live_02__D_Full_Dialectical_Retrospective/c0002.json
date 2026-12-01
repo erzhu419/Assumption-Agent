@@ -1,0 +1,158 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "d403b93731504ffb800bb9bcd5b5c5b9",
+  "run_id": "bf87c52e87b44f56",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_02_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "2cd453824ac15315bb59ff3972e3b1617482c945b3f74ff1f437c5c0d983664f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bf87c52e87b44f56_c0002_evpcb3_k",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d403b93731504ffb800bb9bcd5b5c5b9",
+      "attempt_uuid": "a98370aa173e4ed7b24a33e3db382ecf",
+      "attempt_index": 1,
+      "evidence_id": "u24live_02_obs_01",
+      "base_theory_sha256": "2cd453824ac15315bb59ff3972e3b1617482c945b3f74ff1f437c5c0d983664f",
+      "request_sha256": "6cd9fc95f60d117cb928aeac9274ef5416f3d26101ad2a6876db09ee6e8896ce",
+      "known_usage": {
+        "input_tokens": 11990,
+        "cached_input_tokens": 0,
+        "output_tokens": 1350,
+        "scope1_v2_cost_units": 17390.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17390.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9356d976dba6919f0907fd13bdab507afd6290c811466246428840cce5b8e5fc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_02__D_Full_Dialectical_Retrospective/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "556160871bd55409304f77ac0d163f7ea4036175ce908c5b3c3e33e8be0307e5",
+  "mode": "live",
+  "prompt_tokens": 11990,
+  "uncached_prompt_tokens": 11990,
+  "cached_tokens": 0,
+  "completion_tokens": 1350,
+  "total_tokens": 13340,
+  "proxy_v1_u_025c_1o": 13340,
+  "proxy_v2_u_010c_4o": 17390,
+  "scope1_v2_cost_units": 17390.0,
+  "wall_ms": 32707.12,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a smooth rise toward saturation. The reported affine donor match has RMSE 0.031652 on dom_1, below its 0.045 tolerance, so test direct unification first and re-verify dom_0. The second candidate captures the same shape as a reusable operator. Its input shift allows a displaced zero crossing without adding a separate output offset; measurements closer to zero can test that assumption.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2cd453824ac15315bb59ff3972e3b1617482c945b3f74ff1f437c5c0d983664f",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 saturation law can also explain dom_1 after affine adaptation, with p_1 taking the role of f_0 and no contribution from p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The adapted donor law achieves RMSE at or below 0.045 on dom_1 while retaining RMSE at or below 0.042 on dom_0.",
+          "regime": "Current dom_1 batch and historical dom_0 batch"
+        },
+        {
+          "expected_behavior": "The response continues to rise with diminishing slope and approaches a finite plateau.",
+          "regime": "dom_1 at p_1 above the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2cd453824ac15315bb59ff3972e3b1617482c945b3f74ff1f437c5c0d983664f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_smooth_saturation(k1 * p_1 + k2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          -2.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A normalized saturation operator captures the established dom_0 shape and can be instantiated in dom_1 with an input shift and positive input and output scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response crosses zero and is locally linear near the fitted input origin, which need not coincide with p_1 = 0.",
+          "regime": "dom_1 near p_1 = -k2 / k1"
+        },
+        {
+          "expected_behavior": "The response approaches A from below, with the gap to A decreasing as the inverse square of the shifted driver.",
+          "regime": "dom_1 at large positive p_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_smooth_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / sqrt(1 + __a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6cd9fc95f60d117cb928aeac9274ef5416f3d26101ad2a6876db09ee6e8896ce",
+  "started_at_utc": "2026-11-30T17:27:51.163358+00:00",
+  "ended_at_utc": "2026-11-30T17:28:23.021747+00:00"
+}

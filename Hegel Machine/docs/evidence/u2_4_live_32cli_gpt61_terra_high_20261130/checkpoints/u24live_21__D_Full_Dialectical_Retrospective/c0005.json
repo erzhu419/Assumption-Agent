@@ -1,0 +1,145 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "3486fe776bd54ab8a0b2ad9770f85c23",
+  "run_id": "c82a343e94c62788",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "17514c00e6283f02f8c9f0616a4212c86df843daa4cdfdc14dafe901c9113cd8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c82a343e94c62788_c0005_vow80v6z",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3486fe776bd54ab8a0b2ad9770f85c23",
+      "attempt_uuid": "5195f0be7f3345a7b5318078d0055757",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_04",
+      "base_theory_sha256": "17514c00e6283f02f8c9f0616a4212c86df843daa4cdfdc14dafe901c9113cd8",
+      "request_sha256": "af84366146f0f9c1d5aa7b80ee3f685cdc00761f13ef9e7242d84dd2023fba14",
+      "known_usage": {
+        "input_tokens": 15285,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1620,
+        "scope1_v2_cost_units": 14622.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14622.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c07ce734e70389e466cc34482d4c5e37a9eb50d90c106bcf9e6a51128633839e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_21__D_Full_Dialectical_Retrospective/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ce351567d540f15b3f33538c55b78bf348166819da7b568d44938de3f4379bfd",
+  "mode": "live",
+  "prompt_tokens": 15285,
+  "uncached_prompt_tokens": 7349,
+  "cached_tokens": 7936,
+  "completion_tokens": 1620,
+  "total_tokens": 16905,
+  "proxy_v1_u_025c_1o": 10953,
+  "proxy_v2_u_010c_4o": 14622,
+  "scope1_v2_cost_units": 14622.6,
+  "wall_ms": 40636.84,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical near-zero response is approximately linear, while the extended observations rise to a maximum and then decline smoothly. A saturating factor multiplied by exponential attenuation can explain both regimes without a sharp boundary. The apparent similarity to dom_1 over its narrow range does not establish a shared full-range law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "17514c00e6283f02f8c9f0616a4212c86df843daa4cdfdc14dafe901c9113cd8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * d_m)) * exp(-k2 * d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          20.0
+        ],
+        "k2": [
+          0.0001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response with exponential attenuation explains the rising and falling regimes of dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response initially rises approximately linearly from zero, reaches one maximum, and then decays toward zero.",
+          "regime": "Nonnegative d_m across and beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "17514c00e6283f02f8c9f0616a4212c86df843daa4cdfdc14dafe901c9113cd8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * d_m)) * exp(-k2 * d_m)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          20.0
+        ],
+        "k2": [
+          0.0001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating, attenuated response with a baseline explains dom_0 if a nonzero offset is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 near zero and at large d_m, with an intermediate maximum.",
+          "regime": "Nonnegative d_m across and beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "af84366146f0f9c1d5aa7b80ee3f685cdc00761f13ef9e7242d84dd2023fba14",
+  "started_at_utc": "2026-11-30T17:12:19.952861+00:00",
+  "ended_at_utc": "2026-11-30T17:12:58.719974+00:00"
+}

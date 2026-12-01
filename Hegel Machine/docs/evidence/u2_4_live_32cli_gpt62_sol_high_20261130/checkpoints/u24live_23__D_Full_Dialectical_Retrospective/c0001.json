@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "59ba97b845554dfc9ce6a7c3b2f477f8",
+  "run_id": "6eb5fadf7d668896",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6eb5fadf7d668896_c0001_zkcwk2ub",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "59ba97b845554dfc9ce6a7c3b2f477f8",
+      "attempt_uuid": "864a6f1d018849f2bf9d2d432b24dcba",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "816dd43a24c8832b8e26c7bd8220e6080cb6b8e92a017b483080b613bfc0f12c",
+      "known_usage": {
+        "input_tokens": 10138,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1932,
+        "scope1_v2_cost_units": 10378.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10378.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6161e79f899ff4f59777ac5b33ef6f3761661b66ee909234af58b11c0f33e3c9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_23__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5f53d6143c0d272e64e55ba8d51c17f508721cdd0afa9e37f7af8c92c3ee2434",
+  "mode": "live",
+  "prompt_tokens": 10138,
+  "uncached_prompt_tokens": 1818,
+  "cached_tokens": 8320,
+  "completion_tokens": 1932,
+  "total_tokens": 12070,
+  "proxy_v1_u_025c_1o": 5830,
+  "proxy_v2_u_010c_4o": 10378,
+  "scope1_v2_cost_units": 10378.0,
+  "wall_ms": 59806.01,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is one batch and no donor node. The response rises with g_a despite sign changes in g_b, and proportionality appears adequate at the stated tolerance. The declining y/g_a ratio motivates testing both a baseline and curvature, but the observed range neither reaches zero nor establishes a plateau. Measurements near zero and at larger g_a would distinguish these alternatives.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to g_a is sufficient at the current tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as g_a tends to zero, and equal increments in g_a produce equal increments in y.",
+          "regime": "Near zero and just beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response tests whether a free baseline improves on proportionality without adding curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted c0 rather than being forced to zero; the slope remains constant.",
+          "regime": "New measurements at or near g_a = 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * g_a + B * g_a**2",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic correction tests for diminishing slope while preserving a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted quadratic coefficient is negative, so equal steps in g_a yield progressively smaller increments in y.",
+          "regime": "The observed range and a modest extension above it"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * g_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to a plateau offers a bounded explanation for the declining slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately proportional near zero and continues to increase with diminishing slope toward the fitted plateau A at larger g_a.",
+          "regime": "New measurements near zero and well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "816dd43a24c8832b8e26c7bd8220e6080cb6b8e92a017b483080b613bfc0f12c",
+  "started_at_utc": "2026-11-30T15:40:00.276386+00:00",
+  "ended_at_utc": "2026-11-30T15:40:58.631785+00:00"
+}

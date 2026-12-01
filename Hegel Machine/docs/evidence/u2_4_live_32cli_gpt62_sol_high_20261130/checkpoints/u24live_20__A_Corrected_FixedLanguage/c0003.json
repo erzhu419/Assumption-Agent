@@ -1,0 +1,184 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "4ef5b1b817de4ca98c3e0f5937a6ff7b",
+  "run_id": "39d89147a8d88849",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_39d89147a8d88849_c0003_zt0pcbhe",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4ef5b1b817de4ca98c3e0f5937a6ff7b",
+      "attempt_uuid": "0eca4c6237bc42118b1c23eb521d0f44",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_02",
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "request_sha256": "3a64967f4d7c54725fe19191f40abec510e91c04a190404622143a33293af730",
+      "known_usage": {
+        "input_tokens": 11563,
+        "cached_input_tokens": 7552,
+        "output_tokens": 4930,
+        "scope1_v2_cost_units": 24486.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24486.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "49890db082541bf7d7821b71de601353619864bcd651fa58cacc0e5b46b7d4e6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_20__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "13b14935d82e12e5e97485b5dbb6a925ac27e6c005860a11417e575b082e439e",
+  "mode": "live",
+  "prompt_tokens": 11563,
+  "uncached_prompt_tokens": 4011,
+  "cached_tokens": 7552,
+  "completion_tokens": 4930,
+  "total_tokens": 16493,
+  "proxy_v1_u_025c_1o": 10829,
+  "proxy_v2_u_010c_4o": 24486,
+  "scope1_v2_cost_units": 24486.2,
+  "wall_ms": 109053.62,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Neither one-driver donor captures the systematic gain modulation in dom_2. For example, at f_0 near 0.10\u20130.11, the response divided by f_0 is about 4.3\u20134.4 at low f_1 but about 7.8 at higher f_1. At similar f_1, this ratio also tends to decline as f_0 increases. The portfolio tests the interaction first, then two smooth attenuation laws, without changing either historical domain. The smallest-f_0 rows are consistent with a response tending toward zero, though no row measures zero directly, so an intercept is not warranted yet.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "f_0*(A+B*f_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, f_1 changes the gain on f_0 rather than adding a response independent of f_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive f_0, the response increases linearly with f_1. The slope with respect to f_1 is proportional to f_0.",
+          "regime": "Matched f_0 across the observed f_1 range"
+        },
+        {
+          "expected_behavior": "At fixed f_1, the response approaches zero in proportion to f_0, and the response divided by f_0 stays constant.",
+          "regime": "A sweep of f_0 at fixed f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "f_0*(A+B*f_1)*(1-k*f_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shared quadratic correction in f_0 accounts for the decline in normalized gain while preserving the interaction with f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response divided by f_0 falls approximately linearly as f_0 increases. At each f_1, the decline is the same fraction of the corresponding extrapolated small-f_0 gain.",
+          "regime": "Matched f_1 across the observed f_0 range"
+        },
+        {
+          "expected_behavior": "For positive k, the response at the upper end lies below the extrapolation of the near-zero proportional law.",
+          "regime": "Fixed f_1 near the upper end of the observed f_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "af005914981c58a1f2d0be507561e03eeb1d43d25dc4baeba4db5acfe71fe0c7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "f_0*(A+B*f_1)*exp(-k*f_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation is a smooth alternative to the quadratic correction: it reduces normalized gain without forcing it to change sign at larger f_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive k and positive gain, the response divided by f_0 declines with upward curvature and stays positive, unlike the straight-line decline of the quadratic candidate.",
+          "regime": "An extended positive f_0 sweep at fixed f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3a64967f4d7c54725fe19191f40abec510e91c04a190404622143a33293af730",
+  "started_at_utc": "2026-11-30T15:50:51.327254+00:00",
+  "ended_at_utc": "2026-11-30T15:52:38.818922+00:00"
+}

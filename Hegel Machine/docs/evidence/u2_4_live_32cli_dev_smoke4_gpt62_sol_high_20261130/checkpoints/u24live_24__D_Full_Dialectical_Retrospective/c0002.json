@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "0c26646e43ff4c3db89934711e331220",
+  "run_id": "f341ed95b1e090b6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_24_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "483fd58cbc83d3d495062dd022083c6d773567a3bef20b445c85b5843018dafb",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f341ed95b1e090b6_c0002_sfdzu_6g",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0c26646e43ff4c3db89934711e331220",
+      "attempt_uuid": "530e52544de444018c5c8e3df87a5ccb",
+      "attempt_index": 1,
+      "evidence_id": "u24live_24_obs_01",
+      "base_theory_sha256": "483fd58cbc83d3d495062dd022083c6d773567a3bef20b445c85b5843018dafb",
+      "request_sha256": "8033e3dfa678246b4112d74be90f671a31d68efcd2863aaf28ba04725567980a",
+      "known_usage": {
+        "input_tokens": 11896,
+        "cached_input_tokens": 0,
+        "output_tokens": 2103,
+        "scope1_v2_cost_units": 20308.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20308.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f3f32e3f1b84ee31b84f729d64df29422a4108981ea6c13a9c8175a5ff668b3a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_dev_smoke4_gpt62_sol_high_20261130/raw_events/u24live_24__D_Full_Dialectical_Retrospective/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e43fda32ce41c457ef5610b19471f486a86b75101ebba7fec92e0c3046ab0ebd",
+  "mode": "live",
+  "prompt_tokens": 11896,
+  "uncached_prompt_tokens": 11896,
+  "cached_tokens": 0,
+  "completion_tokens": 2103,
+  "total_tokens": 13999,
+  "proxy_v1_u_025c_1o": 13999,
+  "proxy_v2_u_010c_4o": 20308,
+  "scope1_v2_cost_units": 20308.0,
+  "wall_ms": 69655.62,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The verified dom_0 curve and the new dom_1 data both rise smoothly to one peak near a driver value of 1.3 and then decline. The reported affine-scale match maps w_p to g_b and has an RMSE of 0.027469, below the dom_1 tolerance of 0.048. Test direct reuse first. The operator alternative preserves the same shape while allowing separate rise and attenuation scales. The low-driver observations are consistent with a zero baseline, and the observed tail does not require an offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "483fd58cbc83d3d495062dd022083c6d773567a3bef20b445c85b5843018dafb",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the dom_0 rise-and-decay law in dom_1, with g_b as the driver and the host's cross-domain calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The calibrated donor curve predicts the dom_1 batch within its 0.048 tolerance while preserving the verified dom_0 fit.",
+          "regime": "Observed ranges of both domains"
+        },
+        {
+          "expected_behavior": "The response rises to a single peak near g_b = 1.3 and then declines, with no systematic dependence on g_a at fixed g_b.",
+          "regime": "Across the observed dom_1 driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "483fd58cbc83d3d495062dd022083c6d773567a3bef20b445c85b5843018dafb",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_attenuation(k1 * g_b, k2 * g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the shared functional form into a reusable rise-and-attenuation operator. The same operator reproduces the dom_0 symbolic form with w_p in place of g_b and domain-specific scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as g_b approaches zero from above, without an additive baseline.",
+          "regime": "Positive g_b below the observed minimum"
+        },
+        {
+          "expected_behavior": "Beyond the peak, the response approaches zero with an exponential tail.",
+          "regime": "Positive g_b well beyond the observed peak"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_attenuation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8033e3dfa678246b4112d74be90f671a31d68efcd2863aaf28ba04725567980a",
+  "started_at_utc": "2026-11-30T15:16:53.508529+00:00",
+  "ended_at_utc": "2026-11-30T15:18:01.745553+00:00"
+}

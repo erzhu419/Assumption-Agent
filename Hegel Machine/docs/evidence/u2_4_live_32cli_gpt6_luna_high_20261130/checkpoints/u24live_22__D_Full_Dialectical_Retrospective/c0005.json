@@ -1,0 +1,153 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "a1cac07831b848dea6e70f0eed6184b9",
+  "run_id": "34d7934049ca4b4e",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_22_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "35c8243d53d7d68a797280fcdf89a2ec195b4e6d83732263f862a443194dcdfe",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_34d7934049ca4b4e_c0005_m7qrehao",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a1cac07831b848dea6e70f0eed6184b9",
+      "attempt_uuid": "4723fe2add1243eaba8b38863fa0175b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_22_obs_04",
+      "base_theory_sha256": "35c8243d53d7d68a797280fcdf89a2ec195b4e6d83732263f862a443194dcdfe",
+      "request_sha256": "8df53b9f717b232491d9b5786f83d9733c59154d9c2438406ca85bf527a02aa3",
+      "known_usage": {
+        "input_tokens": 15462,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2458,
+        "scope1_v2_cost_units": 18036.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18036.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3e24258f10284038df4157749bd0de2fb14036c03c7129eb5897d4f2ba205094",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_22__D_Full_Dialectical_Retrospective/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fce83e5b2fbc43d0ad4e2a63aed5c44968877a240ae8dce1a510ac9bdbdfa9ab",
+  "mode": "live",
+  "prompt_tokens": 15462,
+  "uncached_prompt_tokens": 7398,
+  "cached_tokens": 8064,
+  "completion_tokens": 2458,
+  "total_tokens": 17920,
+  "proxy_v1_u_025c_1o": 11872,
+  "proxy_v2_u_010c_4o": 18036,
+  "scope1_v2_cost_units": 18036.4,
+  "wall_ms": 50751.85,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 observations at small h_0 are near-linear, while the current observations rise to a maximum and then decrease over the newly extended h_0 range. A zero-at-origin rational power attenuation can retain the historical limiting behavior while allowing the turnover and declining tail; the offset variant is included only as a less parsimonious alternative if a nonzero baseline is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "35c8243d53d7d68a797280fcdf89a2ec195b4e6d83732263f862a443194dcdfe",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 / (1 + k1 * h_0**k2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          null
+        ],
+        "k2": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Generalize dom_0 with a zero-at-origin rise followed by power-law attenuation, preserving the earlier near-linear regime.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For small positive h_0, output is approximately linear in h_0; at large h_0, it declines as a power law.",
+          "regime": "h_0 approaches zero and extends through the observed range up to 5.9"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "35c8243d53d7d68a797280fcdf89a2ec195b4e6d83732263f862a443194dcdfe",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * h_0 / (1 + k1 * h_0**k2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          null
+        ],
+        "k2": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Generalize dom_0 with a power-attenuated response and an additive baseline, allowing a nonzero large-h_0 asymptote if required by the data.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The additive baseline contributes equally across h_0, while the h_0-dependent response is approximately linear near zero and attenuates at large h_0.",
+          "regime": "Across the historical near-zero regime and current extended h_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8df53b9f717b232491d9b5786f83d9733c59154d9c2438406ca85bf527a02aa3",
+  "started_at_utc": "2026-11-30T17:22:56.869901+00:00",
+  "ended_at_utc": "2026-11-30T17:23:46.494796+00:00"
+}

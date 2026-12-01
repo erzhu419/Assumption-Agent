@@ -1,0 +1,176 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "9cbeb82bed8d4b73a73a6fc2c0f8ee81",
+  "run_id": "0afcffdafc5ba4b4",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "ce1818c1792338fa89cb2c435e4f4301fdc9c3d6c3786e9129f75540dd936f33",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0afcffdafc5ba4b4_c0002_cqert2mm",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9cbeb82bed8d4b73a73a6fc2c0f8ee81",
+      "attempt_uuid": "dc95d0ac02d144c0893826ecd54e3737",
+      "attempt_index": 1,
+      "evidence_id": "u24live_07_obs_01",
+      "base_theory_sha256": "ce1818c1792338fa89cb2c435e4f4301fdc9c3d6c3786e9129f75540dd936f33",
+      "request_sha256": "a21bc299771b70a73a4a7810080ff60728d3efe9752a334f30927ba1b3e6efff",
+      "known_usage": {
+        "input_tokens": 11869,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1523,
+        "scope1_v2_cost_units": 10473.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10473.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dba16b9e1b921a11186e694aaa4406ea5424a06297cb242905caeef3d42512ec",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_07__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "92244f92d832ab65d7df9c590d85dfce6110a50c49911c1fd375896dee67d8ed",
+  "mode": "live",
+  "prompt_tokens": 11869,
+  "uncached_prompt_tokens": 3549,
+  "cached_tokens": 8320,
+  "completion_tokens": 1523,
+  "total_tokens": 13392,
+  "proxy_v1_u_025c_1o": 7152,
+  "proxy_v2_u_010c_4o": 10473,
+  "scope1_v2_cost_units": 10473.0,
+  "wall_ms": 39467.77,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a smooth approach to a plateau, but dom_0 rises from near zero while dom_1 falls from a negative baseline. Renaming the donor's driver would not fix the baseline or the donor's nonnegative amplitude constraint. Fit dom_1 without changing the verified dom_0 law, and test reuse at the level of the normalized curve: the donor already has that form with a positive amplitude and zero baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ce1818c1792338fa89cb2c435e4f4301fdc9c3d6c3786e9129f75540dd936f33",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * k_b**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.05,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response follows squared-exponential saturation in k_b, with a negative amplitude and a nonzero baseline. No k_a term is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 with zero limiting slope and an approximately quadratic departure from c0.",
+          "regime": "k_b approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A + c0 from above, with the remaining gap decaying exponentially in k_b squared.",
+          "regime": "k_b increases beyond the observed plateau"
+        },
+        {
+          "expected_behavior": "The response stays constant within tolerance.",
+          "regime": "k_a varies at fixed k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "ce1818c1792338fa89cb2c435e4f4301fdc9c3d6c3786e9129f75540dd936f33",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_squared_saturation(k1 * k_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.2,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains are consistent with the same normalized saturation curve after scaling the driver and fitting a domain-specific baseline and signed amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Using r_u in dom_0 and k_b in dom_1, subtracting each baseline and dividing by each signed amplitude yields the same curve when plotted against the scaled driver.",
+          "regime": "Matched scaled drivers across both domains"
+        },
+        {
+          "expected_behavior": "The normalized response grows quadratically near zero and tends to one at large input.",
+          "regime": "New observations near zero and beyond the plateau"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_squared_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-(__a0**2))",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a21bc299771b70a73a4a7810080ff60728d3efe9752a334f30927ba1b3e6efff",
+  "started_at_utc": "2026-11-30T17:27:39.075166+00:00",
+  "ended_at_utc": "2026-11-30T17:28:17.694207+00:00"
+}

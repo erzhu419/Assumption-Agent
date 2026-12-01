@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "7986f503a92142c594f444d674b17ce4",
+  "run_id": "b52499dc1a50348e",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_02_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b52499dc1a50348e_c0001_6es85y0j",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7986f503a92142c594f444d674b17ce4",
+      "attempt_uuid": "10e4e0d45c5749548c60a983e0db4a1b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "7ea380bf21b336a5bbda24bab87a40abc11c67cc279253b2876b4c6d5182b575",
+      "known_usage": {
+        "input_tokens": 10829,
+        "cached_input_tokens": 0,
+        "output_tokens": 1282,
+        "scope1_v2_cost_units": 15957.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15957.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1adc7aa93a19bfcd2da48f52402d922e9f25883574b75d96b7e82ecbda14a8ff",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_02__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "675201a527b6b661357338a2b372c884b1bc528b30ca5f9ff9355b6a93acb03e",
+  "mode": "live",
+  "prompt_tokens": 10829,
+  "uncached_prompt_tokens": 10829,
+  "cached_tokens": 0,
+  "completion_tokens": 1282,
+  "total_tokens": 12111,
+  "proxy_v1_u_025c_1o": 12111,
+  "proxy_v2_u_010c_4o": 15957,
+  "scope1_v2_cost_units": 15957.0,
+  "wall_ms": 38449.85,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The sole batch shows a nearly proportional rise at small f_0 and a smooth approach to a plateau near 3 at the upper end. There is no evident break or systematic dependence on f_1. The square-root saturation law captures both regimes with two parameters. The offset variant tests the baseline separately because no measurement reaches f_0 = 0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*f_0/sqrt(1+k1*f_0**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises smoothly with f_0 from a near-zero intercept and approaches a finite ceiling, without requiring f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and is approximately proportional to f_0.",
+          "regime": "f_0 near zero"
+        },
+        {
+          "expected_behavior": "The response approaches A/sqrt(k1) from below, with the gap shrinking approximately as the inverse square of f_0.",
+          "regime": "f_0 well above the crossover scale 1/sqrt(k1)"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0+A*f_0/sqrt(1+k1*f_0**2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "c0": [
+          -1.0,
+          1.0
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline may shift the same saturation curve; near-zero measurements can distinguish this alternative from the zero-intercept law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0, which may differ from zero.",
+          "regime": "f_0 near zero"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A/sqrt(k1) from below.",
+          "regime": "f_0 well above the crossover scale 1/sqrt(k1)"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7ea380bf21b336a5bbda24bab87a40abc11c67cc279253b2876b4c6d5182b575",
+  "started_at_utc": "2026-11-30T17:27:06.243263+00:00",
+  "ended_at_utc": "2026-11-30T17:27:44.693137+00:00"
+}

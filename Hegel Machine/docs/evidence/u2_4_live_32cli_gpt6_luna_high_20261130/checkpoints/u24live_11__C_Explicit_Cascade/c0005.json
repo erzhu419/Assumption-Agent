@@ -1,0 +1,169 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "0823959ac7a045f592d2be70935d6071",
+  "run_id": "f7085056dd05a7ae",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "0daf5981ed864d071d44c877bf1ddb9713f2e4b1f6c67eda0b2750952aa9ab17",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f7085056dd05a7ae_c0005_7li9cy_b",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0823959ac7a045f592d2be70935d6071",
+      "attempt_uuid": "756d29572f514584a03504e9ec80a59e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_04",
+      "base_theory_sha256": "0daf5981ed864d071d44c877bf1ddb9713f2e4b1f6c67eda0b2750952aa9ab17",
+      "request_sha256": "7c4e8da35016eab89ecf035c4d9a012f6cb9e84445cc17ffa63cdf4dc537dc6a",
+      "known_usage": {
+        "input_tokens": 13790,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2198,
+        "scope1_v2_cost_units": 15439.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15439.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "88433c486d8ecf571fd8507a8ee13755a3790876f2b4e6094f5c9f768bb0531e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_11__C_Explicit_Cascade/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9c918cbdda0d6bcf4f5d985939516943bced4d8713028fa29b9809145c0e8a74",
+  "mode": "live",
+  "prompt_tokens": 13790,
+  "uncached_prompt_tokens": 5854,
+  "cached_tokens": 7936,
+  "completion_tokens": 2198,
+  "total_tokens": 15988,
+  "proxy_v1_u_025c_1o": 10036,
+  "proxy_v2_u_010c_4o": 15439,
+  "scope1_v2_cost_units": 15439.6,
+  "wall_ms": 45910.89,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "dom_4 is a new domain with no active explanation. The five observations vary in both drivers and do not show clear qualitative compatibility with an existing donor law, so propose compact local forms in increasing complexity. The offset is retained because the response does not approach zero over the observed range; all candidates use symbolic coefficients for host fitting.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0daf5981ed864d071d44c877bf1ddb9713f2e4b1f6c67eda0b2750952aa9ab17",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * b_u + B * b_v + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Initial domain-local additive response in b_u and b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed b_v, response is affine in b_u; at fixed b_u, response is affine in b_v.",
+          "regime": "Observed nonnegative driver ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "0daf5981ed864d071d44c877bf1ddb9713f2e4b1f6c67eda0b2750952aa9ab17",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * b_u + B * b_v + C * b_u * b_v + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Domain-local bilinear response allowing an interaction between b_u and b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed b_v, response is affine in b_u, with slope varying linearly with b_v.",
+          "regime": "Observed nonnegative driver ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "0daf5981ed864d071d44c877bf1ddb9713f2e4b1f6c67eda0b2750952aa9ab17",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * b_u + B * b_v + C * b_u * b_v + D * b_u ** 2 + E * b_v ** 2 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Domain-local quadratic response allowing curvature in both drivers and their interaction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response varies smoothly with both drivers and can show quadratic curvature within the observed range.",
+          "regime": "Observed nonnegative driver ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7c4e8da35016eab89ecf035c4d9a012f6cb9e84445cc17ffa63cdf4dc537dc6a",
+  "started_at_utc": "2026-11-30T17:19:45.026981+00:00",
+  "ended_at_utc": "2026-11-30T17:20:28.625831+00:00"
+}

@@ -1,0 +1,108 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "9929f3ef68e24bc1a77eeefcf9b40a39",
+  "run_id": "fc68522c77881663",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_31_obs_02",
+  "step_index": 2,
+  "domain": "dom_1",
+  "base_theory_sha256": "cad081f79fc397d3a212a8bddc949036715bbc19440d4aad40aca075d817a76c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fc68522c77881663_c0003_k_akxfa8",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9929f3ef68e24bc1a77eeefcf9b40a39",
+      "attempt_uuid": "f18813e76d924a32888a2f38ced5d10e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_31_obs_02",
+      "base_theory_sha256": "cad081f79fc397d3a212a8bddc949036715bbc19440d4aad40aca075d817a76c",
+      "request_sha256": "7cc0843a8f1f28088fc1709f1b4d35f8c51022abea3f84be9836380f7fc300f2",
+      "known_usage": {
+        "input_tokens": 11478,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1204,
+        "scope1_v2_cost_units": 9612.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9612.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "59ff243e5f011ba9ddaaeb3daf40040f4d8cd32a11615bbd8dca418fc89da9d4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_31__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a9cc77732e9d1c0906c91f911cd18ebcbe45130a6a428c1301bd6f0b72183abf",
+  "mode": "live",
+  "prompt_tokens": 11478,
+  "uncached_prompt_tokens": 4054,
+  "cached_tokens": 7424,
+  "completion_tokens": 1204,
+  "total_tokens": 12682,
+  "proxy_v1_u_025c_1o": 7114,
+  "proxy_v2_u_010c_4o": 9612,
+  "scope1_v2_cost_units": 9612.4,
+  "wall_ms": 31176.45,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain has a smooth rise toward a plateau: the response is near zero at small q_n, bends downward as q_n grows, and is nearly constant at the upper end. A saturating quadratic-exponent law explains that shape without treating the unrelated-looking q_m variation as causal. Existing dom_0 nodes describe different forms, so no donor unification is proposed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cad081f79fc397d3a212a8bddc949036715bbc19440d4aad40aca075d817a76c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*q_n**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the response saturates with the square of q_n; q_m is incidental scatter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately quadratic near q_n=0 and approaches A at large q_n.",
+          "regime": "q_n from near zero through and beyond the observed range"
+        },
+        {
+          "expected_behavior": "At fixed q_n, varying q_m should not systematically change the response.",
+          "regime": "Across the observed q_m range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7cc0843a8f1f28088fc1709f1b4d35f8c51022abea3f84be9836380f7fc300f2",
+  "started_at_utc": "2026-11-30T17:25:43.984506+00:00",
+  "ended_at_utc": "2026-11-30T17:26:15.160969+00:00"
+}

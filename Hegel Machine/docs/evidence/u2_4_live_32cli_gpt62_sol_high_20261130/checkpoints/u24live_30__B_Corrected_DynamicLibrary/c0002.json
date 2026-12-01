@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "16080bd4fda84e309952dbdf7a8b7f2a",
+  "run_id": "382e98ae713c9ef8",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_30_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_382e98ae713c9ef8_c0002_4t938wwc",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "16080bd4fda84e309952dbdf7a8b7f2a",
+      "attempt_uuid": "c08dd8259c1e46698be766ef475aa075",
+      "attempt_index": 1,
+      "evidence_id": "u24live_30_obs_01",
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "request_sha256": "b0eee1f5a3e3d8c4cfd795750f44852217d3bc4116fe2dcf6b8cc8e59620393b",
+      "known_usage": {
+        "input_tokens": 11207,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1948,
+        "scope1_v2_cost_units": 11511.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11511.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ed87fe910aedc1400f31c7e194b4f309af843fb7c265c26b0f197f10abcc6787",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_30__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ef22518e45ed0cabf494a1bb604b2d1479d97f49a7a76c4cbbeb43cc1ebf0b6d",
+  "mode": "live",
+  "prompt_tokens": 11207,
+  "uncached_prompt_tokens": 2887,
+  "cached_tokens": 8320,
+  "completion_tokens": 1948,
+  "total_tokens": 13155,
+  "proxy_v1_u_025c_1o": 6915,
+  "proxy_v2_u_010c_4o": 11511,
+  "scope1_v2_cost_units": 11511.0,
+  "wall_ms": 51024.88,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier batch rises almost linearly with f_0, while the new batch extends to higher f_0 and falls almost linearly. The two trends intersect near f_0 = 1.45, so a single continuous law can explain both without a guard. Retain an offset because the early trend extrapolates to a nonzero intercept. The disjoint sampling does not distinguish a sharp peak from a narrow smooth turnover; the broken line is the simpler candidate.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*f_0 + B*abs(f_0-k1)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.25,
+          1.65
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One continuous broken line accounts for the early rise and the later decline without a separate regime guard.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises at about 2.32 per unit of f_0 before the peak and falls at about 0.32 per unit after it.",
+          "regime": "Observed ranges on either side of the fitted breakpoint"
+        },
+        {
+          "expected_behavior": "The two branches meet at a continuous, sharp peak near f_0 = 1.45.",
+          "regime": "New samples near the intersection of the two observed trends"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2b6f4d41fc7535b2336669fa0faba81275fd54566b1fd666142016815062e180",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*f_0 + B*sqrt((f_0-k1)**2 + k2)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.25,
+          1.65
+        ],
+        "k2": [
+          1e-06,
+          0.04
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A narrow, smooth turnover can preserve both nearly linear branches while allowing the slope to change continuously.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope passes continuously through zero at the maximum rather than jumping as it does in the broken-line model.",
+          "regime": "New samples spaced more finely than the fitted transition width"
+        },
+        {
+          "expected_behavior": "The response approaches a rising line on the low side and a shallower falling line on the high side.",
+          "regime": "Distances from k1 much greater than sqrt(k2)"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b0eee1f5a3e3d8c4cfd795750f44852217d3bc4116fe2dcf6b8cc8e59620393b",
+  "started_at_utc": "2026-11-30T15:59:54.392390+00:00",
+  "ended_at_utc": "2026-11-30T16:00:43.696472+00:00"
+}

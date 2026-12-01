@@ -1,0 +1,95 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "252ce896169c49cdab65ec9a014773a3",
+  "run_id": "6de5deac90991b25",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_02",
+  "step_index": 2,
+  "domain": "dom_1",
+  "base_theory_sha256": "ceec372d3da2e1996d16618ed06b38e88c15c2d2d8d5e0dfbf47c828f6b7c4a0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6de5deac90991b25_c0003_66kcr7pc",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "252ce896169c49cdab65ec9a014773a3",
+      "attempt_uuid": "f3590f51d7eb4028b8c46a78bc62231c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_02",
+      "base_theory_sha256": "ceec372d3da2e1996d16618ed06b38e88c15c2d2d8d5e0dfbf47c828f6b7c4a0",
+      "request_sha256": "51eb2f5926e9877d4c4c7102a2e3cb08129d985793573c968e0396038c6f1d84",
+      "known_usage": {
+        "input_tokens": 11351,
+        "cached_input_tokens": 0,
+        "output_tokens": 385,
+        "scope1_v2_cost_units": 12891.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12891.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c4869eb1818b4ffa9b282555bafec60c87c09a63ae60d722c5630ee73625f75d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_19__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "17b8786a39e51b7ec071872975b0c7d1f6bc989458f96a987a6bd086c12fcae4",
+  "mode": "live",
+  "prompt_tokens": 11351,
+  "uncached_prompt_tokens": 11351,
+  "cached_tokens": 0,
+  "completion_tokens": 385,
+  "total_tokens": 11736,
+  "proxy_v1_u_025c_1o": 11736,
+  "proxy_v2_u_010c_4o": 12891,
+  "scope1_v2_cost_units": 12891.0,
+  "wall_ms": 13457.79,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the full dom_1 batch, equal steps in h_1 yield positive gains that shrink from about 0.301 to 0.103, consistent with the donor's saturating exponential. The reported affine-scale match has an RMSE of 0.006918, well below the dom_1 tolerance of 0.097. Reusing the donor is therefore preferable to introducing a separate law, provided the host also confirms that both historical dom_0 batches remain within tolerance.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ceec372d3da2e1996d16618ed06b38e88c15c2d2d8d5e0dfbf47c828f6b7c4a0",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturating exponential already validated in dom_0 also describes dom_1 after rescaling the input and output, with h_1 taking the role of s_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases, but each equal increment in h_1 produces a smaller gain than the previous increment.",
+          "regime": "Equally spaced h_1 values within the observed range of 0.08 to 0.90, at fixed h_0."
+        },
+        {
+          "expected_behavior": "The mean response does not shift systematically with h_0.",
+          "regime": "Vary h_0 within its observed range while holding h_1 fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "51eb2f5926e9877d4c4c7102a2e3cb08129d985793573c968e0396038c6f1d84",
+  "started_at_utc": "2026-11-30T17:33:03.824814+00:00",
+  "ended_at_utc": "2026-11-30T17:33:16.338459+00:00"
+}

@@ -1,0 +1,248 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "0b53ca30574b474e8ead7677fe91f301",
+  "run_id": "af0f560b16f106ce",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_af0f560b16f106ce_c0003_wmm_0mxe",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0b53ca30574b474e8ead7677fe91f301",
+      "attempt_uuid": "48cca05418b042e69a020cfeb771dacb",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_02",
+      "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+      "request_sha256": "d3832a5bd6eb598ba7ba6b81b5e74b01b78a4ca44765ae89d2abfe669ca0530c",
+      "known_usage": {
+        "input_tokens": 12255,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4536,
+        "scope1_v2_cost_units": 22911.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22911.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "91ecd8e2d27eb5ca5af9629fa7bf8a522b1833423674c68bef375542f888cd3a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_23__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b9eba5b62d042e7bde58c4bbe0daa10fdcd228327ddfce8ae422d654f02212f1",
+  "mode": "live",
+  "prompt_tokens": 12255,
+  "uncached_prompt_tokens": 3935,
+  "cached_tokens": 8320,
+  "completion_tokens": 4536,
+  "total_tokens": 16791,
+  "proxy_v1_u_025c_1o": 10551,
+  "proxy_v2_u_010c_4o": 22911,
+  "scope1_v2_cost_units": 22911.0,
+  "wall_ms": 98305.1,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At similar p_0 values, higher p_1 consistently corresponds to higher responses, so transferring either one-driver donor would miss a systematic effect. The response per unit p_0 also tends to decline with p_0 at comparable p_1, motivating smooth saturation rather than a regime boundary. The low-p_0 rows support testing zero-offset forms first, though they do not directly establish the response at zero. The earlier domains remain unchanged: their narrow-range fits are compatible with a nearly linear limit of a saturating response but do not establish a shared law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * p_1) * p_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, p_1 modulates the gain of a response proportional to p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed nonzero p_0, the response is affine in p_1; at fixed p_1, the response per unit p_0 stays constant.",
+          "regime": "Across the observed driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * p_1) * p_0 / (1 + k1 * p_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline and the p_1-dependent response share one saturating dependence on p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1, the response per unit p_0 falls as p_0 increases if k1 is positive; the response approaches zero as p_0 approaches zero.",
+          "regime": "A wider sweep of p_0 at fixed p_1"
+        },
+        {
+          "expected_behavior": "The intercept and slope of the response against p_1 change by the same proportion when p_0 changes.",
+          "regime": "Repeated p_1 sweeps at different positive p_0 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * p_1) * c_driver_approach(k1 * p_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to a plateau provides a reusable alternative to rational saturation, with p_1 changing the amplitude in dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is nearly proportional to the driver at small inputs. At larger inputs, the gap to the plateau shrinks exponentially rather than algebraically.",
+          "regime": "A driver sweep from near zero to well beyond the current range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_driver_approach",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2a11fea69bd80896df5e315d184ab85aebdd9e251efe45e13eaa645389ac55b1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * p_0 / (1 + k1 * p_0) + B * p_0 * p_1 / (1 + k2 * p_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline response and the p_1-dependent response may saturate at different rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the two fitted rates differ, the slope against p_1 and the baseline at p_1 equal to zero change by different proportions as p_0 increases. Equal rates reduce the model to shared saturation.",
+          "regime": "Repeated p_1 sweeps at different positive p_0 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d3832a5bd6eb598ba7ba6b81b5e74b01b78a4ca44765ae89d2abfe669ca0530c",
+  "started_at_utc": "2026-11-30T17:35:04.281817+00:00",
+  "ended_at_utc": "2026-11-30T17:36:39.790407+00:00"
+}

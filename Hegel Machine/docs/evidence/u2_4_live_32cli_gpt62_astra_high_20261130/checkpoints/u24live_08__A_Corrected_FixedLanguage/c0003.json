@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "8f44a0ea95f348019bec11c2601176e3",
+  "run_id": "4a9ce6028c29c85d",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "2d58e81d0a0bcb86e11698c77c58ab012b98b21ef078efb66b75042f9c16f52a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4a9ce6028c29c85d_c0003_8sgbhk7h",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8f44a0ea95f348019bec11c2601176e3",
+      "attempt_uuid": "06a68deea120462aa0ae1eafade4e3f7",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_02",
+      "base_theory_sha256": "2d58e81d0a0bcb86e11698c77c58ab012b98b21ef078efb66b75042f9c16f52a",
+      "request_sha256": "a9dea0c3787d564d8f29c6cc7e25b7713a178ee9ffbda389eb33996cc14da693",
+      "known_usage": {
+        "input_tokens": 12691,
+        "cached_input_tokens": 0,
+        "output_tokens": 1076,
+        "scope1_v2_cost_units": 16995.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16995.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "54c1a6ee08b90f5cff6446ed82f80e2a6b138f1cd12d7655724112988ddc24b5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_08__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fe3c138db9ad31e9a3cfab23cdafd82fc8a321938e6dd4388116fd9911daf0e6",
+  "mode": "live",
+  "prompt_tokens": 12691,
+  "uncached_prompt_tokens": 12691,
+  "cached_tokens": 0,
+  "completion_tokens": 1076,
+  "total_tokens": 13767,
+  "proxy_v1_u_025c_1o": 13767,
+  "proxy_v2_u_010c_4o": 16995,
+  "scope1_v2_cost_units": 16995.0,
+  "wall_ms": 80309.19,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near k_a = 0.95, the responses differ by about 1.78, but dividing each by 1 + k_b gives about 2.93 and 2.94. Near k_a = 3.05, the same normalization gives about 3.82 and 3.83. This supports retaining the donors\u2019 saturation shape without transferring their one-input law unchanged. The first candidate ties the baseline and k_b amplitudes; the second tests whether they differ. Both leave the validated historical branches intact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2d58e81d0a0bcb86e11698c77c58ab012b98b21ef078efb66b75042f9c16f52a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*(1 + k_b)*k_a/sqrt(1 + (k1*k_a)**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, dividing the response by 1 + k_b recovers a square-root saturation curve in k_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A*(1 + k_b).",
+          "regime": "k_a approaches zero at fixed k_b"
+        },
+        {
+          "expected_behavior": "The response divided by 1 + k_b approaches the same plateau A/k1 for every k_b.",
+          "regime": "Large positive k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2d58e81d0a0bcb86e11698c77c58ab012b98b21ef078efb66b75042f9c16f52a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B*k_b)*k_a/sqrt(1 + (k1*k_a)**2)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The baseline response and the increment per unit k_b share the same saturation curve in k_a but can have different amplitudes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in k_b produce equal response increments, with slope B*k_a/sqrt(1 + (k1*k_a)**2).",
+          "regime": "Vary k_b at fixed positive k_a"
+        },
+        {
+          "expected_behavior": "The response ratio between any two fixed k_b levels is independent of k_a.",
+          "regime": "Sweep positive k_a at two distinct observed k_b levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a9dea0c3787d564d8f29c6cc7e25b7713a178ee9ffbda389eb33996cc14da693",
+  "started_at_utc": "2026-11-30T16:31:15.590986+00:00",
+  "ended_at_utc": "2026-11-30T16:32:34.046889+00:00"
+}

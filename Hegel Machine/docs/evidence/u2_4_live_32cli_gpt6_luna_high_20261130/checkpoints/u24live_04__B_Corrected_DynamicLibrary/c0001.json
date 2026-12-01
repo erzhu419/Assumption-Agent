@@ -1,0 +1,123 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6f6d7941a7eb4ef4987ca5ff9953615c",
+  "run_id": "dd41a08daa946d93",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_04_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_dd41a08daa946d93_c0001_83t1bb6u",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6f6d7941a7eb4ef4987ca5ff9953615c",
+      "attempt_uuid": "a3f9308b213d450e8654f2d135327969",
+      "attempt_index": 1,
+      "evidence_id": "u24live_04_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "0152acd16f5542b13a2d1610a0e7f8d04d934e219b8556cfc50b235903b8862e",
+      "known_usage": {
+        "input_tokens": 10538,
+        "cached_input_tokens": 0,
+        "output_tokens": 2158,
+        "scope1_v2_cost_units": 19170.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19170.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a0ac8f6503c1ab8fa7e11384660b416619b967e8fb6e466265bb8a5685e492e3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_04__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "87ee8958eee51956c5f83cae99e2b5cd082aac479120e5a5baf119d98fd72055",
+  "mode": "live",
+  "prompt_tokens": 10538,
+  "uncached_prompt_tokens": 10538,
+  "cached_tokens": 0,
+  "completion_tokens": 2158,
+  "total_tokens": 12696,
+  "proxy_v1_u_025c_1o": 12696,
+  "proxy_v2_u_010c_4o": 19170,
+  "scope1_v2_cost_units": 19170.0,
+  "wall_ms": 51191.2,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The only observed batch shows a rise to a peak near v_a=1.3 followed by a decline, while v_b varies without an evident response pattern. A saturating-exponential term with attenuation can capture the rise and peak; the linear component and offset allow a nonzero, declining tail. There are no historical batches to preserve.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a)) * exp(-k2 * v_a) + B * v_a + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          null
+        ],
+        "B": [
+          null,
+          null
+        ],
+        "c0": [
+          null,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation, with a linear trend and offset, explains the observed nonmonotonic response across the measured v_a range; v_b contributes no evident systematic effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive v_a, the response initially rises, reaches a maximum, and then declines over the observed range; changing v_b alone has no systematic effect.",
+          "regime": "v_a in [0.13, 3.75], with v_b in [-0.58, 0.53]"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0152acd16f5542b13a2d1610a0e7f8d04d934e219b8556cfc50b235903b8862e",
+  "started_at_utc": "2026-11-30T17:15:59.093714+00:00",
+  "ended_at_utc": "2026-11-30T17:16:48.367825+00:00"
+}

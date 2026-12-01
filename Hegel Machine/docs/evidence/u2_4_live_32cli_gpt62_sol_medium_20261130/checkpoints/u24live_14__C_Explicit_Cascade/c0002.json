@@ -1,0 +1,166 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "0e016b0deaed46a99b133d985630b6f8",
+  "run_id": "19d573547be07fcf",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "d8ae02559ece90a46544358c5e28a2172842efd4c2b2a44dc7b6c59244157cea",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_19d573547be07fcf_c0002_tsuoaw2g",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0e016b0deaed46a99b133d985630b6f8",
+      "attempt_uuid": "3f8ac0429e5a47129eb1d71e1b0d1240",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_01",
+      "base_theory_sha256": "d8ae02559ece90a46544358c5e28a2172842efd4c2b2a44dc7b6c59244157cea",
+      "request_sha256": "8dd882b5359b39e27ffc4565f6417d2b67f78b0ff49f8b5a352ea3c41e2e94a2",
+      "known_usage": {
+        "input_tokens": 11928,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1687,
+        "scope1_v2_cost_units": 11188.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11188.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c7d2c5699620bab40c6c23443796781b7f399c1a9087ed189f89699db95662eb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_14__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "95dd43a49804cc9527a7ec4ac5e2ca0bada4176dfd967dce502953a51e2ebc6d",
+  "mode": "live",
+  "prompt_tokens": 11928,
+  "uncached_prompt_tokens": 3608,
+  "cached_tokens": 8320,
+  "completion_tokens": 1687,
+  "total_tokens": 13615,
+  "proxy_v1_u_025c_1o": 7375,
+  "proxy_v2_u_010c_4o": 11188,
+  "scope1_v2_cost_units": 11188.0,
+  "wall_ms": 44455.64,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Affine transfer is the simpler candidate: the reported donor-match RMSE is 0.020127, below the dom_1 tolerance of 0.042. The reusable operator expresses the donor's existing form without changing its dom_0 calibration and tests whether dom_1 warrants independent saturation rates and amplitudes. The small-driver observations are consistent with a zero intercept, although zero was not sampled; the upper-range observations favor a flattening response over a linear tail.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d8ae02559ece90a46544358c5e28a2172842efd4c2b2a44dc7b6c59244157cea",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_3"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing two-scale saturation law transfers from k_a in dom_0 to d_n in dom_1 with affine calibration and no d_m term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing d_m at fixed d_n leaves the predicted response unchanged.",
+          "regime": "Matched d_n values within the observed dom_1 range"
+        },
+        {
+          "expected_behavior": "After affine calibration, the donor predicts both the steep initial rise and the slower upper-range flattening within the dom_1 batch tolerance.",
+          "regime": "Across the observed dom_1 driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d8ae02559ece90a46544358c5e28a2172842efd4c2b2a44dc7b6c59244157cea",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c_two_scale_saturation(k1 * d_n, k2 * d_n, A, B)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.85,
+          4.0
+        ],
+        "k2": [
+          0.05,
+          0.85
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains can use the same additive two-scale saturation operator. Independent rates and amplitudes are an alternative if affine transfer leaves systematic residuals.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with d_n and has initial slope A*k1 + B*k2.",
+          "regime": "Near d_n = 0, below the observed range"
+        },
+        {
+          "expected_behavior": "The response approaches A + B from below, with the slower component governing the remaining rise.",
+          "regime": "Above the observed d_n range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_two_scale_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1",
+          "__a2",
+          "__a3"
+        ],
+        "output_role": "y",
+        "body_ir": "__a2 * tanh(__a0) + __a3 * tanh(__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8dd882b5359b39e27ffc4565f6417d2b67f78b0ff49f8b5a352ea3c41e2e94a2",
+  "started_at_utc": "2026-11-30T17:31:12.805451+00:00",
+  "ended_at_utc": "2026-11-30T17:31:56.305827+00:00"
+}

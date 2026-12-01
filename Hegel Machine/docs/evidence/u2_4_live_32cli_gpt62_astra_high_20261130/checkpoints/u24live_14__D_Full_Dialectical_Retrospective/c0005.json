@@ -1,0 +1,170 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "564d2e0e7ba1456aafc381f69655dcfc",
+  "run_id": "05b1027374ca27a5",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "b94c398d7e75a2837551ec18f50ea617c97ba09a57a94dddbaf2e96c794a8d7e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_05b1027374ca27a5_c0005_3qs1lb2j",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "564d2e0e7ba1456aafc381f69655dcfc",
+      "attempt_uuid": "c6aa551922e84e168ae842325455d0b7",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_04",
+      "base_theory_sha256": "b94c398d7e75a2837551ec18f50ea617c97ba09a57a94dddbaf2e96c794a8d7e",
+      "request_sha256": "ac152fc0f8bf51c1831beba67920398634c52f65789de4c2e70f17fc1b96f254",
+      "known_usage": {
+        "input_tokens": 14348,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1710,
+        "scope1_v2_cost_units": 13584.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13584.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "435d1c30fb5319cfea3fbf0f5367826c3136d16938c0aec9fffd983d42fbd028",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_14__D_Full_Dialectical_Retrospective/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2efc6cc0a0aea29c05a23d6b26a0792edc97734f2c640f9469a568be59346e0e",
+  "mode": "live",
+  "prompt_tokens": 14348,
+  "uncached_prompt_tokens": 5900,
+  "cached_tokens": 8448,
+  "completion_tokens": 1710,
+  "total_tokens": 16058,
+  "proxy_v1_u_025c_1o": 9722,
+  "proxy_v2_u_010c_4o": 13584,
+  "scope1_v2_cost_units": 13584.8,
+  "wall_ms": 53897.16,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 preview gives y / c_modulated(m_0, m_1) near 0.89 at both low and high m_1, supporting a scale-only transfer. In dom_4 the modulation reverses: ordered by increasing q_n, c_01(q_m) / y rises from about 0.99 to 2.01 along a nearly straight line. This favors division by an affine gain rather than direct unification with the positive-gain donor. Test the existing gain shape first, then allow its slope to vary. Neither test requires changing a validated node.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b94c398d7e75a2837551ec18f50ea617c97ba09a57a94dddbaf2e96c794a8d7e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_modulated(m_0, m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 uses the existing positive modulation law with a different output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio y / c_modulated(m_0, m_1) remains constant within measurement error.",
+          "regime": "Held-out dom_2 rows spanning both drivers"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b94c398d7e75a2837551ec18f50ea617c97ba09a57a94dddbaf2e96c794a8d7e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(q_m) / c_modulated(1, q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 uses the reciprocal of the existing concept's affine gain. Evaluating c_modulated at a fixed first input isolates that gain up to a constant scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At positive q_m, c_01(q_m) / y is proportional to c_modulated(1, q_n), with the same proportionality constant for all q_m.",
+          "regime": "Independent q_n sweeps at two fixed q_m values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b94c398d7e75a2837551ec18f50ea617c97ba09a57a94dddbaf2e96c794a8d7e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(q_m) / (1 + k1 * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 has reciprocal affine attenuation, but its attenuation strength may differ from the relative gain slope in c_modulated.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The output falls to half its q_n = 0 value at q_n = 1/k1, independently of q_m.",
+          "regime": "Increasing q_n at fixed positive q_m"
+        },
+        {
+          "expected_behavior": "The output approaches zero linearly in q_m without an additive offset.",
+          "regime": "q_m approaching zero at fixed nonnegative q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ac152fc0f8bf51c1831beba67920398634c52f65789de4c2e70f17fc1b96f254",
+  "started_at_utc": "2026-11-30T16:59:16.796681+00:00",
+  "ended_at_utc": "2026-11-30T17:00:09.585476+00:00"
+}

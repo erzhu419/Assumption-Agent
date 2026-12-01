@@ -1,0 +1,149 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "9face358687545ccba3eedc07f802986",
+  "run_id": "4dc3e17c42f151ee",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_08_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "f5e735bc74e11dd905ee704a5bc1f040a32009a99803d079c12eb9b36a49c8fb",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4dc3e17c42f151ee_c0006_kgx_83a6",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9face358687545ccba3eedc07f802986",
+      "attempt_uuid": "c1a2dbf928ce4af3b77253e913f4c47c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_08_obs_04",
+      "base_theory_sha256": "f5e735bc74e11dd905ee704a5bc1f040a32009a99803d079c12eb9b36a49c8fb",
+      "request_sha256": "99b30155d69e345810516d22b2ccf7531ef8bb58d5012f877d42110ef23da90f",
+      "known_usage": {
+        "input_tokens": 14764,
+        "cached_input_tokens": 8448,
+        "output_tokens": 938,
+        "scope1_v2_cost_units": 10912.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10912.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2a151089dcb26abf66e77923b7ed3bd5eb7d966791a1daa14e6909ecc9ef34a7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_08__B_Corrected_DynamicLibrary/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cfbbd8178aac0cb845e83a0263e4ec0085a4ffd8a712e708445678e0d241735",
+  "mode": "live",
+  "prompt_tokens": 14764,
+  "uncached_prompt_tokens": 6316,
+  "cached_tokens": 8448,
+  "completion_tokens": 938,
+  "total_tokens": 15702,
+  "proxy_v1_u_025c_1o": 9366,
+  "proxy_v2_u_010c_4o": 10912,
+  "scope1_v2_cost_units": 10912.8,
+  "wall_ms": 91304.66,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Ordered by increasing m_1, the five values of c_01(m_0)/y are approximately 0.91, 1.18, 1.49, 1.71 and 1.96. They rise nearly linearly with m_1, supporting a reciprocal gain rather than the increasing gain validated in dom_2 and dom_3. Both candidates reuse the driver response without revising any historical domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f5e735bc74e11dd905ee704a5bc1f040a32009a99803d079c12eb9b36a49c8fb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(m_0) / (1 + m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 retains the c_01 response to m_0, but m_1 divides its amplitude rather than multiplying it.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at m_1 = 1 is half the response at m_1 = 0.",
+          "regime": "Hold m_0 positive and fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f5e735bc74e11dd905ee704a5bc1f040a32009a99803d079c12eb9b36a49c8fb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(m_0) / (1 + k1 * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The strength of reciprocal attenuation is fitted rather than fixed at unity; the saturation scale of m_0 is unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio y/c_01(m_0) falls to half its unattenuated value at m_1 = 1/k1, independently of m_0.",
+          "regime": "Sweep m_1 at two fixed positive values of m_0."
+        },
+        {
+          "expected_behavior": "The response approaches zero with no additive offset.",
+          "regime": "Take m_0 toward zero at fixed nonnegative m_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "99b30155d69e345810516d22b2ccf7531ef8bb58d5012f877d42110ef23da90f",
+  "started_at_utc": "2026-11-30T16:53:12.247188+00:00",
+  "ended_at_utc": "2026-11-30T16:54:41.109901+00:00"
+}

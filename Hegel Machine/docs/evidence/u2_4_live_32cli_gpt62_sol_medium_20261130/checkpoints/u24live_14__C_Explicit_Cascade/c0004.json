@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "948477a814f9493b8c4c78da3f78ca88",
+  "run_id": "19d573547be07fcf",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "d1e848788af204798346544e8388dbeb60cbaa137d82490ee58a5a4be82b003d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_19d573547be07fcf_c0004_jp6_j3xs",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "948477a814f9493b8c4c78da3f78ca88",
+      "attempt_uuid": "cde56a4ced2741cd88c018bf9362d3a6",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_03",
+      "base_theory_sha256": "d1e848788af204798346544e8388dbeb60cbaa137d82490ee58a5a4be82b003d",
+      "request_sha256": "40cd0d59516b3fe9575714c825a56bfa6e1e21070f87fdf83eb8ef9abd595482",
+      "known_usage": {
+        "input_tokens": 13265,
+        "cached_input_tokens": 0,
+        "output_tokens": 2810,
+        "scope1_v2_cost_units": 24505.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24505.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b5df5d169cc0dba98ac69899716baf4b8f1e2c5f5cd7616b70ac33d178da8fae",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_14__C_Explicit_Cascade/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1787879f9a5bb0c7af4e7c88575e91200db637df31b514acd3eeabee1a032f07",
+  "mode": "live",
+  "prompt_tokens": 13265,
+  "uncached_prompt_tokens": 13265,
+  "cached_tokens": 0,
+  "completion_tokens": 2810,
+  "total_tokens": 16075,
+  "proxy_v1_u_025c_1o": 16075,
+  "proxy_v2_u_010c_4o": 24505,
+  "scope1_v2_cost_units": 24505.0,
+  "wall_ms": 64567.87,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In the dom_2 preview and the five dom_3 rows, dividing the response by c_01 evaluated on the candidate driver leaves an approximately affine trend in the second input. This favors a gain that multiplies the saturation curve, not a one-input donor or an additive response offset. The reusable operator preserves the validated dom_0 and dom_1 explanations unchanged. The full dom_2 batch should test transfer; five dom_3 rows do not establish that b_u is irrelevant outside the observed regime.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d1e848788af204798346544e8388dbeb60cbaa137d82490ee58a5a4be82b003d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c_affine_gain(b_v, b_w)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable two-input law multiplies the validated saturation curve by an affine gain. In dom_3 the inputs are b_v and b_w; in dom_2 the proposed bindings are m_0 and m_1, with affine calibration allowed to differ by domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed b_w, the response tends to zero as b_v tends to zero and approaches a finite plateau as b_v increases.",
+          "regime": "dom_3 driver sweep at fixed nonnegative b_w"
+        },
+        {
+          "expected_behavior": "For positive m_0, dividing the response by c_01(m_0) leaves an affine function of m_1 with no systematic dependence on m_0.",
+          "regime": "Transfer to the full unresolved dom_2 batch"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_affine_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(p0 + p1 * __a1) * c_01(__a0)",
+        "parameter_names": [
+          "p0",
+          "p1"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.0,
+            10.0
+          ],
+          "p1": [
+            0.0,
+            10.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d1e848788af204798346544e8388dbeb60cbaa137d82490ee58a5a4be82b003d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "(A + B * b_w) * c_01(b_v)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A direct dom_3 fit tests the same two-input law without requiring acceptance of a new reusable concept. It does not require b_u or an additive offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in b_w, with slope proportional to c_01(b_v); varying b_u alone does not change the response.",
+          "regime": "Fixed positive b_v with independent variation in b_w and b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d1e848788af204798346544e8388dbeb60cbaa137d82490ee58a5a4be82b003d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * m_1) * c_01(m_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A direct dom_2 fit tests whether the same saturation curve with locally fitted affine gain resolves the historical explanation debt.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at fixed m_1 follows the shape of c_01(m_0). Increasing m_1 raises the plateau without changing the m_0 scale of saturation.",
+          "regime": "dom_2 driver sweeps at distinct fixed m_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "40cd0d59516b3fe9575714c825a56bfa6e1e21070f87fdf83eb8ef9abd595482",
+  "started_at_utc": "2026-11-30T17:32:54.779347+00:00",
+  "ended_at_utc": "2026-11-30T17:33:57.465746+00:00"
+}

@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "719109b2506f4c579a89215bebb472c8",
+  "run_id": "dfd89a04e3e60fc6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_02_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_dfd89a04e3e60fc6_c0001_oyr8fov6",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "719109b2506f4c579a89215bebb472c8",
+      "attempt_uuid": "8ee9e1b2fe5d4c97932e4463ced7a849",
+      "attempt_index": 1,
+      "evidence_id": "u24live_02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "bcb4835b4381d9ed8642665fcbc7856096f6e9cec455b1af8f9b4e04a3dc480f",
+      "known_usage": {
+        "input_tokens": 9958,
+        "cached_input_tokens": 0,
+        "output_tokens": 1626,
+        "scope1_v2_cost_units": 16462.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16462.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "279ab1593a21a6a4e59357a83ddf8d062f90c70070aaf92b4585a4b6cddc2a42",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_02__A_Corrected_FixedLanguage/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "675201a527b6b661357338a2b372c884b1bc528b30ca5f9ff9355b6a93acb03e",
+  "mode": "live",
+  "prompt_tokens": 9958,
+  "uncached_prompt_tokens": 9958,
+  "cached_tokens": 0,
+  "completion_tokens": 1626,
+  "total_tokens": 11584,
+  "proxy_v1_u_025c_1o": 11584,
+  "proxy_v2_u_010c_4o": 16462,
+  "scope1_v2_cost_units": 16462.0,
+  "wall_ms": 41666.53,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observed response is monotone in f_0, approaches a plateau near 3, and begins near zero. Variation in f_1 does not show an apparent systematic effect. A single saturating exponential is therefore the parsimonious symbolic form; the free-offset alternative is included to allow the data to test whether the near-zero baseline is genuinely zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*f_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from approximately zero and saturates toward a finite plateau as f_0 increases; f_1 is irrelevant scatter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases monotonically and approaches A at large f_0, with no systematic dependence on f_1.",
+          "regime": "f_0 >= 0, including values beyond the observed range"
+        },
+        {
+          "expected_behavior": "As f_0 approaches zero, the response approaches zero.",
+          "regime": "f_0 near zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*f_0))+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response with a free baseline allows for a small nonzero offset while retaining the observed saturating trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases toward A+c0 at large f_0, with no systematic dependence on f_1.",
+          "regime": "f_0 >= 0, including values beyond the observed range"
+        },
+        {
+          "expected_behavior": "As f_0 approaches zero, the response approaches c0, which may be distinguishable from zero with measurements near zero.",
+          "regime": "f_0 near zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bcb4835b4381d9ed8642665fcbc7856096f6e9cec455b1af8f9b4e04a3dc480f",
+  "started_at_utc": "2026-11-30T17:15:59.040113+00:00",
+  "ended_at_utc": "2026-11-30T17:16:39.753215+00:00"
+}

@@ -1,0 +1,198 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "3b9c804c3bd1450d82ed5c8b8bdcec3e",
+  "run_id": "b1aa173349da71f6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b1aa173349da71f6_c0001_cd7ehrrj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3b9c804c3bd1450d82ed5c8b8bdcec3e",
+      "attempt_uuid": "4efea8fc6cbc45cbac6dad05772cfa0a",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9ffe0db5c3c2a302ead748df927cb42fa81e40ec43b3b557f74d254b291b6315",
+      "known_usage": {
+        "input_tokens": 10796,
+        "cached_input_tokens": 0,
+        "output_tokens": 1255,
+        "scope1_v2_cost_units": 15816.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15816.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1f3d4433d0b4a833c3898cda3e6a7875b9963a3fb31e4bc19f7e62a51fe8ea63",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_13__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a13afa7b14c19ddd00cde0511b57232359f96a03f638a40d998999e17d151f78",
+  "mode": "live",
+  "prompt_tokens": 10796,
+  "uncached_prompt_tokens": 10796,
+  "cached_tokens": 0,
+  "completion_tokens": 1255,
+  "total_tokens": 12051,
+  "proxy_v1_u_025c_1o": 12051,
+  "proxy_v2_u_010c_4o": 15816,
+  "scope1_v2_cost_units": 15816.0,
+  "wall_ms": 30915.24,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first batch shows a roughly quadratic rise at small u_x and a plateau near 2.87. Before rounding and scatter dominate the plateau gap, the negative log of that fractional gap is approximately proportional to u_x squared. No dependence on u_y is apparent. The zero-offset quadratic model is therefore the simplest candidate; the alternatives separately test whether the baseline or exponent needs to vary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * u_x**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturating law in u_x explains the observed rise and plateau without an offset or a u_y term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero quadratically as u_x approaches zero.",
+          "regime": "Small positive u_x"
+        },
+        {
+          "expected_behavior": "The gap to the plateau shrinks exponentially in u_x squared, with no systematic effect from u_y at fixed u_x.",
+          "regime": "Large positive u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k * u_x**2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline may be present, but the observed approach to the plateau still follows an exponential in u_x squared.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0, with a leading quadratic increase above that baseline.",
+          "regime": "u_x approaching zero"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A.",
+          "regime": "Large positive u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * u_x**p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          4.0
+        ],
+        "p": [
+          1.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response has a zero baseline and a finite plateau, but the power governing the approach can be tested rather than fixed at two.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response scales as u_x to the power p near the origin.",
+          "regime": "Small positive u_x"
+        },
+        {
+          "expected_behavior": "The negative log of the fractional gap to the plateau scales as the same power p across the unsaturated range.",
+          "regime": "Positive u_x with a measurable gap to the plateau"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9ffe0db5c3c2a302ead748df927cb42fa81e40ec43b3b557f74d254b291b6315",
+  "started_at_utc": "2026-11-30T17:29:14.971363+00:00",
+  "ended_at_utc": "2026-11-30T17:29:44.944108+00:00"
+}

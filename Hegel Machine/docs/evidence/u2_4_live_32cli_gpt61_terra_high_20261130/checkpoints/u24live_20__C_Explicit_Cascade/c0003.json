@@ -1,0 +1,141 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "e66f1f99b6cc4fd184101e3385aca1bd",
+  "run_id": "1da83790b10a6ba7",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "daf11227d96edbc8b48d88014315be09c607f2a45cc187da2352d415e4b455bf",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1da83790b10a6ba7_c0003_kv3n5f7a",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e66f1f99b6cc4fd184101e3385aca1bd",
+      "attempt_uuid": "202a9d7ed1ac49bd8b97102f77c274f0",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_02",
+      "base_theory_sha256": "daf11227d96edbc8b48d88014315be09c607f2a45cc187da2352d415e4b455bf",
+      "request_sha256": "35539a2cef96841cc9c2dfdebb7b548dc0698a8ed4e3a4fa5dbd4fe57c368771",
+      "known_usage": {
+        "input_tokens": 11956,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1187,
+        "scope1_v2_cost_units": 9561.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9561.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5ed89347033f2bce98d801fcef0fb5e979e1c1cfc521300f5e4ae37deb939a6a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_20__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "13b14935d82e12e5e97485b5dbb6a925ac27e6c005860a11417e575b082e439e",
+  "mode": "live",
+  "prompt_tokens": 11956,
+  "uncached_prompt_tokens": 4020,
+  "cached_tokens": 7936,
+  "completion_tokens": 1187,
+  "total_tokens": 13143,
+  "proxy_v1_u_025c_1o": 7191,
+  "proxy_v2_u_010c_4o": 9561,
+  "scope1_v2_cost_units": 9561.6,
+  "wall_ms": 27540.75,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current response varies systematically with both f_0 and f_1: at comparable f_0, larger f_1 corresponds to a larger response. This interaction is not represented by either existing single-driver donor. The first candidate is a zero-intercept interaction law; the second tests whether additional curvature in f_0 is warranted. The established mechanisms in the other domains are left unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "daf11227d96edbc8b48d88014315be09c607f2a45cc187da2352d415e4b455bf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * f_0 + B * f_0 * f_1",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": -1000
+        },
+        {
+          "field": "f_0",
+          "op": "<=",
+          "value": 1000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, the response scales with f_0 and is modulated linearly by f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as f_0 approaches zero, and its slope with respect to f_1 is proportional to f_0.",
+          "regime": "Within the observed range and nearby values of f_0 and f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "daf11227d96edbc8b48d88014315be09c607f2a45cc187da2352d415e4b455bf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * f_0 + B * f_0 * f_1 + C * f_0 ** 2",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": -1000
+        },
+        {
+          "field": "f_0",
+          "op": "<=",
+          "value": 1000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic correction in f_0 accounts for possible curvature in the modulated response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as f_0 approaches zero, while its dependence on f_0 can curve at fixed f_1.",
+          "regime": "Within the observed range and nearby values of f_0 and f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "35539a2cef96841cc9c2dfdebb7b548dc0698a8ed4e3a4fa5dbd4fe57c368771",
+  "started_at_utc": "2026-11-30T17:11:18.355175+00:00",
+  "ended_at_utc": "2026-11-30T17:11:45.895941+00:00"
+}

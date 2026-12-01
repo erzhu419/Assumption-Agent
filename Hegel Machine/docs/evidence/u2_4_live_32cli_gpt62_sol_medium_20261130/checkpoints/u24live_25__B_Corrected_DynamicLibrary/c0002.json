@@ -1,0 +1,197 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "3313747464414ea5bdf2b0874bcc8658",
+  "run_id": "9d42beaca4fa7db2",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_25_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "a3206f88d5c4049ac9f481135e5bf6de521b2e58a89344df6d7d06d2aac5865b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9d42beaca4fa7db2_c0002_cfbghv3d",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3313747464414ea5bdf2b0874bcc8658",
+      "attempt_uuid": "bc097a1f9d154b959432daaa35428734",
+      "attempt_index": 1,
+      "evidence_id": "u24live_25_obs_01",
+      "base_theory_sha256": "a3206f88d5c4049ac9f481135e5bf6de521b2e58a89344df6d7d06d2aac5865b",
+      "request_sha256": "18b10e5197416433309b7f96f19ce813ca8b064bc8e8daef30c6bd0cc9a3437d",
+      "known_usage": {
+        "input_tokens": 11778,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1184,
+        "scope1_v2_cost_units": 9026.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9026.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "62e42700a5c59fc8196e6a2b5cb7098a37bf6cf8ab08cff2c1b0404095eca68a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_25__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4829e6e59fa3c26d5cfbbb8e5a36453337447522c936daabb1cece544ad4b24d",
+  "mode": "live",
+  "prompt_tokens": 11778,
+  "uncached_prompt_tokens": 3458,
+  "cached_tokens": 8320,
+  "completion_tokens": 1184,
+  "total_tokens": 12962,
+  "proxy_v1_u_025c_1o": 6722,
+  "proxy_v2_u_010c_4o": 9026,
+  "scope1_v2_cost_units": 9026.0,
+  "wall_ms": 29763.45,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new batch shows a quadratic onset and smooth saturation in m_1, matching the shape of the validated d_m law in dom_0. The plateaus differ substantially (about 3.8 versus 3.0), so the transfer hypothesis shares the form, not the amplitude. Test donor reuse first, retain an independent fit as a fallback, and offer a normalized operator for reuse without forcing the domains to share calibration.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a3206f88d5c4049ac9f481135e5bf6de521b2e58a89344df6d7d06d2aac5865b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether ext_dom_0_2 transfers to dom_1 with m_1 as the driver. The two batches appear to share a curve shape, but dom_1 requires a higher response amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With domain-specific amplitude calibration, the normalized responses in both domains follow the same quadratic-onset saturation curve within their respective tolerances. Copying the donor's amplitude unchanged underpredicts the dom_1 plateau.",
+          "regime": "Cross-domain comparison from onset to plateau"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a3206f88d5c4049ac9f481135e5bf6de521b2e58a89344df6d7d06d2aac5865b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * m_1**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A separate two-parameter law for dom_1 preserves the donor's curve shape while allowing an independent plateau and saturation rate. The near-zero observations do not require an intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero quadratically with m_1 and has no systematic dependence on m_0 at fixed m_1.",
+          "regime": "Small nonnegative m_1"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau from below without a persistent upward trend beyond saturation.",
+          "regime": "Large positive m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a3206f88d5c4049ac9f481135e5bf6de521b2e58a89344df6d7d06d2aac5865b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_quadratic_saturation(s * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.03,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Define quadratic-onset saturation once as a normalized operator. Apply it to dom_1 with fitted input and output scales; the existing dom_0 law already has the same form.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After scaling each driver and dividing each response by its fitted plateau, both domains follow the same curve, with quadratic onset and a unit plateau.",
+          "regime": "Normalized driver sweeps in dom_0 and dom_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_quadratic_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "18b10e5197416433309b7f96f19ce813ca8b064bc8e8daef30c6bd0cc9a3437d",
+  "started_at_utc": "2026-11-30T17:36:28.357144+00:00",
+  "ended_at_utc": "2026-11-30T17:36:56.974772+00:00"
+}

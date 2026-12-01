@@ -1,0 +1,134 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "cdae124b9bae4df49fba253791745780",
+  "run_id": "9bbba4863464f295",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "f432c58b4c91546de2dc6906c1d12ed9adeef2484935f979caef7954e4357634",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9bbba4863464f295_c0002_6a3o7y2j",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cdae124b9bae4df49fba253791745780",
+      "attempt_uuid": "5276a058f9f24821aea38ea19b91cf4e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_01",
+      "base_theory_sha256": "f432c58b4c91546de2dc6906c1d12ed9adeef2484935f979caef7954e4357634",
+      "request_sha256": "2268fc96a83469132687ed3fdb8e17901429470d3ebd1e963e28f290a707f318",
+      "known_usage": {
+        "input_tokens": 10921,
+        "cached_input_tokens": 7424,
+        "output_tokens": 647,
+        "scope1_v2_cost_units": 6827.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6827.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "86722eeb8741d2926a901595da73b35d55b0033c1792d7099bf117266943fc6e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_13__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4cd4109bb9ddf7a7e055106423d2c7b2d2518b45495004fc26bc2da0b8217fbc",
+  "mode": "live",
+  "prompt_tokens": 10921,
+  "uncached_prompt_tokens": 3497,
+  "cached_tokens": 7424,
+  "completion_tokens": 647,
+  "total_tokens": 11568,
+  "proxy_v1_u_025c_1o": 6000,
+  "proxy_v2_u_010c_4o": 6827,
+  "scope1_v2_cost_units": 6827.4,
+  "wall_ms": 25726.3,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain has the same qualitative rise and saturation as the donor, but a different plateau. Unification tests a shared functional form with domain-specific calibration; the separate branch is a fallback if that sharing does not survive historical verification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f432c58b4c91546de2dc6906c1d12ed9adeef2484935f979caef7954e4357634",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may share a saturating exponential law in the square of their respective driver features, with domain-specific calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately quadratically near zero and approaches a plateau as w_q increases.",
+          "regime": "Vary w_q while holding w_p fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f432c58b4c91546de2dc6906c1d12ed9adeef2484935f979caef7954e4357634",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*w_q**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "w_q",
+          "op": "<=",
+          "value": 100.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response follows a saturating exponential in the square of w_q, independently of w_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as w_q approaches zero and saturates at large w_q.",
+          "regime": "Nonnegative w_q."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2268fc96a83469132687ed3fdb8e17901429470d3ebd1e963e28f290a707f318",
+  "started_at_utc": "2026-11-30T17:08:46.886269+00:00",
+  "ended_at_utc": "2026-11-30T17:09:11.635450+00:00"
+}

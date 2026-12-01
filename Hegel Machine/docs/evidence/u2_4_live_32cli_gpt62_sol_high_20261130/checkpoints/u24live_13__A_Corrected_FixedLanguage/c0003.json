@@ -1,0 +1,157 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "22d8eedba46f4dc1a9131806e542ddde",
+  "run_id": "aa8e3af27352eccd",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "099c0ee7c411685d715891d93508ee502ba274d8bd7f6fd82034f26e0e87615f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_aa8e3af27352eccd_c0003_06ey4t3s",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "22d8eedba46f4dc1a9131806e542ddde",
+      "attempt_uuid": "d22f77f5f03f4d96b1f42f5a8612349e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_02",
+      "base_theory_sha256": "099c0ee7c411685d715891d93508ee502ba274d8bd7f6fd82034f26e0e87615f",
+      "request_sha256": "ae49daa6b5137cd1b3160ea6d4b2bc9d1d2de48bb75a64dd7e374e931c3bb40d",
+      "known_usage": {
+        "input_tokens": 12670,
+        "cached_input_tokens": 7552,
+        "output_tokens": 1407,
+        "scope1_v2_cost_units": 11501.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11501.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "927ad07bec4a92219a230498184d28bdbbdab180324fef6c756a359023f6a7c5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_13__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "822247cbfc8162b60190afa2d446a88801b8fc1b22c463a3ca431fe63dca28d0",
+  "mode": "live",
+  "prompt_tokens": 12670,
+  "uncached_prompt_tokens": 5118,
+  "cached_tokens": 7552,
+  "completion_tokens": 1407,
+  "total_tokens": 14077,
+  "proxy_v1_u_025c_1o": 8413,
+  "proxy_v2_u_010c_4o": 11501,
+  "scope1_v2_cost_units": 11501.2,
+  "wall_ms": 42928.61,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The small-g_a observations are consistent with the quadratic onset seen in the earlier domains, but the large-g_a observations have substantially different plateau heights at similar g_a and different g_b. A unary donor cannot explain that spread. A new dom_2 branch preserves the earlier explanations and tests whether g_b changes only the amplitude of the shared saturation shape. The zero-baseline law is preferred; the offset variant tests whether a common background is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "099c0ee7c411685d715891d93508ee502ba274d8bd7f6fd82034f26e0e87615f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * g_b) * (1 - exp(-k1 * g_a ** 2))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response in dom_2 has a quadratic onset and saturates with g_a, while the plateau height varies linearly with g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed g_b, the response approaches zero quadratically as g_a decreases toward zero.",
+          "regime": "Near-zero g_a"
+        },
+        {
+          "expected_behavior": "At fixed large g_a, the response is approximately affine in g_b. Increasing g_a further has little effect.",
+          "regime": "Upper observed g_a range"
+        },
+        {
+          "expected_behavior": "Dividing the response by the fitted plateau height collapses observations at different g_b onto one curve in g_a.",
+          "regime": "Across the observed g_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "099c0ee7c411685d715891d93508ee502ba274d8bd7f6fd82034f26e0e87615f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + (A + B * g_b) * (1 - exp(-k1 * g_a ** 2))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation law may sit above a constant background response. Retain the offset only if it improves the fit enough to justify the extra parameter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As g_a approaches zero, responses at different g_b converge to the same baseline c0; their differences vanish quadratically.",
+          "regime": "Near-zero g_a at several g_b values"
+        },
+        {
+          "expected_behavior": "After subtracting c0, the response approaches the same affine plateau law as in the zero-offset model.",
+          "regime": "Upper observed g_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ae49daa6b5137cd1b3160ea6d4b2bc9d1d2de48bb75a64dd7e374e931c3bb40d",
+  "started_at_utc": "2026-11-30T15:26:40.836627+00:00",
+  "ended_at_utc": "2026-11-30T15:27:23.053273+00:00"
+}

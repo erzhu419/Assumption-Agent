@@ -1,0 +1,186 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "2c4b8ab81e07468497ed40d8e6784089",
+  "run_id": "eb57c422e4630e4e",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "2bc7dacf04d691a0bb9b9064e593e22f1aa336b43075be91d5e6180b27ea5b42",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_eb57c422e4630e4e_c0004_3ejwvo1c",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2c4b8ab81e07468497ed40d8e6784089",
+      "attempt_uuid": "633cd7f1178a492da328830f06ef220c",
+      "attempt_index": 1,
+      "evidence_id": "u24live_01_obs_01",
+      "base_theory_sha256": "2bc7dacf04d691a0bb9b9064e593e22f1aa336b43075be91d5e6180b27ea5b42",
+      "request_sha256": "786563638a9cea40e5b4a0b629c882578a059d4588036657d06740d554975377",
+      "known_usage": {
+        "input_tokens": 11213,
+        "cached_input_tokens": 7552,
+        "output_tokens": 3694,
+        "scope1_v2_cost_units": 19192.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19192.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f00bfb0871b1f3aec7c6b6aa94403aa731942cf0a1a54a4882e3668e328fabbd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_01__A_Corrected_FixedLanguage/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9ea5d12db037ecbf8093283c5ff0808e02807e6ac259a40e0ae57d5183c51251",
+  "mode": "live",
+  "prompt_tokens": 11213,
+  "uncached_prompt_tokens": 3661,
+  "cached_tokens": 7552,
+  "completion_tokens": 3694,
+  "total_tokens": 14907,
+  "proxy_v1_u_025c_1o": 9243,
+  "proxy_v2_u_010c_4o": 19192,
+  "scope1_v2_cost_units": 19192.2,
+  "wall_ms": 100093.41,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response falls smoothly with v_b, reaches a minimum near the dom_0 maximum, and then recovers; there is no visible breakpoint or need for v_a. The smallest v_b values favor a nonzero baseline, so test shared shape only with affine output calibration. If Unify cannot represent that calibration, the two scoped alternatives preserve the validated dom_0 explanation and test whether dom_1 needs a free tail exponent.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2bc7dacf04d691a0bb9b9064e593e22f1aa336b43075be91d5e6180b27ea5b42",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_3"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the donor's rise-and-decline shape transfers from n_p to v_b with a domain-specific sign, scale, and baseline. Direct reuse of the donor's raw output is not supported.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting each domain's baseline and normalizing by its signed extremum, the curves agree across their overlapping driver range.",
+          "regime": "Matched n_p and v_b from about 0.13 to 3.4"
+        },
+        {
+          "expected_behavior": "The dom_0 maximum and dom_1 minimum occur at approximately the same driver value, near 1.7.",
+          "regime": "Around the turning point"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2bc7dacf04d691a0bb9b9064e593e22f1aa336b43075be91d5e6180b27ea5b42",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0+A*v_b/(1+k*v_b)**4",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.025,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quartic denominator with a fitted baseline and signed amplitude gives dom_1 a smooth minimum without changing the historical dom_0 law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The output approaches a positive baseline as v_b approaches zero and initially falls as v_b increases.",
+          "regime": "v_b near zero"
+        },
+        {
+          "expected_behavior": "The curve rises after its minimum and approaches the baseline from below, with the gap decaying as v_b**(-3).",
+          "regime": "v_b beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2bc7dacf04d691a0bb9b9064e593e22f1aa336b43075be91d5e6180b27ea5b42",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0+A*v_b/(1+k*v_b)**p",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.025,
+          0.8
+        ],
+        "p": [
+          2.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free denominator exponent tests whether the upper-range recovery is slower than the quartic law predicts while retaining a single smooth minimum.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted curve has a unique minimum at v_b = 1/(k*(p-1)), near 1.7.",
+          "regime": "Around the observed minimum"
+        },
+        {
+          "expected_behavior": "If the quartic overstates the recovery, the fitted exponent is below four and removes the systematic upper-range residual without degrading the fit near zero.",
+          "regime": "Held-out v_b near and above the upper observed limit"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "786563638a9cea40e5b4a0b629c882578a059d4588036657d06740d554975377",
+  "started_at_utc": "2026-11-30T16:39:23.604649+00:00",
+  "ended_at_utc": "2026-11-30T16:41:00.808192+00:00"
+}

@@ -1,0 +1,146 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "700b4dcf12084e809952afbb6f0a3169",
+  "run_id": "fe445806c4a79d78",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_02_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fe445806c4a79d78_c0001_s_2woufz",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "700b4dcf12084e809952afbb6f0a3169",
+      "attempt_uuid": "e504151894cd46ccab83e16e6e3e6c83",
+      "attempt_index": 1,
+      "evidence_id": "u24live_02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "7ea380bf21b336a5bbda24bab87a40abc11c67cc279253b2876b4c6d5182b575",
+      "known_usage": {
+        "input_tokens": 10544,
+        "cached_input_tokens": 0,
+        "output_tokens": 2702,
+        "scope1_v2_cost_units": 21352.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21352.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "92f9b67e12c1b7bcbd0bd15d2c1c32bf0072779ecab2af75771e09cb3d39c6bd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_02__B_Corrected_DynamicLibrary/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "675201a527b6b661357338a2b372c884b1bc528b30ca5f9ff9355b6a93acb03e",
+  "mode": "live",
+  "prompt_tokens": 10544,
+  "uncached_prompt_tokens": 10544,
+  "cached_tokens": 0,
+  "completion_tokens": 2702,
+  "total_tokens": 13246,
+  "proxy_v1_u_025c_1o": 13246,
+  "proxy_v2_u_010c_4o": 21352,
+  "scope1_v2_cost_units": 21352.0,
+  "wall_ms": 61029.47,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The sole observed batch shows a monotonic saturating response over f_0, while f_1 varies without an evident systematic effect. A saturating exponential is the simplest candidate; tanh provides a complementary smooth saturation form. Both omit an offset because the response trends toward zero at small f_0 and toward a plateau at the high end.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Generalize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          null
+        ],
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from near zero and approaches a plateau, consistent with a saturating exponential in f_0; f_1 appears not to drive the response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases monotonically with f_0 and approaches A + c0 at large f_0.",
+          "regime": "Increasing f_0 with f_1 held fixed"
+        },
+        {
+          "expected_behavior": "The response approaches c0 as f_0 approaches zero.",
+          "regime": "f_0 near zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Generalize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k1 * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          null
+        ],
+        "k1": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth saturating alternative allows the response curvature to differ from a simple exponential while retaining a finite plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases monotonically with f_0 and tends to A + c0 at large f_0.",
+          "regime": "Increasing f_0 with f_1 held fixed"
+        },
+        {
+          "expected_behavior": "The response is approximately linear in f_0 sufficiently close to zero.",
+          "regime": "f_0 near zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7ea380bf21b336a5bbda24bab87a40abc11c67cc279253b2876b4c6d5182b575",
+  "started_at_utc": "2026-11-30T17:15:59.033278+00:00",
+  "ended_at_utc": "2026-11-30T17:16:58.145659+00:00"
+}

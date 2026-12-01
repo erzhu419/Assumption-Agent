@@ -1,0 +1,245 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "098bbf09a36740de8cc0b3030b486c9a",
+  "run_id": "5e3e6b959493a38b",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "9f1e7f6581664bda24ac310a9622abb19461099a7f11e303622dca4da5431652",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5e3e6b959493a38b_c0004_g9xd1g6v",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "098bbf09a36740de8cc0b3030b486c9a",
+      "attempt_uuid": "bba355f1569f40619c6e0cbda940e7a9",
+      "attempt_index": 1,
+      "evidence_id": "u24live_01_obs_01",
+      "base_theory_sha256": "9f1e7f6581664bda24ac310a9622abb19461099a7f11e303622dca4da5431652",
+      "request_sha256": "7bf4ac4e208ef002fe608e9c03b76dab2519b2a045e4791d62bede60872fdedd",
+      "known_usage": {
+        "input_tokens": 11899,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4347,
+        "scope1_v2_cost_units": 21799.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21799.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "519ce7175d436d3fd48ac731723c72bc14eae1f9e67411337181813c866e7700",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_01__C_Explicit_Cascade/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9ea5d12db037ecbf8093283c5ff0808e02807e6ac259a40e0ae57d5183c51251",
+  "mode": "live",
+  "prompt_tokens": 11899,
+  "uncached_prompt_tokens": 3579,
+  "cached_tokens": 8320,
+  "completion_tokens": 4347,
+  "total_tokens": 16246,
+  "proxy_v1_u_025c_1o": 10006,
+  "proxy_v2_u_010c_4o": 21799,
+  "scope1_v2_cost_units": 21799.0,
+  "wall_ms": 94387.4,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_1 falls smoothly to a trough near v_b = 1.7 and then recovers, with no evident systematic variation with v_a. The validated dom_0 law has a peak near n_p = 1.68, making a shared shape plausible. The opposite signs and the low-v_b trend argue against transferring the donor unchanged: dom_1 needs a signed amplitude and likely a nonzero baseline. Test transfer first, then a fourth-power law, a free exponent, and a reusable operator. Retain the validated dom_0 fit unless a shared model passes both domains' tolerances.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9f1e7f6581664bda24ac310a9622abb19461099a7f11e303622dca4da5431652",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_3"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 attenuation law transfers to dom_1 after driver alignment. Transfer is viable only if the shared model can accommodate the reversed polarity and shifted baseline without degrading the dom_0 fit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law predicts a single minimum near v_b = 1.7 and a smooth recovery at larger v_b, with no systematic dependence on v_a.",
+          "regime": "Held-out dom_1 rows spanning both sides of the minimum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9f1e7f6581664bda24ac310a9622abb19461099a7f11e303622dca4da5431652",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * v_b / (1 + k1 * v_b)**4",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.03,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear driver attenuated by a fourth-power denominator gives a single trough with one fitted shape scale. A free offset accounts for the low-driver baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 with a finite negative slope.",
+          "regime": "v_b approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response rises from its minimum toward c0 from below. At sufficiently large v_b, the distance to c0 decays as the inverse cube of v_b.",
+          "regime": "v_b beyond the observed minimum and into the far tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9f1e7f6581664bda24ac310a9622abb19461099a7f11e303622dca4da5431652",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * v_b / (1 + k1 * v_b)**k2",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.03,
+          1.0
+        ],
+        "k2": [
+          1.5,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Freeing the attenuation exponent tests whether dom_1 needs a different tail from the fourth-power approximation while retaining one smooth trough and a fitted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For negative A, the response decreases up to v_b = 1 / (k1 * (k2 - 1)) and increases thereafter.",
+          "regime": "A sweep of v_b through the minimum at fixed v_a"
+        },
+        {
+          "expected_behavior": "The distance to the fitted baseline decays as v_b to the power 1 - k2.",
+          "regime": "v_b well above the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "9f1e7f6581664bda24ac310a9622abb19461099a7f11e303622dca4da5431652",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_attenuated_rise(k1 * v_b, k2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.03,
+          1.0
+        ],
+        "k2": [
+          1.5,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Define the normalized attenuation curve once. A driver rescaling and an affine output map let the same operator represent a positive peak in dom_0 or a negative trough in dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At a common exponent, the measurements collapse onto the same curve after rescaling each driver and removing each domain's output offset and signed amplitude. Systematic differences in the tails would reject a common exponent.",
+          "regime": "Cross-domain sweeps spanning the turnover and extending into the tail"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0)**__a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7bf4ac4e208ef002fe608e9c03b76dab2519b2a045e4791d62bede60872fdedd",
+  "started_at_utc": "2026-11-30T16:41:16.159737+00:00",
+  "ended_at_utc": "2026-11-30T16:42:47.469581+00:00"
+}

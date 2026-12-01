@@ -1,0 +1,241 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "53a81e89f2e54e26a6efc5e44af14cc2",
+  "run_id": "3d4992cb085efb0f",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_05",
+  "step_index": 5,
+  "domain": "dom_3",
+  "base_theory_sha256": "6541988d2a5c6740d438cd25fd223f60c04a607958abf8923dc03c140fd1e17b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3d4992cb085efb0f_c0006_f_uzhta1",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "53a81e89f2e54e26a6efc5e44af14cc2",
+      "attempt_uuid": "725964827a324c889540ebae6f38fbc3",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_05",
+      "base_theory_sha256": "6541988d2a5c6740d438cd25fd223f60c04a607958abf8923dc03c140fd1e17b",
+      "request_sha256": "9111f899ef6ca1b0490443134cc2dff51786435ec57097a8c0045d20e1d0a756",
+      "known_usage": {
+        "input_tokens": 13945,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1769,
+        "scope1_v2_cost_units": 13533.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13533.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "29e47f83bb39d07cb04079587038ed23dfb632e682fd69a65eee3a77d46212dd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_17__C_Explicit_Cascade/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cbc16250d4184fc32d83400d93b5392eef4fb5ed46aee8e9004c4133792c8dd",
+  "mode": "live",
+  "prompt_tokens": 13945,
+  "uncached_prompt_tokens": 5625,
+  "cached_tokens": 8320,
+  "completion_tokens": 1769,
+  "total_tokens": 15714,
+  "proxy_v1_u_025c_1o": 9474,
+  "proxy_v2_u_010c_4o": 13533,
+  "scope1_v2_cost_units": 13533.0,
+  "wall_ms": 42038.29,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_3, c_01(f_1) divided by the observed response is nearly affine in f_2 across all five rows. This is the signature predicted by dom_2's reciprocal attenuation law, whose fitted saturation rate is nearly identical to that of c_01. The portfolio tests donor transfer first, then fits the minimal local adaptation, factors the shared mechanism into a reusable concept, and finally allows a separate saturation rate. The data do not separately establish an effect of f_0 or a nonzero baseline; matched sweeps can test both without changing the earlier domain explanations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6541988d2a5c6740d438cd25fd223f60c04a607958abf8923dc03c140fd1e17b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_30"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_2 mechanism transfers to dom_3 with f_1 as the saturation driver, f_2 as the attenuator, and a domain-specific output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After dividing the response by the shared saturation curve evaluated at f_1, the reciprocal of the result is affine in f_2.",
+          "regime": "Positive f_1 and varying f_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6541988d2a5c6740d438cd25fd223f60c04a607958abf8923dc03c140fd1e17b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(f_1) / (1 + k1 * f_2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          20.0
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the validated saturation curve and fit only the output amplitude and reciprocal attenuation strength in dom_3. The observed response does not require an additive offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_2 the response tends to zero as f_1 tends to zero. At fixed positive f_1 the response decreases reciprocally as f_2 rises.",
+          "regime": "Nonnegative driver and attenuator"
+        },
+        {
+          "expected_behavior": "Changing f_0 alone leaves the response unchanged.",
+          "regime": "Matched f_1 and f_2 with varying f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6541988d2a5c6740d438cd25fd223f60c04a607958abf8923dc03c140fd1e17b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_reciprocal_sat(f_1, k1 * f_2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          20.0
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Represent reciprocal attenuation of the shared saturation curve as a reusable two-input concept. A zero second input recovers the existing one-input curve exactly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both domains reduce to scaled copies of c_01 at zero attenuation. After output normalization and rescaling the attenuator, both follow the same factor 1 / (1 + attenuator).",
+          "regime": "Compare dom_2 and dom_3 at matched driver values across multiple attenuation levels"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_reciprocal_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) / (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "6541988d2a5c6740d438cd25fd223f60c04a607958abf8923dc03c140fd1e17b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * (1 - exp(-k2 * f_1)) / (1 + k1 * f_2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          20.0
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow dom_3 to have its own saturation rate while preserving the reciprocal attenuation form. This tests whether the shared rate is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed attenuation, response starts at zero and rises concavely toward a finite plateau. The fitted rate predicts how quickly that plateau is approached.",
+          "regime": "Sweep f_1 from near zero to above the observed range at fixed f_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9111f899ef6ca1b0490443134cc2dff51786435ec57097a8c0045d20e1d0a756",
+  "started_at_utc": "2026-11-30T17:33:30.487429+00:00",
+  "ended_at_utc": "2026-11-30T17:34:10.646648+00:00"
+}

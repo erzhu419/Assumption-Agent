@@ -1,0 +1,207 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 7,
+  "call_uuid": "0b1d0c78a1934f219aa08c0c1dde3ef0",
+  "run_id": "23a44b9e16373645",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_21_obs_04",
+  "step_index": 4,
+  "domain": "dom_0",
+  "base_theory_sha256": "11a1282ab0dca62a03ba5486a37dd0a6d5fee210bbbfc121dfb650c65f4bb532",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_23a44b9e16373645_c0007_y3dw81iv",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0b1d0c78a1934f219aa08c0c1dde3ef0",
+      "attempt_uuid": "e07fe844a381481bb33dc989c912b1e6",
+      "attempt_index": 1,
+      "evidence_id": "u24live_21_obs_04",
+      "base_theory_sha256": "11a1282ab0dca62a03ba5486a37dd0a6d5fee210bbbfc121dfb650c65f4bb532",
+      "request_sha256": "aff1235f4d85f56c0d8a8df941c02e8abdab3153e75261592b22024879c706cb",
+      "known_usage": {
+        "input_tokens": 15568,
+        "cached_input_tokens": 8320,
+        "output_tokens": 8557,
+        "scope1_v2_cost_units": 42308.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 42308.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "59f1f8e840e61a4b893f8c2b210b5b77eba94b6147dfe413e4cbf65d295158d1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_21__D_Full_Dialectical_Retrospective/c0007_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ce351567d540f15b3f33538c55b78bf348166819da7b568d44938de3f4379bfd",
+  "mode": "live",
+  "prompt_tokens": 15568,
+  "uncached_prompt_tokens": 7248,
+  "cached_tokens": 8320,
+  "completion_tokens": 8557,
+  "total_tokens": 24125,
+  "proxy_v1_u_025c_1o": 17885,
+  "proxy_v2_u_010c_4o": 42308,
+  "scope1_v2_cost_units": 42308.0,
+  "wall_ms": 198951.64,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, the early response is nearly proportional to d_m. The wider batch peaks around d_m = 1.3\u20131.4 and then declines smoothly to about 0.73 at the largest observed d_m. This favors a smooth zero-intercept law over a guarded split, and the wide batch shows no clear dependence on d_n. The candidates test a fixed power-law tail, a fitted power-law tail, and exponential attenuation. Dom_1 is compatible with the same low-driver limit after scaling, but its narrow range does not test the turnover. Leave that transfer unverified and retain the validated c_01 instances in dom_2 and dom_3.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "11a1282ab0dca62a03ba5486a37dd0a6d5fee210bbbfc121dfb650c65f4bb532",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m / (1 + k1 * d_m)**4",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single turnover law can replace the narrow-range linear fit: the response is approximately proportional to d_m near zero and declines after one peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with initial slope A and has no systematic dependence on d_n.",
+          "regime": "Positive d_m near zero"
+        },
+        {
+          "expected_behavior": "There is exactly one maximum at d_m = 1/(3*k1), followed by a decline that approaches an inverse cube at large d_m.",
+          "regime": "Across and beyond the observed turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "11a1282ab0dca62a03ba5486a37dd0a6d5fee210bbbfc121dfb650c65f4bb532",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m / (1 + k1 * d_m)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          3.0
+        ],
+        "p": [
+          1.1,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two batches share a smooth turnover law, but the data may favor a decay exponent other than four.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both batches follow the same curve, with a single maximum at d_m = 1/(k1*(p-1)).",
+          "regime": "From the original low-driver range through the turnover"
+        },
+        {
+          "expected_behavior": "The log-log slope approaches 1-p rather than continuing to steepen.",
+          "regime": "Positive d_m well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "11a1282ab0dca62a03ba5486a37dd0a6d5fee210bbbfc121dfb650c65f4bb532",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * d_m * exp(-k1 * d_m) / (1 + k2 * d_m + k3 * d_m**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          2.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ],
+        "k3": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Quadratic saturation combined with exponential attenuation gives the peak and the declining tail more independent curvature without adding an offset or a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response divided by d_m tends to A near zero, and intermediate positive d_m values follow a smooth rise into the observed peak.",
+          "regime": "Near zero and in the gap between the two batches"
+        },
+        {
+          "expected_behavior": "If k1 and k3 fit to positive values, log(y*d_m) approaches a straight line with slope -k1, distinguishing this tail from a pure power law.",
+          "regime": "Positive d_m past the observed declining tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "aff1235f4d85f56c0d8a8df941c02e8abdab3153e75261592b22024879c706cb",
+  "started_at_utc": "2026-11-30T16:49:39.790801+00:00",
+  "ended_at_utc": "2026-11-30T16:52:53.726952+00:00"
+}

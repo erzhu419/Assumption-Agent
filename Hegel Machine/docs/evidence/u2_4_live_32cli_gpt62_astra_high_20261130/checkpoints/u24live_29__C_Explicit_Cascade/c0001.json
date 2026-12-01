@@ -1,0 +1,133 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "e5093593ddef4a82afa62b4c6a23a6c0",
+  "run_id": "04d265097131bc16",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_29_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_04d265097131bc16_c0001_tu0iv9ap",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e5093593ddef4a82afa62b4c6a23a6c0",
+      "attempt_uuid": "33582a1d8a0449b2b483e4780acc13d1",
+      "attempt_index": 1,
+      "evidence_id": "u24live_29_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "db80454bb600ea525141d3da4766a71b04d188e76e36bf067e9af7ac74364510",
+      "known_usage": {
+        "input_tokens": 10249,
+        "cached_input_tokens": 8448,
+        "output_tokens": 536,
+        "scope1_v2_cost_units": 4789.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 4789.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e9813abac4189a8a83b53e4f182285b3a4597bb47a021cb32851ce6b4ca68564",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_29__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4fba697052e4033cded734680814a5ed6bd1308fc1b2596d25a0175e17463be3",
+  "mode": "live",
+  "prompt_tokens": 10249,
+  "uncached_prompt_tokens": 1801,
+  "cached_tokens": 8448,
+  "completion_tokens": 536,
+  "total_tokens": 10785,
+  "proxy_v1_u_025c_1o": 4449,
+  "proxy_v2_u_010c_4o": 4789,
+  "scope1_v2_cost_units": 4789.8,
+  "wall_ms": 25191.77,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises nearly linearly with n_p despite fluctuations in n_q. The ratio y/n_p falls from about 2.63 at the lowest n_p to 2.18 at the highest, favoring a small positive intercept over strict proportionality. Measurements near zero would distinguish the two laws.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": -1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response to n_p alone may suffice at the stated RMSE tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "As n_p approaches zero with n_q fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": -1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant positive offset accounts for the systematic departure from proportionality without requiring an n_q term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline rather than zero.",
+          "regime": "As n_p approaches zero with n_q fixed"
+        },
+        {
+          "expected_behavior": "Changing n_q does not systematically shift the mean response.",
+          "regime": "At fixed n_p as n_q varies across its observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "db80454bb600ea525141d3da4766a71b04d188e76e36bf067e9af7ac74364510",
+  "started_at_utc": "2026-11-30T17:04:05.721429+00:00",
+  "ended_at_utc": "2026-11-30T17:04:30.072277+00:00"
+}

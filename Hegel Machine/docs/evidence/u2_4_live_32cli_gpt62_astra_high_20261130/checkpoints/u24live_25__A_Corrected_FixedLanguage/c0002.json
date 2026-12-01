@@ -1,0 +1,133 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "033a62437cad41d8a6b6e03f6f0d28d0",
+  "run_id": "bf59c261d4024f11",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_25_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "cf4e0bdfcbc68378796e91b1463006fe7b192bcaa3a07bfcb617140663a09539",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bf59c261d4024f11_c0002_rwrtlh2t",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "033a62437cad41d8a6b6e03f6f0d28d0",
+      "attempt_uuid": "54afa28911c9469a867b9c467a30a656",
+      "attempt_index": 1,
+      "evidence_id": "u24live_25_obs_01",
+      "base_theory_sha256": "cf4e0bdfcbc68378796e91b1463006fe7b192bcaa3a07bfcb617140663a09539",
+      "request_sha256": "011cc4d1a879bb0f562dad1e4fc1a82c96f40e22d0295f1cfd22a3235f44e1a6",
+      "known_usage": {
+        "input_tokens": 11067,
+        "cached_input_tokens": 7680,
+        "output_tokens": 710,
+        "scope1_v2_cost_units": 6995.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 6995.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4efc505973801b261f30bb12704d2675bcda90877064c6e73b2319aa5a557bed",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_25__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4829e6e59fa3c26d5cfbbb8e5a36453337447522c936daabb1cece544ad4b24d",
+  "mode": "live",
+  "prompt_tokens": 11067,
+  "uncached_prompt_tokens": 3387,
+  "cached_tokens": 7680,
+  "completion_tokens": 710,
+  "total_tokens": 11777,
+  "proxy_v1_u_025c_1o": 6017,
+  "proxy_v2_u_010c_4o": 6995,
+  "scope1_v2_cost_units": 6995.0,
+  "wall_ms": 26334.12,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near a driver value of 1.41, each domain reaches about 62% of its own plateau despite the different plateau heights. This supports testing a shared rate rather than identical raw responses. In dom_1, the rise from near zero to saturation tracks m_1 while m_0 fluctuates.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cf4e0bdfcbc68378796e91b1463006fe7b192bcaa3a07bfcb617140663a09539",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The donor law transfers with m_1 in the role of d_m and a domain-specific plateau. A common rate k should suffice.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At matched driver values, the two responses divided by their respective plateaus follow the same curve within observational scatter.",
+          "regime": "Overlapping positive ranges of m_1 and d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "cf4e0bdfcbc68378796e91b1463006fe7b192bcaa3a07bfcb617140663a09539",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k*m_1**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the donor calibration cannot transfer, the same functional form with independently fitted amplitude and rate explains dom_1 without an offset or an m_0 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling m_1 approximately quadruples the mean response.",
+          "regime": "Small positive m_1 with k*m_1**2 much less than one"
+        },
+        {
+          "expected_behavior": "The logarithm of the mean response's gap below A falls linearly with m_1 squared, with slope -k.",
+          "regime": "Approach to saturation while the gap remains measurable"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "011cc4d1a879bb0f562dad1e4fc1a82c96f40e22d0295f1cfd22a3235f44e1a6",
+  "started_at_utc": "2026-11-30T17:02:34.696974+00:00",
+  "ended_at_utc": "2026-11-30T17:03:00.195850+00:00"
+}

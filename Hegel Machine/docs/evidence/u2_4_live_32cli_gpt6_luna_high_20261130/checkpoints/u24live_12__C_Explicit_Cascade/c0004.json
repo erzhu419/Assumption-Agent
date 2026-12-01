@@ -1,0 +1,143 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "6981491fd7624ebc9431ade840d396e3",
+  "run_id": "06825a663f59c5d5",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "499e1301672567d6192801bff6ad1748d86b371e67599540a43baf79ff26ec32",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_06825a663f59c5d5_c0004_okl5uc_s",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6981491fd7624ebc9431ade840d396e3",
+      "attempt_uuid": "7578bd4b536c4fddbbb2ef24fe414886",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_03",
+      "base_theory_sha256": "499e1301672567d6192801bff6ad1748d86b371e67599540a43baf79ff26ec32",
+      "request_sha256": "8bebe786fe0527cd6e65d6b4f103bd49bc6e27d8558f06916918929b2ddaf7c7",
+      "known_usage": {
+        "input_tokens": 12397,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2394,
+        "scope1_v2_cost_units": 14830.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14830.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6e5e070415032c2d741ddb487b5e4329c704df741c9718059405c9f1591fd7b5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_12__C_Explicit_Cascade/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b49b4213d8f68758384890252bbad999981c95547cabc7713b95ac15f3d2a20a",
+  "mode": "live",
+  "prompt_tokens": 12397,
+  "uncached_prompt_tokens": 4461,
+  "cached_tokens": 7936,
+  "completion_tokens": 2394,
+  "total_tokens": 14791,
+  "proxy_v1_u_025c_1o": 8839,
+  "proxy_v2_u_010c_4o": 14830,
+  "scope1_v2_cost_units": 14830.6,
+  "wall_ms": 49300.96,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain has only five observations, so its mechanism is underdetermined. The lower-complexity affine interaction is a parsimonious first hypothesis; a quadratic surface is a flexible alternative if the simpler form cannot satisfy the host's pointwise tolerance. Neither the donor law nor the unresolved historical domains are assumed to share this mechanism.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "499e1301672567d6192801bff6ad1748d86b371e67599540a43baf79ff26ec32",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * n_q + B * n_r + C * n_q * n_r + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": -1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, the response depends on n_q and n_r through an affine interaction; n_p contributes no systematic effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_q, changing n_p alone does not systematically change the response.",
+          "regime": "Within the observed n_p range"
+        },
+        {
+          "expected_behavior": "The response is affine in n_q, n_r, and their product, with a constant offset.",
+          "regime": "Within the observed n_q and n_r ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "499e1301672567d6192801bff6ad1748d86b371e67599540a43baf79ff26ec32",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * n_q + B * n_r + C * n_q**2 + D * n_q * n_r + E",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": -1000000
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic response surface in n_q and n_r captures the dom_3 observations; n_p contributes no systematic effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_q and n_r, changing n_p alone does not systematically change the response.",
+          "regime": "Within the observed n_p range"
+        },
+        {
+          "expected_behavior": "The response may curve with n_q and vary with n_r through an interaction.",
+          "regime": "Within the observed n_q and n_r ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8bebe786fe0527cd6e65d6b4f103bd49bc6e27d8558f06916918929b2ddaf7c7",
+  "started_at_utc": "2026-11-30T17:20:20.206648+00:00",
+  "ended_at_utc": "2026-11-30T17:21:07.194150+00:00"
+}

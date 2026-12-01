@@ -1,0 +1,139 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "11e3d09490284a5885c6be7efd8fcea3",
+  "run_id": "48c6bca87167c757",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_20_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "daf11227d96edbc8b48d88014315be09c607f2a45cc187da2352d415e4b455bf",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_48c6bca87167c757_c0003_k660vwsv",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "11e3d09490284a5885c6be7efd8fcea3",
+      "attempt_uuid": "8cd6e0ac629b4fd99846f612dd5a986d",
+      "attempt_index": 1,
+      "evidence_id": "u24live_20_obs_02",
+      "base_theory_sha256": "daf11227d96edbc8b48d88014315be09c607f2a45cc187da2352d415e4b455bf",
+      "request_sha256": "35539a2cef96841cc9c2dfdebb7b548dc0698a8ed4e3a4fa5dbd4fe57c368771",
+      "known_usage": {
+        "input_tokens": 11946,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1453,
+        "scope1_v2_cost_units": 10615.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10615.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dcbcec86871c7f6cc27bb8b4a29722b36f0085d9203dc409dcd6646274b16d0b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_20__B_Corrected_DynamicLibrary/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "13b14935d82e12e5e97485b5dbb6a925ac27e6c005860a11417e575b082e439e",
+  "mode": "live",
+  "prompt_tokens": 11946,
+  "uncached_prompt_tokens": 4010,
+  "cached_tokens": 7936,
+  "completion_tokens": 1453,
+  "total_tokens": 13399,
+  "proxy_v1_u_025c_1o": 7447,
+  "proxy_v2_u_010c_4o": 10615,
+  "scope1_v2_cost_units": 10615.6,
+  "wall_ms": 32191.27,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain has no active node. Its response tracks f_0, but rows with similar f_0 show systematic variation with f_1, consistent with a slope-modifying interaction. The parsimonious bilinear form predicts a zero response as f_0 approaches zero; the offset variant is included only if needed to meet the host's tolerance.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "daf11227d96edbc8b48d88014315be09c607f2a45cc187da2352d415e4b455bf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * f_0 + B * f_0 * f_1",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, the response is the small driver f_0 modulated by f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_1, y varies linearly with f_0; the slope changes linearly with f_1.",
+          "regime": "For nonnegative f_0 across the observed range and f_1 in the observed range."
+        },
+        {
+          "expected_behavior": "As f_0 approaches zero, y approaches zero.",
+          "regime": "Near f_0 = 0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "daf11227d96edbc8b48d88014315be09c607f2a45cc187da2352d415e4b455bf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * f_0 + B * f_0 * f_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, the response is the small driver f_0 modulated by f_1, with a possible baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_1, y varies linearly with f_0; the slope changes linearly with f_1.",
+          "regime": "For nonnegative f_0 across the observed range and f_1 in the observed range."
+        },
+        {
+          "expected_behavior": "Extrapolation to f_0 = 0 yields the fitted baseline c0.",
+          "regime": "Near f_0 = 0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "35539a2cef96841cc9c2dfdebb7b548dc0698a8ed4e3a4fa5dbd4fe57c368771",
+  "started_at_utc": "2026-11-30T17:21:25.272495+00:00",
+  "ended_at_utc": "2026-11-30T17:21:56.320595+00:00"
+}

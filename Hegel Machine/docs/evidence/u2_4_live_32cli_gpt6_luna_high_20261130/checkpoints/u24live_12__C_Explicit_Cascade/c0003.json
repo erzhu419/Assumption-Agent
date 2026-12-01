@@ -1,0 +1,183 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "c6036b6ecd45485da82f714fb6ea0a9f",
+  "run_id": "06825a663f59c5d5",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_12_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "499e1301672567d6192801bff6ad1748d86b371e67599540a43baf79ff26ec32",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_06825a663f59c5d5_c0003_8zh8dlub",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c6036b6ecd45485da82f714fb6ea0a9f",
+      "attempt_uuid": "b0016bcea1dd4749a0d5e01c81c3ef90",
+      "attempt_index": 1,
+      "evidence_id": "u24live_12_obs_02",
+      "base_theory_sha256": "499e1301672567d6192801bff6ad1748d86b371e67599540a43baf79ff26ec32",
+      "request_sha256": "c3508ae11ba4375debc1409bb735cd5ea3b5bfa25bcf8298359dd2b9ede62b84",
+      "known_usage": {
+        "input_tokens": 12615,
+        "cached_input_tokens": 7936,
+        "output_tokens": 2878,
+        "scope1_v2_cost_units": 16984.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16984.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f5516dd694e4dae03a25c0deea9c7c4596e716b43ad1835f6d3939a6ce50c4db",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_luna_high_20261130/raw_events/u24live_12__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2ef530330355122d2756ec643e38d0ebd6afaaf0c4714c30635b09c14df4c11d",
+  "mode": "live",
+  "prompt_tokens": 12615,
+  "uncached_prompt_tokens": 4679,
+  "cached_tokens": 7936,
+  "completion_tokens": 2878,
+  "total_tokens": 15493,
+  "proxy_v1_u_025c_1o": 9541,
+  "proxy_v2_u_010c_4o": 16984,
+  "scope1_v2_cost_units": 16984.6,
+  "wall_ms": 58824.62,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new domain is unmodeled, while its response varies systematically with both observed features. The donor's smooth peaked response shape is a plausible form for the h_0 contribution; the additive h_1 term allows an independently testable effect. The offset-free candidate is most parsimonious, with a baseline term included only as a more general alternative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "499e1301672567d6192801bff6ad1748d86b371e67599540a43baf79ff26ec32",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * h_0)) * exp(-k2 * h_0) + B * h_1",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          null,
+          null
+        ],
+        "k1": [
+          0.1,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a saturating-rise/exponential-decline dependence on h_0 with an additive linear effect of h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed h_1, the h_0 contribution rises from near zero, peaks, then declines smoothly.",
+          "regime": "h_0 increases across the observed nonnegative range"
+        },
+        {
+          "expected_behavior": "At fixed h_0, increasing h_1 changes the response linearly.",
+          "regime": "h_1 varies within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "499e1301672567d6192801bff6ad1748d86b371e67599540a43baf79ff26ec32",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * h_0)) * exp(-k2 * h_0) + B * h_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          null,
+          null
+        ],
+        "c0": [
+          null,
+          null
+        ],
+        "k1": [
+          0.1,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response combines a saturating-rise/exponential-decline dependence on h_0 with an additive linear effect of h_1 and a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed h_1, the h_0 contribution rises from a baseline, peaks, then declines smoothly.",
+          "regime": "h_0 increases across the observed nonnegative range"
+        },
+        {
+          "expected_behavior": "At fixed h_0, increasing h_1 changes the response linearly.",
+          "regime": "h_1 varies within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c3508ae11ba4375debc1409bb735cd5ea3b5bfa25bcf8298359dd2b9ede62b84",
+  "started_at_utc": "2026-11-30T17:19:22.932025+00:00",
+  "ended_at_utc": "2026-11-30T17:20:19.481943+00:00"
+}

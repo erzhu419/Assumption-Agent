@@ -1,0 +1,154 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "d98bf8242cb448b597977ee7a40f6e89",
+  "run_id": "819c6be87b3d3fe0",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_03_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "42d5994b9b517c30500cad9b8eec0409d672dbadd77a28e16865fc7e2391291d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_819c6be87b3d3fe0_c0002_igm5pq0e",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d98bf8242cb448b597977ee7a40f6e89",
+      "attempt_uuid": "aba20dbca67b4e799acfc769c595ceec",
+      "attempt_index": 1,
+      "evidence_id": "u24live_03_obs_01",
+      "base_theory_sha256": "42d5994b9b517c30500cad9b8eec0409d672dbadd77a28e16865fc7e2391291d",
+      "request_sha256": "c3c3d0a45135fc89f940c84d0b96f8594976e6de92a8454a7253aee15c223337",
+      "known_usage": {
+        "input_tokens": 11886,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1809,
+        "scope1_v2_cost_units": 11634.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11634.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1195e16fc82a2baed2a5ca0257558f61a0d5fba69fcc471179758e66c6421104",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_03__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "aafde35842a6324ff829aca3e0f8a1581601d0eec9ae2bb2729f0e05e6c0075c",
+  "mode": "live",
+  "prompt_tokens": 11886,
+  "uncached_prompt_tokens": 3566,
+  "cached_tokens": 8320,
+  "completion_tokens": 1809,
+  "total_tokens": 13695,
+  "proxy_v1_u_025c_1o": 7455,
+  "proxy_v2_u_010c_4o": 11634,
+  "scope1_v2_cost_units": 11634.0,
+  "wall_ms": 51545.5,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises smoothly from negative values near zero input to a plateau, with q_n as the apparent driver. The validated dom_0 law has the same squared-exponential shape in b_u but a different output range. Test donor transfer first, then make the shared shape explicit with domain-specific calibration. A positive-amplitude, zero-offset law cannot account for the negative low-input observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "42d5994b9b517c30500cad9b8eec0409d672dbadd77a28e16865fc7e2391291d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test transfer from dom_0 with q_n taking the driver role of b_u. The two domains have compatible saturation shapes, but sharing the raw output coefficients without calibration would not explain the negative low-input response in dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After input-scale and affine output calibration, both domains follow the same squared-exponential saturation curve.",
+          "regime": "Matched driver sweeps across dom_0 and dom_1"
+        },
+        {
+          "expected_behavior": "Varying q_m at fixed q_n produces no systematic change in the response.",
+          "regime": "Independent variation of q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "42d5994b9b517c30500cad9b8eec0409d672dbadd77a28e16865fc7e2391291d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_squared_exp_saturation(k1 * q_n) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor out a unit-plateau squared-exponential response. The validated dom_0 law already has this form with zero offset and a rescaled b_u; dom_1 uses q_n and requires a fitted offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0, with zero initial slope and a leading quadratic increase above the baseline.",
+          "regime": "q_n approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A from below. The log of the remaining plateau gap is linear in q_n squared.",
+          "regime": "Positive q_n extending into the plateau"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_squared_exp_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-(__a0**2))",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c3c3d0a45135fc89f940c84d0b96f8594976e6de92a8454a7253aee15c223337",
+  "started_at_utc": "2026-11-30T15:19:58.114714+00:00",
+  "ended_at_utc": "2026-11-30T15:20:48.907360+00:00"
+}

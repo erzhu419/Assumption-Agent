@@ -1,0 +1,151 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b53c0fdf18fa43f4b5fdf4c1ab5b8a79",
+  "run_id": "e90da41046c6f1e4",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e90da41046c6f1e4_c0001_6mzuo13j",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b53c0fdf18fa43f4b5fdf4c1ab5b8a79",
+      "attempt_uuid": "40c07b0b547f48f2b6ed6184a23c3588",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "8e3a7a1aad50a8e7931b18faa771a0089fc9f44538a4b134cc2f78d0676dc59a",
+      "known_usage": {
+        "input_tokens": 10715,
+        "cached_input_tokens": 0,
+        "output_tokens": 1164,
+        "scope1_v2_cost_units": 15371.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15371.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3fb8bccc811c121bef49f721f9d1945e18951a3a6b97e8b48fac84e1c97492c7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_14__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c761a61960c61ef8cd9986078801ed702029c8615f1168a388f4c31b42374b5a",
+  "mode": "live",
+  "prompt_tokens": 10715,
+  "uncached_prompt_tokens": 10715,
+  "cached_tokens": 0,
+  "completion_tokens": 1164,
+  "total_tokens": 11879,
+  "proxy_v1_u_025c_1o": 11879,
+  "proxy_v2_u_010c_4o": 15371,
+  "scope1_v2_cost_units": 15371.0,
+  "wall_ms": 60592.45,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The shape suggests square-root saturation: (k_a/y)**2 is approximately affine in k_a**2. For example, the transformed values are about 0.091, 0.140, 0.360 and 1.859 at k_a of 0.136, 0.655, 1.489 and 3.786, respectively. This relation yields the first candidate directly. The second relaxes only the unmeasured zero-input baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*k_a/sqrt(1+B*k_a**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises linearly near zero and approaches a finite plateau as k_a increases, without a k_b term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling k_a approximately doubles the response, regardless of k_b.",
+          "regime": "Small positive k_a with B*k_a**2 much less than one"
+        },
+        {
+          "expected_behavior": "The gap below the plateau A/sqrt(B) decreases approximately as 1/k_a**2.",
+          "regime": "Large positive k_a with B*k_a**2 much greater than one"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*k_a/sqrt(1+B*k_a**2)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "B"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation law may include a constant baseline, since the response was not measured at k_a = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0, independently of k_b.",
+          "regime": "k_a approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A/sqrt(B), with an inverse-square gap.",
+          "regime": "Large positive k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8e3a7a1aad50a8e7931b18faa771a0089fc9f44538a4b134cc2f78d0676dc59a",
+  "started_at_utc": "2026-11-30T16:54:47.890879+00:00",
+  "ended_at_utc": "2026-11-30T16:55:46.884979+00:00"
+}

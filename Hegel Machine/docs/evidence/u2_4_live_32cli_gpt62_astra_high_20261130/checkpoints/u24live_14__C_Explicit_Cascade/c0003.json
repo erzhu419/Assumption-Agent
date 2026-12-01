@@ -1,0 +1,161 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "d0ba5843ea46412d81a8c9ed7b943dd9",
+  "run_id": "e90da41046c6f1e4",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "2e0a81eb1347acd1397ddb142b93ac5db844020ca58cfa49298d10f44e570a4d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e90da41046c6f1e4_c0003_fxhbr8cb",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d0ba5843ea46412d81a8c9ed7b943dd9",
+      "attempt_uuid": "a0182f2902a3422b9db2db23e4479b5b",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_02",
+      "base_theory_sha256": "2e0a81eb1347acd1397ddb142b93ac5db844020ca58cfa49298d10f44e570a4d",
+      "request_sha256": "396d5764cc4b0cbe9f6b90ce85c96d4308a9f624ed76e820a9974bfff28a5bbf",
+      "known_usage": {
+        "input_tokens": 13450,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1248,
+        "scope1_v2_cost_units": 10838.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10838.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "54d10164678eeb9cb0de3bb3eda4d7d71bef24dcddb392290d70097fc2a6151e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_14__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "acdb0caa089c1cc41802f9d723034939850c91e99b89051d7f14ccc64c6cc2c6",
+  "mode": "live",
+  "prompt_tokens": 13450,
+  "uncached_prompt_tokens": 5002,
+  "cached_tokens": 8448,
+  "completion_tokens": 1248,
+  "total_tokens": 14698,
+  "proxy_v1_u_025c_1o": 8362,
+  "proxy_v2_u_010c_4o": 10838,
+  "scope1_v2_cost_units": 10838.8,
+  "wall_ms": 86875.92,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near m_0 = 3.05, the output changes from 5.25 to 8.28 as m_1 changes from 0.76 to 2.00, ruling out direct reuse of a one-input donor. Dividing by c_01(m_0) reveals an approximately affine dependence on m_1 across the sweep. An affine gain therefore explains the new variation without changing the saturation curve already validated in dom_0 and dom_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2e0a81eb1347acd1397ddb142b93ac5db844020ca58cfa49298d10f44e570a4d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * m_1) * c_01(m_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, m_0 follows the validated saturation law, while m_1 changes its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The output difference divided by c_01(m_0) is constant across positive m_0.",
+          "regime": "Two fixed m_1 levels compared at the same m_0"
+        },
+        {
+          "expected_behavior": "The output tends to zero at both m_1 levels, rather than retaining an m_1-dependent offset.",
+          "regime": "m_0 approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "2e0a81eb1347acd1397ddb142b93ac5db844020ca58cfa49298d10f44e570a4d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c_modulated_sat(m_0, m_1)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same law can be represented as a reusable two-input concept: its first input controls saturation and its second controls gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The saturation plateau changes affinely with the second input, but the first-input value at half the plateau does not change.",
+          "regime": "Sweep the first input at several fixed second-input levels"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_modulated_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(p2 + p3 * __a1) * c_01(__a0)",
+        "parameter_names": [
+          "p2",
+          "p3"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "396d5764cc4b0cbe9f6b90ce85c96d4308a9f624ed76e820a9974bfff28a5bbf",
+  "started_at_utc": "2026-11-30T16:56:28.398172+00:00",
+  "ended_at_utc": "2026-11-30T16:57:52.376425+00:00"
+}

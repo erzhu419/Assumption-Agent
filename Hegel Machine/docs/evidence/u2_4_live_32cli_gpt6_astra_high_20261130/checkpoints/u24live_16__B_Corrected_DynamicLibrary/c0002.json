@@ -1,0 +1,193 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "e086e4dbee654c57839c6fcc1a82c482",
+  "run_id": "99f748ca47dab316",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_16_obs_01",
+  "step_index": 1,
+  "domain": "dom_0",
+  "base_theory_sha256": "f1cc2040130f39b12d20f276097595eca8eb032e48c5481a1f9936107b7a0e88",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_99f748ca47dab316_c0002_03fwdb6j",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e086e4dbee654c57839c6fcc1a82c482",
+      "attempt_uuid": "3988f12467e048a8a6d992cc00c3ee87",
+      "attempt_index": 1,
+      "evidence_id": "u24live_16_obs_01",
+      "base_theory_sha256": "f1cc2040130f39b12d20f276097595eca8eb032e48c5481a1f9936107b7a0e88",
+      "request_sha256": "65c7d6db9044f40618518afc80dd4b39518254c4eafb1d93bfc34425781d13c2",
+      "known_usage": {
+        "input_tokens": 10097,
+        "cached_input_tokens": 7936,
+        "output_tokens": 1355,
+        "scope1_v2_cost_units": 8374.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 8374.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3098b62d2a1afc5ac699ebca12c584453c276792b22ffd7daa643b7f323ab35a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_16__B_Corrected_DynamicLibrary/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d05df2b50840ef8d0d92a9dcb14f25c905ba2fb6093152f7282f3cc7208e505a",
+  "mode": "live",
+  "prompt_tokens": 10097,
+  "uncached_prompt_tokens": 2161,
+  "cached_tokens": 7936,
+  "completion_tokens": 1355,
+  "total_tokens": 11452,
+  "proxy_v1_u_025c_1o": 5500,
+  "proxy_v2_u_010c_4o": 8374,
+  "scope1_v2_cost_units": 8374.6,
+  "wall_ms": 39484.55,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The driver extends beyond the historical range, revealing smoothly declining slopes rather than a sharp boundary. Saturation can explain the earlier linear approximation and current curvature with one law. The low-driver observations support testing a zero baseline first; an offset remains an explicitly penalized alternative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f1cc2040130f39b12d20f276097595eca8eb032e48c5481a1f9936107b7a0e88",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth saturating exponential explains both the earlier approximately linear regime and the newly observed curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero with finite positive initial slope.",
+          "regime": "c_0 approaches zero"
+        },
+        {
+          "expected_behavior": "Response increases with decreasing slope and approaches A.",
+          "regime": "Increasing positive c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f1cc2040130f39b12d20f276097595eca8eb032e48c5481a1f9936107b7a0e88",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_0 / (1 + k1 * c_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rational saturation law is an alternative smooth explanation spanning both batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches zero linearly.",
+          "regime": "c_0 approaches zero"
+        },
+        {
+          "expected_behavior": "Response approaches A / k1 algebraically rather than exponentially.",
+          "regime": "Large positive c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "f1cc2040130f39b12d20f276097595eca8eb032e48c5481a1f9936107b7a0e88",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_0_1"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * c_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a baseline only if the zero-baseline exponential cannot explain the full history adequately.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response approaches c0.",
+          "regime": "c_0 approaches zero"
+        },
+        {
+          "expected_behavior": "Response approaches A + c0 with exponentially decreasing slope.",
+          "regime": "Large positive c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "65c7d6db9044f40618518afc80dd4b39518254c4eafb1d93bfc34425781d13c2",
+  "started_at_utc": "2026-11-30T17:43:52.841030+00:00",
+  "ended_at_utc": "2026-11-30T17:44:31.294604+00:00"
+}

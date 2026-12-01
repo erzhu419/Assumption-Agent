@@ -1,0 +1,164 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "42fdb3d4680c485cb0d05dc39a5c6151",
+  "run_id": "e437251049dfea00",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "175d204fe31b9cad70afccbab0367321367f23ef113c4940d27dec7e226b4b5a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e437251049dfea00_c0005_a1f4t39l",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "42fdb3d4680c485cb0d05dc39a5c6151",
+      "attempt_uuid": "92563203400948ffb3ed71999e2c6ae1",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_04",
+      "base_theory_sha256": "175d204fe31b9cad70afccbab0367321367f23ef113c4940d27dec7e226b4b5a",
+      "request_sha256": "468f475faf0eb89fa4230cbf72f8f62a80144b8340cd89a67a6958aa7b51a733",
+      "known_usage": {
+        "input_tokens": 14319,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1711,
+        "scope1_v2_cost_units": 13559.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13559.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a0264a48cbc4d9bb5ac17b96af525f7ff5b1da249b40b741e030d9415eccdef2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_14__B_Corrected_DynamicLibrary/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2efc6cc0a0aea29c05a23d6b26a0792edc97734f2c640f9469a568be59346e0e",
+  "mode": "live",
+  "prompt_tokens": 14319,
+  "uncached_prompt_tokens": 5871,
+  "cached_tokens": 8448,
+  "completion_tokens": 1711,
+  "total_tokens": 16030,
+  "proxy_v1_u_025c_1o": 9694,
+  "proxy_v2_u_010c_4o": 13559,
+  "scope1_v2_cost_units": 13559.8,
+  "wall_ms": 52336.94,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Normalizing by c_01 separates the driver response from the second input. In dom_2, y/c_01(m_0) rises from about 1.4 at m_1 near 0.2 to about 3.1 at m_1 near 2.1, consistent with the existing multiplicative gain. In dom_4 it is the inverse ratio, c_01(q_m)/y, that is nearly linear: it rises from 0.99 at q_n = 0.3 to 2.01 at q_n = 2, with the three intermediate points following the same line. Its slope-to-intercept ratio is about 0.74, close enough to the active gain coefficient to test reuse before fitting a separate coefficient. Direct positive-gain transfer to dom_4 would predict the wrong direction.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "175d204fe31b9cad70afccbab0367321367f23ef113c4940d27dec7e226b4b5a",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_c_dom_3_11"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 batch is consistent with the dom_3 gain law, with m_0 as the saturating driver and m_1 as the gain input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_0, y increases linearly with m_1; dividing y by c_gain_sat(m_0, m_1) leaves a constant across rows.",
+          "regime": "Positive m_0 over the historical dom_2 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "175d204fe31b9cad70afccbab0367321367f23ef113c4940d27dec7e226b4b5a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(q_m) / c_gain_sat(1, q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4 the second input divides the saturating response by the gain factor that multiplies it in dom_3. Evaluating c_gain_sat at a fixed first input isolates that factor up to a constant.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "c_01(q_m)/y increases linearly with q_n, and its slope divided by its intercept equals the gain coefficient in c_gain_sat.",
+          "regime": "Positive q_m with q_n varied independently"
+        },
+        {
+          "expected_behavior": "The response approaches zero as q_m approaches zero and reaches a lower plateau at larger q_n.",
+          "regime": "Driver sweeps at fixed nonnegative q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "175d204fe31b9cad70afccbab0367321367f23ef113c4940d27dec7e226b4b5a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(q_m) / (1 + k1 * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The reciprocal gain in dom_4 may have a domain-specific coefficient while retaining the validated driver curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "c_01(q_m)/y lies on a single increasing straight line in q_n regardless of q_m; the slope-to-intercept ratio need not match dom_3.",
+          "regime": "Crossed measurements at positive q_m and nonnegative q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "468f475faf0eb89fa4230cbf72f8f62a80144b8340cd89a67a6958aa7b51a733",
+  "started_at_utc": "2026-11-30T16:59:20.001514+00:00",
+  "ended_at_utc": "2026-11-30T17:00:11.230084+00:00"
+}

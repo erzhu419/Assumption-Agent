@@ -1,0 +1,250 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "dce7c8dcf66442f7a6a207b3b281933e",
+  "run_id": "e9a66a67876731a1",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_05",
+  "step_index": 5,
+  "domain": "dom_3",
+  "base_theory_sha256": "b35c410ea25f11dc5edf998086eab9dccda454c6c08b62cf611e7a35f53d0208",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e9a66a67876731a1_c0006_pdohm6iv",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dce7c8dcf66442f7a6a207b3b281933e",
+      "attempt_uuid": "ec1f4d3f88c549418c9f5875bd43e934",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_05",
+      "base_theory_sha256": "b35c410ea25f11dc5edf998086eab9dccda454c6c08b62cf611e7a35f53d0208",
+      "request_sha256": "91be077dc92ea732e25fd5e4c3bdcadf4bd4c37dc7b7fd32c8408d09f4400538",
+      "known_usage": {
+        "input_tokens": 13928,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3362,
+        "scope1_v2_cost_units": 19888.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19888.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5b452324bef80d5915edeb856ac46cae7c1819c07cf1573f2587ee6069ba2990",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_17__B_Corrected_DynamicLibrary/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3cbc16250d4184fc32d83400d93b5392eef4fb5ed46aee8e9004c4133792c8dd",
+  "mode": "live",
+  "prompt_tokens": 13928,
+  "uncached_prompt_tokens": 5608,
+  "cached_tokens": 8320,
+  "completion_tokens": 3362,
+  "total_tokens": 17290,
+  "proxy_v1_u_025c_1o": 11050,
+  "proxy_v2_u_010c_4o": 19888,
+  "scope1_v2_cost_units": 19888.0,
+  "wall_ms": 81799.3,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the five dom_3 rows, c_01(f_1) divided by the observed output is nearly affine in f_2 with a positive slope. This is the signature of the reciprocal attenuation already supported by both dom_2 batches; a monotone saturation in f_1 alone misses the output reversals. The shared saturation shape preserves the validated dom_0 and dom_1 explanations, while the new domain can have its own gain. The data do not require f_0 or an additive baseline, but neither has been independently tested.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b35c410ea25f11dc5edf998086eab9dccda454c6c08b62cf611e7a35f53d0208",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_2_30"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 reciprocal attenuation law is a plausible donor for dom_3, with f_1 as the saturation driver and f_2 as the attenuator. Transfer requires a domain-specific output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive f_1, reciprocal output increases approximately linearly with f_2.",
+          "regime": "Vary f_2 independently of f_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b35c410ea25f11dc5edf998086eab9dccda454c6c08b62cf611e7a35f53d0208",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(f_1) / (1 + k2 * f_2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k2": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "f_2",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated c_01 saturation shape, multiplied by a dom_3 gain and divided by a linear attenuation factor, explains the current rows without an f_0 term or an additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Output tends to zero as f_1 approaches zero and rises toward an f_2-dependent plateau as f_1 increases.",
+          "regime": "Sweep f_1 from near zero beyond the observed maximum at fixed f_2."
+        },
+        {
+          "expected_behavior": "Changing f_0 alone does not systematically change output.",
+          "regime": "Hold f_1 and f_2 fixed while varying f_0 across both signs."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b35c410ea25f11dc5edf998086eab9dccda454c6c08b62cf611e7a35f53d0208",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_02(f_1, k2 * f_2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k2": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "f_2",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation of c_01 is a reusable two-input operator. Domain-specific output gain and attenuation scale allow the same operator to describe dom_3 and both dom_2 regimes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A * c_02(g_a, k2 * g_b) fits both historical batches with one dom_2 calibration and reduces to scaled c_01 when g_b is zero.",
+          "regime": "Test transfer on the zero-attenuation and positive-attenuation batches of dom_2."
+        },
+        {
+          "expected_behavior": "After dividing by the fitted gain times c_01 of the driver, both domains follow 1 / (1 + z), where z is the attenuator times its fitted domain scale.",
+          "regime": "Compare normalized responses across dom_2 and dom_3."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_02",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) / (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "b35c410ea25f11dc5edf998086eab9dccda454c6c08b62cf611e7a35f53d0208",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(f_1) / (1 + k2 * f_2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k2": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "f_2",
+          "op": ">=",
+          "value": 0.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant additive baseline is a testable extension because dom_3 has no zero-driver observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Output approaches the same fitted baseline at different f_2 values, rather than necessarily approaching zero.",
+          "regime": "Measure output at f_1 equal to zero while varying f_2."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "91be077dc92ea732e25fd5e4c3bdcadf4bd4c37dc7b7fd32c8408d09f4400538",
+  "started_at_utc": "2026-11-30T15:38:30.943234+00:00",
+  "ended_at_utc": "2026-11-30T15:39:50.609479+00:00"
+}

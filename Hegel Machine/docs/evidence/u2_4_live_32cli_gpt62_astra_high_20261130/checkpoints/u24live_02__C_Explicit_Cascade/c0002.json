@@ -1,0 +1,159 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "f00aaec28f214c08a39a6c8f8a3c1be5",
+  "run_id": "8a90b5e9ed59bb84",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_02_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "93d1d9c7a79dc724088ab2251a9ef21c4f93d71538015064207495b070ab50e4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8a90b5e9ed59bb84_c0002_nz05wt2c",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f00aaec28f214c08a39a6c8f8a3c1be5",
+      "attempt_uuid": "40ed784d684f430dafc4371cf2c64036",
+      "attempt_index": 1,
+      "evidence_id": "u24live_02_obs_01",
+      "base_theory_sha256": "93d1d9c7a79dc724088ab2251a9ef21c4f93d71538015064207495b070ab50e4",
+      "request_sha256": "0858ff896072633e93e826662d03e59c36b9dc18e42d66a9a86a5e8b2d8da74f",
+      "known_usage": {
+        "input_tokens": 11986,
+        "cached_input_tokens": 0,
+        "output_tokens": 1536,
+        "scope1_v2_cost_units": 18130.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18130.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e70272df929646bb9c30a8575846d6c9d3c2840112c554910f9b971b4bcb69ef",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_02__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "556160871bd55409304f77ac0d163f7ea4036175ce908c5b3c3e33e8be0307e5",
+  "mode": "live",
+  "prompt_tokens": 11986,
+  "uncached_prompt_tokens": 11986,
+  "cached_tokens": 0,
+  "completion_tokens": 1536,
+  "total_tokens": 13522,
+  "proxy_v1_u_025c_1o": 13522,
+  "proxy_v2_u_010c_4o": 18130,
+  "scope1_v2_cost_units": 18130.0,
+  "wall_ms": 82422.95,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Unify first: mapping f_0 to p_1 gives a reported RMSE of 0.031652, below the dom_1 tolerance of 0.045. The alternative tests whether origin shifts improve the fit: the first two dom_1 points extrapolate locally to a negative intercept, whereas the dom_0 law passes through zero. The normalized curve contains the existing dom_0 law exactly under input and output scaling, so this test does not require a different saturation mechanism.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "93d1d9c7a79dc724088ab2251a9ef21c4f93d71538015064207495b070ab50e4",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturation law fitted to f_0 in dom_0 also describes dom_1 when p_1 is the driver and the scales are recalibrated.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to rise toward a finite plateau, with smaller gains for equal increments of p_1.",
+          "regime": "Above the observed p_1 range"
+        },
+        {
+          "expected_behavior": "Changing p_0 does not systematically change the mean response.",
+          "regime": "At fixed p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "93d1d9c7a79dc724088ab2251a9ef21c4f93d71538015064207495b070ab50e4",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_sat(k1*(p_1-h))+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "h"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "h": [
+          -1.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The domains share a saturation curve but may use different input and output origins as well as different scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements should follow the fitted smooth continuation toward p_1 = 0, without requiring the response to vanish there.",
+          "regime": "Below the smallest observed p_1"
+        },
+        {
+          "expected_behavior": "The gap to the fitted plateau A + c0 should decay as the inverse square of p_1 - h.",
+          "regime": "Large positive k1*(p_1-h)"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0/sqrt(1+__a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0858ff896072633e93e826662d03e59c36b9dc18e42d66a9a86a5e8b2d8da74f",
+  "started_at_utc": "2026-11-30T16:23:31.873572+00:00",
+  "ended_at_utc": "2026-11-30T16:24:52.522142+00:00"
+}

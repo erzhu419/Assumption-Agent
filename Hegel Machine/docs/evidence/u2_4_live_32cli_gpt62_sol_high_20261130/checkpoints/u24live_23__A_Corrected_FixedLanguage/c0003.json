@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "f64cdc7b9a5a4db6925f04faf7f99b87",
+  "run_id": "b0b003345a9affc6",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_23_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b0b003345a9affc6_c0003_805j9og0",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f64cdc7b9a5a4db6925f04faf7f99b87",
+      "attempt_uuid": "7b4a4987680948f2be91d756fda49311",
+      "attempt_index": 1,
+      "evidence_id": "u24live_23_obs_02",
+      "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+      "request_sha256": "15bfafbcb63e378a5e7b98266f1ea6b985f042ebc51f6eea0506e98c921d9642",
+      "known_usage": {
+        "input_tokens": 11588,
+        "cached_input_tokens": 7552,
+        "output_tokens": 3991,
+        "scope1_v2_cost_units": 20755.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20755.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ef95e79997bcf1272db2f3b933b9c0be3d72ada76b825b75127d62f4cc7da2c6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_23__A_Corrected_FixedLanguage/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b9eba5b62d042e7bde58c4bbe0daa10fdcd228327ddfce8ae422d654f02212f1",
+  "mode": "live",
+  "prompt_tokens": 11588,
+  "uncached_prompt_tokens": 4036,
+  "cached_tokens": 7552,
+  "completion_tokens": 3991,
+  "total_tokens": 15579,
+  "proxy_v1_u_025c_1o": 9915,
+  "proxy_v2_u_010c_4o": 20755,
+  "scope1_v2_cost_units": 20755.2,
+  "wall_ms": 98846.28,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, response per unit p_0 rises strongly with p_1 and tends to fall as p_0 increases at comparable p_1. Neither donor represents that gain modulation, so the candidates leave both validated historical domains unchanged. The portfolio tests whether modulation alone suffices, whether saturation improves the fit across the observed range, and whether a background offset is needed. No row measures the response at p_0 = 0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "p_0 * (A + B * p_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, p_1 modulates the gain on p_0. The response vanishes at p_0 = 0, and no curvature in p_0 is needed in this baseline model.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases linearly with p_1, with slope proportional to p_0.",
+          "regime": "Fixed positive p_0, varying p_1"
+        },
+        {
+          "expected_behavior": "The ratio of response to p_0 stays constant.",
+          "regime": "Fixed p_1, varying positive p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "p_0 * (A + B * p_1) / (1 + k1 * p_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturation factor attenuates both the baseline gain and the p_1 modulation as p_0 increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive k1, the response per unit p_0 declines as p_0 rises, while the response itself rises sublinearly.",
+          "regime": "Fixed p_1, from small p_0 to the upper observed range"
+        },
+        {
+          "expected_behavior": "The response tends to zero for every fixed p_1.",
+          "regime": "p_0 approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "70945689d869713b56900b1be6d0ce1f30b0ad48190b68e0e4eed19c1fd04799",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + p_0 * (A + B * p_1) / (1 + k1 * p_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation law allows a constant background response that the observed positive p_0 range does not rule out.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different p_1 values converge to the same fitted background c0, which need not be zero.",
+          "regime": "p_0 approaches zero at several fixed p_1 values"
+        },
+        {
+          "expected_behavior": "After subtracting c0, the response per unit p_0 declines with p_0 if k1 is positive.",
+          "regime": "Fixed p_1, varying positive p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "15bfafbcb63e378a5e7b98266f1ea6b985f042ebc51f6eea0506e98c921d9642",
+  "started_at_utc": "2026-11-30T15:35:29.471427+00:00",
+  "ended_at_utc": "2026-11-30T15:37:06.272064+00:00"
+}

@@ -1,0 +1,206 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "04961c704a9344a59860f6fd1a978cc1",
+  "run_id": "d221f99ae5649a66",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_10_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7afa4156df6d2d0bc81c6ad3ed6695dbecc7f2c6f63f25bed0d76bc9ef225ff1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d221f99ae5649a66_c0005_mur_eb5r",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "04961c704a9344a59860f6fd1a978cc1",
+      "attempt_uuid": "6dd2b673bd2f41aeaa62a1dc8305b861",
+      "attempt_index": 1,
+      "evidence_id": "u24live_10_obs_04",
+      "base_theory_sha256": "7afa4156df6d2d0bc81c6ad3ed6695dbecc7f2c6f63f25bed0d76bc9ef225ff1",
+      "request_sha256": "09bb6024618f9865d71ef69ebed5400234e2593077cbc94b7353961cdc2fd8e2",
+      "known_usage": {
+        "input_tokens": 13732,
+        "cached_input_tokens": 8064,
+        "output_tokens": 2054,
+        "scope1_v2_cost_units": 14690.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14690.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c2dac84248ba844937a910c653f2a8996e467deba974c9eab68c2d24703c5153",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_10__D_Full_Dialectical_Retrospective/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4d711aad0a3c50d59f15ce86697ffb43fcec4d2b7c0c2bc891640ab97e5555b6",
+  "mode": "live",
+  "prompt_tokens": 13732,
+  "uncached_prompt_tokens": 5668,
+  "cached_tokens": 8064,
+  "completion_tokens": 2054,
+  "total_tokens": 15786,
+  "proxy_v1_u_025c_1o": 9738,
+  "proxy_v2_u_010c_4o": 14690,
+  "scope1_v2_cost_units": 14690.4,
+  "wall_ms": 43778.65,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current observations suggest a rising, saturating response in f_0 modulated downward by f_1. The first candidate reuses the validated saturation concept; the alternatives allow its input scale and then a baseline to differ. These are hypotheses to be fitted and checked against all applicable observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7afa4156df6d2d0bc81c6ad3ed6695dbecc7f2c6f63f25bed0d76bc9ef225ff1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_01(f_0) / (1 + k1 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows the shared saturation mechanism, attenuated by the second feature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as f_0 approaches zero and decreases with f_1 at fixed f_0 when k1 is positive.",
+          "regime": "Nonnegative f_0 and f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7afa4156df6d2d0bc81c6ad3ed6695dbecc7f2c6f63f25bed0d76bc9ef225ff1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0 ** 2)) / (1 + k2 * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is an independently scaled saturation law with attenuation by the second feature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_1, the response rises quadratically near zero and saturates at large f_0.",
+          "regime": "Nonnegative f_0 and f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7afa4156df6d2d0bc81c6ad3ed6695dbecc7f2c6f63f25bed0d76bc9ef225ff1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * f_0 ** 2)) / (1 + k2 * f_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A baseline may accompany an independently scaled saturation law with attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_1, the response approaches c0 as f_0 approaches zero.",
+          "regime": "Nonnegative f_0 and f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "09bb6024618f9865d71ef69ebed5400234e2593077cbc94b7353961cdc2fd8e2",
+  "started_at_utc": "2026-11-30T17:09:45.634878+00:00",
+  "ended_at_utc": "2026-11-30T17:10:28.371226+00:00"
+}

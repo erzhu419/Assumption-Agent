@@ -1,0 +1,197 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "7d6ba015b1774c11ac4e2ec7f8d9c6c5",
+  "run_id": "72252df7132a1e35",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_13_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "7c2a55d4d828a4c7afe6b1f2627142c0dfe98fbc14356cff0c828fe6141a60a6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_72252df7132a1e35_c0002_9myjj8jr",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7d6ba015b1774c11ac4e2ec7f8d9c6c5",
+      "attempt_uuid": "5ef60fd389d14dfc9db233929a8b34ce",
+      "attempt_index": 1,
+      "evidence_id": "u24live_13_obs_01",
+      "base_theory_sha256": "7c2a55d4d828a4c7afe6b1f2627142c0dfe98fbc14356cff0c828fe6141a60a6",
+      "request_sha256": "318a138012c17ce5aafbe2d6987730607bb270341e73eed55f2e5d5ee2b99dfa",
+      "known_usage": {
+        "input_tokens": 11769,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1330,
+        "scope1_v2_cost_units": 9601.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 9601.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "48965722aa3f5dac316dfc637909a27d81947fdbde87ebd9d8781d803fdd2e22",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_13__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4cd4109bb9ddf7a7e055106423d2c7b2d2518b45495004fc26bc2da0b8217fbc",
+  "mode": "live",
+  "prompt_tokens": 11769,
+  "uncached_prompt_tokens": 3449,
+  "cached_tokens": 8320,
+  "completion_tokens": 1330,
+  "total_tokens": 13099,
+  "proxy_v1_u_025c_1o": 6859,
+  "proxy_v2_u_010c_4o": 9601,
+  "scope1_v2_cost_units": 9601.0,
+  "wall_ms": 32567.11,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_1 rises with w_q from values consistent with a zero intercept to a plateau near 4.08. Dom_0 has a lower plateau near 2.87, but the fractional rise over the two positive driver ranges is consistent with the same squared-driver exponential. Test donor reuse first without assuming a common amplitude, then compare a standalone fit and a reusable normalized curve. The concept can represent the existing dom_0 law exactly by using the square root of its exponent coefficient as the input scale. Neither batch provides a clear reason to add an offset or a second driver.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7c2a55d4d828a4c7afe6b1f2627142c0dfe98fbc14356cff0c828fe6141a60a6",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 saturation law transfers from u_x to w_q when the response amplitude is recalibrated.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After normalization by their respective plateaus, both domains follow the same curve at matched driver values if a common rate suffices.",
+          "regime": "Overlapping positive driver ranges in dom_0 and dom_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7c2a55d4d828a4c7afe6b1f2627142c0dfe98fbc14356cff0c828fe6141a60a6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * w_q**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If donor reuse cannot accommodate the different amplitude, fit dom_1 with its own amplitude and rate while leaving dom_0 unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero quadratically and has no linear term at the origin.",
+          "regime": "w_q approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A from below, with no systematic dependence on w_p at fixed w_q.",
+          "regime": "Large positive w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7c2a55d4d828a4c7afe6b1f2627142c0dfe98fbc14356cff0c828fe6141a60a6",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_squared_driver_saturation(k1 * w_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor out the normalized saturation curve so that domains can share its shape without sharing driver units or plateau heights.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After scaling each input by its fitted rate scale and dividing the response by its plateau, both curves coincide; at scaled input one the response is 1 - exp(-1) of the plateau.",
+          "regime": "Matched scaled driver values in dom_0 and dom_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_squared_driver_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "318a138012c17ce5aafbe2d6987730607bb270341e73eed55f2e5d5ee2b99dfa",
+  "started_at_utc": "2026-11-30T17:29:40.191189+00:00",
+  "ended_at_utc": "2026-11-30T17:30:11.834572+00:00"
+}

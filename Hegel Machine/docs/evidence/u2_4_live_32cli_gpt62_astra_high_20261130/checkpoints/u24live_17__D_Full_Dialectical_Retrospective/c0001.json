@@ -1,0 +1,217 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "04f7000fbc664f939234642b7d229f45",
+  "run_id": "3cec5645dd7cffd4",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3cec5645dd7cffd4_c0001_sgq4ouad",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "04f7000fbc664f939234642b7d229f45",
+      "attempt_uuid": "1b3d0ded32bc4a4892fb0131045a91ed",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c7fd434975e91645109c2bf286d55e71194ea2689bc69bda1329478f3d4f6990",
+      "known_usage": {
+        "input_tokens": 9703,
+        "cached_input_tokens": 0,
+        "output_tokens": 1227,
+        "scope1_v2_cost_units": 14611.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14611.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a0d44046aa25388934525716dcf2deff31d8f5eab6935a108be073d1af69d2a8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_astra_high_20261130/raw_events/u24live_17__D_Full_Dialectical_Retrospective/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "035e3c77fc4bdd2132beeba469cf19f3b903daa90a9e37cf2f27ec034e4a31ec",
+  "mode": "live",
+  "prompt_tokens": 9703,
+  "uncached_prompt_tokens": 9703,
+  "cached_tokens": 0,
+  "completion_tokens": 1227,
+  "total_tokens": 10930,
+  "proxy_v1_u_025c_1o": 10930,
+  "proxy_v2_u_010c_4o": 14611,
+  "scope1_v2_cost_units": 14611.0,
+  "wall_ms": 32896.25,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is no prior node to reuse. The affine fit has RMSE 0.020938, below the 0.085 tolerance, but equal input steps yield increments that fall from 0.172 to 0.118 in nearly geometric succession. This favors testing exponential saturation alongside the linear baselines. A wider input range would distinguish exponential from rational saturation; measurements near zero would test the offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional response may suffice over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio y/u_x remains constant.",
+          "regime": "Positive u_x below 0.05 or above 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine response fits the batch within tolerance without modeling curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than necessarily vanishing.",
+          "regime": "u_x approaching zero"
+        },
+        {
+          "expected_behavior": "Equal input steps produce equal response increments.",
+          "regime": "u_x above 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * u_x))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          30.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to a plateau explains why successive response increments shrink by nearly the same fraction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response vanishes with initial slope A*k1.",
+          "regime": "u_x approaching zero"
+        },
+        {
+          "expected_behavior": "For input steps of width h, each response increment is exp(-k1*h) times the previous one.",
+          "regime": "Equally spaced measurements extending beyond 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x / (1 + k1 * u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          30.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Rational saturation offers a competing explanation for the declining response per unit input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio u_x/y follows a straight line in u_x.",
+          "regime": "Positive u_x, including measurements above 0.32"
+        },
+        {
+          "expected_behavior": "The gap to the plateau A/k1 decreases inversely with u_x rather than exponentially.",
+          "regime": "k1*u_x much greater than one"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c7fd434975e91645109c2bf286d55e71194ea2689bc69bda1329478f3d4f6990",
+  "started_at_utc": "2026-11-30T16:56:46.621239+00:00",
+  "ended_at_utc": "2026-11-30T16:57:18.235696+00:00"
+}

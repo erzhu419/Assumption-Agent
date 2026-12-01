@@ -1,0 +1,142 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "7f08b371e2314699852073e5a2210dac",
+  "run_id": "b7781145a36038a3",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "a31822f4551054cd39fab4420902ecd60cf68a447155b5ada256874dacf2d8a7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b7781145a36038a3_c0002_krsk82q0",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7f08b371e2314699852073e5a2210dac",
+      "attempt_uuid": "62af67e0fca84149a18684fe3e047b3e",
+      "attempt_index": 1,
+      "evidence_id": "u24live_07_obs_01",
+      "base_theory_sha256": "a31822f4551054cd39fab4420902ecd60cf68a447155b5ada256874dacf2d8a7",
+      "request_sha256": "dc1898a45ddddf55bd680e4a86496adc417df3476a51694bfe969deab8bb2d50",
+      "known_usage": {
+        "input_tokens": 11582,
+        "cached_input_tokens": 0,
+        "output_tokens": 1182,
+        "scope1_v2_cost_units": 16310.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16310.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "312d6170006a1903086a961fa3ef399f35988486323d9c4e3948791bc793a3e6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_07__D_Full_Dialectical_Retrospective/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "92244f92d832ab65d7df9c590d85dfce6110a50c49911c1fd375896dee67d8ed",
+  "mode": "live",
+  "prompt_tokens": 11582,
+  "uncached_prompt_tokens": 11582,
+  "cached_tokens": 0,
+  "completion_tokens": 1182,
+  "total_tokens": 12764,
+  "proxy_v1_u_025c_1o": 12764,
+  "proxy_v2_u_010c_4o": 16310,
+  "scope1_v2_cost_units": 16310.0,
+  "wall_ms": 44328.28,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show quadratic-onset saturation, so donor transfer is the simplest first test. The new domain's low-driver values suggest a nonzero baseline, motivating the offset-bearing fallback. Its smooth approach to a negative plateau requires no regime boundary or k_a dependence; the fallback leaves the validated historical domain unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a31822f4551054cd39fab4420902ecd60cf68a447155b5ada256874dacf2d8a7",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing quadratic-onset saturation law transfers to dom_1 with domain-specific calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response depends on k_b rather than k_a and approaches a negative plateau.",
+          "regime": "Increasing k_b across the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a31822f4551054cd39fab4420902ecd60cf68a447155b5ada256874dacf2d8a7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * k_b**2)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If direct transfer fails, dom_1 follows quadratic-onset exponential saturation with a negative amplitude and an independent baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 with zero initial slope and leading variation A*k1*k_b**2.",
+          "regime": "k_b approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A, with diminishing sensitivity to k_b.",
+          "regime": "Large positive k_b"
+        },
+        {
+          "expected_behavior": "Changing k_a does not alter the expected response.",
+          "regime": "Fixed k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dc1898a45ddddf55bd680e4a86496adc417df3476a51694bfe969deab8bb2d50",
+  "started_at_utc": "2026-11-30T17:40:06.687575+00:00",
+  "ended_at_utc": "2026-11-30T17:40:50.078797+00:00"
+}

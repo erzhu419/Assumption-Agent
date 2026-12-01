@@ -1,0 +1,174 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "77338494f6ec4ecea8bb6a30dbd3aa1d",
+  "run_id": "19d573547be07fcf",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_14_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "d1e848788af204798346544e8388dbeb60cbaa137d82490ee58a5a4be82b003d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_19d573547be07fcf_c0003_7nx1ef67",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "77338494f6ec4ecea8bb6a30dbd3aa1d",
+      "attempt_uuid": "06dde639d73e4b40b6eb0aadaa565987",
+      "attempt_index": 1,
+      "evidence_id": "u24live_14_obs_02",
+      "base_theory_sha256": "d1e848788af204798346544e8388dbeb60cbaa137d82490ee58a5a4be82b003d",
+      "request_sha256": "392b236d7b2e18a87efedce7a5db1c564fc867b5f30ec06d5be63c2e00d4dd36",
+      "known_usage": {
+        "input_tokens": 13482,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2343,
+        "scope1_v2_cost_units": 15366.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15366.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4b3169fdf7d3146303215383cbc0f1ba53c05d782248ae544b485f23a4534507",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_medium_20261130/raw_events/u24live_14__C_Explicit_Cascade/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "acdb0caa089c1cc41802f9d723034939850c91e99b89051d7f14ccc64c6cc2c6",
+  "mode": "live",
+  "prompt_tokens": 13482,
+  "uncached_prompt_tokens": 5162,
+  "cached_tokens": 8320,
+  "completion_tokens": 2343,
+  "total_tokens": 15825,
+  "proxy_v1_u_025c_1o": 9585,
+  "proxy_v2_u_010c_4o": 15366,
+  "scope1_v2_cost_units": 15366.0,
+  "wall_ms": 59812.15,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, dividing the response by c_01(m_0) gives an approximately affine trend in m_1 across the observed range. The strong dependence on m_1 rules out a direct one-driver merge, but reusing the saturation curve with an m_1-dependent gain leaves both validated historical instantiations unchanged. The smallest observed m_0 values do not require a separate baseline; the alternatives test a horizontal rescaling and a constant offset separately.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d1e848788af204798346544e8388dbeb60cbaa137d82490ee58a5a4be82b003d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * m_1) * c_01(m_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated saturation curve transfers to dom_2 with a gain that is affine in m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in m_1, and its slope is proportional to c_01(m_0).",
+          "regime": "Vary m_1 at fixed positive m_0."
+        },
+        {
+          "expected_behavior": "Both the response and its sensitivity to m_1 approach zero.",
+          "regime": "Approach m_0 = 0 at bounded m_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d1e848788af204798346544e8388dbeb60cbaa137d82490ee58a5a4be82b003d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "(A + B * m_1) * c_01(k1 * m_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same gain modulation applies, but dom_2 may require a different horizontal scale for the saturation curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After dividing by the fitted gain, all response curves follow c_01 on one common rescaled m_0 axis.",
+          "regime": "Sweep m_0 at several fixed values of m_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "d1e848788af204798346544e8388dbeb60cbaa137d82490ee58a5a4be82b003d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + (A + B * m_1) * c_01(m_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant output baseline could account for low-drive deviations without changing the horizontal scale of the transferred curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same fitted baseline for every m_1, while sensitivity to m_1 vanishes.",
+          "regime": "Approach m_0 = 0 at several bounded values of m_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "392b236d7b2e18a87efedce7a5db1c564fc867b5f30ec06d5be63c2e00d4dd36",
+  "started_at_utc": "2026-11-30T17:31:56.528117+00:00",
+  "ended_at_utc": "2026-11-30T17:32:54.445017+00:00"
+}

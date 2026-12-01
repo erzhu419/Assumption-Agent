@@ -1,0 +1,141 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "7a511809fb8b43caad2b3df12070d6f8",
+  "run_id": "8cf8055d588e09bb",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_25_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "35589a42853d8a5f384fbbd0d2e493233921a3ec99a06d22d18b6f76492c6270",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8cf8055d588e09bb_c0002_of57wi4h",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7a511809fb8b43caad2b3df12070d6f8",
+      "attempt_uuid": "bed9ecd961254f80a9ca26a494c92a3f",
+      "attempt_index": 1,
+      "evidence_id": "u24live_25_obs_01",
+      "base_theory_sha256": "35589a42853d8a5f384fbbd0d2e493233921a3ec99a06d22d18b6f76492c6270",
+      "request_sha256": "34d30c01b42c1a5fb0b193810c5ce12e402890cdf74677fbc4d1868b4756d85f",
+      "known_usage": {
+        "input_tokens": 11092,
+        "cached_input_tokens": 0,
+        "output_tokens": 1578,
+        "scope1_v2_cost_units": 17404.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17404.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ea6f899447bc339b34f958d74a6c19ab389e68ed42788f050c0096c44d0e99fc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_25__A_Corrected_FixedLanguage/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4829e6e59fa3c26d5cfbbb8e5a36453337447522c936daabb1cece544ad4b24d",
+  "mode": "live",
+  "prompt_tokens": 11092,
+  "uncached_prompt_tokens": 11092,
+  "cached_tokens": 0,
+  "completion_tokens": 1578,
+  "total_tokens": 12670,
+  "proxy_v1_u_025c_1o": 12670,
+  "proxy_v2_u_010c_4o": 17404,
+  "scope1_v2_cost_units": 17404.0,
+  "wall_ms": 42916.01,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new response tracks m_1 from near zero to a plateau near 3.8, while the established d_m response flattens near 3.0 over a comparable driver range. The normalized curves are consistent with the same quadratic-exponential saturation law, but a common amplitude would miss the observed plateaus. The smallest m_1 observations do not require an additive offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "35589a42853d8a5f384fbbd0d2e493233921a3ec99a06d22d18b6f76492c6270",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether m_1 in dom_1 plays the same role as d_m in dom_0: both responses rise quadratically near zero and approach a plateau at a similar rate after normalization. The plateau heights differ, so reuse should preserve the response shape rather than require a common amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After normalization by their respective plateau heights, both domains reach about half their plateau near a driver value of 1.2.",
+          "regime": "Intermediate driver values in both domains"
+        },
+        {
+          "expected_behavior": "The responses flatten at different levels, with dom_1 approaching a higher plateau than dom_0.",
+          "regime": "Matched driver values above 3"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "35589a42853d8a5f384fbbd0d2e493233921a3ec99a06d22d18b6f76492c6270",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*(1-exp(-k1*m_1**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If reuse requires a common amplitude, fit the same zero-offset saturation law independently in dom_1 and leave dom_0 unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero, and doubling a sufficiently small positive m_1 approximately quadruples the response.",
+          "regime": "m_1 approaching zero"
+        },
+        {
+          "expected_behavior": "The response rises only slightly toward its plateau. At fixed m_1, changing m_0 produces no systematic response change.",
+          "regime": "m_1 above 3 with m_0 varied"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "34d30c01b42c1a5fb0b193810c5ce12e402890cdf74677fbc4d1868b4756d85f",
+  "started_at_utc": "2026-11-30T15:38:16.959942+00:00",
+  "ended_at_utc": "2026-11-30T15:38:59.174156+00:00"
+}

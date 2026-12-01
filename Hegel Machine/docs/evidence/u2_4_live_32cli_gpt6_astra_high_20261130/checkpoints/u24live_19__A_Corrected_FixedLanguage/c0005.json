@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "2155cb6eecce4cbea62787a496299a25",
+  "run_id": "3d5063ca47525658",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_04",
+  "step_index": 4,
+  "domain": "dom_2",
+  "base_theory_sha256": "c1ff36b53419b1998aaef3aa6b79588e90efa97ee81ffef199c98cd17c75b2d4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3d5063ca47525658_c0005_59ouogbj",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2155cb6eecce4cbea62787a496299a25",
+      "attempt_uuid": "953e78d265bc47b4ac195c0568340a90",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_04",
+      "base_theory_sha256": "c1ff36b53419b1998aaef3aa6b79588e90efa97ee81ffef199c98cd17c75b2d4",
+      "request_sha256": "b57318a50fd50bf15c350e69d26f3c64dad17c517ed632051e8b56b3c6815f9d",
+      "known_usage": {
+        "input_tokens": 12818,
+        "cached_input_tokens": 7424,
+        "output_tokens": 1086,
+        "scope1_v2_cost_units": 10480.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10480.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b23b04e87c1df38562732b2800942eb22726bda6f468430acc93973722a75a0b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt6_astra_high_20261130/raw_events/u24live_19__A_Corrected_FixedLanguage/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1927006d11c6d6566d72a5740e153a727c7a01cf44844fd6a0dc1a3c99545aeb",
+  "mode": "live",
+  "prompt_tokens": 12818,
+  "uncached_prompt_tokens": 5394,
+  "cached_tokens": 7424,
+  "completion_tokens": 1086,
+  "total_tokens": 13904,
+  "proxy_v1_u_025c_1o": 8336,
+  "proxy_v2_u_010c_4o": 10480,
+  "scope1_v2_cost_units": 10480.4,
+  "wall_ms": 29566.43,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Earlier dom_2 observations fixed n_q at zero, leaving its influence unidentified. The new batch extends n_q rather than n_p; attenuation relative to the historical response is consistent with a denominator linear in n_q. This smooth generalization preserves the earlier law exactly at n_q = 0 without modifying other domains. The zero-baseline form is preferred; an offset is a secondary test because zero-input responses were not directly observed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c1ff36b53419b1998aaef3aa6b79588e90efa97ee81ffef199c98cd17c75b2d4",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unify_dom_2_22"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) / (1 + k2 * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          100.0
+        ],
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The saturation response is smoothly attenuated by n_q through a reciprocal gain factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Recovers the historical exponential saturation response.",
+          "regime": "n_q = 0"
+        },
+        {
+          "expected_behavior": "Response approaches zero.",
+          "regime": "n_p approaches zero"
+        },
+        {
+          "expected_behavior": "Response decreases with n_q, with reciprocal response affine in n_q.",
+          "regime": "Fixed positive n_p"
+        },
+        {
+          "expected_behavior": "Response approaches A / (1 + k2 * n_q).",
+          "regime": "Large positive n_p at fixed n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "c1ff36b53419b1998aaef3aa6b79588e90efa97ee81ffef199c98cd17c75b2d4",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "unify_dom_2_22"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) / (1 + k2 * n_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          100.0
+        ],
+        "c0": [
+          -100.0,
+          100.0
+        ],
+        "k1": [
+          0.001,
+          20.0
+        ],
+        "k2": [
+          0.0,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation of the saturation response may include a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Recovers exponential saturation plus a constant baseline.",
+          "regime": "n_q = 0"
+        },
+        {
+          "expected_behavior": "Response approaches c0 independently of n_q.",
+          "regime": "n_p approaches zero"
+        },
+        {
+          "expected_behavior": "Response approaches c0 + A / (1 + k2 * n_q).",
+          "regime": "Large positive n_p at fixed n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b57318a50fd50bf15c350e69d26f3c64dad17c517ed632051e8b56b3c6815f9d",
+  "started_at_utc": "2026-11-30T17:47:09.207980+00:00",
+  "ended_at_utc": "2026-11-30T17:47:37.659679+00:00"
+}

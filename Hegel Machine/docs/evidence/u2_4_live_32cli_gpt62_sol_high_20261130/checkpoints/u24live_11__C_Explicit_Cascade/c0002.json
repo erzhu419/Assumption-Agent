@@ -1,0 +1,155 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "d345ece64a554793bdada530aa20bb39",
+  "run_id": "37ea4146115b7d82",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_11_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "5f5afcf8f63ce9960ccc30ecbe99fc609378c54e66a847d8e9c7d996a483b027",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_37ea4146115b7d82_c0002_varxm9j8",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d345ece64a554793bdada530aa20bb39",
+      "attempt_uuid": "62466442703240e18a73544c6dde7adb",
+      "attempt_index": 1,
+      "evidence_id": "u24live_11_obs_01",
+      "base_theory_sha256": "5f5afcf8f63ce9960ccc30ecbe99fc609378c54e66a847d8e9c7d996a483b027",
+      "request_sha256": "fb8fb44d130fb6d126afdb5a04fc00e7e7c3a3965a83a3886fc142084e7a589f",
+      "known_usage": {
+        "input_tokens": 11836,
+        "cached_input_tokens": 0,
+        "output_tokens": 1439,
+        "scope1_v2_cost_units": 17592.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17592.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "59bc67e6d8a96cb013c4e797d46430f95e1f444f0ce6059fb5461397bbbe44f7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_11__C_Explicit_Cascade/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "365fe5d1a6f9b0189c44105b4aed88fc90c853897675f916ba9e131f0917fca5",
+  "mode": "live",
+  "prompt_tokens": 11836,
+  "uncached_prompt_tokens": 11836,
+  "cached_tokens": 0,
+  "completion_tokens": 1439,
+  "total_tokens": 13275,
+  "proxy_v1_u_025c_1o": 13275,
+  "proxy_v2_u_010c_4o": 17592,
+  "scope1_v2_cost_units": 17592.0,
+  "wall_ms": 41130.69,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a steep rise followed by a gradual approach to a plateau over comparable positive driver ranges. Mapping r_u to k_b gives a reported cross-domain RMSE of 0.021172, below dom_1's tolerance of 0.042, so reusing the donor is the first test. The normalized operator is algebraically equivalent to the donor law after input rescaling and makes the shared shape explicit. Neither batch reaches zero, so the zero-offset form is a parsimonious extrapolation rather than a measured boundary condition.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5f5afcf8f63ce9960ccc30ecbe99fc609378c54e66a847d8e9c7d996a483b027",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_2"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The square-root saturation law from dom_0 also explains dom_1 when k_b takes the role of r_u and the response scale is recalibrated.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The shared law stays within each batch's tolerance after calibration: 0.040 in dom_0 and 0.042 in dom_1.",
+          "regime": "Replay of both observed batches"
+        },
+        {
+          "expected_behavior": "The mean response increases with k_b at a diminishing rate toward a finite plateau, with no systematic dependence on k_a at fixed k_b.",
+          "regime": "Independent variation of k_a and k_b in dom_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "5f5afcf8f63ce9960ccc30ecbe99fc609378c54e66a847d8e9c7d996a483b027",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_root_saturation(k1 * k_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One dimensionless saturation curve can represent both domains using domain-specific input and output scales, without an additive offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and is approximately proportional to k_b, with slope A * k1.",
+          "regime": "Positive k_b approaching zero"
+        },
+        {
+          "expected_behavior": "The response approaches A from below, with the gap decreasing in proportion to the inverse square of k_b.",
+          "regime": "k_b well above the fitted transition scale"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_root_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / sqrt(1 + __a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fb8fb44d130fb6d126afdb5a04fc00e7e7c3a3965a83a3886fc142084e7a589f",
+  "started_at_utc": "2026-11-30T15:24:45.100075+00:00",
+  "ended_at_utc": "2026-11-30T15:25:25.602720+00:00"
+}

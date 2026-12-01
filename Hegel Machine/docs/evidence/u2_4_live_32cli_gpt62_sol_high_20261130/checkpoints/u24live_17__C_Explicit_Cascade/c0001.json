@@ -1,0 +1,230 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b0b848c3f2d14851ae5995cc63f4e1b2",
+  "run_id": "a35bed22cb9ebbd9",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_17_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a35bed22cb9ebbd9_c0001_zjzibapp",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b0b848c3f2d14851ae5995cc63f4e1b2",
+      "attempt_uuid": "e4bbf75714c34ed68e735a779fcc0495",
+      "attempt_index": 1,
+      "evidence_id": "u24live_17_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c7fd434975e91645109c2bf286d55e71194ea2689bc69bda1329478f3d4f6990",
+      "known_usage": {
+        "input_tokens": 9699,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2121,
+        "scope1_v2_cost_units": 10695.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10695.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b0c6c9202d051b2c3831491bac4429d463b82ee727aa53f5eeae64b6cdd4e49c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt62_sol_high_20261130/raw_events/u24live_17__C_Explicit_Cascade/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "035e3c77fc4bdd2132beeba469cf19f3b903daa90a9e37cf2f27ec034e4a31ec",
+  "mode": "live",
+  "prompt_tokens": 9699,
+  "uncached_prompt_tokens": 1379,
+  "cached_tokens": 8320,
+  "completion_tokens": 2121,
+  "total_tokens": 11820,
+  "proxy_v1_u_025c_1o": 5580,
+  "proxy_v2_u_010c_4o": 10695,
+  "scope1_v2_cost_units": 10695.0,
+  "wall_ms": 50296.23,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "There is one batch and no active donor. The response is close enough to linear over the observed range to test simple laws first. However, the gain per equal driver step falls from about 0.172 to 0.118, and neighboring gains have ratios near 0.94. That pattern favors a smooth exponential rise over a sharp regime change. Neither the zero-input baseline nor a high-input plateau has been observed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * u_x",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A proportional law is the simplest candidate and appears adequate at the current tolerance, despite the systematic decline in slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as the driver approaches zero.",
+          "regime": "Near u_x = 0"
+        },
+        {
+          "expected_behavior": "Equal increases in the driver produce equal response increments, with no approach to a plateau.",
+          "regime": "Beyond the observed upper limit of u_x = 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * u_x",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine law tests whether a free baseline improves the fit enough to justify one additional parameter without modeling curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0 rather than being forced to zero.",
+          "regime": "Near u_x = 0"
+        },
+        {
+          "expected_behavior": "With finer measurement precision, any persistent decline in successive response increments rejects the constant-slope model.",
+          "regime": "Equally spaced measurements across and beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * u_x))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-baseline exponential rise explains why successive response increments at equally spaced driver values shrink by nearly the same fraction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero and is approximately proportional to the driver for small positive inputs.",
+          "regime": "Near u_x = 0"
+        },
+        {
+          "expected_behavior": "Successive increments remain positive but shrink by a constant ratio for fixed driver spacing, and the response approaches A.",
+          "regime": "Equally spaced measurements extending above u_x = 0.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * u_x))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential rise with a free baseline retains the observed curvature without assuming the unmeasured response at zero is zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements converge to the fitted baseline c0 as the driver approaches zero.",
+          "regime": "At and below the smallest observed input, u_x = 0.05"
+        },
+        {
+          "expected_behavior": "The response flattens toward c0 + A rather than continuing to increase at a constant rate.",
+          "regime": "Above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c7fd434975e91645109c2bf286d55e71194ea2689bc69bda1329478f3d4f6990",
+  "started_at_utc": "2026-11-30T15:36:03.286325+00:00",
+  "ended_at_utc": "2026-11-30T15:36:52.175569+00:00"
+}

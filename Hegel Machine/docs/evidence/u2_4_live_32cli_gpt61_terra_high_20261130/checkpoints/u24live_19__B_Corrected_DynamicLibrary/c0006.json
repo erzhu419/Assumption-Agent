@@ -1,0 +1,143 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 6,
+  "call_uuid": "d9b5214a2e0a46a2b3093d8c7ce05398",
+  "run_id": "b960170aaac250a2",
+  "arm": "FullHegel",
+  "evidence_id": "u24live_19_obs_05",
+  "step_index": 5,
+  "domain": "dom_3",
+  "base_theory_sha256": "a649d64556998279beb2db442c7b09de28752f276137d4cfa6ec07f956860377",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b960170aaac250a2_c0006_ytc2_609",
+  "model": "gpt-6.1-terra",
+  "reasoning_effort": "high",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d9b5214a2e0a46a2b3093d8c7ce05398",
+      "attempt_uuid": "68336eb710e247a4a140f96abc374322",
+      "attempt_index": 1,
+      "evidence_id": "u24live_19_obs_05",
+      "base_theory_sha256": "a649d64556998279beb2db442c7b09de28752f276137d4cfa6ec07f956860377",
+      "request_sha256": "2dc833b7cdc832b4e03c338836ddc1737b51c41bec78a5a8ecab806ac4b29e15",
+      "known_usage": {
+        "input_tokens": 13753,
+        "cached_input_tokens": 8064,
+        "output_tokens": 1395,
+        "scope1_v2_cost_units": 12075.4
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12075.4,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a806402fe83a10b0dd1461b05e59426bd6bf1a432dccdcef92bede7c14fdf813",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/u24-live-matrix-frozen/Hegel Machine/docs/evidence/u2_4_live_32cli_gpt61_terra_high_20261130/raw_events/u24live_19__B_Corrected_DynamicLibrary/c0006_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fa6eb378fb35ab14c9988defc4269fc06d6318e3439b22037ef4c9a4b7fcc59b",
+  "mode": "live",
+  "prompt_tokens": 13753,
+  "uncached_prompt_tokens": 5689,
+  "cached_tokens": 8064,
+  "completion_tokens": 1395,
+  "total_tokens": 15148,
+  "proxy_v1_u_025c_1o": 9100,
+  "proxy_v2_u_010c_4o": 12075,
+  "scope1_v2_cost_units": 12075.4,
+  "wall_ms": 32425.85,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both the new batch and the unresolved dom_2 batch are consistent with a saturating driver divided by an affine attenuation factor. The dom_2 law recovers its previously validated response when n_q is zero. These are hypotheses to be fitted and checked against all historical tolerances.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a649d64556998279beb2db442c7b09de28752f276137d4cfa6ec07f956860377",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(v_b) / (1 + k1 * v_c)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0.0
+        },
+        {
+          "field": "v_b",
+          "op": "<=",
+          "value": 10.0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain follows the shared saturating response, attenuated by the third feature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as v_b approaches zero and decreases as v_c increases, holding v_b fixed.",
+          "regime": "Nonnegative v_b and v_c"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    },
+    {
+      "base_theory_sha256": "a649d64556998279beb2db442c7b09de28752f276137d4cfa6ec07f956860377",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "inst_dom_2_25"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) / (1 + k1 * n_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The unresolved dom_2 observations extend the same saturating law with attenuation by n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At n_q = 0 the earlier saturating response is recovered; increasing n_q reduces the response.",
+          "regime": "Nonnegative n_p and n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": []
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2dc833b7cdc832b4e03c338836ddc1737b51c41bec78a5a8ecab806ac4b29e15",
+  "started_at_utc": "2026-11-30T17:12:52.522221+00:00",
+  "ended_at_utc": "2026-11-30T17:13:23.983172+00:00"
+}
