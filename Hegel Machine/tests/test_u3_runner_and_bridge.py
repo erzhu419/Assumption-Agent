@@ -1559,3 +1559,33 @@ def test_u321d_p0_09_sealed_resume_rejects_tampered_diagnostic_and_journal(tmp_p
             run_diagnostics_subset=True,
         )
     j_path.write_bytes(orig_j_bytes)
+
+    # 3. `SHA256SUMS.txt` itself replaced by a valid symlink OR dangling symlink -> REJECTED across all sealed guards!
+    sums_path = out_dir / "SHA256SUMS.txt"
+    orig_sums_bytes = sums_path.read_bytes()
+    ext_sums = tmp_path / "external_SHA256SUMS.txt"
+    ext_sums.write_bytes(orig_sums_bytes)
+    for link_target in (ext_sums, tmp_path / "nonexistent_SHA256SUMS.txt"):
+        sums_path.unlink()
+        sums_path.symlink_to(link_target)
+        with pytest.raises(u3.U3ProtocolError, match="symlink"):
+            u3._verify_sealed_sha256_manifest(out_dir)
+        with pytest.raises(u3.U3ProtocolError, match="symlink"):
+            u3.assert_writable_output_dir(out_dir, allow_cli_resume=True)
+        with pytest.raises(u3.U3ProtocolError, match="symlink"):
+            u3.run_cli_suite(
+                out_dir=out_dir,
+                transport="mock",
+                suite="zero_token",
+                n_lineages=1,
+                generations=1,
+                workers=2,
+                model="gpt-6.2-sol",
+                reasoning_effort="high",
+                resume=True,
+                run_diagnostics_subset=True,
+            )
+        with pytest.raises(u3.U3ProtocolError, match="symlink"):
+            u3._cli_diagnostic_job(("zero_token", 0, s1["protocol"], str(out_dir), 1))
+    sums_path.unlink()
+    sums_path.write_bytes(orig_sums_bytes)

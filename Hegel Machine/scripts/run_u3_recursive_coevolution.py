@@ -2959,7 +2959,8 @@ def _assert_unsealed_ancestors(out: Path) -> None:
         if parts and (parts[0].startswith(SEALED_EVIDENCE_PREFIXES) or any(p in SEALED_EVIDENCE_EXACT_DIRS for p in parts)):
             raise U3ProtocolError(f"Refusing to write into sealed evidence directory {out}")
     for parent in out.parents:
-        if (parent / "SHA256SUMS.txt").exists():
+        parent_sums = parent / "SHA256SUMS.txt"
+        if parent_sums.is_symlink() or parent_sums.exists():
             raise U3ProtocolError(f"Refusing to write beneath sealed evidence directory {parent} containing SHA256SUMS.txt")
     r24.assert_not_sealed_output_dir(out)
 
@@ -2967,7 +2968,10 @@ def _assert_unsealed_ancestors(out: Path) -> None:
 def assert_writable_output_dir(out_dir: Path, *, allow_cli_resume: bool = False) -> None:
     out = Path(out_dir).resolve()
     _assert_unsealed_ancestors(out)
-    if (out / "SHA256SUMS.txt").exists():
+    sums_path = out / "SHA256SUMS.txt"
+    if sums_path.is_symlink():
+        raise U3ProtocolError(f"Sealed SHA256SUMS.txt rejects symlink manifest {sums_path}")
+    if sums_path.exists():
         if allow_cli_resume and not (out / "checkpoints" / "protocol.json").is_file():
             raise U3ProtocolError(f"Sealed directory {out} contains SHA256SUMS.txt without checkpoints/protocol.json")
         raise U3ProtocolError(f"Refusing to overwrite append-only directory {out} containing SHA256SUMS.txt")
@@ -2976,6 +2980,8 @@ def assert_writable_output_dir(out_dir: Path, *, allow_cli_resume: bool = False)
 def _verify_sealed_sha256_manifest(out: Path) -> dict[str, str]:
     """Fail-closed exact file-coverage and SHA-256 verification of a sealed `SHA256SUMS.txt` bundle (`P0-09`)."""
     sums_path = out / "SHA256SUMS.txt"
+    if sums_path.is_symlink():
+        raise U3ProtocolError(f"Sealed SHA256SUMS.txt rejects symlink manifest {sums_path}")
     if not sums_path.is_file():
         raise U3ProtocolError(f"Missing SHA256SUMS.txt in sealed directory {out}")
     expected: dict[str, str] = {}
@@ -3025,9 +3031,12 @@ def _verify_sealed_sha256_manifest(out: Path) -> dict[str, str]:
 
 def _cli_resume_is_read_only(out: Path, resume: bool) -> bool:
     """A finished CLI run outside the evidence archive can be verified in place (strictly verifying SHA256SUMS.txt)."""
+    sums_path = out / "SHA256SUMS.txt"
+    if sums_path.is_symlink():
+        raise U3ProtocolError(f"Sealed SHA256SUMS.txt rejects symlink manifest {sums_path}")
     if (
         resume
-        and (out / "SHA256SUMS.txt").is_file()
+        and sums_path.is_file()
         and not out.is_relative_to((_REPO_ROOT / "docs" / "evidence").resolve())
         and (out / "checkpoints" / "protocol.json").is_file()
         and (out / "u3_cli_summary.json").is_file()
@@ -3666,7 +3675,8 @@ def _cli_diagnostic_job(job: tuple[str, int, dict[str, Any], str, int | None]) -
         expected_manifest_dig = _manifest_scientific_digest(protocol)
 
         diag_ckpt = out_dir / "checkpoints" / "diagnostics" / f"{spec.lineage_id}__diagnostics.json"
-        if (out_dir / "SHA256SUMS.txt").is_file():
+        sums_path = out_dir / "SHA256SUMS.txt"
+        if sums_path.is_symlink() or sums_path.is_file():
             sealed_sums = _verify_sealed_sha256_manifest(out_dir)
             rel_diag = diag_ckpt.relative_to(out_dir).as_posix()
             if not diag_ckpt.exists() or rel_diag not in sealed_sums:
@@ -4080,6 +4090,8 @@ def run_cli_suite(
 
 def _verify_sha256sums_manifest(bundle_dir: Path) -> int:
     sums_path = Path(bundle_dir) / "SHA256SUMS.txt"
+    if sums_path.is_symlink():
+        raise U3ProtocolError(f"Sealed SHA256SUMS.txt rejects symlink manifest {sums_path}")
     if not sums_path.is_file():
         raise U3ProtocolError(f"Missing SHA256SUMS.txt in {bundle_dir}")
     lines = [ln for ln in sums_path.read_text(encoding="utf-8").splitlines() if ln.strip()]

@@ -204,19 +204,24 @@ def _weighted_ridge_solve(
     n, p = design.shape
     if n == 0 or p == 0:
         return np.zeros(p, dtype=float)
-    if sample_weights is not None:
-        sw = np.sqrt(np.maximum(sample_weights, 1e-12)).reshape(-1, 1)
-        a_mat = design * sw
-        b_vec = y * sw.ravel()
-    else:
-        a_mat = design
-        b_vec = y
-    gram = a_mat.T @ a_mat + ridge * np.eye(p, dtype=float)
-    rhs = a_mat.T @ b_vec
-    try:
-        w = np.linalg.solve(gram, rhs)
-    except np.linalg.LinAlgError:
-        w = np.linalg.lstsq(a_mat, b_vec, rcond=None)[0]
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        if sample_weights is not None:
+            sw = np.sqrt(np.maximum(sample_weights, 1e-12)).reshape(-1, 1)
+            a_mat = design * sw
+            b_vec = y * sw.ravel()
+        else:
+            a_mat = design
+            b_vec = y
+        if not (np.isfinite(a_mat).all() and np.isfinite(b_vec).all()):
+            return np.full(p, np.nan, dtype=float)
+        gram = a_mat.T @ a_mat + ridge * np.eye(p, dtype=float)
+        rhs = a_mat.T @ b_vec
+        if not (np.isfinite(gram).all() and np.isfinite(rhs).all()):
+            return np.full(p, np.nan, dtype=float)
+        try:
+            w = np.linalg.solve(gram, rhs)
+        except np.linalg.LinAlgError:
+            w = np.linalg.lstsq(a_mat, b_vec, rcond=None)[0]
     return np.asarray(w, dtype=float)
 
 
@@ -271,14 +276,37 @@ def _fit_basis_across_batches(
     y_all = np.concatenate(y_blocks)
     sw_all = np.concatenate(weight_blocks)
     w_vec = _weighted_ridge_solve(phi_all, y_all, sample_weights=sw_all, ridge=ridge)
+    if not np.isfinite(w_vec).all():
+        return [0.0 for _ in basis_terms], [], float("inf")
 
     rmses: list[float] = []
     ratios: list[float] = []
-    for phi_b, y_b, b_obs in zip(design_blocks, y_blocks, batches):
-        pred_b = phi_b @ w_vec
-        rmse_b = float(np.sqrt(np.mean((y_b - pred_b) ** 2)))
-        rmses.append(rmse_b)
-        ratios.append(rmse_b / max(float(b_obs.tolerance), 1e-6))
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        for phi_b, y_b, b_obs in zip(design_blocks, y_blocks, batches):
+            pred_b = phi_b @ w_vec
+            if not np.isfinite(pred_b).all():
+                return [0.0 for _ in basis_terms], [], float("inf")
+            diff_b = y_b - pred_b
+            if not np.isfinite(diff_b).all():
+                return [0.0 for _ in basis_terms], [], float("inf")
+            mse_b = float(np.mean(diff_b ** 2))
+            if math.isfinite(mse_b):
+                rmse_b = float(np.sqrt(mse_b))
+            else:
+                scale_b = float(np.max(np.abs(diff_b)))
+                if not math.isfinite(scale_b):
+                    return [0.0 for _ in basis_terms], [], float("inf")
+                if scale_b == 0.0:
+                    rmse_b = 0.0
+                else:
+                    scaled_b = diff_b / scale_b
+                    rmse_b = scale_b * math.sqrt(float(np.mean(scaled_b * scaled_b)))
+            tol_v = max(float(b_obs.tolerance), 1e-6)
+            ratio_b = rmse_b / tol_v
+            if not (math.isfinite(rmse_b) and math.isfinite(ratio_b)):
+                return [0.0 for _ in basis_terms], [], float("inf")
+            rmses.append(rmse_b)
+            ratios.append(ratio_b)
 
     max_ratio = max(ratios) if ratios else float("inf")
     return [float(v) for v in w_vec], rmses, max_ratio
@@ -426,8 +454,11 @@ def _fit_saturation_basis(
     if not precompute_ok:
         grid_fits = [fit_exact(float(rate)) for rate in rates]
         best_index = min(range(len(rates)), key=lambda index: grid_fits[index][2])
+        if not math.isfinite(grid_fits[best_index][2]):
+            return grid_fits[best_index]
         lo, hi = rates[max(0, best_index - 1)], rates[min(len(rates) - 1, best_index + 1)]
-        refined = minimize_scalar(lambda rate: fit_exact(float(rate))[2], bounds=(lo, hi), method="bounded", options={"xatol": 1e-9})
+        with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+            refined = minimize_scalar(lambda rate: fit_exact(float(rate))[2], bounds=(lo, hi), method="bounded", options={"xatol": 1e-9})
         return min(grid_fits[best_index], fit_exact(float(refined.x)), key=lambda result: result[2])
 
     with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
@@ -440,8 +471,11 @@ def _fit_saturation_basis(
     if not (np.isfinite(sqrt_sw).all() and np.isfinite(y_sw).all()):
         grid_fits = [fit_exact(float(rate)) for rate in rates]
         best_index = min(range(len(rates)), key=lambda index: grid_fits[index][2])
+        if not math.isfinite(grid_fits[best_index][2]):
+            return grid_fits[best_index]
         lo, hi = rates[max(0, best_index - 1)], rates[min(len(rates) - 1, best_index + 1)]
-        refined = minimize_scalar(lambda rate: fit_exact(float(rate))[2], bounds=(lo, hi), method="bounded", options={"xatol": 1e-9})
+        with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+            refined = minimize_scalar(lambda rate: fit_exact(float(rate))[2], bounds=(lo, hi), method="bounded", options={"xatol": 1e-9})
         return min(grid_fits[best_index], fit_exact(float(refined.x)), key=lambda result: result[2])
     lead_mat = np.vstack(lead_blocks) if leading_terms else None
     trail_mat = np.vstack(trail_blocks) if trailing_terms else None
@@ -486,19 +520,31 @@ def _fit_saturation_basis(
             max_r = 0.0
             for s_lo, s_hi, y_b, tol_v in slices:
                 diff = y_b - pred_all[s_lo:s_hi]
-                mse = float(np.mean(diff * diff))
-                if not math.isfinite(mse):
+                if not np.isfinite(diff).all():
                     return float("inf")
-                r_val = math.sqrt(mse) / tol_v
+                mse = float(np.mean(diff * diff))
+                if math.isfinite(mse):
+                    rmse_v = math.sqrt(mse)
+                else:
+                    scale_v = float(np.max(np.abs(diff)))
+                    if not math.isfinite(scale_v):
+                        return float("inf")
+                    rmse_v = 0.0 if scale_v == 0.0 else scale_v * math.sqrt(float(np.mean((diff / scale_v) ** 2)))
+                r_val = rmse_v / tol_v
+                if not math.isfinite(r_val):
+                    return float("inf")
                 if r_val > max_r:
                     max_r = r_val
             return max_r
 
     grid_ratios = [ratio_for_rate(float(rate)) for rate in rates]
     best_index = min(range(len(rates)), key=lambda index: grid_ratios[index])
-    lo, hi = rates[max(0, best_index - 1)], rates[min(len(rates) - 1, best_index + 1)]
-    refined = minimize_scalar(lambda rate: ratio_for_rate(float(rate)), bounds=(lo, hi), method="bounded", options={"xatol": 1e-9})
     cand_grid = fit_exact(float(rates[best_index]))
+    if not math.isfinite(grid_ratios[best_index]):
+        return cand_grid
+    lo, hi = rates[max(0, best_index - 1)], rates[min(len(rates) - 1, best_index + 1)]
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        refined = minimize_scalar(lambda rate: ratio_for_rate(float(rate)), bounds=(lo, hi), method="bounded", options={"xatol": 1e-9})
     cand_ref = fit_exact(float(refined.x))
     return min(cand_grid, cand_ref, key=lambda result: result[2])
 

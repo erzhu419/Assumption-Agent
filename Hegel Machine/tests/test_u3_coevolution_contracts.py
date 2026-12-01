@@ -2911,6 +2911,24 @@ def test_u321d_p0_08_near_constant_concept_lstsq_and_saturation_overflow_no_warn
     assert len(terms) == 1 and len(weights) == 1
     assert np.isfinite(ratio)
 
+    # Extreme finite targets (`y=1e308` weighting overflow & `y=+-1e200` residual-squaring overflow) MUST NOT warn under `-W error`
+    for eid, y_vals in (
+        ("p0_08_huge_y1e308", tuple(1e308 for _ in huge_xs)),
+        ("p0_08_huge_y200", tuple(1e200 if i % 2 == 0 else -1e200 for i in range(len(huge_xs)))),
+    ):
+        ext_obs = WorldObservation(
+            evidence_id=eid,
+            domain="dom_p0_08_huge",
+            step_index=0,
+            feature_names=("x",),
+            x_rows=tuple((float(v),) for v in huge_xs),
+            y_values=y_vals,
+            tolerance=0.1,
+        )
+        t_ext, w_ext, r_ext = _fit_saturation_basis([ext_obs], "x", use_abs=True)
+        assert len(t_ext) == 1 and len(w_ext) == 1
+        assert isinstance(r_ext, float) and not np.isnan(r_ext)
+
 
 def test_u321d_p1_12_13_14_perf_edge_parity() -> None:
     """`P1-12/13/14`: Strict JSON keys, object-ndarray isolation across clone, and strict NumPy subclass parity."""
