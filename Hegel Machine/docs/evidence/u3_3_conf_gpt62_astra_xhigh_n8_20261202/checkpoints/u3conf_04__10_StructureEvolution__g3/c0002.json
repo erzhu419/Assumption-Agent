@@ -1,0 +1,240 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "09205a7825064c4188eebe871d80be95",
+  "run_id": "a5aa2692e93e2508",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "a7a02536adc5db9102e7efcbff87da5fdeb159d17cb139b2caa6511bade0f13c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a5aa2692e93e2508_c0002_990z486i",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "09205a7825064c4188eebe871d80be95",
+      "attempt_uuid": "df73d4375b634cfc8f6bece09641c573",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_07",
+      "base_theory_sha256": "a7a02536adc5db9102e7efcbff87da5fdeb159d17cb139b2caa6511bade0f13c",
+      "request_sha256": "812b4755f7b9f162dd33601150fdc5576c4fe5e53664915c5ec26127424b4849",
+      "known_usage": {
+        "input_tokens": 19937,
+        "cached_input_tokens": 8448,
+        "output_tokens": 5097,
+        "scope1_v2_cost_units": 32721.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32721.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e99827151ea2a4164cbdc1b9f3e4edcf7153ec22b0448a2f3ded853262a2f85d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "95f69191df425b12878357d5edf95764925b8743b8e65d19359cf0b0cce39385",
+  "mode": "live",
+  "prompt_tokens": 19937,
+  "uncached_prompt_tokens": 11489,
+  "cached_tokens": 8448,
+  "completion_tokens": 5097,
+  "total_tokens": 25034,
+  "proxy_v1_u_025c_1o": 18698,
+  "proxy_v2_u_010c_4o": 32721,
+  "scope1_v2_cost_units": 32721.8,
+  "wall_ms": 128398.9,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near f_0 = 1.6, raising f_1 from 1.2 to 3.65 changes y from \u22121.98 to \u22121.12. Near f_0 = 2.4\u20132.5, raising f_1 from 0.5 to 3.51 changes y from \u22122.86 to \u22121.20. These comparisons favor attenuation rather than direct transfer of the amplifying c_02 law. A reciprocal gain applied to c_01 lets both large-f_1 responses approach a common baseline; fitting that baseline also avoids forcing y to zero at small f_0. The candidates test which scales can be inherited without revising any historical caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a7a02536adc5db9102e7efcbff87da5fdeb159d17cb139b2caa6511bade0f13c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 - c_01(f_0) / (1 + f_1)",
+      "linear_parameters": [
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Only the baseline needs fitting if dom_6 inherits the c_01 response with reversed sign and f_1 attenuates it by 1/(1 + f_1).",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Raising f_1 from 0 to 1 halves the departure from the zero-driver baseline.",
+          "regime": "Fixed positive f_0 in the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a7a02536adc5db9102e7efcbff87da5fdeb159d17cb139b2caa6511bade0f13c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(f_0) / c_02(1, f_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gain that amplifies c_02 in dom_5 acts as a divisor in dom_6. Evaluating c_02 at a fixed first input isolates that gain up to a constant absorbed by A.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At f_1 = 1 the departure from baseline is about 55% of its value at f_1 = 0, as set by the existing c_02 gain.",
+          "regime": "Sweep f_1 at fixed positive f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a7a02536adc5db9102e7efcbff87da5fdeb159d17cb139b2caa6511bade0f13c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(f_0) / (1 + k2 * f_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The f_0 response retains the c_01 input scale, but the strength of reciprocal attenuation is specific to dom_6.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Halving the departure from baseline relative to f_1 = 0 requires the same f_1 at both driver values.",
+          "regime": "Independent f_1 sweeps at f_0 = 0.8 and f_0 = 2.4"
+        },
+        {
+          "expected_behavior": "The response is most negative near f_0 = 2.8, the maximum of c_01, and then becomes less negative.",
+          "regime": "Sweep f_0 from 1 to 4 at fixed f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a7a02536adc5db9102e7efcbff87da5fdeb159d17cb139b2caa6511bade0f13c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * f_0) / (1 + k2 * f_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_6 may also require a rescaled f_0 axis, as in other c_01 callers. This can shift the response minimum without making its location depend on f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both curves reach their minimum at the same f_0, about 2.8/k1, and return to the same baseline at f_0 = 0.",
+          "regime": "Compare f_0 sweeps at low and high f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "812b4755f7b9f162dd33601150fdc5576c4fe5e53664915c5ec26127424b4849",
+  "started_at_utc": "2026-12-01T19:35:52.873571+00:00",
+  "ended_at_utc": "2026-12-01T19:37:56.741851+00:00"
+}

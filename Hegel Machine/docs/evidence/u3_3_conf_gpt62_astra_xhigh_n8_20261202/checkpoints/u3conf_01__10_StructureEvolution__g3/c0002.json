@@ -1,0 +1,222 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "7c61266c50dd42eda7e17d0ed6fed575",
+  "run_id": "9c2b71822a187e32",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "1566d787cd1c68d976fd0cb968a5b0e70868e2cebc72cec5a4929e89f42c73e0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9c2b71822a187e32_c0002_nuzk3jv2",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7c61266c50dd42eda7e17d0ed6fed575",
+      "attempt_uuid": "db9724353e5745c8b36112d752d430ea",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_07",
+      "base_theory_sha256": "1566d787cd1c68d976fd0cb968a5b0e70868e2cebc72cec5a4929e89f42c73e0",
+      "request_sha256": "bc5bc538ae8e499d282b885d30fd357d59d9ef2a0149abb36df4dfd2fe7b407f",
+      "known_usage": {
+        "input_tokens": 20741,
+        "cached_input_tokens": 0,
+        "output_tokens": 3432,
+        "scope1_v2_cost_units": 34469.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 34469.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3efd63ce89c24ec465d1cec427dd341d895d5ad4ef6d3272fe21388d581526af",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7827b3279002d073a5e7e8df9ccc5d96441188c8ead2c432860b38ab47911c45",
+  "mode": "live",
+  "prompt_tokens": 20741,
+  "uncached_prompt_tokens": 20741,
+  "cached_tokens": 0,
+  "completion_tokens": 3432,
+  "total_tokens": 24173,
+  "proxy_v1_u_025c_1o": 24173,
+  "proxy_v2_u_010c_4o": 34469,
+  "scope1_v2_cost_units": 34469.0,
+  "wall_ms": 84508.88,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The query nearly fixes g_b at 3.5 while g_a increases from 0.91 to 2.49. The response falls from 0.95 to 0.75, consistent with the declining side of c_01. Near g_a = 1, raising g_b from 0.7 to 2 suppresses the response more than raising it from 2 to 3.56, motivating reciprocal rather than affine attenuation. The candidates test whether a baseline is needed and whether the attenuation coefficient transfers: c_02(1, g_b) isolates the established affine gain up to a constant absorbed by A. None changes the historical callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1566d787cd1c68d976fd0cb968a5b0e70868e2cebc72cec5a4929e89f42c73e0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * g_a) / (1 + k2 * g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, g_a drives the c_01 response and g_b attenuates its amplitude through a reciprocal gain, with no baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for every fixed g_b.",
+          "regime": "g_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The reciprocal response is affine in g_b.",
+          "regime": "vary g_b at fixed positive g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1566d787cd1c68d976fd0cb968a5b0e70868e2cebc72cec5a4929e89f42c73e0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * g_a) / c_02(1, g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_6 may divide by the same affine gain that c_02 multiplies by in dom_5, with a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The baseline-subtracted response is halved when g_b reaches the reciprocal of c_02's modulation coefficient.",
+          "regime": "increase g_b from zero at fixed positive g_a"
+        },
+        {
+          "expected_behavior": "The response approaches c0 independently of g_b.",
+          "regime": "g_a approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1566d787cd1c68d976fd0cb968a5b0e70868e2cebc72cec5a4929e89f42c73e0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * g_a) / (1 + k2 * g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_6 has a common baseline and a domain-specific attenuation strength; g_b changes the height but not the location of the c_01 peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both curves peak at the same g_a, and their baseline-subtracted heights have a constant ratio across positive g_a.",
+          "regime": "sweep g_a at two fixed levels of g_b"
+        },
+        {
+          "expected_behavior": "The response approaches the same c0 seen at g_a = 0, with the excess above c0 decaying inversely with g_b.",
+          "regime": "large g_b at fixed positive g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bc5bc538ae8e499d282b885d30fd357d59d9ef2a0149abb36df4dfd2fe7b407f",
+  "started_at_utc": "2026-12-01T19:20:47.377026+00:00",
+  "ended_at_utc": "2026-12-01T19:22:08.623965+00:00"
+}

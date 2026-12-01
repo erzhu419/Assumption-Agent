@@ -1,0 +1,248 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6b5d9b4802254f208a80a3f2913d71fd",
+  "run_id": "28d3405a0e292d94",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_28d3405a0e292d94_c0001_ziulr2gz",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6b5d9b4802254f208a80a3f2913d71fd",
+      "attempt_uuid": "562da57d762e451996263f11aa83a88a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a4a06f9d4dc456f03a58c9eb7a57fd03797c4834fa5bf901ebbcc546612c40a8",
+      "known_usage": {
+        "input_tokens": 14745,
+        "cached_input_tokens": 8448,
+        "output_tokens": 8165,
+        "scope1_v2_cost_units": 39801.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 39801.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c0cb3c159d6331d590e735c0073a9f942a457505247a0306d901bf99af319feb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_05__00_Frozen__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a184c8d8584b7c7ce4371ab7d66b097bed1fea2beff0fd75b4879f9085dd734",
+  "mode": "live",
+  "prompt_tokens": 14745,
+  "uncached_prompt_tokens": 6297,
+  "cached_tokens": 8448,
+  "completion_tokens": 8165,
+  "total_tokens": 22910,
+  "proxy_v1_u_025c_1o": 16574,
+  "proxy_v2_u_010c_4o": 39801,
+  "scope1_v2_cost_units": 39801.8,
+  "wall_ms": 219986.79,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 rows suggest that changing u_y has a larger effect at larger u_x. A saturating response with u_y-dependent amplitude is the simpler test; a free baseline avoids assuming zero output at zero drive. The strongest evidence for an alternative comes from dom_0: outputs near 2.2 are below the observed maximum and decrease across the three query points, whereas nearly equal p_0 values around 0.385 give nearly equal outputs despite a large change in p_1. The atomic candidate uses those observations to test whether dom_4 shows the early part of a transient rather than permanent saturation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*u_y)*(1 - exp(-k1*u_x))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, the effect of u_y grows in magnitude with u_x and approaches a constant slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference between the two responses tends to zero.",
+          "regime": "Two fixed u_y values as u_x approaches zero"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau whose level is affine in u_y.",
+          "regime": "Increasing u_x beyond the observed range at fixed u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential activation followed by slower attenuation can produce both an apparent plateau and a shallow turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The kernel rises from zero, has one maximum, and then declines toward zero.",
+          "regime": "Increasing nonnegative scaled driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_transient",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0))*exp(-q*__a0)",
+        "parameter_names": [
+          "q"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "q": [
+            0.01,
+            1.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_transient(k1*p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, p_0 sets the position on the transient curve; p_1 is not needed to explain the rising branch or the extended-range query.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero independently of p_1.",
+          "regime": "Small positive p_0"
+        },
+        {
+          "expected_behavior": "The response decreases rather than continuing the rise seen below p_0 = 0.8.",
+          "regime": "Increasing p_0 through the query range near 2.2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*u_y)*c_transient(k1*u_x)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, u_y changes the amplitude of the transient but not the u_x value at which it turns.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response is affine in u_y, with a common u_x location of maximum separation between any two u_y levels.",
+          "regime": "Sweeps of u_x repeated at several fixed u_y levels"
+        },
+        {
+          "expected_behavior": "The separation between u_y levels shrinks, unlike the persistent separation predicted by pure saturation.",
+          "regime": "Beyond the transient maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a4a06f9d4dc456f03a58c9eb7a57fd03797c4834fa5bf901ebbcc546612c40a8",
+  "started_at_utc": "2026-12-01T20:08:25.954500+00:00",
+  "ended_at_utc": "2026-12-01T20:11:57.462520+00:00"
+}

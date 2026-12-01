@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "1fae5fd5a18a4252a92c9c5a162a365e",
+  "run_id": "a94c3c1bb218d060",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "6c34c83a92adde6349b32ee87214ad05701c4daca10d4bbe8b49f9c9126f81e7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a94c3c1bb218d060_c0004_q_fi3o0j",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1fae5fd5a18a4252a92c9c5a162a365e",
+      "attempt_uuid": "1b994722557345bd8496aa0e7dc1cada",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_06",
+      "base_theory_sha256": "6c34c83a92adde6349b32ee87214ad05701c4daca10d4bbe8b49f9c9126f81e7",
+      "request_sha256": "4065fb3c8fc153c55a5b7298d38de4ebba82af2c555bc1245072c0ae76c20c04",
+      "known_usage": {
+        "input_tokens": 17318,
+        "cached_input_tokens": 8448,
+        "output_tokens": 5147,
+        "scope1_v2_cost_units": 30302.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 30302.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0a825e9b01110a5674e45a08a9ebf0846287c2a3517f995d00a6dee04109569e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f6552901361737174ffa783594784d6c40c443461bf8b673e6073228c54a0317",
+  "mode": "live",
+  "prompt_tokens": 17318,
+  "uncached_prompt_tokens": 8870,
+  "cached_tokens": 8448,
+  "completion_tokens": 5147,
+  "total_tokens": 22465,
+  "proxy_v1_u_025c_1o": 16129,
+  "proxy_v2_u_010c_4o": 30302,
+  "scope1_v2_cost_units": 30302.8,
+  "wall_ms": 152221.39,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, the response rises from about 0.10 at b_u = 0.02 to a peak near 1.93, falls to about 1.68 in the earlier query near b_u = 2.3, and then declines nearly exponentially. A saturating rise times exponential decay accounts for all three regimes without a boundary. Changing b_v at fixed b_u = 0.02 changes the response by only 0.004; the moderator term in the validated donor is not warranted here. The shared candidate makes a stronger test: near driver values 0.51 and 0.75, dom_1 responses are about 1.5 times their dom_0 counterparts. If that amplitude ratio persists beyond the peak, dom_1 needs no separate rate parameters.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6c34c83a92adde6349b32ee87214ad05701c4daca10d4bbe8b49f9c9126f81e7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u)) * exp(-k2 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response is a saturating rise multiplied by exponential decay. It needs neither an offset nor a b_v term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A*k1, independent of b_v.",
+          "regime": "b_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "There is one maximum at log1p(k1/k2)/k1. Far beyond it, the log-response slope approaches -k2.",
+          "regime": "b_u increases through the turnover and into the tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6c34c83a92adde6349b32ee87214ad05701c4daca10d4bbe8b49f9c9126f81e7",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_0 and dom_1 share both rise and decay rates, with only the response amplitude varying by domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of the two responses is constant across matched positive driver values, including on the falling branch.",
+          "regime": "b_u in dom_0 equals c_1 in dom_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-k1 * __a0)) * exp(-k2 * __a0)",
+        "parameter_names": [
+          "k1",
+          "k2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.01,
+            8.0
+          ],
+          "k2": [
+            0.01,
+            3.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "6c34c83a92adde6349b32ee87214ad05701c4daca10d4bbe8b49f9c9126f81e7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, b_u drives the shared pulse and b_v does not modulate its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains unchanged apart from scatter, including near the peak where amplitude modulation would be easiest to detect.",
+          "regime": "Vary b_v at fixed positive b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "6c34c83a92adde6349b32ee87214ad05701c4daca10d4bbe8b49f9c9126f81e7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_decay(c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 rise is the same pulse evaluated at c_1 with a domain-specific amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks at the same driver value as in dom_0 and then falls, rather than remaining on a plateau.",
+          "regime": "Extend c_1 beyond its observed upper limit"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4065fb3c8fc153c55a5b7298d38de4ebba82af2c555bc1245072c0ae76c20c04",
+  "started_at_utc": "2026-12-01T20:17:43.379064+00:00",
+  "ended_at_utc": "2026-12-01T20:20:09.482132+00:00"
+}

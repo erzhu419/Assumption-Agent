@@ -1,0 +1,255 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "60c1423b6f324586afa23eaa2161cf73",
+  "run_id": "9a76756501aa7410",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9a76756501aa7410_c0001_s8jyx75n",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "60c1423b6f324586afa23eaa2161cf73",
+      "attempt_uuid": "4f6929a30da34837b6f83a98747bf4b6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "2c446675b1ab48bbc082750ba2397cb0d39dc597c6b0e0ada606d51de1ba1c4b",
+      "known_usage": {
+        "input_tokens": 17548,
+        "cached_input_tokens": 8448,
+        "output_tokens": 5186,
+        "scope1_v2_cost_units": 30688.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 30688.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bde06d0ad5a13a42f8590487c16e8153cdf21cef6d4e7075568c74b528afc33d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_00__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 17548,
+  "uncached_prompt_tokens": 9100,
+  "cached_tokens": 8448,
+  "completion_tokens": 5186,
+  "total_tokens": 22734,
+  "proxy_v1_u_025c_1o": 16398,
+  "proxy_v2_u_010c_4o": 30688,
+  "scope1_v2_cost_units": 30688.8,
+  "wall_ms": 162997.32,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_6, y fluctuates as h_0 increases, but y(1 + h_1) rises monotonically from 0.87 to 3.21, with diminishing increments per unit h_0. This motivates the two-parameter candidate first. The joint alternative tests the same mechanism against dom_0, where y rises from about 0.09 near zero to 2.81 around m_0 = 2.68, then falls to 2.55. Using m_0 in both inputs predicts that turnover smoothly. The other domains are not assigned this attenuation law without a separate test.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * h_0)) / (1 + h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, multiplying y by (1 + h_1) approximately collapses the six observations onto a saturating curve in h_0, without an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "h_0 approaches zero at fixed nonnegative h_1"
+        },
+        {
+          "expected_behavior": "Changing h_1 from zero to one halves the response, regardless of h_0.",
+          "regime": "Matched positive h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation divided by a growing denominator can describe both attenuation by a second input and a turnover when the driver itself supplies that input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed second input the response saturates; if the second input grows in positive proportion to the first, the response instead reaches a maximum and then declines.",
+          "regime": "Increasing first input from zero, with both inputs nonnegative"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) / (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_attenuated_rise(k1 * h_0, k2 * h_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, h_0 drives the rise and h_1 attenuates its amplitude. The attenuation scale and the common baseline are fitted rather than fixed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curves start at the same baseline and reach different plateaus, but attain half their respective rises at the same h_0.",
+          "regime": "Sweep h_0 at two fixed nonnegative values of h_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_attenuated_rise(k1 * m_0, k2 * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ],
+        "k2": [
+          0.0001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, m_0 drives both the rise and its attenuation. This predicts the observed turnover without a regime split or dependence on m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing m_1 does not shift the response, including near the observed maximum.",
+          "regime": "Vary m_1 at matched m_0"
+        },
+        {
+          "expected_behavior": "The response continues to decrease, with m_0 times the response approaching a positive constant.",
+          "regime": "m_0 increases far beyond the observed maximum driver value"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2c446675b1ab48bbc082750ba2397cb0d39dc597c6b0e0ada606d51de1ba1c4b",
+  "started_at_utc": "2026-12-01T19:24:41.046774+00:00",
+  "ended_at_utc": "2026-12-01T19:27:18.519829+00:00"
+}

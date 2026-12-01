@@ -1,0 +1,180 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "be569154345744fdb72bc5e9274a1ef4",
+  "run_id": "6a8da22d6e0596f7",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6a8da22d6e0596f7_c0002_iusw_k9e",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "be569154345744fdb72bc5e9274a1ef4",
+      "attempt_uuid": "ab1eefb229bf4275a9a436852f0cf772",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_02",
+      "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+      "request_sha256": "5a93c83f1badf0ecc0c87d7541fa785f770b115023117206776681bb36bc65aa",
+      "known_usage": {
+        "input_tokens": 14589,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2490,
+        "scope1_v2_cost_units": 16945.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16945.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "79f4d311bf99351de3aefb8c442f177151ba85af3fdefa95563881f8bfacaa8a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "282c02a9bcaf814177dd43f75fe4dec0425f369c343c4fbf6a510ef18ecf0866",
+  "mode": "live",
+  "prompt_tokens": 14589,
+  "uncached_prompt_tokens": 6141,
+  "cached_tokens": 8448,
+  "completion_tokens": 2490,
+  "total_tokens": 17079,
+  "proxy_v1_u_025c_1o": 10743,
+  "proxy_v2_u_010c_4o": 16945,
+  "scope1_v2_cost_units": 16945.8,
+  "wall_ms": 68194.06,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At m_0 near 0.069, two rows differ in m_1 by about 0.66 but in response by less than 0.004. The response rises with m_0 and bends in the same direction as the dom_0 donor. The active-query values at m_0 = 0.020 and 0.033 extrapolate locally to a baseline near 0.31, so an explicit offset is warranted if direct unification fails. The current range does not distinguish a later downturn from a plateau; measurements at larger m_0 would test that difference without changing either historical domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The increasing, concave response in dom_2 is compatible with the dom_0 donor, with m_0 taking the role of q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing m_1 at fixed m_0 does not systematically change the response.",
+          "regime": "Matched m_0 across the observed range"
+        },
+        {
+          "expected_behavior": "Equal increments in m_0 produce smaller positive response increments near the upper end than near zero.",
+          "regime": "Low versus high observed m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 uses the established c_01 response with a domain-specific input scale, output scale, and positive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than zero, independently of m_1.",
+          "regime": "m_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "With positive fitted scales, the slope eventually crosses zero and becomes negative, at a location fixed by c_01 and k1.",
+          "regime": "Beyond the observed upper range of m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * m_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A competing dom_2 law retains the positive baseline and exponential rise but omits the donor's linear drift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 + A from below without turning down.",
+          "regime": "Large positive m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5a93c83f1badf0ecc0c87d7541fa785f770b115023117206776681bb36bc65aa",
+  "started_at_utc": "2026-12-01T20:03:49.730465+00:00",
+  "ended_at_utc": "2026-12-01T20:04:55.554823+00:00"
+}

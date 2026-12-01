@@ -1,0 +1,186 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "248289bd648942b5805e1f2a5e4e5e65",
+  "run_id": "4a63396460a2c949",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "230e4f5d25dd92c72e49bdc9e2329c8778b03241362288d368d403cc95e596e2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4a63396460a2c949_c0001_k72uuvbn",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "248289bd648942b5805e1f2a5e4e5e65",
+      "attempt_uuid": "c82d2fc2e2d84ce2b73316205cbf3803",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_04",
+      "base_theory_sha256": "230e4f5d25dd92c72e49bdc9e2329c8778b03241362288d368d403cc95e596e2",
+      "request_sha256": "0860c07dde4e8a9dc7b1889c8232ffae94e1b490b9645ecc247e6e023163353f",
+      "known_usage": {
+        "input_tokens": 16346,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3099,
+        "scope1_v2_cost_units": 21138.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21138.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7096e74c356bccfe299402a111f5449d0645bd55e757144cc4c8f244a69d33a3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "99d0ed921329b405824dba3484807cd9bc8cedc1fdc93250a2b6bfa2712d8897",
+  "mode": "live",
+  "prompt_tokens": 16346,
+  "uncached_prompt_tokens": 7898,
+  "cached_tokens": 8448,
+  "completion_tokens": 3099,
+  "total_tokens": 19445,
+  "proxy_v1_u_025c_1o": 13109,
+  "proxy_v2_u_010c_4o": 21138,
+  "scope1_v2_cost_units": 21138.8,
+  "wall_ms": 84021.54,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near r_u = 0.92, increasing r_w from 0.15 to 0.71 accompanies a response increase from 3.50 to 4.82 with little change in r_u. A one-input donor misses this contrast. The candidates retain the validated c_01 shape and test an r_w-dependent gain, then allow a common baseline and a domain-specific input scale. None requires changing the four validated callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "230e4f5d25dd92c72e49bdc9e2329c8778b03241362288d368d403cc95e596e2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * r_w) * c_01(r_u)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, r_w changes the amplitude of the established c_01 response to r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every fixed r_w.",
+          "regime": "r_u approaching zero"
+        },
+        {
+          "expected_behavior": "Equal increments in r_w produce equal response increments.",
+          "regime": "Fixed positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "230e4f5d25dd92c72e49bdc9e2329c8778b03241362288d368d403cc95e596e2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * r_w) * c_01(r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gain depends on r_w, but the baseline is common to all r_w values.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves measured at different r_w converge to c0; their separation vanishes even if the response does not.",
+          "regime": "r_u approaching zero"
+        },
+        {
+          "expected_behavior": "The slope with respect to r_w peaks at the same r_u as the unscaled c_01 curve.",
+          "regime": "Sweep r_u while comparing two fixed r_w values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "230e4f5d25dd92c72e49bdc9e2329c8778b03241362288d368d403cc95e596e2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * r_w) * c_01(k1 * r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One dom_4 input scale accounts for the curvature at all r_w values; r_w changes gain rather than peak location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting c0, the ratio of the two responses is independent of r_u.",
+          "regime": "Two fixed r_w values with positive gain, sweeping positive r_u"
+        },
+        {
+          "expected_behavior": "Both responses turn over at the c_01 peak input divided by k1, then decline toward the same baseline.",
+          "regime": "Extend the sweep beyond the predicted peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0860c07dde4e8a9dc7b1889c8232ffae94e1b490b9645ecc247e6e023163353f",
+  "started_at_utc": "2026-12-01T19:40:20.134760+00:00",
+  "ended_at_utc": "2026-12-01T19:41:41.815704+00:00"
+}

@@ -1,0 +1,170 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "971f9f85e5c543e49146f94376d964c9",
+  "run_id": "85efd0cc75ba36ff",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_85efd0cc75ba36ff_c0002_n1s9r0y_",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "971f9f85e5c543e49146f94376d964c9",
+      "attempt_uuid": "d344c68a3f6f49c395a261df48bfe4aa",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "59e049a4f75df6ee5dbf89ab1c5f011a8deb4fda632ceb17336bbb817aeba233",
+      "known_usage": {
+        "input_tokens": 11210,
+        "cached_input_tokens": 0,
+        "output_tokens": 5134,
+        "scope1_v2_cost_units": 31746.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31746.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7cbde29797f9dfcc08dc7238b960a6e871d9175cfa22cc3d15ef21d7fd7455ec",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_07__00_Frozen__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1e010cb0b6a0b7456f857a8ec38e0ed84f233b18b9ff3ded8183423ab7fad1f6",
+  "mode": "live",
+  "prompt_tokens": 11210,
+  "uncached_prompt_tokens": 11210,
+  "cached_tokens": 0,
+  "completion_tokens": 5134,
+  "total_tokens": 16344,
+  "proxy_v1_u_025c_1o": 16344,
+  "proxy_v2_u_010c_4o": 31746,
+  "scope1_v2_cost_units": 31746.0,
+  "wall_ms": 154499.58,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises to 1.729 at r_u = 1.187, but falls from 1.599 to 1.574 as r_u increases from 2.203 to 2.278 in the active query. A monotone saturation would miss that reversal. Both candidates explain it with one smooth curve consistent with a zero intercept. Neither needs r_w: at r_u near 1.0, r_w changes from 0.383 to -0.296 while the response changes by only 0.005. Measurements beyond the query range can distinguish a persistent negative slope from decay toward zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * r_u)) - B * r_u",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating gain in r_u competes with a linear loss. The response turns downward when the marginal gain falls below the loss rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks near r_u = 1.4, then decreases toward the active-query values.",
+          "regime": "Between r_u = 1.19 and r_u = 2.20"
+        },
+        {
+          "expected_behavior": "The slope approaches the negative constant -B as the saturating gain levels off.",
+          "regime": "Large positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * r_u)) * exp(-h * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.01,
+          8.0
+        ],
+        "h": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, attenuation multiplies the saturating gain rather than subtracting a linear loss. This gives a peak but keeps the response positive at large r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero with initial slope A * k, independent of r_w.",
+          "regime": "Small positive r_u"
+        },
+        {
+          "expected_behavior": "After the peak, the response approaches zero from above, with its logarithmic slope approaching -h.",
+          "regime": "Large positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "59e049a4f75df6ee5dbf89ab1c5f011a8deb4fda632ceb17336bbb817aeba233",
+  "started_at_utc": "2026-12-01T19:28:44.445250+00:00",
+  "ended_at_utc": "2026-12-01T19:31:13.346714+00:00"
+}

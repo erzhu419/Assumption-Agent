@@ -1,0 +1,220 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "408d1deeb0ad4924813d4024922dc97f",
+  "run_id": "6cdd8dd3db6474bb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "b5e73254ceedbee3c3db0da5e94e4efd1060b6957adfd07e78678691bd3c6933",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6cdd8dd3db6474bb_c0004_8pvfc0pi",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "408d1deeb0ad4924813d4024922dc97f",
+      "attempt_uuid": "6d09bab4277648f68d998f39f15e29d5",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_01",
+      "base_theory_sha256": "b5e73254ceedbee3c3db0da5e94e4efd1060b6957adfd07e78678691bd3c6933",
+      "request_sha256": "83623745b85a5250df833d6ec4a14b8e1d3f8dbe492d0d7024e251d7af42bddb",
+      "known_usage": {
+        "input_tokens": 12687,
+        "cached_input_tokens": 8448,
+        "output_tokens": 7564,
+        "scope1_v2_cost_units": 35339.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 35339.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8f3b92aae87281ea09d2860f0decb5e64a7dd00cf4a444cba3ee964bb3fd9e99",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3f510137adf26a416695c53b3885afb6f81355a09dc727fd0602b2b044f2e846",
+  "mode": "live",
+  "prompt_tokens": 12687,
+  "uncached_prompt_tokens": 4239,
+  "cached_tokens": 8448,
+  "completion_tokens": 7564,
+  "total_tokens": 20251,
+  "proxy_v1_u_025c_1o": 13915,
+  "proxy_v2_u_010c_4o": 35339,
+  "scope1_v2_cost_units": 35339.8,
+  "wall_ms": 229650.96,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises with p_1 while p_0 fluctuates. Extending p_1 from 1.77 to 2.01 adds only about 0.025 to the response, supporting a plateau like that in dom_0. Direct reuse is the simplest test, but its zero baseline is challenged by the response of \u22120.148 at p_1 = 0.02. The grouped alternative allows a dom_1 offset while testing a specific shared-shape restriction: the quadratic log-gap coefficient divided by the square of the linear coefficient must agree across domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b5e73254ceedbee3c3db0da5e94e4efd1060b6957adfd07e78678691bd3c6933",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test the existing saturation law with p_1 in the driver role occupied by m_0 in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero. The negative response at p_1 = 0.02 tests this restriction.",
+          "regime": "p_1 near zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b5e73254ceedbee3c3db0da5e94e4efd1060b6957adfd07e78678691bd3c6933",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether both domains share the same curvature of the log plateau gap after rescaling the driver by its initial gap-closure rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At the same scaled driver, the same fraction of the initial plateau gap remains in both domains.",
+          "regime": "Overlapping scaled driver ranges"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gap_closure",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0 - q * __a0 ** 2)",
+        "parameter_names": [
+          "q"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "q": [
+            0.0,
+            1.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_gap"
+    },
+    {
+      "base_theory_sha256": "b5e73254ceedbee3c3db0da5e94e4efd1060b6957adfd07e78678691bd3c6933",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_gap_closure(k1 * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the zero baseline and quadratic log-gap law in dom_0, with its dimensionless curvature tested against dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches A from below as m_0 increases, independently of m_1.",
+          "regime": "Upper-range dom_0 query rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_gap"
+    },
+    {
+      "base_theory_sha256": "b5e73254ceedbee3c3db0da5e94e4efd1060b6957adfd07e78678691bd3c6933",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_gap_closure(k1 * p_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, p_1 closes the plateau gap from a negative baseline rather than from zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains negative near p_1 = 0.02 but is positive by p_1 = 0.085.",
+          "regime": "Low p_1"
+        },
+        {
+          "expected_behavior": "The response continues to rise toward c0 + A, with little difference between p_1 = 1.77 and 2.01 despite the change in p_0.",
+          "regime": "Upper-range dom_1 query rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_gap"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "83623745b85a5250df833d6ec4a14b8e1d3f8dbe492d0d7024e251d7af42bddb",
+  "started_at_utc": "2026-12-01T19:32:03.797213+00:00",
+  "ended_at_utc": "2026-12-01T19:35:45.522175+00:00"
+}

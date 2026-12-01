@@ -1,0 +1,221 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "01224514d9b94b1f808fd7a47e1e4a59",
+  "run_id": "5b06816a1cfb146b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "d848f078ee508a56d244f2750ed05045cd369d6d00bc2a7f1c0029b3b987cab6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5b06816a1cfb146b_c0002_ojhwtxpn",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "01224514d9b94b1f808fd7a47e1e4a59",
+      "attempt_uuid": "a3f2d3ebb63e47938795f45aa3490e8a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_02",
+      "base_theory_sha256": "d848f078ee508a56d244f2750ed05045cd369d6d00bc2a7f1c0029b3b987cab6",
+      "request_sha256": "43368f8dbb94d3ad7e387fa2764126628450cf699dd1bcee50b11c12c3891413",
+      "known_usage": {
+        "input_tokens": 14205,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2568,
+        "scope1_v2_cost_units": 16873.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16873.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f78ddb62c4246c9610e8d84b3a795d66b1adb2460bddafbeca6234fee993c50d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a520594f5d14a04b1fa821e2663347603a9fbc1d516bb5864853d44a12e97763",
+  "mode": "live",
+  "prompt_tokens": 14205,
+  "uncached_prompt_tokens": 5757,
+  "cached_tokens": 8448,
+  "completion_tokens": 2568,
+  "total_tokens": 16773,
+  "proxy_v1_u_025c_1o": 10437,
+  "proxy_v2_u_010c_4o": 16873,
+  "scope1_v2_cost_units": 16873.8,
+  "wall_ms": 72037.92,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response peaks near d_m = 1.05 and falls to 2.16 at d_m = 2.21, supporting reuse of c_01 rather than a monotone saturation law. Direct transfer merits testing, but its diagnostic RMSE of 0.0775 exceeds the 0.07 tolerance. The query response of 0.444 at d_m = 0.02 motivates testing whether the input origin or the output baseline differs in dom_2. These alternatives leave both validated callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d848f078ee508a56d244f2750ed05045cd369d6d00bc2a7f1c0029b3b987cab6",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 donor transfers directly with d_m as its driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred curve peaks near d_m = 1 and declines to the two high-driver query responses within batch tolerance.",
+          "regime": "d_m from 1 to 2.21"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d848f078ee508a56d244f2750ed05045cd369d6d00bc2a7f1c0029b3b987cab6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific baseline accounts for the positive near-zero response, while input and output scales set the peak location and height.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 at zero and returns toward that same baseline after the peak.",
+          "regime": "Near zero and far beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d848f078ee508a56d244f2750ed05045cd369d6d00bc2a7f1c0029b3b987cab6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * d_m + h)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "h": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A positive shift of the effective driver can explain the near-zero response without an output baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is positive at d_m = 0 but decays toward zero at large d_m, unlike a positive output-baseline model.",
+          "regime": "Near zero versus the far tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d848f078ee508a56d244f2750ed05045cd369d6d00bc2a7f1c0029b3b987cab6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * d_m + h) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "h": [
+          -1.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow separate input and output origins if neither shift alone explains both the rising limb and the tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 in the far tail, while its zero-driver value differs from c0 by A * c_01(h); neither depends on d_n.",
+          "regime": "Near zero and far beyond the peak at varying d_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "43368f8dbb94d3ad7e387fa2764126628450cf699dd1bcee50b11c12c3891413",
+  "started_at_utc": "2026-12-01T19:39:06.976292+00:00",
+  "ended_at_utc": "2026-12-01T19:40:16.742081+00:00"
+}

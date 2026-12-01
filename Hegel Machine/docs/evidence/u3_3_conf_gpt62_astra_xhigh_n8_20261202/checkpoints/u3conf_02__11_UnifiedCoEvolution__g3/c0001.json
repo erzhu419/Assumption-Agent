@@ -1,0 +1,255 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "55a89c7ded5545d48477b4222021b2b9",
+  "run_id": "4c5c64b651ae676c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "887ad0415ef4491de5dcc27909fb22b5e13577828165b4f233973bd4126d9d08",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4c5c64b651ae676c_c0001_4trw_bny",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "55a89c7ded5545d48477b4222021b2b9",
+      "attempt_uuid": "65288cba8d1c4b59832f2850688bb6c5",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "887ad0415ef4491de5dcc27909fb22b5e13577828165b4f233973bd4126d9d08",
+      "request_sha256": "53c293786cb396e8994570afcf9cf6ab3358b1438306efb611e0897c698b958e",
+      "known_usage": {
+        "input_tokens": 18492,
+        "cached_input_tokens": 8448,
+        "output_tokens": 8299,
+        "scope1_v2_cost_units": 44084.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 44084.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ea5122cd32b6ebc8baca6d4d0eef92b8d6ab51ea0f3059d6243204914ba008af",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 18492,
+  "uncached_prompt_tokens": 10044,
+  "cached_tokens": 8448,
+  "completion_tokens": 8299,
+  "total_tokens": 26791,
+  "proxy_v1_u_025c_1o": 20455,
+  "proxy_v2_u_010c_4o": 44084,
+  "scope1_v2_cost_units": 44084.8,
+  "wall_ms": 226959.93,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_6, y falls from 1.891 to 1.472 as m_0 rises from 0.45 to 0.8 and m_1 jumps from 0.3 to 2.0. A second drop accompanies the rise in m_1 from 0.7 to 1.2. These reversals motivate testing attenuation rather than transferring a one-input donor unchanged. Dom_4 and dom_5 suggest amplification instead: larger second inputs accompany stronger responses, yet dom_4 has a response of only 0.870 at q_m = 0.02 despite q_n exceeding 3. The transaction therefore tests a shared primary curve with distinct gain laws, retaining an offset because none of the three domains measures the response at zero driver. It leaves both validated callers of c_01 unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "887ad0415ef4491de5dcc27909fb22b5e13577828165b4f233973bd4126d9d08",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A second input can amplify the established response without changing its shape along the primary driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response equals c_01 at zero modulation. Its slope with respect to modulation equals c_01 evaluated at the primary input.",
+          "regime": "Vary the second input at a fixed first input."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_amplified",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + __a1) * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_response"
+    },
+    {
+      "base_theory_sha256": "887ad0415ef4491de5dcc27909fb22b5e13577828165b4f233973bd4126d9d08",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * m_0) / (1 + k2 * m_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, m_1 attenuates the response to m_0 through a divisor; it does not change the baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response above c0 decreases with m_1, and its reciprocal is affine in m_1.",
+          "regime": "Sweep m_1 at fixed positive m_0 in the observed range."
+        },
+        {
+          "expected_behavior": "Response curves measured at different m_1 converge to the same c0.",
+          "regime": "Reduce m_0 toward zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_response"
+    },
+    {
+      "base_theory_sha256": "887ad0415ef4491de5dcc27909fb22b5e13577828165b4f233973bd4126d9d08",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_amplified(k1 * q_m, k2 * q_n) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, q_n amplifies the curved response to q_m rather than adding a driver-independent shift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The q_n slope is small near q_m = 0 and larger near q_m = 2, in proportion to the rescaled c_01 response.",
+          "regime": "Repeat a q_n sweep at low and high q_m."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_response"
+    },
+    {
+      "base_theory_sha256": "887ad0415ef4491de5dcc27909fb22b5e13577828165b4f233973bd4126d9d08",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * c_amplified(k1 * k_b, k2 * k_c) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_5 uses the same amplification law as dom_4, with k_b as the primary driver and k_c as the amplifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in k_c give equal response increments, independent of k_a. The increment shrinks toward zero as k_b approaches zero.",
+          "regime": "Sweep k_c at fixed k_b, then repeat at smaller k_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "53c293786cb396e8994570afcf9cf6ab3358b1438306efb611e0897c698b958e",
+  "started_at_utc": "2026-12-01T19:20:08.374270+00:00",
+  "ended_at_utc": "2026-12-01T19:23:47.653325+00:00"
+}

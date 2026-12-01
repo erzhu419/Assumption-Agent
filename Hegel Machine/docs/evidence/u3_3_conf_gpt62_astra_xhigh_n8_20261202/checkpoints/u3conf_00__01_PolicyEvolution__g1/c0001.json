@@ -1,0 +1,239 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "a1d15c7f7d324c479522d8a8490b069c",
+  "run_id": "77f514a47964580c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_77f514a47964580c_c0001_vl5zac3j",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a1d15c7f7d324c479522d8a8490b069c",
+      "attempt_uuid": "8c4e03694bbb4b569ea0357b0aff8a11",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a51c77bd5388dfae9d3f24f8e98b4d11e4650f9a703b9fd33761d2fc2e23138b",
+      "known_usage": {
+        "input_tokens": 13530,
+        "cached_input_tokens": 8448,
+        "output_tokens": 6342,
+        "scope1_v2_cost_units": 31294.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31294.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "55582b5787dd88a491868f0d9887333440be180b203a33f954ea981c8a7cfa8b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2861e92c613603afee3759e6dd3f11a94ec87ff74152d59c17497ca584e2f231",
+  "mode": "live",
+  "prompt_tokens": 13530,
+  "uncached_prompt_tokens": 5082,
+  "cached_tokens": 8448,
+  "completion_tokens": 6342,
+  "total_tokens": 19872,
+  "proxy_v1_u_025c_1o": 13536,
+  "proxy_v2_u_010c_4o": 31294,
+  "scope1_v2_cost_units": 31294.8,
+  "wall_ms": 176217.49,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response flattens as m_0, p_1, or k_a increases. The clearest evidence comes from the historical queries: dom_0 changes by only 0.029 between m_0 = 1.97 and 2.27, and dom_1 changes by only 0.025 between p_1 = 1.77 and 2.01. A shared exponential approach to a plateau tests that pattern without imposing a common rate, plateau, or direction. The low-driver rows suggest a zero baseline for dom_0 but negative baselines for dom_1 and dom_2.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shared exponential saturation law predicts that equal increments of the scaled driver close the same fraction of the remaining gap to the plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing the scaled driver by one multiplies the remaining gap by exp(-1), regardless of the sign of the output amplitude.",
+          "regime": "Equal increments of the scaled driver within each domain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_saturate",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_saturate(k1 * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, m_0 drives saturation from a zero baseline; no m_1 term is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a positive finite slope.",
+          "regime": "m_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response stays near 2.8 despite the spread in m_1, and rises only slightly with m_0.",
+          "regime": "Historical query range, m_0 from 1.97 to 2.27"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_saturate(k1 * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, p_1 drives a saturating increase from a negative baseline, including at the queried extremes of p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is negative, even with p_0 near one.",
+          "regime": "p_1 near 0.02"
+        },
+        {
+          "expected_behavior": "The response is near 3.5 and increases much less per unit of p_1 than near the origin.",
+          "regime": "p_1 from 1.77 to 2.01"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_saturate(k1 * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, a negative output amplitude accounts for the decrease with k_a while preserving the shared saturation shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains negative at zero and initially falls more steeply than near the upper end of the observed range.",
+          "regime": "k_a approaching zero from above"
+        },
+        {
+          "expected_behavior": "Equal further increments of k_a produce progressively smaller decreases toward c0 + A, with no systematic shift from changing k_b at fixed k_a.",
+          "regime": "k_a at and above 1.18"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a51c77bd5388dfae9d3f24f8e98b4d11e4650f9a703b9fd33761d2fc2e23138b",
+  "started_at_utc": "2026-12-01T19:35:46.425453+00:00",
+  "ended_at_utc": "2026-12-01T19:38:35.845348+00:00"
+}

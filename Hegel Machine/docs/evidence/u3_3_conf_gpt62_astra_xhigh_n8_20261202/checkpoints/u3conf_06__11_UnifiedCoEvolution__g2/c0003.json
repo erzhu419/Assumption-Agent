@@ -1,0 +1,264 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "66f94757a71a44ef9094f01659714f0d",
+  "run_id": "aec253443e8f131d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "ddff0d1776e588549482d3d1c4e59c2ce29c2d43685d705edf25b5c6e00832bf",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_aec253443e8f131d_c0003_8gmruol1",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "66f94757a71a44ef9094f01659714f0d",
+      "attempt_uuid": "a15bc6d3f0db4dec95a28e6d266893d8",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_06",
+      "base_theory_sha256": "ddff0d1776e588549482d3d1c4e59c2ce29c2d43685d705edf25b5c6e00832bf",
+      "request_sha256": "f04ffa31376a94ed56191a23287d6a11f68700f29c7102ae1a70b9c17362f17e",
+      "known_usage": {
+        "input_tokens": 19791,
+        "cached_input_tokens": 8448,
+        "output_tokens": 7948,
+        "scope1_v2_cost_units": 43979.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 43979.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "17e69d7632b00d64ef6163cd008c12f43e55fb5dd3b21fabeab802acf5883733",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9f7a2b888ac565e8c62c755f9ad4253deb44bdd0872e836383fbc7f60f013667",
+  "mode": "live",
+  "prompt_tokens": 19791,
+  "uncached_prompt_tokens": 11343,
+  "cached_tokens": 8448,
+  "completion_tokens": 7948,
+  "total_tokens": 27739,
+  "proxy_v1_u_025c_1o": 21403,
+  "proxy_v2_u_010c_4o": 43979,
+  "scope1_v2_cost_units": 43979.8,
+  "wall_ms": 226544.55,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0 the response rises from 0.334 at q_m = 0.077 to 2.813 at 2.267, reaches 2.821 at 2.622, then falls to 2.569 at 5.863 despite fluctuations in q_n. This supports a smooth turnover, not a new guard or an offset. The first candidate tests a one-coefficient correction; the next two distinguish constant absolute loss from reciprocal attenuation. Only the last candidate predicts a corresponding turnover in other callers of c_01, whose narrower input ranges have not yet tested that prediction.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ddff0d1776e588549482d3d1c4e59c2ce29c2d43685d705edf25b5c6e00832bf",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(q_m) + B * q_m**2",
+      "linear_parameters": [
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "B": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Over the observed range in dom_0, one quadratic loss term can correct the inherited curve without changing its slope at the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero with the same initial slope as c_01.",
+          "regime": "q_m near zero"
+        },
+        {
+          "expected_behavior": "The deficit c_01(q_m) minus the response is approximately proportional to q_m squared, independent of q_n.",
+          "regime": "q_m between 3.5 and 5.9"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ddff0d1776e588549482d3d1c4e59c2ce29c2d43685d705edf25b5c6e00832bf",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * q_m)) - B * q_m",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The peak in dom_0 occurs when the marginal gain from an exponential rise falls below a constant loss per unit of q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero with decreasing slope and passes smoothly through a single maximum.",
+          "regime": "From the original low-q_m batch through the start of the extension"
+        },
+        {
+          "expected_behavior": "Equal increments of q_m eventually produce equal absolute decreases in the response.",
+          "regime": "Above the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ddff0d1776e588549482d3d1c4e59c2ce29c2d43685d705edf25b5c6e00832bf",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * q_m)) / (1 + k2 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, a gain that decreases reciprocally with q_m can turn the saturating rise into a positive, declining response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately proportional to q_m, with no additive baseline.",
+          "regime": "Small positive q_m"
+        },
+        {
+          "expected_behavior": "Once the exponential rise is saturated, the reciprocal response is approximately linear in q_m rather than the response itself being linear.",
+          "regime": "High q_m, including further extensions"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ddff0d1776e588549482d3d1c4e59c2ce29c2d43685d705edf25b5c6e00832bf",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The downturn may belong to c_01 itself: a fast saturating rise multiplied by slower exponential attenuation would appear saturating in callers observed only at small inputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains positive and eventually loses a constant fraction, rather than a constant amount, per unit of q_m.",
+          "regime": "dom_0 well beyond the peak"
+        },
+        {
+          "expected_behavior": "As s_1 increases, the negative response reaches a minimum at the corresponding scaled input and then moves back toward zero. A persistent negative plateau would disfavor the shared revision.",
+          "regime": "dom_1 extended past the peak in concept coordinates"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0)) * exp(-p2 * __a0)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.1,
+            10.0
+          ],
+          "p1": [
+            0.05,
+            5.0
+          ],
+          "p2": [
+            0.0,
+            0.5
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f04ffa31376a94ed56191a23287d6a11f68700f29c7102ae1a70b9c17362f17e",
+  "started_at_utc": "2026-12-01T19:37:58.976023+00:00",
+  "ended_at_utc": "2026-12-01T19:41:37.493542+00:00"
+}

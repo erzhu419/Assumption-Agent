@@ -1,0 +1,229 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "7e7718e897b04c3a85c42bd89be8c87c",
+  "run_id": "24177eb7612ba7a6",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "f741fe6e576d9cae1db7fb32f7ff26fee511c1b1b8e96505028fbc4d58abdae3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_24177eb7612ba7a6_c0003_yqot5r9x",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7e7718e897b04c3a85c42bd89be8c87c",
+      "attempt_uuid": "169e19ae7942448d9c2fdabb6c9e6fa5",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_05",
+      "base_theory_sha256": "f741fe6e576d9cae1db7fb32f7ff26fee511c1b1b8e96505028fbc4d58abdae3",
+      "request_sha256": "6e613f0e7996b99bdcf738c02b916031fd84f2d5b71d96aea19e9f3fd76d899d",
+      "known_usage": {
+        "input_tokens": 16337,
+        "cached_input_tokens": 0,
+        "output_tokens": 5411,
+        "scope1_v2_cost_units": 37981.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 37981.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "91e4ec33cc24a5cf2a514242deb42ef4deb332cae3de09d0087509cd25be6fc6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_01__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d3c669c78d1a507f262b5907881632bd84f77eb588536f56e741ed511ea32d0",
+  "mode": "live",
+  "prompt_tokens": 16337,
+  "uncached_prompt_tokens": 16337,
+  "cached_tokens": 0,
+  "completion_tokens": 5411,
+  "total_tokens": 21748,
+  "proxy_v1_u_025c_1o": 21748,
+  "proxy_v2_u_010c_4o": 37981,
+  "scope1_v2_cost_units": 37981.0,
+  "wall_ms": 143010.67,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Direct reuse is the simplest test: dom_4 already has a pulse whose amplitude depends on a second feature. The dom_5 query at u_y = 2.17 tests its tail, while the two near-zero queries constrain the baseline. The alternative separates rise from decay: near zero, its rising factor is proportional to the driver, recovering the donor\u2019s pulse form to first order. The same kernel can explain why dom_0 rises initially yet has lower responses near n_p = 2.2 than at its observed maximum, without a regime boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f741fe6e576d9cae1db7fb32f7ff26fee511c1b1b8e96505028fbc4d58abdae3",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether u_y plays the pulse-driver role of p_0 and u_z the amplitude-modulator role of p_1 in the existing dom_4 law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response varies linearly with u_z, and the slope with respect to u_z tends to zero as u_y approaches zero.",
+          "regime": "Vary u_z at several fixed values of u_y."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f741fe6e576d9cae1db7fb32f7ff26fee511c1b1b8e96505028fbc4d58abdae3",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A pulse can arise from a saturating rise multiplied by exponential decay, with separate input scales for rise and decay.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The pulse starts at zero, initially grows linearly, reaches one maximum, and then decays toward zero.",
+          "regime": "Both inputs are positive multiples of the same increasing driver."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay"
+    },
+    {
+      "base_theory_sha256": "f741fe6e576d9cae1db7fb32f7ff26fee511c1b1b8e96505028fbc4d58abdae3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_rise_decay(k1*n_p, k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, n_p drives a positive pulse with zero baseline; n_q is not needed to explain the decline in the extended range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls as n_p increases, with no shift when only n_q changes.",
+          "regime": "Vary n_p around 2.2 or vary n_q at fixed n_p."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay"
+    },
+    {
+      "base_theory_sha256": "f741fe6e576d9cae1db7fb32f7ff26fee511c1b1b8e96505028fbc4d58abdae3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B*u_z)*c_rise_decay(k1*u_y, k2*u_y)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, u_z changes the amplitude of a negative pulse driven by u_y, not its baseline or the location of its minimum.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curves approach a common baseline near zero and attain their minima at the same u_y. Larger u_z gives a deeper minimum.",
+          "regime": "Sweep u_y at several fixed u_z values in the observed range."
+        },
+        {
+          "expected_behavior": "The response returns toward baseline even at high u_z; it does not keep falling with u_y.",
+          "regime": "Increase u_y past the minimum while holding u_z fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6e613f0e7996b99bdcf738c02b916031fd84f2d5b71d96aea19e9f3fd76d899d",
+  "started_at_utc": "2026-12-01T20:10:56.766808+00:00",
+  "ended_at_utc": "2026-12-01T20:13:14.938749+00:00"
+}

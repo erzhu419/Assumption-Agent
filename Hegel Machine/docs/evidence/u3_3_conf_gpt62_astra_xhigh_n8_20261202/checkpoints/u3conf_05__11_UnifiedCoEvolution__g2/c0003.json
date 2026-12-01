@@ -1,0 +1,223 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "05fb46167fb14b63a9582e3ed8df66fd",
+  "run_id": "eea352f8cb835cbe",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "01169b1d02ea2b1a8e289b35a940b7d6c2bcb8d9aa73e93a6b370c903085bedf",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_eea352f8cb835cbe_c0003_8cpsnvgt",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "05fb46167fb14b63a9582e3ed8df66fd",
+      "attempt_uuid": "20c44f25d47f435abfb5adc9ef1d2d11",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_05",
+      "base_theory_sha256": "01169b1d02ea2b1a8e289b35a940b7d6c2bcb8d9aa73e93a6b370c903085bedf",
+      "request_sha256": "76deb6fac0393d237620d51debdbb81295f943f2351b6a54cc8c62808589874c",
+      "known_usage": {
+        "input_tokens": 18172,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3627,
+        "scope1_v2_cost_units": 25076.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25076.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7aa5bef4cd6014a77de4f12cdad1f9386b0ad54eb19aee66914ce9f569268433",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "54493fdfa73f58afc243d873ac39a4773115dddf1175231cb413611aa606f689",
+  "mode": "live",
+  "prompt_tokens": 18172,
+  "uncached_prompt_tokens": 9724,
+  "cached_tokens": 8448,
+  "completion_tokens": 3627,
+  "total_tokens": 21799,
+  "proxy_v1_u_025c_1o": 15463,
+  "proxy_v2_u_010c_4o": 25076,
+  "scope1_v2_cost_units": 25076.8,
+  "wall_ms": 92046.27,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Twice in dom_5 the response becomes less negative as d_n increases and d_l drops. This makes dom_4, where a second feature controls pulse depth, a better donor than a one-driver pulse alone. Test direct transfer first. The alternative shares the gain-modulated pulse but fits scales and baselines separately: expanding the dom_4 call recovers its existing affine amplitude law without revising c_01. A driver sweep at fixed modifier levels would distinguish amplitude modulation from a shift in pulse timing.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "01169b1d02ea2b1a8e289b35a940b7d6c2bcb8d9aa73e93a6b370c903085bedf",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_31"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test transfer from dom_4 to dom_5, with d_n corresponding to the pulse driver u_x and d_l to the amplitude modifier u_y.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing d_l makes the response more negative, while changing d_m has no effect.",
+          "regime": "Hold d_n fixed at a positive value in the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "01169b1d02ea2b1a8e289b35a940b7d6c2bcb8d9aa73e93a6b370c903085bedf",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the amplitude modulation into a reusable two-input concept: the modifier changes the height of the established pulse, not its timing.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive gains, changing the modifier changes the pulse height in direct proportion to the gain and leaves the peak at the same driver value.",
+          "regime": "Compare driver sweeps at two fixed modifier levels."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + __a1) * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_pulse"
+    },
+    {
+      "base_theory_sha256": "01169b1d02ea2b1a8e289b35a940b7d6c2bcb8d9aa73e93a6b370c903085bedf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + A * c_gain_pulse(k1 * d_n, k2 * d_l)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, d_n drives a negative pulse about a fitted baseline, and d_l scales its depth. The model does not require d_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses converge to the same baseline as d_n approaches zero. At positive d_n, their difference is proportional to the difference in d_l.",
+          "regime": "Compare two fixed d_l levels while sweeping d_n from zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_pulse"
+    },
+    {
+      "base_theory_sha256": "01169b1d02ea2b1a8e289b35a940b7d6c2bcb8d9aa73e93a6b370c903085bedf",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_4_31"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * c_gain_pulse(k1 * u_x, k2 * u_y)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 amplitude law is an instance of the same concept with its own scales and baseline; u_x remains the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at u_x = 0 is independent of u_y, and the minimum occurs at the same u_x across sweeps despite differences in depth.",
+          "regime": "Sweep nonnegative u_x separately at several observed u_y levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_pulse"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "76deb6fac0393d237620d51debdbb81295f943f2351b6a54cc8c62808589874c",
+  "started_at_utc": "2026-12-01T19:51:25.130259+00:00",
+  "ended_at_utc": "2026-12-01T19:52:53.704901+00:00"
+}

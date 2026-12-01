@@ -1,0 +1,234 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "8e59afdbabf743588bc0ccde9224361b",
+  "run_id": "b6bac9111dddaeec",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "321e88d6a6b586caa83fc946f247d559c7ccaf3af6a783fc9d89dbec703a140a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b6bac9111dddaeec_c0004_hvm1qgdd",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8e59afdbabf743588bc0ccde9224361b",
+      "attempt_uuid": "3368419667964c8d8e937f3cc31afde1",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_01",
+      "base_theory_sha256": "321e88d6a6b586caa83fc946f247d559c7ccaf3af6a783fc9d89dbec703a140a",
+      "request_sha256": "abcce7237ff8b85bdd5b5c2361ca28fbf9e787cde86ebcc3ddba11b6b4adc140",
+      "known_usage": {
+        "input_tokens": 12574,
+        "cached_input_tokens": 8448,
+        "output_tokens": 5704,
+        "scope1_v2_cost_units": 27786.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27786.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d44937765200cf31fa1887d4a1e2eebd01cd9f861fd53b31c41565f049527b47",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3d50ef1f798fae071ea729e23dcb32debc4ebffea59d244490db1c5382404eec",
+  "mode": "live",
+  "prompt_tokens": 12574,
+  "uncached_prompt_tokens": 4126,
+  "cached_tokens": 8448,
+  "completion_tokens": 5704,
+  "total_tokens": 18278,
+  "proxy_v1_u_025c_1o": 11942,
+  "proxy_v2_u_010c_4o": 27786,
+  "scope1_v2_cost_units": 27786.8,
+  "wall_ms": 202057.5,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 observational batch shows a rise with w_q, but the queries distinguish a peak from monotone saturation: the response falls from 2.053 at 1.804 to 1.972 at 2.043. The query at 0.02 gives \u22120.200, ruling out direct transfer of the positive, zero-baseline donor curve. The first candidate transfers its functional form with a fitted offset. The atomic alternative tests the stronger hypothesis that even the peak location and tail exponent are shared, while preserving the established dom_0 form.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "321e88d6a6b586caa83fc946f247d559c7ccaf3af6a783fc9d89dbec703a140a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*w_q/(1+k1*w_q)**p+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          4.0
+        ],
+        "p": [
+          1.01,
+          24.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, an attenuated response to w_q rises from a negative baseline, reaches one maximum, and then declines. No w_p term is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls below zero as w_q approaches zero and approaches c0, regardless of w_p.",
+          "regime": "Below the smallest w_q in the observational batch"
+        },
+        {
+          "expected_behavior": "The response has a single maximum at w_q = 1/(k1*(p-1)); beyond it, increasing w_q decreases the response at fixed w_p.",
+          "regime": "A w_q sweep spanning the two high-input query points"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "321e88d6a6b586caa83fc946f247d559c7ccaf3af6a783fc9d89dbec703a140a",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The domains may share the attenuation rate and exponent, differing only in response amplitude and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The two response maxima occur at the same numerical driver value. Changing output amplitude or baseline cannot shift that value.",
+          "regime": "Matched nonnegative driver sweeps in both domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_drive",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0/(1+k1*__a0)**p",
+        "parameter_names": [
+          "k1",
+          "p"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.01,
+            4.0
+          ],
+          "p": [
+            1.01,
+            24.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    },
+    {
+      "base_theory_sha256": "321e88d6a6b586caa83fc946f247d559c7ccaf3af6a783fc9d89dbec703a140a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_attenuated_drive(r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 law is the zero-baseline instance of the shared attenuation curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One amplitude must reproduce both the initial rise and the decline at r_u above 2.2 with the jointly fitted shape.",
+          "regime": "Historical dom_0 observations and high-r_u queries"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    },
+    {
+      "base_theory_sha256": "321e88d6a6b586caa83fc946f247d559c7ccaf3af6a783fc9d89dbec703a140a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_attenuated_drive(w_q)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific amplitude and offset suffice to transfer the dom_0 curve to w_q without refitting its shape separately.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the dom_1 baseline, the ratio of its response to the dom_0 response is constant on both sides of the maximum.",
+          "regime": "Matched positive w_q and r_u values"
+        },
+        {
+          "expected_behavior": "The shifted curve accounts for the negative response at 0.02 and the lower response at 2.043 than at 1.804 without using w_p.",
+          "regime": "The three dom_1 intervention queries"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "abcce7237ff8b85bdd5b5c2361ca28fbf9e787cde86ebcc3ddba11b6b4adc140",
+  "started_at_utc": "2026-12-01T20:02:45.845521+00:00",
+  "ended_at_utc": "2026-12-01T20:06:00.731376+00:00"
+}

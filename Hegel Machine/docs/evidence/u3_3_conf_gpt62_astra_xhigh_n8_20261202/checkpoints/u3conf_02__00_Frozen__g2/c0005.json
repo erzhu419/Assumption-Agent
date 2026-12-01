@@ -1,0 +1,238 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "09e3e71c311e4eb8b6da6b0247aa3e41",
+  "run_id": "2ea1d2cfb33ea7d6",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "4ddcc7f851fa6557cc7c3d37e4b5d4c78c7b17a0a901e4249ede0a8d8c910e9c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2ea1d2cfb33ea7d6_c0005_mzpyuxpf",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "09e3e71c311e4eb8b6da6b0247aa3e41",
+      "attempt_uuid": "a5669bc4925e4f259e9250a851fd1c6c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_06",
+      "base_theory_sha256": "4ddcc7f851fa6557cc7c3d37e4b5d4c78c7b17a0a901e4249ede0a8d8c910e9c",
+      "request_sha256": "a24494a9e881fdebc5b6ff8dbe8c7de07d0b8fe5f3cbf89936a984bddaadd338",
+      "known_usage": {
+        "input_tokens": 18169,
+        "cached_input_tokens": 8448,
+        "output_tokens": 6531,
+        "scope1_v2_cost_units": 36689.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 36689.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "553161d4f0535c03cf7a859d1d89ddcd1804902843514aebbf3af1e181bfe570",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_02__00_Frozen__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fa34dae7a380e7f380abc834a3564ac07ef50cef60ead209433d12d0c25ccd1c",
+  "mode": "live",
+  "prompt_tokens": 18169,
+  "uncached_prompt_tokens": 9721,
+  "cached_tokens": 8448,
+  "completion_tokens": 6531,
+  "total_tokens": 24700,
+  "proxy_v1_u_025c_1o": 18364,
+  "proxy_v2_u_010c_4o": 36689,
+  "scope1_v2_cost_units": 36689.8,
+  "wall_ms": 176923.26,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At f_0 = 0.02, changing f_1 from 1.42 to 2.14 changes the response by only 0.0012. Across batches, the response instead tracks f_0: it rises from about 0.08 to 2.98 near f_0 = 3, then falls to 2.80 by f_0 = 5.95. The donor's multiplicative f_1 dependence is therefore a poor whole-history hypothesis despite its current-batch match. The first candidate explains the turnover with a linear trend. The atomic alternative tests exponential attenuation and uses the longer-range dom_1 query to constrain the shared shape without assuming that dom_1 has already passed its minimum.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4ddcc7f851fa6557cc7c3d37e4b5d4c78c7b17a0a901e4249ede0a8d8c910e9c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * f_0)) + B * f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a saturating rise and a negative linear trend both start at zero. Their slopes balance near f_0 = 3, producing the observed maximum without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed f_0, changing f_1 does not change the predicted response.",
+          "regime": "Near the origin and on the descending branch"
+        },
+        {
+          "expected_behavior": "The slope approaches a negative constant, so equal increments of f_0 eventually produce equal decreases in the response.",
+          "regime": "f_0 beyond the observed maximum of 5.95"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4ddcc7f851fa6557cc7c3d37e4b5d4c78c7b17a0a901e4249ede0a8d8c910e9c",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative to linear decline is attenuation of the rise itself. Test whether dom_0 and dom_1 share the ratio of the attenuation rate to the rise rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response excursion reaches its greatest magnitude at the same scaled input in both domains, then decays toward zero.",
+          "regime": "After subtracting each baseline and scaling each driver by its fitted rise rate"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-g * __a0)",
+        "parameter_names": [
+          "g"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "g": [
+            0.001,
+            0.25
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuated_rise"
+    },
+    {
+      "base_theory_sha256": "4ddcc7f851fa6557cc7c3d37e4b5d4c78c7b17a0a901e4249ede0a8d8c910e9c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_attenuated_rise(k * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response is a positive excursion from zero driven by f_0 alone; slow attenuation accounts for the decline after the peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Unlike the linear-trend candidate, the response stays positive and approaches zero with a progressively smaller decline per unit of f_0.",
+          "regime": "Far beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuated_rise"
+    },
+    {
+      "base_theory_sha256": "4ddcc7f851fa6557cc7c3d37e4b5d4c78c7b17a0a901e4249ede0a8d8c910e9c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_attenuated_rise(k * r_w)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The flattening negative response in dom_1 is the early part of the same excursion, with a negative amplitude, its own baseline, and r_w as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a minimum and turns upward toward its baseline rather than remaining on a negative plateau. Changing r_u at fixed r_w does not shift the minimum.",
+          "regime": "Increasing r_w beyond its historical range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuated_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a24494a9e881fdebc5b6ff8dbe8c7de07d0b8fe5f3cbf89936a984bddaadd338",
+  "started_at_utc": "2026-12-01T19:47:35.557914+00:00",
+  "ended_at_utc": "2026-12-01T19:50:26.709193+00:00"
+}

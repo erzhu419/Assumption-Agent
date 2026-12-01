@@ -1,0 +1,221 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "90656754fd75476596b62805c6841226",
+  "run_id": "2ea1d2cfb33ea7d6",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "cfb5e5eb8d890a76f3ddce707c764bc0cb6fd253db722ec975e7854d8f6cdb6e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2ea1d2cfb33ea7d6_c0003_qnitprmp",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "90656754fd75476596b62805c6841226",
+      "attempt_uuid": "00d77a1186ba422f9105db9c8fbcdb02",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_05",
+      "base_theory_sha256": "cfb5e5eb8d890a76f3ddce707c764bc0cb6fd253db722ec975e7854d8f6cdb6e",
+      "request_sha256": "8a985f7bd3a41eccede3e6575e9f9ac62c38df27b165a9299dff1d1fdaca9550",
+      "known_usage": {
+        "input_tokens": 16325,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3141,
+        "scope1_v2_cost_units": 21285.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21285.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c9c522a8933f4d44f564104d37ed68f19769e7374630798d5b31e86e14ae0a59",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_02__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bc26cb60f2174f396b0d0f3f545b94eef6b7e869a7b50417fce5813ba1431197",
+  "mode": "live",
+  "prompt_tokens": 16325,
+  "uncached_prompt_tokens": 7877,
+  "cached_tokens": 8448,
+  "completion_tokens": 3141,
+  "total_tokens": 19466,
+  "proxy_v1_u_025c_1o": 13130,
+  "proxy_v2_u_010c_4o": 21285,
+  "scope1_v2_cost_units": 21285.8,
+  "wall_ms": 74128.14,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_5, y/(1 + k_c) rises from about 0.96 at k_b = 0.10 to 4.38 at 1.18, then reaches only 4.81\u20134.86 across the three higher-driver query rows. This supports testing the dom_4 saturation and gain law before adding a k_a term. The alternative shares only the saturation shape, allowing dom_5 its own rate, amplitude and baseline. It also addresses dom_0 debt: the low-f_0 rows are consistent with a rise from zero, while the query responses remain near 2.9 despite substantial variation in f_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cfb5e5eb8d890a76f3ddce707c764bc0cb6fd253db722ec975e7854d8f6cdb6e",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 law transfers to dom_5 with k_b in the role of q_m and k_c in the role of q_n; k_a is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in k_c, with a slope that increases with k_b and approaches a plateau.",
+          "regime": "Vary k_c at several fixed positive values of k_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cfb5e5eb8d890a76f3ddce707c764bc0cb6fd253db722ec975e7854d8f6cdb6e",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential rise toward a plateau can describe both an unmodulated response in dom_0 and a gain-modulated response in dom_5.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Each increment removes the same fraction of the remaining gap to the plateau.",
+          "regime": "Equal increments of the scaled driver at fixed gain."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise"
+    },
+    {
+      "base_theory_sha256": "cfb5e5eb8d890a76f3ddce707c764bc0cb6fd253db722ec975e7854d8f6cdb6e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise(s * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, f_0 alone drives a saturating rise from zero, including the higher-f_0 query rows.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero regardless of f_1.",
+          "regime": "f_0 approaches zero from above."
+        },
+        {
+          "expected_behavior": "The response continues to increase toward A with diminishing slope.",
+          "regime": "f_0 extends beyond the original batch into the query range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise"
+    },
+    {
+      "base_theory_sha256": "cfb5e5eb8d890a76f3ddce707c764bc0cb6fd253db722ec975e7854d8f6cdb6e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + A * (1 + k_c) * c_rise(s * k_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, k_b sets the fraction of the rise completed, while 1 + k_c scales its amplitude above a common baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different k_c converge to c0.",
+          "regime": "k_b approaches zero with k_c fixed."
+        },
+        {
+          "expected_behavior": "After subtracting c0 and dividing by 1 + k_c, the query responses follow the same curve in k_b as the original six rows, approaching A independently of k_a.",
+          "regime": "The larger k_b and k_c values in the active query."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8a985f7bd3a41eccede3e6575e9f9ac62c38df27b165a9299dff1d1fdaca9550",
+  "started_at_utc": "2026-12-01T19:43:45.074634+00:00",
+  "ended_at_utc": "2026-12-01T19:44:55.713318+00:00"
+}

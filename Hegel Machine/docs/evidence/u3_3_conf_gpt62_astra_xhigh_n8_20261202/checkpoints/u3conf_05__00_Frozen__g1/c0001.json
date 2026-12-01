@@ -1,0 +1,234 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6ab36e2b1738499cb74c198c4b7fe7d0",
+  "run_id": "6bf95ff0e44e3420",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6bf95ff0e44e3420_c0001_796fzsu9",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6ab36e2b1738499cb74c198c4b7fe7d0",
+      "attempt_uuid": "e8c59d7415954205bfe318d5466f223c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "728044ea574927453dff14eef05e71f1918d9bc22da27682d0912b2a71c97bbe",
+      "known_usage": {
+        "input_tokens": 13083,
+        "cached_input_tokens": 8448,
+        "output_tokens": 5789,
+        "scope1_v2_cost_units": 28635.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28635.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4497dc5cfeba09d379e3aaa76c10e5e759f6a86cbe5377416297ccd6f02c6597",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_05__00_Frozen__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81a9499e5c137a8c822a3e5e64985e50f359bc3e54fc875fc7b302760556bc72",
+  "mode": "live",
+  "prompt_tokens": 13083,
+  "uncached_prompt_tokens": 4635,
+  "cached_tokens": 8448,
+  "completion_tokens": 5789,
+  "total_tokens": 18872,
+  "proxy_v1_u_025c_1o": 12536,
+  "proxy_v2_u_010c_4o": 28635,
+  "scope1_v2_cost_units": 28635.8,
+  "wall_ms": 166972.18,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The clearest test against simple saturation is in dom_0: the response reaches 1.889 in the original batch but falls from 1.867 to 1.849 as p_0 increases across the high-driver queries. A linear trend added to a saturating term permits that turnover while preserving the low-driver rise. The same form can be tested on k_b in dom_1 and, with reversed gain, on g_a in dom_2. It shares the curvature law without requiring equal slopes, scales, or baselines across domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use one exponential relaxation function for the curved part of all three responses.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For a given driver increment, the change in slope shrinks by the same factor at each successive interval within a domain.",
+          "regime": "Equally spaced positive driver values"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_relax",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "relaxation_with_linear_trend"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_relax(s * p_0) + B * p_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a rising relaxation term and a negative linear trend can explain both the initial rise and the lower high-driver query values without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "p_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response passes through a smooth maximum before the query range and declines across that range, independently of p_1.",
+          "regime": "Between the initial rising branch and the queries near p_0 = 2.2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "relaxation_with_linear_trend"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_relax(s * k_b) + B * k_b + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, k_b drives the rise with diminishing slope. The near-zero response at positive k_b motivates a fitted offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response crosses zero at a small positive k_b and remains unchanged if only k_a varies.",
+          "regime": "Near the low end of the observed k_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "relaxation_with_linear_trend"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_relax(s * g_a) + B * g_a + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, a negative relaxation gain accounts for the steep initial fall with g_a; an opposing linear slope allows the response to reach a minimum.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to g_a crosses zero and becomes positive rather than approaching zero from below at a permanent plateau.",
+          "regime": "Extending g_a beyond its observed upper end"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "relaxation_with_linear_trend"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "728044ea574927453dff14eef05e71f1918d9bc22da27682d0912b2a71c97bbe",
+  "started_at_utc": "2026-12-01T20:03:45.292763+00:00",
+  "ended_at_utc": "2026-12-01T20:06:26.310657+00:00"
+}

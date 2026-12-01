@@ -1,0 +1,196 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b9b0a8f7227a4e4f925e2fe27c6d1bfa",
+  "run_id": "6cdd8dd3db6474bb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6cdd8dd3db6474bb_c0001_d9h91nuq",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b9b0a8f7227a4e4f925e2fe27c6d1bfa",
+      "attempt_uuid": "8bf829924a7a4ef4ba4a2c66ec467f7b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "291061ef04cc867f6f60896fe27973d6a84bf019d08c482cca071338093c844c",
+      "known_usage": {
+        "input_tokens": 10867,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3502,
+        "scope1_v2_cost_units": 17271.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17271.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6be57433752f5209b149cdd8c88aad36a0c9018e50c5beff7ad7f7d350d54efb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7742a944f5a3df5589a65a0254d8d5e4f22d0ea24b0fcc71cb68cfff1d48db91",
+  "mode": "live",
+  "prompt_tokens": 10867,
+  "uncached_prompt_tokens": 2419,
+  "cached_tokens": 8448,
+  "completion_tokens": 3502,
+  "total_tokens": 14369,
+  "proxy_v1_u_025c_1o": 8033,
+  "proxy_v2_u_010c_4o": 17271,
+  "scope1_v2_cost_units": 17271.8,
+  "wall_ms": 100163.81,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly equally spaced m_0 values of 0.214, 0.677 and 1.139, the response gains fall from 1.094 to 0.522. This favors exponential saturation; m_1 fluctuates without an evident departure from the smooth trend. The rational alternative tests whether the tail decays more slowly. No measurement fixes the response at zero, so the free-baseline exponential tests that assumption separately.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*m_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero toward a plateau, closing a fixed fraction of the remaining gap for each equal increment in m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with finite initial slope A*k.",
+          "regime": "m_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "Each successive response increment is exp(-k*h) times the preceding increment, independent of m_1.",
+          "regime": "Equally spaced m_0 values with spacing h"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*m_0/(1+k*m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A competing two-parameter law has the same zero baseline but approaches its plateau algebraically rather than exponentially.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For a positive response, m_0 divided by the response is affine in m_0.",
+          "regime": "Positive m_0 across the observed range"
+        },
+        {
+          "expected_behavior": "Doubling m_0 approximately halves the remaining gap to the plateau A/k.",
+          "regime": "k*m_0 much greater than one"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*m_0))+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The exponential decay in successive gains need not imply an exactly zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response equals the fitted baseline c0.",
+          "regime": "m_0 equals zero"
+        },
+        {
+          "expected_behavior": "The response tends to c0+A, with the gap shrinking by the same fraction over each equal driver increment.",
+          "regime": "m_0 extends above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "291061ef04cc867f6f60896fe27973d6a84bf019d08c482cca071338093c844c",
+  "started_at_utc": "2026-12-01T19:26:31.710438+00:00",
+  "ended_at_utc": "2026-12-01T19:28:08.498957+00:00"
+}

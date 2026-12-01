@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "8ce7c3bfcbe541bdab83206667aa8eb3",
+  "run_id": "a94c3c1bb218d060",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "6c34c83a92adde6349b32ee87214ad05701c4daca10d4bbe8b49f9c9126f81e7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a94c3c1bb218d060_c0003_x0oys0t8",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8ce7c3bfcbe541bdab83206667aa8eb3",
+      "attempt_uuid": "45ed5d8522d94c089f2ca86da329fcde",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_06",
+      "base_theory_sha256": "6c34c83a92adde6349b32ee87214ad05701c4daca10d4bbe8b49f9c9126f81e7",
+      "request_sha256": "cb62cc290316718b4ca6ff9d7c92a59a199aaf89b01c31b2bc3fe1a34f30eb8f",
+      "known_usage": {
+        "input_tokens": 20607,
+        "cached_input_tokens": 16896,
+        "output_tokens": 4326,
+        "scope1_v2_cost_units": 22704.6
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22704.6,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f3a12a56ca19afcf6e5a64efd2916bff4ff467dbf3cc3c1bf301c5f2db834598",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f6552901361737174ffa783594784d6c40c443461bf8b673e6073228c54a0317",
+  "mode": "live",
+  "prompt_tokens": 20607,
+  "uncached_prompt_tokens": 3711,
+  "cached_tokens": 16896,
+  "completion_tokens": 4326,
+  "total_tokens": 24933,
+  "proxy_v1_u_025c_1o": 12261,
+  "proxy_v2_u_010c_4o": 22704,
+  "scope1_v2_cost_units": 22704.6,
+  "wall_ms": 224740.21,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The low-b_u batch rises steeply, the query near 2.3 lies below the earlier maximum, and the response then falls from 1.56 to 0.68 with a nearly constant log slope. A saturating rise multiplied by exponential decay connects all three regimes. Unlike the validated c_01 callers, dom_0 shows no appreciable modulation by its second feature, so direct donor unification is not justified. The second candidate tests transfer to dom_2, where the rise and flattening are observed but the predicted tail is not.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6c34c83a92adde6349b32ee87214ad05701c4daca10d4bbe8b49f9c9126f81e7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u)) * exp(-k2 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, activation saturates as b_u increases while attenuation continues. Their product accounts for both the initial rise and the declining tail without a baseline or a b_v term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A*k1, independently of b_v.",
+          "regime": "b_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "There is one maximum at b_u = log1p(k1/k2)/k1. Far beyond it, the log-response slope approaches -k2.",
+          "regime": "From the turnover into the high-b_u tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6c34c83a92adde6349b32ee87214ad05701c4daca10d4bbe8b49f9c9126f81e7",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable pulse is the product of a saturating activation fraction and a surviving fraction. Each domain can map its driver to the two exposures at different rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Activation saturates at a finite response for fixed attenuation; increasing attenuation at fixed activation reduces the response exponentially.",
+          "regime": "Positive activation and attenuation exposures"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_activation_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_transfer"
+    },
+    {
+      "base_theory_sha256": "6c34c83a92adde6349b32ee87214ad05701c4daca10d4bbe8b49f9c9126f81e7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * c_activation_decay(k1 * b_u, k2 * b_u)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both exposures in dom_0 scale with b_u. A free baseline tests whether the near-zero response and the far tail converge to the same nonzero level.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The two limiting responses are equal to c0, with a single maximum between them.",
+          "regime": "Near-zero versus very large b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_transfer"
+    },
+    {
+      "base_theory_sha256": "6c34c83a92adde6349b32ee87214ad05701c4daca10d4bbe8b49f9c9126f81e7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_activation_decay(k1 * d_m, k2 * d_m)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise and flattening in dom_2 may be the early part of the same pulse, with d_m as the driver and a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Rather than staying on a plateau, the response declines toward its small-d_m baseline. Changing d_n at fixed d_m does not shift the peak.",
+          "regime": "d_m extended well beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "cb62cc290316718b4ca6ff9d7c92a59a199aaf89b01c31b2bc3fe1a34f30eb8f",
+  "started_at_utc": "2026-12-01T20:14:06.554911+00:00",
+  "ended_at_utc": "2026-12-01T20:17:42.712173+00:00"
+}

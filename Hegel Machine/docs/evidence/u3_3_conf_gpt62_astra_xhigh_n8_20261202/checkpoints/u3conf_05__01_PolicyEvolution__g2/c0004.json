@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "4a3277ca67d348dea47bc31c522e657a",
+  "run_id": "7eaba4418fd01ae5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "46d1e68c001a3d28d38f8c2df91079c326e5ea67208e4b4f793ed52272a07ecd",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7eaba4418fd01ae5_c0004_hz456zwx",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4a3277ca67d348dea47bc31c522e657a",
+      "attempt_uuid": "46e0e99a40e34715889bcc1edf4a8ffc",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_06",
+      "base_theory_sha256": "46d1e68c001a3d28d38f8c2df91079c326e5ea67208e4b4f793ed52272a07ecd",
+      "request_sha256": "7659bb265f814cb9365aec248e3d58f0a31896ab7a6474b222cd62ee156bd6a0",
+      "known_usage": {
+        "input_tokens": 16582,
+        "cached_input_tokens": 8448,
+        "output_tokens": 4773,
+        "scope1_v2_cost_units": 28070.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28070.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "df122f95021bd0f55fd2a7289c19992bc9645b5b408b06fd2d5bd4e1bde98a30",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "59f58c97e5bec5b51e9f4f43d3637af5dfa6757d52d34aece789f8595f4f5cdd",
+  "mode": "live",
+  "prompt_tokens": 16582,
+  "uncached_prompt_tokens": 8134,
+  "cached_tokens": 8448,
+  "completion_tokens": 4773,
+  "total_tokens": 21355,
+  "proxy_v1_u_025c_1o": 15019,
+  "proxy_v2_u_010c_4o": 28070,
+  "scope1_v2_cost_units": 28070.8,
+  "wall_ms": 126281.65,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, y rises from 0.257 at p_0 = 0.072 to about 1.86 near 2.2, then falls to 0.874 near 5.79. At p_0 near 0.385, two substantially different p_1 values give nearly identical responses. Donor reuse is therefore worth testing for its driver dependence, not its modulation term. The alternative separates the rise and decay scales: it gives a near-linear onset and a late exponential tail without a regime boundary. Dom_1 shows a compatible concave rise, but its first two rows extrapolate to a negative intercept, motivating a domain-specific baseline. A turnover in dom_1 is a prediction, not an observation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "46d1e68c001a3d28d38f8c2df91079c326e5ea67208e4b4f793ed52272a07ecd",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing damped-response node can explain dom_0 with negligible modulation by p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same donor structure must reproduce both the early rise and the late decline within their batch tolerances.",
+          "regime": "Full observed p_0 range, including the active-query rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "46d1e68c001a3d28d38f8c2df91079c326e5ea67208e4b4f793ed52272a07ecd",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a shared transient response in which a saturating rise is multiplied by exponential decay. The two inputs measure the driver on its rise and decay scales, respectively.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, has exactly one maximum, and ultimately decays exponentially to zero.",
+          "regime": "Both inputs increase from zero in fixed positive proportion to one driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_transient",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "transient_01"
+    },
+    {
+      "base_theory_sha256": "46d1e68c001a3d28d38f8c2df91079c326e5ea67208e4b4f793ed52272a07ecd",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_transient(k1*p_0, k2*p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, p_0 controls both the rise and decay. Neither an offset nor an effect of p_1 is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks between the early rising observations and the declining active-query observations, with no systematic shift as p_1 varies at fixed p_0.",
+          "regime": "Between the initial p_0 sweep and p_0 near 2.2"
+        },
+        {
+          "expected_behavior": "The response continues toward zero, with the slope of log(y) approaching -k2.",
+          "regime": "Increasing p_0 beyond 5.79"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transient_01"
+    },
+    {
+      "base_theory_sha256": "46d1e68c001a3d28d38f8c2df91079c326e5ea67208e4b4f793ed52272a07ecd",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_transient(k1*k_b, k2*k_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 observations sample the rising portion of the same response, driven by k_b, with its own scales and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 independently of k_a.",
+          "regime": "k_b approaching zero"
+        },
+        {
+          "expected_behavior": "The rise eventually reverses, and the response returns toward c0 rather than staying at an elevated plateau.",
+          "regime": "An extended k_b sweep beyond the historical maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transient_01"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7659bb265f814cb9365aec248e3d58f0a31896ab7a6474b222cd62ee156bd6a0",
+  "started_at_utc": "2026-12-01T19:45:59.741724+00:00",
+  "ended_at_utc": "2026-12-01T19:48:01.373308+00:00"
+}

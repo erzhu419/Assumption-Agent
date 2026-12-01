@@ -1,0 +1,223 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "826c268820a8414b8f69e8628608b5c7",
+  "run_id": "bdd7a545a18c44d1",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "cbd9cc8035889a092139ff13af9f29fcc271060840e2af2bb21bb0e7c47b5981",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bdd7a545a18c44d1_c0003_7ugvz7a8",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "826c268820a8414b8f69e8628608b5c7",
+      "attempt_uuid": "1e56ad5e92f040bdba58d9fd5313b91d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_05",
+      "base_theory_sha256": "cbd9cc8035889a092139ff13af9f29fcc271060840e2af2bb21bb0e7c47b5981",
+      "request_sha256": "93a267025203721db8cbdd122a4cce9e11c488e3b09401b2c301fc31e3e6b75e",
+      "known_usage": {
+        "input_tokens": 18531,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3533,
+        "scope1_v2_cost_units": 25059.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25059.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5d1d5919dfc3976ff2ddcf92f173fcc7b2edbeaf6bd23977aa51b71109a3c6ee",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d3c669c78d1a507f262b5907881632bd84f77eb588536f56e741ed511ea32d0",
+  "mode": "live",
+  "prompt_tokens": 18531,
+  "uncached_prompt_tokens": 10083,
+  "cached_tokens": 8448,
+  "completion_tokens": 3533,
+  "total_tokens": 22064,
+  "proxy_v1_u_025c_1o": 15728,
+  "proxy_v2_u_010c_4o": 25059,
+  "scope1_v2_cost_units": 25059.8,
+  "wall_ms": 90200.51,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_5 the response is more negative at (u_y, u_z) = (0.35, 1.8) than at (0.62, 0.6), and again at (0.88, 2.0) than at (1.05, 1.1). These contrasts motivate testing u_z as a gain modulator rather than attributing every reversal to the pulse shape. Direct transfer from dom_4 is the simplest test. The atomic alternative preserves the dom_4 expression algebraically while allowing dom_5 its own calibration. A sweep at fixed u_z would distinguish a gain change from a shift in pulse timing.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cbd9cc8035889a092139ff13af9f29fcc271060840e2af2bb21bb0e7c47b5981",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_47"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 mechanism transfers to dom_5 with u_y in the pulse-driver role of p_0 and u_z in the gain-modulator role of p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing u_z makes the response more negative, without moving the minimum along u_y.",
+          "regime": "Sweep u_y at two fixed u_z values within the observed range."
+        },
+        {
+          "expected_behavior": "The response stays unchanged within tolerance.",
+          "regime": "Vary u_x alone at fixed u_y and u_z."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cbd9cc8035889a092139ff13af9f29fcc271060840e2af2bb21bb0e7c47b5981",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A signed gain multiplying c_01 captures the common two-input mechanism without changing the pulse shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The baseline-subtracted response doubles at every driver value, and its extremum stays at the same driver value.",
+          "regime": "Double a nonzero gain while sweeping the pulse driver."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a1 * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_pulse"
+    },
+    {
+      "base_theory_sha256": "cbd9cc8035889a092139ff13af9f29fcc271060840e2af2bb21bb0e7c47b5981",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_4_47"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + c_gain_pulse(k1 * p_0, A + B * p_1)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 law is exactly recovered by binding p_0 to the scaled pulse input and an affine function of p_1 to the signed gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in p_1, with a slope that tends to zero as p_0 tends to zero.",
+          "regime": "Sweep p_1 at several fixed p_0 values, including near zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_pulse"
+    },
+    {
+      "base_theory_sha256": "cbd9cc8035889a092139ff13af9f29fcc271060840e2af2bb21bb0e7c47b5981",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + c_gain_pulse(k1 * u_y, A + B * u_z)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_5 follows the same gain-modulated pulse, with a domain-specific baseline, driver scale, and affine gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All responses approach the same fitted baseline; the difference between any two u_z levels vanishes.",
+          "regime": "Reduce u_y toward zero at distinct fixed u_z levels."
+        },
+        {
+          "expected_behavior": "Equal increments of u_z produce equal decrements in the response.",
+          "regime": "Sweep u_z within its observed range at fixed positive u_y."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_pulse"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "93a267025203721db8cbdd122a4cce9e11c488e3b09401b2c301fc31e3e6b75e",
+  "started_at_utc": "2026-12-01T19:43:14.488715+00:00",
+  "ended_at_utc": "2026-12-01T19:44:41.173565+00:00"
+}

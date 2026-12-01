@@ -1,0 +1,245 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "10707330d8da4816ae19751ec62ad11c",
+  "run_id": "3fa69cc9665ad4cb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3fa69cc9665ad4cb_c0001_vxffhxls",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "10707330d8da4816ae19751ec62ad11c",
+      "attempt_uuid": "30a6e4d8045c466c8430202c0ad70a6c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "03c62b79b873324f3c8da612b753191b3e7041534617630952303b457cea00ce",
+      "known_usage": {
+        "input_tokens": 10857,
+        "cached_input_tokens": 8448,
+        "output_tokens": 5626,
+        "scope1_v2_cost_units": 25757.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25757.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "00a1931f0154883c1e1670025c6d9402dbdab27d7cbbecfed68191ed8bc8a8f3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "824689e51031341fefd791e629c4ca24f888a829bfb9fa5f38865d0bc8a89d4a",
+  "mode": "live",
+  "prompt_tokens": 10857,
+  "uncached_prompt_tokens": 2409,
+  "cached_tokens": 8448,
+  "completion_tokens": 5626,
+  "total_tokens": 16483,
+  "proxy_v1_u_025c_1o": 10147,
+  "proxy_v2_u_010c_4o": 25757,
+  "scope1_v2_cost_units": 25757.8,
+  "wall_ms": 151559.59,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response follows n_p smoothly despite sign changes in n_q, and the lowest observations are consistent with a zero intercept. Pure saturation is the simplest test. The strongest evidence for a linear correction is that, on an interpolated n_p grid of spacing 0.2, the response gains shrink from about 0.52 to 0.32, 0.18 and 0.09. The losses between those gains are closer to geometric decay than the gains themselves. No downturn has yet been observed; extending n_p past the apparent plateau would distinguish a plateau from the three proposed declining tails.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * n_p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          15.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero toward a plateau at a single exponential rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments have a constant ratio between zero and one; the response does not turn downward.",
+          "regime": "Equal positive steps in n_p, including beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * n_p)) + B * n_p",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "B": [
+          null,
+          0.0
+        ],
+        "k": [
+          0.01,
+          15.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential rise plus a negative linear contribution explains why the slope nearly vanishes at the upper end.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive second differences, rather than first differences, have a constant ratio.",
+          "regime": "Equally spaced measurements of n_p"
+        },
+        {
+          "expected_behavior": "After a maximum, the slope approaches the negative constant B rather than zero.",
+          "regime": "Large n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p / (1 + k * n_p + h * n_p ** 2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.0,
+          20.0
+        ],
+        "h": [
+          0.001,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The declining response per unit of n_p reflects a denominator that grows quadratically with n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio n_p/y is quadratic in n_p, so its second differences are constant on an equally spaced grid.",
+          "regime": "Positive n_p"
+        },
+        {
+          "expected_behavior": "The response has a maximum at n_p = 1/sqrt(h) and ultimately falls in proportion to 1/n_p.",
+          "regime": "Extended positive driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * n_p)) * exp(-h * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          15.0
+        ],
+        "h": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation of a saturating response can produce a broad maximum without a negative tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains positive and the ratio of responses one driver unit apart approaches exp(-h), below one.",
+          "regime": "Far beyond the response maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "03c62b79b873324f3c8da612b753191b3e7041534617630952303b457cea00ce",
+  "started_at_utc": "2026-12-01T19:27:54.386305+00:00",
+  "ended_at_utc": "2026-12-01T19:30:20.402959+00:00"
+}

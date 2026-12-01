@@ -1,0 +1,214 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "6960f8b01dc64eae93eb046c239b4e32",
+  "run_id": "a3a2287b965e083d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "356f8805c583a0d8dfb920d7a5e8917f1b74694f18e19ce994919c64dc8a4b4f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a3a2287b965e083d_c0004_cxkk5z1s",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6960f8b01dc64eae93eb046c239b4e32",
+      "attempt_uuid": "dece6cfa070545269758a5721d7ec341",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_01",
+      "base_theory_sha256": "356f8805c583a0d8dfb920d7a5e8917f1b74694f18e19ce994919c64dc8a4b4f",
+      "request_sha256": "a0eda8ff57ec64862eb662aba807782eb9fee62c4c49fe3a0e002c689fc9e9c2",
+      "known_usage": {
+        "input_tokens": 12585,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3966,
+        "scope1_v2_cost_units": 20845.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20845.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9d86de6b611ea3b1f38d887b3ec63d189c46b344fc168878384c286354b48e0c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_04__00_Frozen__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c4b1707758522bcf525dd2fb5cf0f7af236a776fd8cc8f00b760b0859c71f8ff",
+  "mode": "live",
+  "prompt_tokens": 12585,
+  "uncached_prompt_tokens": 4137,
+  "cached_tokens": 8448,
+  "completion_tokens": 3966,
+  "total_tokens": 16551,
+  "proxy_v1_u_025c_1o": 10215,
+  "proxy_v2_u_010c_4o": 20845,
+  "scope1_v2_cost_units": 20845.8,
+  "wall_ms": 119017.86,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The magnitude of the dom_1 response rises by about 0.37 as u_y goes from 0.054 to 0.129, but by only 0.018 as it goes from 1.912 to 2.075. The latter query rows also span a wide range of u_x. This supports testing the donor's smooth flattening law on u_y, not splitting on u_x. Direct transfer is the simplest test. The grouped alternative preserves the exact dom_0 expression while letting dom_1 fit its own amplitude, rate and linear trend. Both terms vanish at zero, consistent with extrapolation from the lowest driver values; neither domain's high-driver rows require an exact plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "356f8805c583a0d8dfb920d7a5e8917f1b74694f18e19ce994919c64dc8a4b4f",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the donor's flattening response transfers from v_a to u_y with a reversal of output sign.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains near -3.3 across the observed variation in u_x, rather than continuing at its steep initial slope.",
+          "regime": "dom_1 query rows with u_y between 1.91 and 2.08"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "356f8805c583a0d8dfb920d7a5e8917f1b74694f18e19ce994919c64dc8a4b4f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shared exponential relaxation describes the diminishing part of the slope in both domains; its rate and signed amplitude can differ by domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting a linear trend, successive response increments over equal driver intervals have a constant ratio within each domain.",
+          "regime": "Positive driver values in either domain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_relax",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_relaxation"
+    },
+    {
+      "base_theory_sha256": "356f8805c583a0d8dfb920d7a5e8917f1b74694f18e19ce994919c64dc8a4b4f",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_relax(k1 * v_a) + B * v_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared relaxation plus a domain-specific linear trend reproduces the existing dom_0 law without changing its functional form.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted response stays near 2.48 throughout the query range despite the variation in v_b.",
+          "regime": "dom_0 query rows with v_a between 2.18 and 2.26"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_relaxation"
+    },
+    {
+      "base_theory_sha256": "356f8805c583a0d8dfb920d7a5e8917f1b74694f18e19ce994919c64dc8a4b4f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_relax(k1 * u_y) + B * u_y",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1 the relaxation has negative amplitude. A linear trend allows the slope at large u_y to differ from zero without introducing a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero from below, with no offset depending on u_x.",
+          "regime": "u_y approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response decreases only slightly, from about -3.28 to -3.30, as u_y rises from 1.91 to 2.08.",
+          "regime": "dom_1 high-driver query"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_relaxation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a0eda8ff57ec64862eb662aba807782eb9fee62c4c49fe3a0e002c689fc9e9c2",
+  "started_at_utc": "2026-12-01T19:08:08.951837+00:00",
+  "ended_at_utc": "2026-12-01T19:10:03.753907+00:00"
+}

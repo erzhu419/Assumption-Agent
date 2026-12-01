@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "bdce7044b6114b9aac4760a0a7d61cce",
+  "run_id": "0863f3c6588513f2",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "69e9aee16fd3b273f6bdfba3d216166dbaefe279aaf4d201a25e911c9a475293",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0863f3c6588513f2_c0001_fhslhwgi",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bdce7044b6114b9aac4760a0a7d61cce",
+      "attempt_uuid": "47d9548546a444e8bea46f93ddb03dd1",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_02",
+      "base_theory_sha256": "69e9aee16fd3b273f6bdfba3d216166dbaefe279aaf4d201a25e911c9a475293",
+      "request_sha256": "be48c23fba23b81f0a27191bb68baf7ce38046ede6163bc403bd6b751a057a3c",
+      "known_usage": {
+        "input_tokens": 14173,
+        "cached_input_tokens": 0,
+        "output_tokens": 2089,
+        "scope1_v2_cost_units": 22529.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22529.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f6695905812ef8594a112cd2e8d377fc65a292b6866f7023cba166b8ed62782a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "865676c6c8bac382390e28ef07b031e83ae3fef2914209e9fcf6dc712c625df8",
+  "mode": "live",
+  "prompt_tokens": 14173,
+  "uncached_prompt_tokens": 14173,
+  "cached_tokens": 0,
+  "completion_tokens": 2089,
+  "total_tokens": 16262,
+  "proxy_v1_u_025c_1o": 16262,
+  "proxy_v2_u_010c_4o": 22529,
+  "scope1_v2_cost_units": 22529.0,
+  "wall_ms": 63074.34,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The direct donor match is close but unverified: its reported RMSE of 0.071735 exceeds the 0.07 tolerance. Relative to dom_0 at comparable driver values, dom_2 starts lower but rises higher, motivating an output scale and offset as already validated in dom_1. The dom_2 response also nearly stops rising by n_p = 1.19, before the c_01 peak near 1.42. An input scale tests that difference without revising either historical domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "69e9aee16fd3b273f6bdfba3d216166dbaefe279aaf4d201a25e911c9a475293",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test direct transfer of the dom_0 response to dom_2, with n_p in the driver role.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks at the same driver value as in dom_0 and then declines.",
+          "regime": "n_p extended past the dom_0 peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "69e9aee16fd3b273f6bdfba3d216166dbaefe279aaf4d201a25e911c9a475293",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific amplitude and baseline suffice without changing the driver scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0.",
+          "regime": "n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The peak stays at the dom_0 driver value regardless of the fitted amplitude and baseline.",
+          "regime": "n_p swept across the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "69e9aee16fd3b273f6bdfba3d216166dbaefe279aaf4d201a25e911c9a475293",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same response law governs dom_2 with a rescaled driver, amplitude and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The peak occurs at the dom_0 peak location divided by k1; beyond it, the response declines toward c0.",
+          "regime": "n_p extended beyond the observed flattening"
+        },
+        {
+          "expected_behavior": "Changing n_q alone leaves the predicted response unchanged.",
+          "regime": "Fixed n_p, varying n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "be48c23fba23b81f0a27191bb68baf7ce38046ede6163bc403bd6b751a057a3c",
+  "started_at_utc": "2026-12-01T19:12:51.838070+00:00",
+  "ended_at_utc": "2026-12-01T19:13:52.775873+00:00"
+}

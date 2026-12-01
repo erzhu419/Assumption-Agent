@@ -1,0 +1,191 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "f8045d5f50904af2a48a32797161ead0",
+  "run_id": "3d65c63e943fa643",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "61ba9ad4ed8de071e46c20498128ce17898a9aba38ba250394d9fd6bfaf18940",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3d65c63e943fa643_c0002_2ngmrr45",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f8045d5f50904af2a48a32797161ead0",
+      "attempt_uuid": "c7e7181f6cc24f24976b40927652b3df",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_07",
+      "base_theory_sha256": "61ba9ad4ed8de071e46c20498128ce17898a9aba38ba250394d9fd6bfaf18940",
+      "request_sha256": "968373ab1c392568fa3a5a5e8687cfb95c5e1f49d0ce5cf25115a2465e7d4925",
+      "known_usage": {
+        "input_tokens": 20416,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3154,
+        "scope1_v2_cost_units": 25428.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25428.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f8bc801ea63a3474a05d0d204a5ca1102d56bbb5cb7ff76d56b37f67eec09b4a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2464fd3820ac3b02472a9218f01d1097d48b2ca2d6c7089fbc71bf77f99250e4",
+  "mode": "live",
+  "prompt_tokens": 20416,
+  "uncached_prompt_tokens": 11968,
+  "cached_tokens": 8448,
+  "completion_tokens": 3154,
+  "total_tokens": 23570,
+  "proxy_v1_u_025c_1o": 17234,
+  "proxy_v2_u_010c_4o": 25428,
+  "scope1_v2_cost_units": 25428.8,
+  "wall_ms": 94728.1,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The query finds y = 0.257 at v_a = 0.02, favoring a positive baseline rather than a sign reversal of c_01 alone. Near v_a = 4, y changes from \u22123.18 at low v_b to \u22120.60 at high v_b. The dom_4 donor offers a direct test of affine modulation. The alternatives retain the verified driver curve but let v_b attenuate its negative excursion reciprocally, predicting progressively smaller changes at higher v_b without revising earlier domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "61ba9ad4ed8de071e46c20498128ce17898a9aba38ba250394d9fd6bfaf18940",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_37"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_4's affine amplitude modulation transfers to dom_6, with v_a as the driver and v_b as the modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in v_b produce equal changes in y.",
+          "regime": "Fixed positive v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "61ba9ad4ed8de071e46c20498128ce17898a9aba38ba250394d9fd6bfaf18940",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 - A * c_01(k1 * v_a) / (1 + v_b)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response falls below a positive baseline by an amount proportional to the inherited c_01 curve divided by 1 + v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing v_b from zero to one halves the distance from baseline.",
+          "regime": "Fixed positive v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "61ba9ad4ed8de071e46c20498128ce17898a9aba38ba250394d9fd6bfaf18940",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 - A * c_01(k1 * v_a) / (1 + k2 * v_b)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation has a domain-specific scale for v_b, independent of the input scale of c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal distance from baseline is affine in v_b. The value of v_b that halves the excursion is the same at every positive v_a.",
+          "regime": "Sweep v_b at several fixed positive values of v_a"
+        },
+        {
+          "expected_behavior": "All response curves approach the same positive baseline regardless of v_b.",
+          "regime": "v_a approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "968373ab1c392568fa3a5a5e8687cfb95c5e1f49d0ce5cf25115a2465e7d4925",
+  "started_at_utc": "2026-12-01T19:44:20.024984+00:00",
+  "ended_at_utc": "2026-12-01T19:45:51.344166+00:00"
+}

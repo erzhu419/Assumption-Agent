@@ -1,0 +1,255 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "ede864505e114ec4bbe8fee90f672a02",
+  "run_id": "3fa69cc9665ad4cb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3fa69cc9665ad4cb_c0002_997mlmli",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ede864505e114ec4bbe8fee90f672a02",
+      "attempt_uuid": "c07782d3686d44ac904ad943ef4acf95",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+      "known_usage": {
+        "input_tokens": 11206,
+        "cached_input_tokens": 0,
+        "output_tokens": 8590,
+        "scope1_v2_cost_units": 45566.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 45566.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f2f547a2b289afb572238a04a2cacc927a53a38a3ecab0d50889260a47e923bb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "824689e51031341fefd791e629c4ca24f888a829bfb9fa5f38865d0bc8a89d4a",
+  "mode": "live",
+  "prompt_tokens": 11206,
+  "uncached_prompt_tokens": 11206,
+  "cached_tokens": 0,
+  "completion_tokens": 8590,
+  "total_tokens": 19796,
+  "proxy_v1_u_025c_1o": 19796,
+  "proxy_v2_u_010c_4o": 45566,
+  "scope1_v2_cost_units": 45566.0,
+  "wall_ms": 232902.24,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The apparent plateau is not sustained: y rises to 1.947 at n_p = 1.152, but the query responses fall from 1.681 to 1.655 as n_p increases from 2.156 to 2.230. A smooth maximum accounts for both batches without a regime boundary. The low-n_p rows are consistent with a zero intercept, and no separate n_q effect is evident. Measurements past 2.23 would distinguish continued linear decline, inverse-power decay, exponential decay, and approach to a nonzero level.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))-B*n_p",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise opposed by a linear decline can produce both observed slopes with one smooth law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope passes through zero once and becomes negative.",
+          "regime": "Between n_p = 1.15 and n_p = 2.16"
+        },
+        {
+          "expected_behavior": "The slope approaches a negative constant rather than flattening toward zero.",
+          "regime": "Beyond the queried n_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*n_p/(1+k1*n_p+k2*n_p**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic denominator produces a single maximum followed by a positive inverse-power tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The maximum occurs at n_p = 1/sqrt(k2), independently of k1.",
+          "regime": "Turnover between the two sampled ranges"
+        },
+        {
+          "expected_behavior": "Doubling n_p eventually halves the response.",
+          "regime": "Large positive n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential attenuation of a saturating response explains the steep initial rise and the shallow decline at the query points.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "There is one smooth maximum at n_p = log1p(k1/k2)/k1, with no dependence on n_q.",
+          "regime": "Between the rising and falling observations"
+        },
+        {
+          "expected_behavior": "The response stays positive and its fractional decay rate approaches k2.",
+          "regime": "Large positive n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-(k1+k2)*n_p))-B*(1-exp(-k2*n_p))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fast growth and slower opposing saturation may have different amplitudes, allowing the descending response to approach a nonzero level.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response vanishes with initial slope A*(k1+k2)-B*k2.",
+          "regime": "As n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The decline flattens toward A-B; the zero-tail exponential model is recovered when A equals B.",
+          "regime": "Well beyond n_p = 2.23"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+  "started_at_utc": "2026-12-01T19:30:20.630645+00:00",
+  "ended_at_utc": "2026-12-01T19:34:05.634984+00:00"
+}

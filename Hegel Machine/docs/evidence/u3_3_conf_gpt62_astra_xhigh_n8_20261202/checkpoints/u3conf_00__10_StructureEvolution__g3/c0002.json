@@ -1,0 +1,202 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "0bd3d6e805114022afbc8a3b5804fc86",
+  "run_id": "76b22fc2c20e99cf",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "440fb22f4fe78cbb5030645628350386abcf69a13fee1d7a1f9b8166ceae5807",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_76b22fc2c20e99cf_c0002_a8brkb43",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0bd3d6e805114022afbc8a3b5804fc86",
+      "attempt_uuid": "b1d49cf57e654fe1991b31015d5524f4",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "440fb22f4fe78cbb5030645628350386abcf69a13fee1d7a1f9b8166ceae5807",
+      "request_sha256": "9b31335f3f6fc4b9fa0abf6b0b96688f301bb4d25bf230f16999590cb483115e",
+      "known_usage": {
+        "input_tokens": 20755,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3407,
+        "scope1_v2_cost_units": 26779.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26779.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "09dfb2aa1172d2240d3d9942914319ee1a97eaf5727a246fa56ddcc07d56e51f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 20755,
+  "uncached_prompt_tokens": 12307,
+  "cached_tokens": 8448,
+  "completion_tokens": 3407,
+  "total_tokens": 24162,
+  "proxy_v1_u_025c_1o": 17826,
+  "proxy_v2_u_010c_4o": 26779,
+  "scope1_v2_cost_units": 26779.8,
+  "wall_ms": 97005.18,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly matched h_0 (1.60 and 1.59), increasing h_1 from 1.20 to 3.65 lowers y from 1.429 to 0.663. The observed ratio, 0.464, is close to the 0.473 predicted by division by 1 + h_1. Across both batches, y * (1 + h_1) rises from about 0.14 at h_0 = 0.02 to about 3.2 at the two largest h_0 values, consistent with a rescaled c_01 curve. This supports reusing c_01 without importing the increasing modifier gain from dom_4 or dom_5. The near-zero observation favors testing zero baseline first but does not establish it.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "440fb22f4fe78cbb5030645628350386abcf69a13fee1d7a1f9b8166ceae5807",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * h_0) / (1 + h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, h_0 follows the c_01 response, with its amplitude divided by 1 + h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at h_1 = 3.65 is about 47% of the response at h_1 = 1.2, regardless of h_0.",
+          "regime": "Hold a positive h_0 fixed and compare h_1 = 1.2 with h_1 = 3.65."
+        },
+        {
+          "expected_behavior": "The response approaches zero for every h_1.",
+          "regime": "Let h_0 approach zero at fixed nonnegative h_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "440fb22f4fe78cbb5030645628350386abcf69a13fee1d7a1f9b8166ceae5807",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * h_0) / (1 + k2 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The attenuation is reciprocal, but its strength is specific to dom_6.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At either h_0, setting h_1 to 1/k2 halves the response relative to h_1 = 0.",
+          "regime": "Sweep h_1 at two distinct positive values of h_0."
+        },
+        {
+          "expected_behavior": "Multiplying each response by 1 + k2 * h_1 recovers the same scaled c_01 curve, including at the largest observed h_0.",
+          "regime": "Compare the current batch with the active-query batch."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "440fb22f4fe78cbb5030645628350386abcf69a13fee1d7a1f9b8166ceae5807",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * h_0) / (1 + k2 * h_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation acts on the h_0-dependent signal but not on a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All responses equal c0, the same baseline approached as h_1 increases at fixed positive h_0.",
+          "regime": "Set h_0 to zero and vary h_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9b31335f3f6fc4b9fa0abf6b0b96688f301bb4d25bf230f16999590cb483115e",
+  "started_at_utc": "2026-12-01T19:24:13.973881+00:00",
+  "ended_at_utc": "2026-12-01T19:25:47.698952+00:00"
+}

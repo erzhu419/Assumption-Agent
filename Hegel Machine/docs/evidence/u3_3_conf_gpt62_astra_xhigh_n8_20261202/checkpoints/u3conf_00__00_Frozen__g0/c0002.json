@@ -1,0 +1,249 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "98d77fd114ff4e6280e8d32067faa89e",
+  "run_id": "19562710ab5f4624",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_19562710ab5f4624_c0002_jsyhqg72",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "98d77fd114ff4e6280e8d32067faa89e",
+      "attempt_uuid": "901f4f0e636d4407b4825b7bb805ac35",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c35ae33a50e25ef413c3ba05e19f095e61e70a25b97d3687f2edf430f21b3f28",
+      "known_usage": {
+        "input_tokens": 11212,
+        "cached_input_tokens": 8448,
+        "output_tokens": 4798,
+        "scope1_v2_cost_units": 22800.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22800.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f0529591678e291ee5bb72dc007a2ec6473af77fc931d1297ec5cf1d4470a62d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_00__00_Frozen__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7742a944f5a3df5589a65a0254d8d5e4f22d0ea24b0fcc71cb68cfff1d48db91",
+  "mode": "live",
+  "prompt_tokens": 11212,
+  "uncached_prompt_tokens": 2764,
+  "cached_tokens": 8448,
+  "completion_tokens": 4798,
+  "total_tokens": 16010,
+  "proxy_v1_u_025c_1o": 9674,
+  "proxy_v2_u_010c_4o": 22800,
+  "scope1_v2_cost_units": 22800.8,
+  "wall_ms": 137119.13,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first two current rows imply a slope near 4 in m_0, whereas the three equally spaced query rows imply slopes near 0.10 and 0.09. Across those query rows, y stays between 2.77 and 2.80 despite substantial changes in m_1. A single saturating curve in m_0 is therefore a better starting hypothesis than a regime split or an m_1 term. The candidates test whether a constant fractional decay of the plateau gap suffices, whether the unmeasured baseline matters, and whether the query range requires a changing decay rate.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response starts at zero and approaches a plateau, closing a constant fraction of the remaining gap per unit increase in m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "m_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "Successive response increments have a constant ratio below one, independent of m_1.",
+          "regime": "Equal positive steps in m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation may start from a nonzero baseline; no observation directly measures the intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A measurement at zero should recover c0; the difference between the plateau and that measurement should be A.",
+          "regime": "m_0 at zero compared with large m_0"
+        },
+        {
+          "expected_behavior": "The baseline shift leaves the ratio of successive increments constant.",
+          "regime": "Equally spaced m_0 measurements"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0 - k2 * m_0**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The fractional rate of approach to the plateau may increase linearly with m_0 rather than remain constant.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear through zero, with slope A * k1.",
+          "regime": "Small positive m_0"
+        },
+        {
+          "expected_behavior": "If k2 is positive, each equal step removes a larger fraction of the remaining plateau gap than the preceding step.",
+          "regime": "Equally spaced measurements extending into the query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) / (1 + k2 * exp(-k1 * m_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The fractional rate of approach may increase at first but settle to a finite value at high m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response passes through zero with slope A * k1 / (1 + k2).",
+          "regime": "m_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "For unit steps in m_0, the ratio of successive plateau gaps approaches exp(-k1), rather than continuing toward zero as for a positive quadratic exponent.",
+          "regime": "Far beyond the largest observed m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c35ae33a50e25ef413c3ba05e19f095e61e70a25b97d3687f2edf430f21b3f28",
+  "started_at_utc": "2026-12-01T19:04:25.207696+00:00",
+  "ended_at_utc": "2026-12-01T19:06:38.141739+00:00"
+}

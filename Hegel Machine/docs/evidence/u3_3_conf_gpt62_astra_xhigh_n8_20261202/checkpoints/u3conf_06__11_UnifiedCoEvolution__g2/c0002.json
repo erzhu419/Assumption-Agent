@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "b47d2a07f7104dfebcfd41341cee9cd0",
+  "run_id": "aec253443e8f131d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "c686690d7eb60770371ff07948dc2a1e442cab6168382b571f709efd3fb3905a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_aec253443e8f131d_c0002_ixcei45c",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b47d2a07f7104dfebcfd41341cee9cd0",
+      "attempt_uuid": "b26ad76fedb34f9392985ab04bd63d37",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_05",
+      "base_theory_sha256": "c686690d7eb60770371ff07948dc2a1e442cab6168382b571f709efd3fb3905a",
+      "request_sha256": "51e2766b6b3edeea31faba15770ab7a748f252dc25da2b2a5b89f8716d3de8a6",
+      "known_usage": {
+        "input_tokens": 18260,
+        "cached_input_tokens": 0,
+        "output_tokens": 4602,
+        "scope1_v2_cost_units": 36668.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 36668.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a996b90978d63984fadc161dd2c8be44f4ae03c2bbb95902acf236949f66b757",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b1bf5a1c24824c8bd8e5ce00cb2b9946fcba9942a8768542ab8ebd25028289d0",
+  "mode": "live",
+  "prompt_tokens": 18260,
+  "uncached_prompt_tokens": 18260,
+  "cached_tokens": 0,
+  "completion_tokens": 4602,
+  "total_tokens": 22862,
+  "proxy_v1_u_025c_1o": 22862,
+  "proxy_v2_u_010c_4o": 36668,
+  "scope1_v2_cost_units": 36668.0,
+  "wall_ms": 133339.82,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Using dom_4's fitted input scale, the ratio of y to the saturation response at scaled h_1 rises nearly linearly with h_2, from about 2.2 at h_2 = 0.3 to 4.5 at h_2 = 2. This favors donor transfer, but the diagnostic RMSE of 0.104 exceeds the 0.095 tolerance. The fallback fits the amplitude and input scale in dom_5 without changing c_01 or its historical callers. A free baseline is ranked last because the smallest observed h_1 is 0.1, not zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c686690d7eb60770371ff07948dc2a1e442cab6168382b571f709efd3fb3905a",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_37"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 law transfers to dom_5 with h_1 in the role of k_a (saturation driver) and h_2 in the role of k_b (amplitude modifier).",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of h_2 produce equal increments in the response, with larger increments at higher h_1. Changing h_0 alone has no effect.",
+          "regime": "Vary h_2 at two fixed positive values of h_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c686690d7eb60770371ff07948dc2a1e442cab6168382b571f709efd3fb3905a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * h_2) * c_01(k1 * h_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_5 follows the inherited saturation curve with a domain-specific input scale, amplitude affine in h_2, and zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both responses approach zero. At half of each curve's own plateau, the value of h_1 is the same for both curves.",
+          "regime": "Sweep h_1 from near zero toward saturation at two fixed values of h_2."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c686690d7eb60770371ff07948dc2a1e442cab6168382b571f709efd3fb3905a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * h_2) * c_01(k1 * h_1) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same amplitude-modulated curve permits a common baseline independent of h_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All responses approach the fitted c0. A baseline that varies with h_2 would reject this form as well as the zero-baseline form.",
+          "regime": "Measure near h_1 = 0 at several values of h_2."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "51e2766b6b3edeea31faba15770ab7a748f252dc25da2b2a5b89f8716d3de8a6",
+  "started_at_utc": "2026-12-01T19:35:49.181809+00:00",
+  "ended_at_utc": "2026-12-01T19:37:57.990997+00:00"
+}

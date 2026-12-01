@@ -1,0 +1,255 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "7e2b735fde4c496b859eb239e030e34a",
+  "run_id": "5c4f0e5ab552b0c2",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5c4f0e5ab552b0c2_c0001_d0ko7sdr",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7e2b735fde4c496b859eb239e030e34a",
+      "attempt_uuid": "27f59e07eac74c57af5ca46e22cbe350",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "e0f6d331d4dbe34da340ccbd25f1a2967f7c4294f33a871096150e4dab0e3a69",
+      "known_usage": {
+        "input_tokens": 17582,
+        "cached_input_tokens": 8448,
+        "output_tokens": 6859,
+        "scope1_v2_cost_units": 37414.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 37414.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ad432ff2ad4f29f17ff986488354467be58b323d8dd6a917d8305035e0985e87",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_05__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4caf4e18d05527dd34a927a80dd7c005864cbcdc32887f7836dfdd5d1f7396db",
+  "mode": "live",
+  "prompt_tokens": 17582,
+  "uncached_prompt_tokens": 9134,
+  "cached_tokens": 8448,
+  "completion_tokens": 6859,
+  "total_tokens": 24441,
+  "proxy_v1_u_025c_1o": 18105,
+  "proxy_v2_u_010c_4o": 37414,
+  "scope1_v2_cost_units": 37414.8,
+  "wall_ms": 193042.39,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_6 rows do not isolate either input: output falls from 2.034 to 1.948 even as b_u increases from 1.1 to 2.4 and b_v decreases. This motivates testing turnover in b_u rather than assuming monotone saturation. The independent candidate tests a zero-baseline transient. The joint alternative uses dom_0 to constrain its shape: output there rises from 0.074 at p_0=0.02, then falls from 1.734 at 2.68 to 0.874 at 5.79 and 0.241 at 11.21, consistent with an exponential tail. A b_v sweep at fixed b_u would distinguish exponential attenuation from reciprocal attenuation above a baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*(1-exp(-k1*b_u))*exp(-k2*b_u-k3*b_v)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          12.0
+        ],
+        "k2": [
+          0.005,
+          3.0
+        ],
+        "k3": [
+          0.005,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, b_u drives a response that rises and then decays, while b_v attenuates its amplitude without shifting its peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero.",
+          "regime": "b_u approaches zero at fixed b_v"
+        },
+        {
+          "expected_behavior": "The output ratio for the two b_v settings is independent of b_u, and the peak occurs at the same b_u.",
+          "regime": "Sweep positive b_u at two fixed b_v settings"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential onset followed by exponential decay may describe both domains with the same ratio of decay rate to onset rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After baseline subtraction and input and amplitude rescaling, the curves have the same peak location and the same exponential tail slope on a log-output plot.",
+          "regime": "Driver sweeps in dom_0 and dom_6, holding b_v fixed in dom_6"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_transient",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-q*__a0)",
+        "parameter_names": [
+          "q"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "q": [
+            0.01,
+            2.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_transient"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_transient(k1*p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single transient in p_0 accounts for the initial rise and the extended decline in dom_0 without a regime boundary or a p_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues toward zero with an approximately constant negative log slope rather than leveling off at a positive value.",
+          "regime": "p_0 beyond the observed peak and into the far tail"
+        },
+        {
+          "expected_behavior": "The mean response is unchanged.",
+          "regime": "Vary p_1 at fixed p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_transient"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0+A*c_transient(k1*b_u)/(1+b_v)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, reciprocal attenuation by b_v acts on the transient above a constant baseline, not on the baseline itself.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline c0 in both limits.",
+          "regime": "b_u approaches zero or becomes large at fixed b_v"
+        },
+        {
+          "expected_behavior": "Multiplying the baseline-subtracted output by 1+b_v gives the same value at every setting.",
+          "regime": "Sweep b_v at fixed positive b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_transient"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e0f6d331d4dbe34da340ccbd25f1a2967f7c4294f33a871096150e4dab0e3a69",
+  "started_at_utc": "2026-12-01T20:21:50.556557+00:00",
+  "ended_at_utc": "2026-12-01T20:24:56.109887+00:00"
+}

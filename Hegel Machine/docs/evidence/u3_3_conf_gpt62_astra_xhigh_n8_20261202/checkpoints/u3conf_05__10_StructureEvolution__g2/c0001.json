@@ -1,0 +1,242 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "819de35c14434d7ab66f370a386015e0",
+  "run_id": "65dd1f0f7ff3e9e1",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "837d0d4dad7e6f6ca3a2b442facca2a7fe153cacd2c8eeface9b05ff39655862",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_65dd1f0f7ff3e9e1_c0001_aep_ddga",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "819de35c14434d7ab66f370a386015e0",
+      "attempt_uuid": "e48cfb2e3f46424e88fc33bc81d9ef6f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_04",
+      "base_theory_sha256": "837d0d4dad7e6f6ca3a2b442facca2a7fe153cacd2c8eeface9b05ff39655862",
+      "request_sha256": "265413dd6c0dc83dc7f1aaee407e98e35064447929b72c372f7d4fdcb0bc42b2",
+      "known_usage": {
+        "input_tokens": 15913,
+        "cached_input_tokens": 0,
+        "output_tokens": 6926,
+        "scope1_v2_cost_units": 43617.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 43617.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b77125a47e8f9a7d24a5147789b8aa99e7593b453aced2e85d39cafe0155170c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a184c8d8584b7c7ce4371ab7d66b097bed1fea2beff0fd75b4879f9085dd734",
+  "mode": "live",
+  "prompt_tokens": 15913,
+  "uncached_prompt_tokens": 15913,
+  "cached_tokens": 0,
+  "completion_tokens": 6926,
+  "total_tokens": 22839,
+  "proxy_v1_u_025c_1o": 22839,
+  "proxy_v2_u_010c_4o": 43617,
+  "scope1_v2_cost_units": 43617.0,
+  "wall_ms": 198435.07,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near u_x = 0.87, the response changes from \u22122.69 to \u22125.50 as u_y rises from 0.23 to 1.28 despite little change in u_x. The contrast is smaller at low u_x, suggesting that u_y changes the amplitude of the driver response rather than adding a constant slope. The first candidate tests a fixed relative gain; the joint candidate frees that gain and tests the same validated curve against two historical gaps. In dom_2 the high-g_a query shows recovery from a minimum, distinguishing a sign-reversed pulse from monotone saturation. In dom_3 the rise slows with v_b despite reversals in v_a. Neither hypothesis requires changing c_01 or its validated callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "837d0d4dad7e6f6ca3a2b442facca2a7fe153cacd2c8eeface9b05ff39655862",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * (1 + u_y) * c_01(s * u_x) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, u_y multiplies the amplitude of the established response to u_x by 1 + u_y.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling 1 + u_y doubles the response measured relative to c0.",
+          "regime": "Fixed positive u_x"
+        },
+        {
+          "expected_behavior": "Responses at different fixed u_y converge to the same offset c0.",
+          "regime": "u_x approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "837d0d4dad7e6f6ca3a2b442facca2a7fe153cacd2c8eeface9b05ff39655862",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The sparse dom_3 response is a rescaled c_01 curve driven by v_b, without an additive offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero regardless of v_a.",
+          "regime": "v_b approaching zero"
+        },
+        {
+          "expected_behavior": "Changing v_a alone does not change the predicted response.",
+          "regime": "Fixed v_b within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_curve_history"
+    },
+    {
+      "base_theory_sha256": "837d0d4dad7e6f6ca3a2b442facca2a7fe153cacd2c8eeface9b05ff39655862",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * g_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sign-reversed c_01 curve with an offset explains both the initial decrease in dom_2 and the recovery at larger g_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than zero.",
+          "regime": "g_a approaching zero"
+        },
+        {
+          "expected_behavior": "The response becomes less negative as g_a increases, without requiring a change in g_b.",
+          "regime": "Beyond the response minimum, including the upper active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_curve_history"
+    },
+    {
+      "base_theory_sha256": "837d0d4dad7e6f6ca3a2b442facca2a7fe153cacd2c8eeface9b05ff39655862",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * u_y) * c_01(s * u_x) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4 the baseline amplitude and its slope with respect to u_y can differ, while both multiply the same c_01 curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of u_y produce equal response changes, with slope B * c_01(s * u_x).",
+          "regime": "Fixed positive u_x"
+        },
+        {
+          "expected_behavior": "The separation between the two responses grows from zero, peaks at the maximum of the rescaled c_01 curve, then decreases.",
+          "regime": "Sweep of u_x at two distinct fixed u_y values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_curve_history"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "265413dd6c0dc83dc7f1aaee407e98e35064447929b72c372f7d4fdcb0bc42b2",
+  "started_at_utc": "2026-12-01T19:12:06.434014+00:00",
+  "ended_at_utc": "2026-12-01T19:15:17.376597+00:00"
+}

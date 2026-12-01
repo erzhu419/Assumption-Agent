@@ -1,0 +1,245 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "55a37278046c48f4a44b026d24d55221",
+  "run_id": "26c72b017673ee23",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_26c72b017673ee23_c0003_wh_a7xgr",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "55a37278046c48f4a44b026d24d55221",
+      "attempt_uuid": "3b186bf514234746b2c1b6efe6f0e90a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_06",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "800cd37327f43c84ed2f24ebbee77c8fa7821e8a0e3605bff79ebd57a809e12d",
+      "known_usage": {
+        "input_tokens": 16264,
+        "cached_input_tokens": 8448,
+        "output_tokens": 6152,
+        "scope1_v2_cost_units": 33268.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 33268.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d5dd15546f684ea1da94d1a98813f40864cfae078335882efd7374f5cbfe4ea5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_04__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "655cecaa973b7d1a20f255387019685fb5277be7c5de735008820a2dbe073840",
+  "mode": "live",
+  "prompt_tokens": 16264,
+  "uncached_prompt_tokens": 7816,
+  "cached_tokens": 8448,
+  "completion_tokens": 6152,
+  "total_tokens": 22416,
+  "proxy_v1_u_025c_1o": 16080,
+  "proxy_v2_u_010c_4o": 33268,
+  "scope1_v2_cost_units": 33268.8,
+  "wall_ms": 176067.91,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "A line fits the latest dom_0 batch locally but misses the earlier rise from 0.21 to 2.48. The combined observations favor a smooth maximum near v_a = 2.8, with no evident need for an offset or a v_b term. The two candidates distinguish exponential from inverse-driver decay beyond the measured range. The second also tests whether dom_1 shares the rising part of the curve after rescaling and sign reversal; the dom_1 data alone do not establish a turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(exp(-k1*v_a)-exp(-k2*v_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          0.3
+        ],
+        "k2": [
+          0.3,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a fast rise and a slower decay produce one smooth peak without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a positive finite slope, independent of v_b.",
+          "regime": "v_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response falls on either side of a single maximum near v_a = 2.8 and eventually decays exponentially on the high-v_a side.",
+          "regime": "A sweep through and beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative shared law divides a saturating rise by a slowly increasing attenuation factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response rises from zero; if attenuation is nonzero, it peaks once and then falls inversely with the driver rather than exponentially.",
+          "regime": "Both inputs proportional to the same increasing positive driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))/(1+__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuated_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_attenuated_rise(k1*v_a,k2*v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same attenuated rise can account for the initial dom_0 increase, the query responses near 2.48, and the subsequent decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response is higher near v_a = 2.8 than near either endpoint; varying v_b at fixed v_a does not shift the peak.",
+          "regime": "v_a between 2.2 and 5.9"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuated_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_attenuated_rise(k1*u_y,k2*u_y)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the magnitude of the negative response follows the same rise with dom_1-specific scales and u_y as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing u_y makes the response much more negative near zero but changes it little near 2; varying u_x at fixed u_y has no systematic effect.",
+          "regime": "From the low-u_y batch to the query range near u_y = 2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuated_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "800cd37327f43c84ed2f24ebbee77c8fa7821e8a0e3605bff79ebd57a809e12d",
+  "started_at_utc": "2026-12-01T19:16:50.011349+00:00",
+  "ended_at_utc": "2026-12-01T19:19:40.703449+00:00"
+}

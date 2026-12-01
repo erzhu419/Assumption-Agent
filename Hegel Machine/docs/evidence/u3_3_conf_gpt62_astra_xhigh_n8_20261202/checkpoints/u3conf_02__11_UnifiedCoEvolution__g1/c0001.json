@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "11ea3fc6c19a418a8c91ee61d3b3262b",
+  "run_id": "c68f0cfba715a977",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "887ad0415ef4491de5dcc27909fb22b5e13577828165b4f233973bd4126d9d08",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c68f0cfba715a977_c0001_fpm16ckh",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "11ea3fc6c19a418a8c91ee61d3b3262b",
+      "attempt_uuid": "2a705ad33be3479caa88fa2acab7daef",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_02",
+      "base_theory_sha256": "887ad0415ef4491de5dcc27909fb22b5e13577828165b4f233973bd4126d9d08",
+      "request_sha256": "540d07b6a4a0d1d474da5451f01fdbd03aa5c754b35189c91f9fb8ebf1b0b30a",
+      "known_usage": {
+        "input_tokens": 14161,
+        "cached_input_tokens": 0,
+        "output_tokens": 1529,
+        "scope1_v2_cost_units": 20277.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20277.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1ae6bb3774c5ce75883f4ee237557c155e26cd4d09ce2b1e430fb40b98f25913",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7179c22a63b712c90e65b250406fa43d6ad97afe23abd3e64cce91888b3ab905",
+  "mode": "live",
+  "prompt_tokens": 14161,
+  "uncached_prompt_tokens": 14161,
+  "cached_tokens": 0,
+  "completion_tokens": 1529,
+  "total_tokens": 15690,
+  "proxy_v1_u_025c_1o": 15690,
+  "proxy_v2_u_010c_4o": 20277,
+  "scope1_v2_cost_units": 20277.0,
+  "wall_ms": 46401.16,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2 the first w_p secant has slope about \u22124.3 and the last about \u22121.4. The response declines smoothly despite reversals in w_q, making dom_1 the closest donor. Extrapolating the first secant to zero suggests a positive intercept, whereas c_01(0) is zero. The explicit reuse candidates therefore retain an output offset and test whether an input rescaling is also needed. Neither requires revising the verified historical fits.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "887ad0415ef4491de5dcc27909fb22b5e13577828165b4f233973bd4126d9d08",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_1_30"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test dom_1 as the donor: increasing r_w there and increasing w_p in dom_2 both produce a decline that becomes less steep.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains unchanged within measurement scatter.",
+          "regime": "Vary w_q while holding w_p fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "887ad0415ef4491de5dcc27909fb22b5e13577828165b4f233973bd4126d9d08",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An output scale and offset suffice to reuse c_01 with w_p in its observed units.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive intercept c0, independent of w_q.",
+          "regime": "w_p approaches zero from above."
+        },
+        {
+          "expected_behavior": "The ratio of dom_2 curvature to c_01 curvature at the same input remains constant; only the output scale changes.",
+          "regime": "Compare curvature at several w_p values within and just above the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "887ad0415ef4491de5dcc27909fb22b5e13577828165b4f233973bd4126d9d08",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The curvature follows c_01 but may decay on a different w_p scale, as the validated dom_1 mapping already allows for r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For equal increments of w_p, successive curvatures have a constant ratio determined by k1 and the exponential rate in c_01.",
+          "regime": "Measure curvature on an evenly spaced w_p grid extending beyond the current upper limit."
+        },
+        {
+          "expected_behavior": "The response reaches a minimum and then rises because the linear term persists after the exponential term saturates.",
+          "regime": "Increase w_p past the maximum of c_01 in scaled input units."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "540d07b6a4a0d1d474da5451f01fdbd03aa5c754b35189c91f9fb8ebf1b0b30a",
+  "started_at_utc": "2026-12-01T19:10:35.001305+00:00",
+  "ended_at_utc": "2026-12-01T19:11:20.333178+00:00"
+}

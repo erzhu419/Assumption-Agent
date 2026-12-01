@@ -1,0 +1,206 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "9013d098c34f47d68ddad6fcd287e46a",
+  "run_id": "b227c96a1ec7e544",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b227c96a1ec7e544_c0002_79z0qog4",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9013d098c34f47d68ddad6fcd287e46a",
+      "attempt_uuid": "b077ffcbe1454745b8471bfccee87e80",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+      "known_usage": {
+        "input_tokens": 11210,
+        "cached_input_tokens": 0,
+        "output_tokens": 7362,
+        "scope1_v2_cost_units": 40658.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 40658.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7c30b05c327a2737c16b583abbc3c67d6a72a1967227f2a8f953d5a0b98f1826",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "824689e51031341fefd791e629c4ca24f888a829bfb9fa5f38865d0bc8a89d4a",
+  "mode": "live",
+  "prompt_tokens": 11210,
+  "uncached_prompt_tokens": 11210,
+  "cached_tokens": 0,
+  "completion_tokens": 7362,
+  "total_tokens": 18572,
+  "proxy_v1_u_025c_1o": 18572,
+  "proxy_v2_u_010c_4o": 40658,
+  "scope1_v2_cost_units": 40658.0,
+  "wall_ms": 198432.63,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises to 1.947 at n_p = 1.152, but the query rows fall from 1.681 to 1.655 as n_p increases from 2.156 to 2.230. A monotone plateau misses that decline by more than the 0.06 tolerance. The low-n_p rows extrapolate close to zero, and neither batch shows an evident need for n_q. All three candidates therefore start at zero and explain the turnover without a regime boundary. Measurements beyond the query range would distinguish exponential decay, inverse-square decay, and relaxation to a nonzero plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))*exp(-k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response to n_p is attenuated by exponential decay in the same driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a single smooth maximum between the rising batch and the declining query rows.",
+          "regime": "1.15 < n_p < 2.16"
+        },
+        {
+          "expected_behavior": "The response continues to decrease, eventually approaching zero exponentially.",
+          "regime": "n_p above 2.23"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))/(1+k2*n_p**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Quadratic inhibition of a saturating response provides an alternative explanation for the turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response vanishes at zero and initially rises in proportion to n_p.",
+          "regime": "n_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "The product n_p**2 times the response approaches a positive constant rather than zero.",
+          "regime": "large n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*n_p))+B*n_p*exp(-k1*n_p)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The maximum may instead be an overshoot above a persistent response, with the transient and saturating terms sharing one rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The decline slows and the response approaches A from above as the transient disappears.",
+          "regime": "large n_p beyond the maximum"
+        },
+        {
+          "expected_behavior": "Changing n_q at fixed n_p does not shift the mean response.",
+          "regime": "replicates across the observed n_q range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+  "started_at_utc": "2026-12-01T19:06:51.908664+00:00",
+  "ended_at_utc": "2026-12-01T19:10:02.897949+00:00"
+}

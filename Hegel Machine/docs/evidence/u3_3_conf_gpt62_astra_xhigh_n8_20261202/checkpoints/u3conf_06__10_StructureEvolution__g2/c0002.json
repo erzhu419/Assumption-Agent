@@ -1,0 +1,225 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "c12badabbd884ae2b9e8eef271774d1b",
+  "run_id": "b5501cc890df6c66",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b5501cc890df6c66_c0002_s8i12_7y",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c12badabbd884ae2b9e8eef271774d1b",
+      "attempt_uuid": "1fd4f4f17d314e85a784dafcb7da55d5",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_04",
+      "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+      "request_sha256": "52a32e377117674d5673c76b4034608e30d9ad634dd21f8967f6961a89dca086",
+      "known_usage": {
+        "input_tokens": 16700,
+        "cached_input_tokens": 8448,
+        "output_tokens": 4638,
+        "scope1_v2_cost_units": 27648.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27648.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c4e662d896e7e80833a50356c735d4ee2da7c5a0d63c2c9c922bb111082dcd65",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "497d88aadfe849a008a34756f4f853dc31459627b2ab0bb3744c8a1687aa0f34",
+  "mode": "live",
+  "prompt_tokens": 16700,
+  "uncached_prompt_tokens": 8252,
+  "cached_tokens": 8448,
+  "completion_tokens": 4638,
+  "total_tokens": 21338,
+  "proxy_v1_u_025c_1o": 15002,
+  "proxy_v2_u_010c_4o": 27648,
+  "scope1_v2_cost_units": 27648.8,
+  "wall_ms": 125691.35,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "A unary donor alone misses the dom_4 contrast: near k_a = 0.29, raising k_b from 0.04 to 1.68 accompanies a rise in y from 1.43 to 3.33. Near k_a = 0.82, a smaller k_b contrast accompanies a larger absolute response difference. This favors a gain on the driver response rather than an additive k_b term. The first candidate tests that interaction alone. The atomic candidate also addresses the historical gaps: the low-m_0 query indicates an offset in dom_2, whereas the five dom_3 points support testing a scale-only transfer on p_1. Neither candidate changes c_01 or its validated callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b) * c_01(k1 * k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, k_a drives the established response curve, while k_b changes its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in k_b produce equal increments in y at fixed k_a. The increment shrinks toward zero as k_a approaches zero.",
+          "regime": "Sweep k_b at several fixed positive values of k_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 response follows c_01 on m_0 with a positive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same positive intercept for different m_1 values. Near m_0 = 0.07 it stays near 0.77 despite the change in m_1 between batches.",
+          "regime": "Low m_0, including the historical query."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "joint_curve_transfer"
+    },
+    {
+      "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two scale factors suffice to transfer c_01 to p_1 in dom_3; no offset or p_0 term is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses fall toward zero as p_1 approaches zero and coincide at matched p_1 regardless of p_0.",
+          "regime": "Extend p_1 below 0.12 while varying p_0 independently."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "joint_curve_transfer"
+    },
+    {
+      "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b) * c_01(k1 * k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same c_01 curve transfers to dom_4 with a gain that is affine in k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After division by the fitted gain A + B * k_b, the three query responses lie on the same scaled k_a curve as the ordinary batch, without a change of regime.",
+          "regime": "Historical query with k_a above 2 and k_b spanning about 1.74 to 3.39."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "joint_curve_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "52a32e377117674d5673c76b4034608e30d9ad634dd21f8967f6961a89dca086",
+  "started_at_utc": "2026-12-01T20:07:22.475709+00:00",
+  "ended_at_utc": "2026-12-01T20:09:23.396266+00:00"
+}

@@ -1,0 +1,221 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "355adbc8b4394a6697845225d6118c52",
+  "run_id": "e718fdf30f92536a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "6daffe9aecd40d23278762940966ef4a21129785a6fb6a2224e483483b144a9c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e718fdf30f92536a_c0001_48cl9zcg",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "355adbc8b4394a6697845225d6118c52",
+      "attempt_uuid": "fc412e7934e5469d86c3e975b7417bff",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_07",
+      "base_theory_sha256": "6daffe9aecd40d23278762940966ef4a21129785a6fb6a2224e483483b144a9c",
+      "request_sha256": "168cac4e723a8622a4502291699cb4937b13991ab08e8c9873a8762b0d2c0da4",
+      "known_usage": {
+        "input_tokens": 20024,
+        "cached_input_tokens": 8448,
+        "output_tokens": 4022,
+        "scope1_v2_cost_units": 28508.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28508.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c729e5ecefa18bc395ef082896db3cb5bf9e34ee68804b98c2c9c3eb93a27d84",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4caf4e18d05527dd34a927a80dd7c005864cbcdc32887f7836dfdd5d1f7396db",
+  "mode": "live",
+  "prompt_tokens": 20024,
+  "uncached_prompt_tokens": 11576,
+  "cached_tokens": 8448,
+  "completion_tokens": 4022,
+  "total_tokens": 24046,
+  "proxy_v1_u_025c_1o": 17710,
+  "proxy_v2_u_010c_4o": 28508,
+  "scope1_v2_cost_units": 28508.8,
+  "wall_ms": 115364.67,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response at b_u = 0.8, b_v = 2 is lower than at either neighboring b_u value, both measured at lower b_v. This motivates testing the dom_4 modulated pulse before introducing a different attenuation law. Reciprocal attenuation predicts that equal increases in b_v suppress the pulse less at high b_v than at low b_v, unlike the donor's affine modulation. The six rows contain neither a fixed-b_u sweep nor a zero-driver measurement, so attenuation curvature and baseline remain testable rather than established. The local alternatives reuse c_01 without revising its historical callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6daffe9aecd40d23278762940966ef4a21129785a6fb6a2224e483483b144a9c",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_31"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the amplitude-modulated pulse in dom_4 transfers to dom_6, with b_u as the pulse driver and b_v as the amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of b_v produce equal changes in response, as required by the donor's affine amplitude law.",
+          "regime": "Hold b_u near the pulse peak and step b_v from low to high values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6daffe9aecd40d23278762940966ef4a21129785a6fb6a2224e483483b144a9c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * b_u) / (1 + k2 * b_v)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a zero-baseline pulse whose amplitude decreases reciprocally with b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every fixed b_v.",
+          "regime": "Take b_u toward zero or far beyond the pulse peak."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6daffe9aecd40d23278762940966ef4a21129785a6fb6a2224e483483b144a9c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * b_u) / (1 + b_v)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Only the pulse is attenuated by b_v; a common baseline remains. Test the observed b_v scale before adding a gain parameter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response above baseline at b_v = 2 is half that at b_v = 0.5.",
+          "regime": "Compare b_v = 0.5 and b_v = 2 at the same positive b_u, using the response at b_u = 0 as baseline."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6daffe9aecd40d23278762940966ef4a21129785a6fb6a2224e483483b144a9c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * b_u) / (1 + k2 * b_v)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A dom_6-specific scale for reciprocal attenuation changes the pulse height but not its peak location or baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal of the response above baseline is affine in b_v; the peak occurs at the same b_u at every b_v.",
+          "regime": "Sweep b_v at several fixed positive b_u values, then locate the pulse peak at each b_v."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "168cac4e723a8622a4502291699cb4937b13991ab08e8c9873a8762b0d2c0da4",
+  "started_at_utc": "2026-12-01T19:53:01.080258+00:00",
+  "ended_at_utc": "2026-12-01T19:54:51.709776+00:00"
+}

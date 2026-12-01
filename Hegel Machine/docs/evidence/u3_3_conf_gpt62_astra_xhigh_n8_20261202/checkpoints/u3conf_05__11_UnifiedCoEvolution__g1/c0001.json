@@ -1,0 +1,140 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "c795865e1f484ff58f9e7e0ecf24c3f4",
+  "run_id": "c83fb73636fc8d55",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c83fb73636fc8d55_c0001_2nj11zsp",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c795865e1f484ff58f9e7e0ecf24c3f4",
+      "attempt_uuid": "2a39c6b147ad43088d1de90905a3684f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_02",
+      "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+      "request_sha256": "255b864185c6d3a99ce15d8bd9d746e3d890a7ac9e68bda49148e02a0fc4e7a2",
+      "known_usage": {
+        "input_tokens": 13880,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2009,
+        "scope1_v2_cost_units": 14312.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14312.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "299f76bb2a2b2397cd4402f1ba5dd6449cb07fe0b772c133a69982a4062076d1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81a9499e5c137a8c822a3e5e64985e50f359bc3e54fc875fc7b302760556bc72",
+  "mode": "live",
+  "prompt_tokens": 13880,
+  "uncached_prompt_tokens": 5432,
+  "cached_tokens": 8448,
+  "completion_tokens": 2009,
+  "total_tokens": 15889,
+  "proxy_v1_u_025c_1o": 9553,
+  "proxy_v2_u_010c_4o": 14312,
+  "scope1_v2_cost_units": 14312.8,
+  "wall_ms": 66685.92,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across all 20 dom_2 rows, the decline tracks g_a despite fluctuations in g_b. Its flattening resembles the approach to the peak of c_01 with the output sign reversed. Direct donor transfer is the simplest test, but its diagnostic RMSE of 0.078607 exceeds the 0.07 tolerance. Fitting an input scale lets the minimum occur at a different g_a; the offset allows the nonzero baseline suggested by the lowest-g_a rows. Neither adaptation requires revising the validated historical callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 donor transfers to dom_2 with g_a as its driver and a reversed output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred response should decrease steeply at first and then flatten, with RMSE at or below 0.07.",
+          "regime": "Observed dom_2 range of g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * g_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "s": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 response follows c_01 with a domain-specific input scale, negative output scale, and nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 with a negative slope, independently of g_b.",
+          "regime": "g_a approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response reaches one minimum at the peak of c_01(s * g_a), then rises toward the same baseline c0 rather than remaining at a lower plateau.",
+          "regime": "Increasing g_a through and beyond the predicted minimum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "255b864185c6d3a99ce15d8bd9d746e3d890a7ac9e68bda49148e02a0fc4e7a2",
+  "started_at_utc": "2026-12-01T19:42:26.922845+00:00",
+  "ended_at_utc": "2026-12-01T19:43:31.339658+00:00"
+}

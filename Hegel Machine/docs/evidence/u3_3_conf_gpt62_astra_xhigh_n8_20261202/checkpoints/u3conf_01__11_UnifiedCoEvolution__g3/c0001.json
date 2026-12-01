@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "39ad37acac9e4dd1ac5262e7066dfd33",
+  "run_id": "67869074ba2fbd4e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "af0fe6594e7b25736bca809623de51d252b16bbe7421bcf4b9cd442f564811c3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_67869074ba2fbd4e_c0001_05n31ajl",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "39ad37acac9e4dd1ac5262e7066dfd33",
+      "attempt_uuid": "d9a14bb2f4ed482d85cce2dcd78c10d2",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_07",
+      "base_theory_sha256": "af0fe6594e7b25736bca809623de51d252b16bbe7421bcf4b9cd442f564811c3",
+      "request_sha256": "b42cad5ca5a21c4dc32a875403544ba119989b4be851b1b9204a5da8d869c623",
+      "known_usage": {
+        "input_tokens": 20386,
+        "cached_input_tokens": 8448,
+        "output_tokens": 4429,
+        "scope1_v2_cost_units": 30498.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 30498.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c360619d0dd7e7090316fc9e8843fca1d1970788ef69b067eda5d52ec73fac78",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7827b3279002d073a5e7e8df9ccc5d96441188c8ead2c432860b38ab47911c45",
+  "mode": "live",
+  "prompt_tokens": 20386,
+  "uncached_prompt_tokens": 11938,
+  "cached_tokens": 8448,
+  "completion_tokens": 4429,
+  "total_tokens": 24815,
+  "proxy_v1_u_025c_1o": 18479,
+  "proxy_v2_u_010c_4o": 30498,
+  "scope1_v2_cost_units": 30498.8,
+  "wall_ms": 118101.04,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The rows at g_a = 0.8 and 1.1 both lie near the crest of the established pulse, yet the response is lower at g_b = 2.0 than at 0.7. This motivates testing a modifier rather than changing the pulse shape. The dom_4 donor tests affine gain; reciprocal gain instead predicts progressively smaller decreases as g_b rises. No row fixes the baseline at g_a = 0, so both zero and fitted baselines merit testing. A sweep of g_b at fixed g_a would distinguish the gain laws without confounding attenuation with pulse decay.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "af0fe6594e7b25736bca809623de51d252b16bbe7421bcf4b9cd442f564811c3",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_47"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the affine-gain pulse from dom_4 transfers to dom_6, with g_a as the pulse driver and g_b as the gain modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in g_b produce equal changes in y.",
+          "regime": "Three equally spaced g_b values at fixed positive g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "af0fe6594e7b25736bca809623de51d252b16bbe7421bcf4b9cd442f564811c3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * g_a) / (1 + k2 * g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The g_a pulse has zero baseline and is attenuated by a divisor that increases linearly with g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero at every fixed nonnegative g_b.",
+          "regime": "g_a approaching zero"
+        },
+        {
+          "expected_behavior": "The reciprocal response is affine in g_b, rather than the response itself.",
+          "regime": "Vary g_b at fixed positive g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "af0fe6594e7b25736bca809623de51d252b16bbe7421bcf4b9cd442f564811c3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * g_a) / c_02(1, g_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Above a fitted baseline, the pulse is divided by the same gain factor that c_02 uses multiplicatively. Fixing the first argument of c_02 isolates that factor up to a constant absorbed by A.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response equals c0 regardless of g_b.",
+          "regime": "g_a equal to zero"
+        },
+        {
+          "expected_behavior": "The ratio of baseline-subtracted responses equals c_02(1, 0) / c_02(1, 1), independently of the pulse scale.",
+          "regime": "Change g_b from zero to one at fixed positive g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "af0fe6594e7b25736bca809623de51d252b16bbe7421bcf4b9cd442f564811c3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * g_a) / (1 + k2 * g_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The pulse has a common baseline across g_b values, but the strength of reciprocal attenuation is specific to dom_6.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All curves peak at the same g_a and return toward the same c0 on the declining tail.",
+          "regime": "Sweep g_a at several fixed nonnegative g_b values"
+        },
+        {
+          "expected_behavior": "The reciprocal of y minus baseline, 1 / (y - c0), changes by equal amounts at each step. Its slope relative to its intercept is k2 at every such g_a.",
+          "regime": "Step g_b uniformly at fixed positive g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b42cad5ca5a21c4dc32a875403544ba119989b4be851b1b9204a5da8d869c623",
+  "started_at_utc": "2026-12-01T19:44:46.699382+00:00",
+  "ended_at_utc": "2026-12-01T19:46:40.225046+00:00"
+}

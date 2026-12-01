@@ -1,0 +1,208 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "9d2876b6f48c4d87a70aed21875cf534",
+  "run_id": "a3b6c7172feac50c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "74afb20a92308532b32dd94eaf382eb75ea78d25d45f738bb7ec626ec92de5c3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a3b6c7172feac50c_c0002_9xp0wb5k",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9d2876b6f48c4d87a70aed21875cf534",
+      "attempt_uuid": "d2dc655140a941b1935d903ab84cdb89",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_08",
+      "base_theory_sha256": "74afb20a92308532b32dd94eaf382eb75ea78d25d45f738bb7ec626ec92de5c3",
+      "request_sha256": "e04cb847d5e5e8579a92308d344df4ccf9c3f948827abc05408e6c4d128a1d11",
+      "known_usage": {
+        "input_tokens": 18460,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2879,
+        "scope1_v2_cost_units": 22372.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22372.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "abac9724e50b4dbc93f5805cb74144d0b1746a5a97909a34a87cb3741f857fd3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "48442d626f3ad7f37c159210434b5d145be7aee87cdf8f0738994c2930133c41",
+  "mode": "live",
+  "prompt_tokens": 18460,
+  "uncached_prompt_tokens": 10012,
+  "cached_tokens": 8448,
+  "completion_tokens": 2879,
+  "total_tokens": 21339,
+  "proxy_v1_u_025c_1o": 15003,
+  "proxy_v2_u_010c_4o": 22372,
+  "scope1_v2_cost_units": 22372.8,
+  "wall_ms": 80458.07,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_7, y/p_0 stays between 5.35 and 5.43 while p_1 changes sign. A line through zero is therefore a strong independent candidate. Donor reuse is worth testing because saturation can look linear over this short interval, but neither saturation nor inhibition by p_1 is established. The atomic alternative also addresses all four dom_0 batches: the response rises from near zero, peaks near f_0 = 3, and declines almost linearly by f_0 = 6. A saturating term minus a linear term gives that slope change in one smooth law without imposing it on dom_7.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "74afb20a92308532b32dd94eaf382eb75ea78d25d45f738bb7ec626ec92de5c3",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_6_2"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_7 samples the low-driver limit of the dom_6 saturating response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response bends below its initial linear trend and approaches a plateau.",
+          "regime": "Increase p_0 at fixed positive p_1."
+        },
+        {
+          "expected_behavior": "Larger p_1 reduces the response, distinguishing donor transfer from a law in p_0 alone.",
+          "regime": "Vary positive p_1 at fixed p_0 away from zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "74afb20a92308532b32dd94eaf382eb75ea78d25d45f738bb7ec626ec92de5c3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A*p_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_7, the response is proportional to p_0 without a detectable offset or p_1 dependence.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with the same slope at each p_1.",
+          "regime": "Approach p_0 = 0 at different fixed values of p_1."
+        },
+        {
+          "expected_behavior": "Doubling p_0 doubles the response rather than reducing the response per unit p_0.",
+          "regime": "Extend p_0 beyond its observed maximum at fixed p_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "74afb20a92308532b32dd94eaf382eb75ea78d25d45f738bb7ec626ec92de5c3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A*p_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the one-slope explanation of dom_7 while testing a separate law for the historical dom_0 batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response stays constant as p_1 changes from negative to positive.",
+          "regime": "Repeat a fixed positive p_0 across the sampled p_1 range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_7_and_0"
+    },
+    {
+      "base_theory_sha256": "74afb20a92308532b32dd94eaf382eb75ea78d25d45f738bb7ec626ec92de5c3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*f_0))-B*f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a saturating rise opposed by a linear decline explains both the near-origin response and the broad maximum without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero independently of f_1, with initial slope A*k1 - B.",
+          "regime": "Reduce f_0 toward zero."
+        },
+        {
+          "expected_behavior": "The slope crosses zero once near f_0 = 3 and then approaches a constant negative value, rather than returning to a plateau.",
+          "regime": "Sweep f_0 through the maximum and toward the upper end of the historical range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_7_and_0"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e04cb847d5e5e8579a92308d344df4ccf9c3f948827abc05408e6c4d128a1d11",
+  "started_at_utc": "2026-12-01T19:32:17.612948+00:00",
+  "ended_at_utc": "2026-12-01T19:33:34.686788+00:00"
+}

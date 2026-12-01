@@ -1,0 +1,245 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "6d0769538bef40e6b0c500428fe222d2",
+  "run_id": "fc30d26c17bba277",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fc30d26c17bba277_c0002_94g2gy3k",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6d0769538bef40e6b0c500428fe222d2",
+      "attempt_uuid": "a1dd9ead255d420a949fcf2b9bda8571",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c439f9473132f2707669bbb6fd6dd301df4e02381e4b4bacf0ffc245d096912b",
+      "known_usage": {
+        "input_tokens": 11215,
+        "cached_input_tokens": 0,
+        "output_tokens": 5107,
+        "scope1_v2_cost_units": 31643.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31643.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3acdf0d963196cf43e1d556abd7ab7f3b5e59e7627dc82b7f6f4e90adbcc569c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9b3360ceb03bf75a4010c6c90c761d405b0a47c65bcbf4da1696e098c8d586df",
+  "mode": "live",
+  "prompt_tokens": 11215,
+  "uncached_prompt_tokens": 11215,
+  "cached_tokens": 0,
+  "completion_tokens": 5107,
+  "total_tokens": 16322,
+  "proxy_v1_u_025c_1o": 16322,
+  "proxy_v2_u_010c_4o": 31643,
+  "scope1_v2_cost_units": 31643.0,
+  "wall_ms": 149163.42,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near f_0=0.1, the response is about 0.38, consistent with an initially proportional rise. From f_0=1.98 to 2.28 it rises only from 2.870 to 2.929, despite substantial variation in f_1. The two batches therefore support testing one smooth saturation law before adding a second driver or a regime boundary. Measurements nearer zero would test the baseline; measurements beyond 2.28 would distinguish continued saturation from a persistent slope.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*f_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises from zero toward a finite plateau, closing a constant fraction of the remaining gap per unit increase in f_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with finite slope A*k.",
+          "regime": "f_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "Successive response increments have ratio exp(-k*h), independent of f_1.",
+          "regime": "Equal positive steps h in f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*f_0))+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same exponential saturation law may start from a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0, while its change from baseline is approximately A*k*f_0.",
+          "regime": "f_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A+c0 at the same exponential rate measured at smaller f_0.",
+          "regime": "Large f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*f_0))+B*f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant background slope may account for the flatter query batch without changing the zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero with slope A*k+B.",
+          "regime": "Small positive f_0"
+        },
+        {
+          "expected_behavior": "The slope tends to B; a negative fitted B predicts an eventual turnover rather than a plateau.",
+          "regime": "Beyond the query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*f_0-k2*f_0**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, the flatter query batch may reflect a faster approach to a finite plateau rather than a background slope.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive A, the response keeps increasing toward A without turning over.",
+          "regime": "Beyond the query range"
+        },
+        {
+          "expected_behavior": "For positive k2, each step removes a larger fraction of the remaining gap to A than the preceding step.",
+          "regime": "Equal positive steps in f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c439f9473132f2707669bbb6fd6dd301df4e02381e4b4bacf0ffc245d096912b",
+  "started_at_utc": "2026-12-01T19:04:57.466779+00:00",
+  "ended_at_utc": "2026-12-01T19:07:22.403279+00:00"
+}

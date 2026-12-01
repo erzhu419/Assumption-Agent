@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "5d82df25e6ab4c3fa2102fc4f01fbf34",
+  "run_id": "bfb75440e5efd22f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bfb75440e5efd22f_c0002_lx827qqz",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5d82df25e6ab4c3fa2102fc4f01fbf34",
+      "attempt_uuid": "e28a1033be1a4934bd7bbf66e67d1a25",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+      "known_usage": {
+        "input_tokens": 11204,
+        "cached_input_tokens": 8448,
+        "output_tokens": 7067,
+        "scope1_v2_cost_units": 31868.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31868.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "80e7014b52d03b90489a93ce354930edcc8a9997bf28ed38b88582ee089b3c26",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_01__00_Frozen__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "824689e51031341fefd791e629c4ca24f888a829bfb9fa5f38865d0bc8a89d4a",
+  "mode": "live",
+  "prompt_tokens": 11204,
+  "uncached_prompt_tokens": 2756,
+  "cached_tokens": 8448,
+  "completion_tokens": 7067,
+  "total_tokens": 18271,
+  "proxy_v1_u_025c_1o": 11935,
+  "proxy_v2_u_010c_4o": 31868,
+  "scope1_v2_cost_units": 31868.8,
+  "wall_ms": 199462.22,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current batch alone suggests saturation: y reaches 1.947 at n_p = 1.152. The query distinguishes saturation from turnover: y falls from 1.681 to 1.655 as n_p increases from 2.156 to 2.230. Near zero, the first two rows extrapolate to an intercept of about 0.03, within tolerance of zero. The candidates therefore test smooth, zero-intercept laws across both batches. They omit n_q because its reversals do not track the ordered response.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*n_p*exp(-k*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A response proportional to n_p with exponential attenuation can produce the turnover with just one shape parameter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The peak occurs at n_p = 1/k, and log(y/n_p) is linear in n_p on both sides of the peak.",
+          "regime": "Positive n_p spanning the rise and decline"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*n_p))-B*n_p",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise opposed by a linear decline can explain both batches without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The descending slope becomes more negative and approaches -B, rather than flattening toward zero.",
+          "regime": "Beyond the query range at n_p > 2.23"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k*n_p))*exp(-d*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "d"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ],
+        "d": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise and a separate exponential decay allow the initial slope and the descending tail to be fitted independently.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains positive and its logarithmic slope approaches -d.",
+          "regime": "Large n_p after the rising factor has saturated"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*n_p/(1+k*n_p)**h",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          4.0
+        ],
+        "h": [
+          1.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Algebraic attenuation permits y/n_p to decline at a slowing fractional rate while y itself passes through a maximum.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling n_p gives a response ratio approaching 2**(1-h), rather than a ratio tending to zero as in exponential decay.",
+          "regime": "n_p much larger than 1/k"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+  "started_at_utc": "2026-12-01T19:48:40.730077+00:00",
+  "ended_at_utc": "2026-12-01T19:51:53.209636+00:00"
+}

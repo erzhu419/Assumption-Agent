@@ -1,0 +1,156 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "e09194c58f2643a3b15736c54d7d9a3f",
+  "run_id": "aa3199a147e31b58",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_09",
+  "step_index": 9,
+  "domain": "dom_7",
+  "base_theory_sha256": "d10ebe8c318934fc0fcbeb60681fff602fa2125ab5209db2d927d2c03a361065",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_aa3199a147e31b58_c0004_oyjdin1c",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e09194c58f2643a3b15736c54d7d9a3f",
+      "attempt_uuid": "daf31d9f1ace49488afc818039676bdd",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_09",
+      "base_theory_sha256": "d10ebe8c318934fc0fcbeb60681fff602fa2125ab5209db2d927d2c03a361065",
+      "request_sha256": "1f7334f5c354c40fd16ee3c771d5113bd5d5fca4291e2d64d3a8f823c3b06c82",
+      "known_usage": {
+        "input_tokens": 23665,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1861,
+        "scope1_v2_cost_units": 23505.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23505.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "13c075a3ae78bf5c838fe2fd8d8b56546cb1d3187e6d0ec962f342478377330a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_04__11_UnifiedCoEvolution__g3/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "51c8c296eff5e93ce4fba5cfbe378328670428148c36a173b1ce602c3ae2e802",
+  "mode": "live",
+  "prompt_tokens": 23665,
+  "uncached_prompt_tokens": 15217,
+  "cached_tokens": 8448,
+  "completion_tokens": 1861,
+  "total_tokens": 25526,
+  "proxy_v1_u_025c_1o": 19190,
+  "proxy_v2_u_010c_4o": 23505,
+  "scope1_v2_cost_units": 23505.8,
+  "wall_ms": 58285.92,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_7 zero crossings near 1.25, 2.49 and 3.74 are equally spaced, and the extrema are approximately +2.2 and \u22122.2. Those measurements predict a sine with origin slope about 5.5, matching the five earlier observations below r_u = 0.084. Neither an offset nor a regime boundary is needed. The local generalization tests this law without changing any concept; the alternative repairs c_03, whose only listed caller is dom_7.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d10ebe8c318934fc0fcbeb60681fff602fa2125ab5209db2d927d2c03a361065",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "gen_c2_dom_7_60"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          1.5,
+          3.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single zero-centered sinusoid in r_u explains both the initial rise and the later sign reversals in dom_7, without an r_w term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response crosses zero from negative to positive near r_u = 4.99.",
+          "regime": "Beyond the observed range, for r_u between 4.9 and 5.1"
+        },
+        {
+          "expected_behavior": "The predicted response stays near zero as r_w varies.",
+          "regime": "At fixed r_u near the first descending zero crossing, r_u = 1.25"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d10ebe8c318934fc0fcbeb60681fff602fa2125ab5209db2d927d2c03a361065",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "gen_c2_dom_7_60"
+      ],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, revise c_03 itself to a unit-amplitude sinusoid, retaining the dom_7 caller's output scale and leaving c_01 unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is near a positive crest with magnitude equal to the caller's output scale.",
+          "regime": "In the unsampled dom_7 interval near r_u = 0.62"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_03",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "sin(p0 * __a0)",
+        "parameter_names": [
+          "p0"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            1.5,
+            3.5
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1f7334f5c354c40fd16ee3c771d5113bd5d5fca4291e2d64d3a8f823c3b06c82",
+  "started_at_utc": "2026-12-01T20:14:42.903680+00:00",
+  "ended_at_utc": "2026-12-01T20:15:38.781516+00:00"
+}

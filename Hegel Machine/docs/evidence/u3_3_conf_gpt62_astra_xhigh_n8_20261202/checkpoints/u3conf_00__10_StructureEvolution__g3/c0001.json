@@ -1,0 +1,205 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "96dab3779ab643ec873099c2a03820b9",
+  "run_id": "76b22fc2c20e99cf",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "440fb22f4fe78cbb5030645628350386abcf69a13fee1d7a1f9b8166ceae5807",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_76b22fc2c20e99cf_c0001_5fo2coft",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "96dab3779ab643ec873099c2a03820b9",
+      "attempt_uuid": "2f8ff733dde34575a08fe09206a11d60",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "440fb22f4fe78cbb5030645628350386abcf69a13fee1d7a1f9b8166ceae5807",
+      "request_sha256": "941e229779cabb22800029a14080fecf6baba99e9ee84a6377f908dd89f9ba5b",
+      "known_usage": {
+        "input_tokens": 20413,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3962,
+        "scope1_v2_cost_units": 28657.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28657.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f274e72b16bc1ced676bb91ede8bd9575bc0195dc5a9e39ef6c48189700bb291",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 20413,
+  "uncached_prompt_tokens": 11965,
+  "cached_tokens": 8448,
+  "completion_tokens": 3962,
+  "total_tokens": 24375,
+  "proxy_v1_u_025c_1o": 18039,
+  "proxy_v2_u_010c_4o": 28657,
+  "scope1_v2_cost_units": 28657.8,
+  "wall_ms": 112349.39,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "From (h_0, h_1) = (0.45, 0.3) to (0.8, 2.0), y falls from 1.58 to 0.88 despite the larger h_0. The same reversal occurs from (1.1, 0.7) to (1.6, 1.2). After rescaling h_0, the ratios c_01(k1 * h_0)/y are consistent with a positive affine function of h_1, suggesting divisive attenuation rather than the increasing gain fitted in dom_4 and dom_5. The candidates therefore reuse c_01 without changing any historical caller. They test unit output scale first, then a fitted scale, and finally a baseline because no row measures h_0 = 0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "440fb22f4fe78cbb5030645628350386abcf69a13fee1d7a1f9b8166ceae5807",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c_01(k1 * h_0) / (1 + k2 * h_1)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, h_1 divides the response to h_0 by a positive affine factor. The output scale of c_01 may transfer unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed h_0, equal increments of h_1 produce equal increments in 1/y.",
+          "regime": "Vary h_1 at a fixed positive h_0 within the observed range."
+        },
+        {
+          "expected_behavior": "The response equals c_01 evaluated at the rescaled h_0, without an output multiplier or offset.",
+          "regime": "Set h_1 to zero and sweep h_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "440fb22f4fe78cbb5030645628350386abcf69a13fee1d7a1f9b8166ceae5807",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * h_0) / (1 + k2 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same divisive law holds with a dom_6 output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of responses at the two h_1 levels stays constant as h_0 changes.",
+          "regime": "Repeat the same pair of h_1 levels at several positive h_0 values."
+        },
+        {
+          "expected_behavior": "The response tends to zero at every tested h_1.",
+          "regime": "Approach h_0 = 0 at fixed nonnegative h_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "440fb22f4fe78cbb5030645628350386abcf69a13fee1d7a1f9b8166ceae5807",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * h_0) / (1 + k2 * h_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Divisive attenuation acts on the h_0-dependent signal but not on a domain baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both sweeps approach the same baseline c0. At fixed positive h_0, 1/(y - c0) is affine in h_1 wherever the signal is nonzero.",
+          "regime": "Sweep h_0 toward zero at fixed h_1, then increase h_1 at fixed positive h_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "941e229779cabb22800029a14080fecf6baba99e9ee84a6377f908dd89f9ba5b",
+  "started_at_utc": "2026-12-01T19:22:25.262788+00:00",
+  "ended_at_utc": "2026-12-01T19:24:13.183187+00:00"
+}

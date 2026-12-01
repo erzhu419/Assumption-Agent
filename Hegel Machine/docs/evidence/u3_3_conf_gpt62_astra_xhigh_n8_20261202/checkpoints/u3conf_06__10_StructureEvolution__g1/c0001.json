@@ -1,0 +1,169 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "650b463c2ad942d2b2f2b225455c2702",
+  "run_id": "6a8da22d6e0596f7",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6a8da22d6e0596f7_c0001_1a6m0_ul",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "650b463c2ad942d2b2f2b225455c2702",
+      "attempt_uuid": "2f65e4f7e89a40f2b2641e6d58895be6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_02",
+      "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+      "request_sha256": "f451c0e31c540ce350a430ea1e95a82347c2fcf54c5af7752a016fe438b9268e",
+      "known_usage": {
+        "input_tokens": 14250,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1976,
+        "scope1_v2_cost_units": 14550.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14550.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "360f513154cca9617f4c256962b1f53169c1e6f1115b962d6458cb653f56d0bf",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "282c02a9bcaf814177dd43f75fe4dec0425f369c343c4fbf6a510ef18ecf0866",
+  "mode": "live",
+  "prompt_tokens": 14250,
+  "uncached_prompt_tokens": 5802,
+  "cached_tokens": 8448,
+  "completion_tokens": 1976,
+  "total_tokens": 16226,
+  "proxy_v1_u_025c_1o": 9890,
+  "proxy_v2_u_010c_4o": 14550,
+  "scope1_v2_cost_units": 14550.8,
+  "wall_ms": 53827.32,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2 the slope with respect to m_0 falls from about 5.9 over the first interval to 0.86 over the last, despite fluctuations in m_1. This supports testing the dom_0 donor first. Extrapolating the first interval back to zero suggests a positive baseline, whereas c_01(0) is zero. The explicit alternatives therefore allow an output offset and test whether input rescaling is also needed, without revising either validated historical fit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The increasing, concave response in dom_0 is a compatible donor for dom_2, with m_0 playing the role of q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_0, changing m_1 does not change the predicted response.",
+          "regime": "m_0 and m_1 within their observed ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 uses c_01 at the dom_0 input scale but has its own output amplitude and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of successive response increments matches that of c_01 at the same inputs; neither the amplitude nor the baseline alters this ratio.",
+          "regime": "Three equally spaced m_0 values in the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific input scale accounts for a different rate of slope decrease while preserving the shape of c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0, predicted to be positive from the low-input rows.",
+          "regime": "m_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "After subtracting c0 and dividing by A, the response follows the same c_01 curve at k1 * m_0, without further adjustment of curvature.",
+          "regime": "m_0 above the current maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f451c0e31c540ce350a430ea1e95a82347c2fcf54c5af7752a016fe438b9268e",
+  "started_at_utc": "2026-12-01T20:02:57.732258+00:00",
+  "ended_at_utc": "2026-12-01T20:03:49.121992+00:00"
+}

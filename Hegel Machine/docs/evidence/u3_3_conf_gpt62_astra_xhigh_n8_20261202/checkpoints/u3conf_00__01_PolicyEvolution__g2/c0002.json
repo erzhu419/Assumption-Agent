@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "af215da866d949a0a90d99601fe7473b",
+  "run_id": "d9dad60a0d88d7f1",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d9dad60a0d88d7f1_c0002_zsqv6czp",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "af215da866d949a0a90d99601fe7473b",
+      "attempt_uuid": "85b962f02c78495388088b78b3d2ebe1",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_05",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "f8299c181b99dcc80f9bd64365d25fc126d2c301bd2747a9b3a76715ad0fca9a",
+      "known_usage": {
+        "input_tokens": 15596,
+        "cached_input_tokens": 8448,
+        "output_tokens": 6210,
+        "scope1_v2_cost_units": 32832.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32832.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "eff2ae9d2ff553b875d4df6b11244fbf5f12f078ddc44d64b1db2a1d6b5d20ac",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9abe738570f7cd203032c21578d8be2869628d42c0ff7379011734edcf1d8e38",
+  "mode": "live",
+  "prompt_tokens": 15596,
+  "uncached_prompt_tokens": 7148,
+  "cached_tokens": 8448,
+  "completion_tokens": 6210,
+  "total_tokens": 21806,
+  "proxy_v1_u_025c_1o": 15470,
+  "proxy_v2_u_010c_4o": 32832,
+  "scope1_v2_cost_units": 32832.8,
+  "wall_ms": 164318.58,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_5, increasing c_1 from 0.35 to 0.62 while c_2 falls from 1.8 to 0.6 lowers the response from 4.06 to 3.84. This argues against a monotone c_1-only law. Dom_4 provides a denser test: at v_b near 0.28 the rise with v_a slows, while larger v_b accompanies larger responses at comparable v_a. The first candidate tests saturation with a variable amplitude and no offset. The atomic alternative tests that same shape in both domains while allowing a baseline in each. Neither domain samples its driver at zero, so the intercept is a prediction rather than an observation. The earlier single-driver curves suggest saturation but do not establish a second-input gain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B*c_2)*(1 - exp(-k1*c_1))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, c_1 drives a saturating response and c_2 changes its amplitude. The simplest version has zero response at c_1 = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both responses approach zero, and the difference between them vanishes.",
+          "regime": "Decrease c_1 toward zero at two fixed values of c_2."
+        },
+        {
+          "expected_behavior": "The response is affine in c_2 and does not vary with c_0.",
+          "regime": "Hold c_1 fixed and vary c_2 and c_0 independently."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common law for dom_4 and dom_5 is exponential saturation in one input with amplitude affine in a second input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The output difference is proportional to the second-input increment. As the first input increases from zero, this difference grows in magnitude toward a finite limit.",
+          "regime": "Apply the same second-input increment at several nonnegative first-input levels."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0))*(1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_response"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A*c_gain_sat(k1*v_a, k2*v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, v_b changes the amplitude of the response to v_a, not its saturation rate or baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The two curves have the same zero-driver intercept and reach half of their respective baseline-to-plateau rises at the same v_a.",
+          "regime": "Sweep v_a at two fixed values of v_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_response"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A*c_gain_sat(k1*c_1, k2*c_2) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, c_1 and c_2 play the roles of v_a and v_b, respectively, with domain-specific scales and a free baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same fitted baseline at low and high c_2; unlike the first candidate, that baseline need not be zero.",
+          "regime": "Approach c_1 = 0 while independently varying c_2."
+        },
+        {
+          "expected_behavior": "Changing c_2 changes the plateau but not the c_1 value at half-rise. Changing c_0 shifts neither quantity.",
+          "regime": "Extend c_1 beyond 1.18 at several fixed c_2 and c_0 settings."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f8299c181b99dcc80f9bd64365d25fc126d2c301bd2747a9b3a76715ad0fca9a",
+  "started_at_utc": "2026-12-01T19:44:32.335849+00:00",
+  "ended_at_utc": "2026-12-01T19:47:10.932913+00:00"
+}

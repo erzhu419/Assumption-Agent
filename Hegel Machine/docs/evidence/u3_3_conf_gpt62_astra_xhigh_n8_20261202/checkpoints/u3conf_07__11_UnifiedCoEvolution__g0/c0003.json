@@ -1,0 +1,224 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "cad9392d9c8e47cdabdfde91bd885307",
+  "run_id": "e790f78134028beb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "cc91ef23a18775193aa919e316a24026edb8fc13d3e0dfc54ced58932b38ba49",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e790f78134028beb_c0003_scscd075",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cad9392d9c8e47cdabdfde91bd885307",
+      "attempt_uuid": "484105537dd44fb580ff48ca18ea4e67",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_01",
+      "base_theory_sha256": "cc91ef23a18775193aa919e316a24026edb8fc13d3e0dfc54ced58932b38ba49",
+      "request_sha256": "d38c08f376c5d548fda97ed79063cea83fb8e30a5c7e9c5c87ea6dc5d682f427",
+      "known_usage": {
+        "input_tokens": 12232,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3616,
+        "scope1_v2_cost_units": 19092.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19092.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fc3e1cf86dfd800754c4bd801e8e38fec13a0ea413980a02a48cd530fc2e4948",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3d50ef1f798fae071ea729e23dcb32debc4ebffea59d244490db1c5382404eec",
+  "mode": "live",
+  "prompt_tokens": 12232,
+  "uncached_prompt_tokens": 3784,
+  "cached_tokens": 8448,
+  "completion_tokens": 3616,
+  "total_tokens": 15848,
+  "proxy_v1_u_025c_1o": 9512,
+  "proxy_v2_u_010c_4o": 19092,
+  "scope1_v2_cost_units": 19092.8,
+  "wall_ms": 118298.06,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1 the response rises with w_q at a diminishing rate despite fluctuations in w_p. That agrees with the rising side of the dom_0 curve but does not by itself establish a later decline. Test direct unification first. The atomic alternative preserves the donor's functional form, shares only its dimensionless rate ratio, and allows the dom_1 baseline to differ. Measurements near zero test the baseline; measurements past the predicted maximum distinguish attenuation from simple saturation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cc91ef23a18775193aa919e316a24026edb8fc13d3e0dfc54ced58932b38ba49",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Identify w_q with the donor's driver r_u: dom_1 may be observing only the rising side of the same response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After domain calibration, the donor curve fits the batch within its 0.07 tolerance, without a systematic residual trend in w_p.",
+          "regime": "Observed dom_1 range"
+        },
+        {
+          "expected_behavior": "The response eventually reaches a maximum and declines rather than increasing to a plateau.",
+          "regime": "Increasing w_q beyond the observed range at fixed w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cc91ef23a18775193aa919e316a24026edb8fc13d3e0dfc54ced58932b38ba49",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation defines a common curve shape; h is the ratio of the attenuation rate to the rise rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the baseline and scaling the input and response, both curves have their maximum at the same scaled input.",
+          "regime": "Comparing the two domains over an extended positive driver range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-h*__a0)",
+        "parameter_names": [
+          "h"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "h": [
+            0.001,
+            4.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuated_rise"
+    },
+    {
+      "base_theory_sha256": "cc91ef23a18775193aa919e316a24026edb8fc13d3e0dfc54ced58932b38ba49",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_attenuated_rise(k*r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The historical dom_0 law is recovered with zero baseline, driver scale k and attenuation rate h*k.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases as r_u increases, and the joint fit retains RMSE below 0.06 on this batch as well as on the original batch.",
+          "regime": "Historical active query at r_u between 2.20 and 2.28"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuated_rise"
+    },
+    {
+      "base_theory_sha256": "cc91ef23a18775193aa919e316a24026edb8fc13d3e0dfc54ced58932b38ba49",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_attenuated_rise(k1*w_q)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_1 follows the common curve with its own driver scale, amplitude and baseline. The steep rise from nearly zero at an already positive w_q suggests a negative baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0, predicted to be negative, independently of w_p.",
+          "regime": "w_q approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response turns downward and approaches the same baseline from above.",
+          "regime": "w_q well beyond the fitted maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuated_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d38c08f376c5d548fda97ed79063cea83fb8e30a5c7e9c5c87ea6dc5d682f427",
+  "started_at_utc": "2026-12-01T19:08:53.172501+00:00",
+  "ended_at_utc": "2026-12-01T19:10:47.248488+00:00"
+}

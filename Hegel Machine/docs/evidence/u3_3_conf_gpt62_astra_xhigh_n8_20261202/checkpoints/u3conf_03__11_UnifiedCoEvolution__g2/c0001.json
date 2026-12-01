@@ -1,0 +1,245 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "0d1788287f5142aa80442989825c42fa",
+  "run_id": "4881d10a77233816",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "a11d93643ab0b60cc4a140a6f27c2bb4aade6afa07524ec0bce012a26cc6c0b4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4881d10a77233816_c0001_ghmd01qy",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0d1788287f5142aa80442989825c42fa",
+      "attempt_uuid": "f820913bf9e34459b18a5ea33d448827",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_04",
+      "base_theory_sha256": "a11d93643ab0b60cc4a140a6f27c2bb4aade6afa07524ec0bce012a26cc6c0b4",
+      "request_sha256": "2a9ea827ea7597cc04c591db67928d5eeab939b02cb8bce20f9d4e9421bdb841",
+      "known_usage": {
+        "input_tokens": 16334,
+        "cached_input_tokens": 0,
+        "output_tokens": 6199,
+        "scope1_v2_cost_units": 41130.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 41130.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9f519f4ee62732ec7730fc66142340bb6be147645d2e4f93ffa954cc34a003ed",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_03__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "99d0ed921329b405824dba3484807cd9bc8cedc1fdc93250a2b6bfa2712d8897",
+  "mode": "live",
+  "prompt_tokens": 16334,
+  "uncached_prompt_tokens": 16334,
+  "cached_tokens": 0,
+  "completion_tokens": 6199,
+  "total_tokens": 22533,
+  "proxy_v1_u_025c_1o": 22533,
+  "proxy_v2_u_010c_4o": 41130,
+  "scope1_v2_cost_units": 41130.0,
+  "wall_ms": 178592.42,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near r_u = 0.92, raising r_w from 0.15 to 0.71 accompanies a response increase from 3.50 to 4.82 despite almost no change in r_u. A unary donor misses this contrast. The proposed laws retain the validated c_01 driver shape and test whether r_w scales its amplitude. Measurements near r_u = 0 distinguish zero response from a common nonzero baseline. The atomic candidate expresses the baseline model in reusable form without revising any historical caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a11d93643ab0b60cc4a140a6f27c2bb4aade6afa07524ec0bce012a26cc6c0b4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * r_w) * c_01(k1 * r_u)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, r_w changes the amplitude of the established c_01 response to r_u, but not its peak location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for every fixed r_w.",
+          "regime": "r_u approaches zero"
+        },
+        {
+          "expected_behavior": "Changing r_w changes the peak height but not the r_u value at the peak.",
+          "regime": "Sweep r_u at two fixed r_w values in the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a11d93643ab0b60cc4a140a6f27c2bb4aade6afa07524ec0bce012a26cc6c0b4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * r_w) * c_01(k1 * r_u) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The r_w-dependent gain acts on c_01, leaving a common additive baseline unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All response curves approach the same fitted baseline c0, even if their initial slopes differ.",
+          "regime": "r_u approaches zero at different fixed r_w values"
+        },
+        {
+          "expected_behavior": "The response difference per unit change in r_w follows c_01(k1 * r_u) up to a constant factor.",
+          "regime": "Repeat the same r_w contrast across an r_u sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a11d93643ab0b60cc4a140a6f27c2bb4aade6afa07524ec0bce012a26cc6c0b4",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable two-input response can extend c_01 by applying a linear gain; zero modulation recovers c_01 exactly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference between the two curves is proportional to the unmodulated c_01 curve throughout the sweep.",
+          "regime": "Sweep the first input at two fixed values of the second input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_01",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + __a1) * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "gain_concept_and_call"
+    },
+    {
+      "base_theory_sha256": "a11d93643ab0b60cc4a140a6f27c2bb4aade6afa07524ec0bce012a26cc6c0b4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_gain_01(k1 * r_u, k2 * r_w) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 instantiates the gain concept with r_u as the driver and r_w as the modulator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting c0, the ratio of the responses at two fixed r_w values is independent of r_u.",
+          "regime": "Matched r_u sweeps above zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "gain_concept_and_call"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2a9ea827ea7597cc04c591db67928d5eeab939b02cb8bce20f9d4e9421bdb841",
+  "started_at_utc": "2026-12-01T19:11:47.818247+00:00",
+  "ended_at_utc": "2026-12-01T19:14:41.043422+00:00"
+}

@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "37c81ac3a86d4d0aa3bd8e8c4640757d",
+  "run_id": "8d46932281955c06",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "36d5a3520eec36e6dd37bd2e97f95e9816ecf8c1a1c7086cf5ebb6c2cbcb6b9d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8d46932281955c06_c0003_4vpos21c",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "37c81ac3a86d4d0aa3bd8e8c4640757d",
+      "attempt_uuid": "850252e1474c4294b9c2dc66a42a9191",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_06",
+      "base_theory_sha256": "36d5a3520eec36e6dd37bd2e97f95e9816ecf8c1a1c7086cf5ebb6c2cbcb6b9d",
+      "request_sha256": "a47566f287f73745f81cddbf5f9d93c90d1f342235d3d65037f34f4981c3e0af",
+      "known_usage": {
+        "input_tokens": 17419,
+        "cached_input_tokens": 8448,
+        "output_tokens": 6674,
+        "scope1_v2_cost_units": 36511.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 36511.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a7451e181c2f8cafda1c5518fbd5754eaf633dde283d626482ab93284a233eb2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cea7aba89b2292167431d52b6b8568b590574c6a8800fedd17af33f0d31a8588",
+  "mode": "live",
+  "prompt_tokens": 17419,
+  "uncached_prompt_tokens": 8971,
+  "cached_tokens": 8448,
+  "completion_tokens": 6674,
+  "total_tokens": 24093,
+  "proxy_v1_u_025c_1o": 17757,
+  "proxy_v2_u_010c_4o": 36511,
+  "scope1_v2_cost_units": 36511.8,
+  "wall_ms": 189306.17,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 response rises from near zero at small r_u, is already falling near 2.2, and declines from 1.44 to 0.57 across the new batch despite large swings in r_w. A difference of two decaying exponentials gives one smooth peak and lets the tail decay rate differ from the initial rise rate. When the two rates approach each other, their normalized difference tends to x * exp(-k * x), exactly the pulse in c_01 with its first input held fixed and its baseline removed. The other three unresolved domains have shorter driver ranges, so the atomic candidate tests that simpler limit there with domain-specific scales. It does not transfer the donors' second-feature amplitude dependence or alter either validated caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "36d5a3520eec36e6dd37bd2e97f95e9816ecf8c1a1c7086cf5ebb6c2cbcb6b9d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * r_u)) * exp(-k2 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a saturating rise multiplied by exponential decay explains both sides of the peak without a regime switch or an r_w term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope, independent of r_w.",
+          "regime": "r_u approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to fall, and the slope of log response approaches a negative constant.",
+          "regime": "r_u beyond the observed declining tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_history"
+    },
+    {
+      "base_theory_sha256": "36d5a3520eec36e6dd37bd2e97f95e9816ecf8c1a1c7086cf5ebb6c2cbcb6b9d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_01(0, k1 * w_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the fixed-amplitude-input slice of c_01 gives a pulse driven by w_q above a fitted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises to a single maximum and then falls toward its low-input baseline; changing w_p does not shift the maximum.",
+          "regime": "w_q swept from near zero through and beyond the active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_history"
+    },
+    {
+      "base_theory_sha256": "36d5a3520eec36e6dd37bd2e97f95e9816ecf8c1a1c7086cf5ebb6c2cbcb6b9d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(0, k1 * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, n_p drives the same fixed-input pulse slice; the observed flattening is approach to a peak rather than permanent saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response eventually declines toward its baseline rather than remaining on a plateau.",
+          "regime": "n_p extended beyond the observed upper range at fixed n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_history"
+    },
+    {
+      "base_theory_sha256": "36d5a3520eec36e6dd37bd2e97f95e9816ecf8c1a1c7086cf5ebb6c2cbcb6b9d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * (c_01(0, k1 * q_n) - c_01(0, 0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, a sign-reversed pulse in q_n accounts for the increasingly negative response and its flattening. Subtracting the concept baseline avoids fitting a separate intercept to five rows.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, reaches one negative minimum, and then returns toward zero.",
+          "regime": "q_n swept from zero to well beyond the observed range at fixed q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_history"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a47566f287f73745f81cddbf5f9d93c90d1f342235d3d65037f34f4981c3e0af",
+  "started_at_utc": "2026-12-01T20:18:02.419707+00:00",
+  "ended_at_utc": "2026-12-01T20:21:04.365785+00:00"
+}

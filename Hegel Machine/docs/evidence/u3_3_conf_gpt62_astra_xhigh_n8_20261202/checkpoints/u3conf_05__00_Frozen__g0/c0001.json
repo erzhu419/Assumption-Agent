@@ -1,0 +1,244 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "83a07586a5174fb092e24caace74cef2",
+  "run_id": "29daa2007e9ea5f4",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_29daa2007e9ea5f4_c0001_egwxn8v5",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "83a07586a5174fb092e24caace74cef2",
+      "attempt_uuid": "819df4f2e7864b9c899a688d74cc703c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c53685c5d1ec8b07738b163a3db236ff351244485f3215c786d45559254e8f7e",
+      "known_usage": {
+        "input_tokens": 10870,
+        "cached_input_tokens": 8448,
+        "output_tokens": 4341,
+        "scope1_v2_cost_units": 20630.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20630.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "676ef91cd33ebd0a021828606a1316b36131cc8a5496d2e7c71e6545f96abac2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_05__00_Frozen__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f9d13a4262c4ffcb3e6a86e3c81556a1fbb2d9f97096fc9fbcbba917fbc85bd4",
+  "mode": "live",
+  "prompt_tokens": 10870,
+  "uncached_prompt_tokens": 2422,
+  "cached_tokens": 8448,
+  "completion_tokens": 4341,
+  "total_tokens": 15211,
+  "proxy_v1_u_025c_1o": 8875,
+  "proxy_v2_u_010c_4o": 20630,
+  "scope1_v2_cost_units": 20630.8,
+  "wall_ms": 119877.52,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The secant slope falls from about 3.2 over p_0 = 0.072\u20130.137 to about 0.35 over 1.149\u20131.180, favoring a smooth saturating law. Near p_0 = 0.386, two rows differ by 0.86 in p_1 but by less than 0.001 in y, so there is no evident need for a p_1 term. Exponential saturation is the lead hypothesis; rational saturation tests a different tail with the same parameter count. Neither zero input nor the plateau was observed directly, so the last two candidates separately relax the zero-baseline and constant-rate assumptions.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response grows from zero toward a plateau, closing a constant fraction of the remaining gap per unit increase in p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments have a constant ratio below one.",
+          "regime": "Equally spaced positive p_0 values at fixed p_1"
+        },
+        {
+          "expected_behavior": "The response approaches zero with finite positive slope.",
+          "regime": "p_0 approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * p_0 / (k1 + p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A two-parameter rational law also permits a finite initial slope and a plateau, but approaches the plateau more slowly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio p_0/y is affine in p_0.",
+          "regime": "Positive p_0 across the observed range"
+        },
+        {
+          "expected_behavior": "Doubling p_0 approximately halves the remaining gap to the plateau.",
+          "regime": "p_0 much larger than the fitted half-saturation scale k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential saturation may start from a nonzero baseline rather than from zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response equals the fitted baseline c0, independently of p_1.",
+          "regime": "p_0 = 0"
+        },
+        {
+          "expected_behavior": "The gap to A + c0 decreases by the same factor over equal p_0 increments.",
+          "regime": "Beyond the largest observed p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-p_0 * (k1 + k2 * p_0)))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The fractional rate of approach to the plateau may increase linearly with p_0 instead of remaining constant.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The negative logarithm of the fractional gap (A - y)/A, divided by p_0, follows the line k1 + k2 * p_0.",
+          "regime": "Positive p_0 where the plateau gap is measurable"
+        },
+        {
+          "expected_behavior": "The response approaches zero with slope A * k1; k2 does not affect this limiting slope.",
+          "regime": "p_0 approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c53685c5d1ec8b07738b163a3db236ff351244485f3215c786d45559254e8f7e",
+  "started_at_utc": "2026-12-01T19:56:24.747554+00:00",
+  "ended_at_utc": "2026-12-01T19:58:19.861351+00:00"
+}

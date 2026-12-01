@@ -1,0 +1,250 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "03fb9c7f33dd4609825e5cc00bca0161",
+  "run_id": "b6bac9111dddaeec",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b6bac9111dddaeec_c0002__go5d1n3",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "03fb9c7f33dd4609825e5cc00bca0161",
+      "attempt_uuid": "09e874dcd3f44642932a7c8e3535fdda",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "59e049a4f75df6ee5dbf89ab1c5f011a8deb4fda632ceb17336bbb817aeba233",
+      "known_usage": {
+        "input_tokens": 11206,
+        "cached_input_tokens": 8448,
+        "output_tokens": 4668,
+        "scope1_v2_cost_units": 22274.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22274.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b2d3efe24633053ce0533eada4d18b2aa457f339dd1d81cf2c83eb647d6b9b4c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1e010cb0b6a0b7456f857a8ec38e0ed84f233b18b9ff3ded8183423ab7fad1f6",
+  "mode": "live",
+  "prompt_tokens": 11206,
+  "uncached_prompt_tokens": 2758,
+  "cached_tokens": 8448,
+  "completion_tokens": 4668,
+  "total_tokens": 15874,
+  "proxy_v1_u_025c_1o": 9538,
+  "proxy_v2_u_010c_4o": 22274,
+  "scope1_v2_cost_units": 22274.8,
+  "wall_ms": 133477.66,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current batch rises to 1.729 at r_u = 1.187, but the intervention rows fall from 1.599 to 1.574 as r_u increases from 2.203 to 2.278. A monotone saturation law misses this reversal. A smooth peak needs neither a regime boundary nor an r_w term: r_w varies substantially even among the three closely spaced intervention rows. The slight upward curvature of log(y/r_u) favors the two-rate law over simple exponential damping. The low-driver values suggest a near-zero intercept, so a free baseline is tested last.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*r_u*exp(-k1*r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A response initially proportional to r_u, attenuated at a constant exponential rate, is the simplest single-peak candidate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with finite slope.",
+          "regime": "r_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "log(y/r_u) is linear in r_u, and the response peaks at r_u = 1/k1.",
+          "regime": "Positive r_u, including the intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*r_u))*exp(-k2*r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Saturating growth multiplied by exponential attenuation explains the turnover while allowing the slope of log(y/r_u) to become less negative as r_u increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a single maximum between the rising current observations and the declining intervention observations.",
+          "regime": "A dense sweep of r_u from 1.19 to 2.20"
+        },
+        {
+          "expected_behavior": "The slope of log(y) approaches the negative constant -k2, independently of r_w.",
+          "regime": "r_u large compared with 1/k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*r_u/(1+k1*r_u)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          4.0
+        ],
+        "p": [
+          1.01,
+          24.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Power-law attenuation is an alternative that permits the observed rise and decline but predicts a different tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has one maximum at r_u = 1/(k1*(p-1)).",
+          "regime": "Positive r_u"
+        },
+        {
+          "expected_behavior": "Doubling r_u changes the response by a ratio approaching 2**(1-p), rather than a ratio tending to zero as in the exponential-tail models.",
+          "regime": "k1*r_u much greater than one"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(1-exp(-k1*r_u))*exp(-k2*r_u)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two-rate response may sit above or below a constant baseline; neither endpoint of the response has been measured directly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The zero-driver response and the limiting high-driver response both equal c0. Distinct measured baselines would reject this extension.",
+          "regime": "r_u = 0 and r_u far beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "59e049a4f75df6ee5dbf89ab1c5f011a8deb4fda632ceb17336bbb817aeba233",
+  "started_at_utc": "2026-12-01T19:58:50.005952+00:00",
+  "ended_at_utc": "2026-12-01T20:00:58.729306+00:00"
+}

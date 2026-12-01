@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "c7663c5d8fd04ed6838012731278e1bf",
+  "run_id": "3629d93770d7ab69",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3629d93770d7ab69_c0002_ebe8s9wl",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c7663c5d8fd04ed6838012731278e1bf",
+      "attempt_uuid": "ab5b3e7a2e5b488db886f490f46d5a9d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c0ab9fc82d8dcd640d95f9ff6d1becc807fdaf21679dcc2144b8130d502563a0",
+      "known_usage": {
+        "input_tokens": 11218,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3743,
+        "scope1_v2_cost_units": 18586.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18586.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4ce4b61cc62bc1d0e199a0cceb0a975e7327e3e2f66e054377e52f1b063ad9ee",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9b3360ceb03bf75a4010c6c90c761d405b0a47c65bcbf4da1696e098c8d586df",
+  "mode": "live",
+  "prompt_tokens": 11218,
+  "uncached_prompt_tokens": 2770,
+  "cached_tokens": 8448,
+  "completion_tokens": 3743,
+  "total_tokens": 14961,
+  "proxy_v1_u_025c_1o": 8625,
+  "proxy_v2_u_010c_4o": 18586,
+  "scope1_v2_cost_units": 18586.8,
+  "wall_ms": 110444.22,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near f_0 = 0.1, the response is roughly proportional to f_0, consistent with a zero intercept. Raising f_0 from about 0.51 to 0.99 adds 0.75 to the response, whereas raising it from 1.98 to 2.28 adds only 0.057 despite large changes in f_1. A smooth saturating law is therefore the first test across both batches. The alternatives distinguish a residual slope from faster convergence to a finite plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential approach to a plateau explains the diminishing response to f_0 without an offset or an f_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing f_0 by the same amount closes the same fraction of the remaining gap to A, independently of f_1.",
+          "regime": "Equal positive increments of f_0 across both batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0)) + B * f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A small residual slope may account for departures from a single exponential while preserving the zero response at the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches B rather than necessarily vanishing. A negative fitted B predicts an eventual downturn.",
+          "regime": "f_0 beyond the active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0 - k2 * f_0**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative retains a plateau but allows the fractional rate of gap closure to increase with f_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If k2 is positive, each successive equal increment closes a larger fraction of the remaining gap to A, with no downturn.",
+          "regime": "Successive increments at and above the active-query values of f_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c0ab9fc82d8dcd640d95f9ff6d1becc807fdaf21679dcc2144b8130d502563a0",
+  "started_at_utc": "2026-12-01T19:49:29.366487+00:00",
+  "ended_at_utc": "2026-12-01T19:51:15.147659+00:00"
+}

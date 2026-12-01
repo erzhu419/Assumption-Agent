@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "e4520eeddd504cd7a0bbeb6bb4fe07c3",
+  "run_id": "24f6604ce2266fe9",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_09",
+  "step_index": 9,
+  "domain": "dom_7",
+  "base_theory_sha256": "ac05c584ccec8f6253009a8d68240248ce930854e41d8101460be704154c6f2a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_24f6604ce2266fe9_c0003_yvog71wy",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e4520eeddd504cd7a0bbeb6bb4fe07c3",
+      "attempt_uuid": "b766f8d2c6b64c63b5ce4e25a3938b98",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_09",
+      "base_theory_sha256": "ac05c584ccec8f6253009a8d68240248ce930854e41d8101460be704154c6f2a",
+      "request_sha256": "c04371093635d9aa79eb1e48e3b16eb8c8fdace1009bdd9c3486494a71f128a9",
+      "known_usage": {
+        "input_tokens": 20363,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3148,
+        "scope1_v2_cost_units": 25351.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25351.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2d9ace72040738b306f8dcc1d2d8135718e36c3541628d27a570b6ac6a509368",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_01__00_Frozen__g3/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1fda4c7c5a31eddfc9500dc4dd252d6622dbb2795134cebf4e926e412f17cc45",
+  "mode": "live",
+  "prompt_tokens": 20363,
+  "uncached_prompt_tokens": 11915,
+  "cached_tokens": 8448,
+  "completion_tokens": 3148,
+  "total_tokens": 23511,
+  "proxy_v1_u_025c_1o": 17175,
+  "proxy_v2_u_010c_4o": 25351,
+  "scope1_v2_cost_units": 25351.8,
+  "wall_ms": 109330.06,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_7, the downward zero crossing near 1.63 and the upward crossing near 3.26 are about half a period apart. The trough near 2.45 falls midway between them. This spacing and the observed amplitude predict a near-zero slope close to the historical 4.15, so a single sine explains why the line worked before and fails now. The second candidate also tests a distinct historical pattern: dom_0 rises almost proportionally to n_p near zero but decays by nearly constant ratios over equal increments at large n_p. A rise\u2013decay pulse tests both limits without imposing periodicity on dom_0 or relying on the unverified wormhole.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ac05c584ccec8f6253009a8d68240248ce930854e41d8101460be704154c6f2a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_3"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A*sin(k1*v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_7, the earlier linear slope is the near-zero slope A*k1 of a sinusoid in v_a. No offset or v_b dependence is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with slope A*k1, independently of v_b.",
+          "regime": "v_a approaches zero"
+        },
+        {
+          "expected_behavior": "The response crosses zero downwards near v_a = 4.9, then reaches another minimum near v_a = 5.7.",
+          "regime": "Beyond the largest observed v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ac05c584ccec8f6253009a8d68240248ce930854e41d8101460be704154c6f2a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_3"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A*sin(k1*v_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_7 oscillation may have a constant baseline; the near-zero measurements constrain that same baseline across both batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Their midpoint equals c0, the response predicted at v_a = 0.",
+          "regime": "A neighboring maximum and minimum in v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "oscillation_and_pulse"
+    },
+    {
+      "base_theory_sha256": "ac05c584ccec8f6253009a8d68240248ce930854e41d8101460be704154c6f2a",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation gives a single peak when both inputs increase proportionally to the same positive driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The pulse starts at zero, has exactly one maximum, and decays toward zero without changing sign.",
+          "regime": "Both inputs grow from zero at fixed positive rates"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "oscillation_and_pulse"
+    },
+    {
+      "base_theory_sha256": "ac05c584ccec8f6253009a8d68240248ce930854e41d8101460be704154c6f2a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_rise_decay(k1*n_p,k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, n_p drives both the rise and the decay. The four batches sample different portions of one pulse rather than separate regimes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A*k1 and does not shift with n_q.",
+          "regime": "Small positive n_p with n_q varied"
+        },
+        {
+          "expected_behavior": "Successive unit increments in n_p reduce the response by a ratio approaching exp(-k2).",
+          "regime": "Large n_p after the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "oscillation_and_pulse"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c04371093635d9aa79eb1e48e3b16eb8c8fdace1009bdd9c3486494a71f128a9",
+  "started_at_utc": "2026-12-01T20:24:03.120775+00:00",
+  "ended_at_utc": "2026-12-01T20:25:47.554762+00:00"
+}

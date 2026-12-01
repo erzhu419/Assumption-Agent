@@ -1,0 +1,234 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d114def9d4764fbfa7f646d138e22b33",
+  "run_id": "b5501cc890df6c66",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b5501cc890df6c66_c0001_29mwj36t",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d114def9d4764fbfa7f646d138e22b33",
+      "attempt_uuid": "fc264425a0494d318f6f4fe415bc5ec7",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_04",
+      "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+      "request_sha256": "821241c8239c292dd0294a1e99a1a12d3d2de145f5bdc9578cb5e2398dbfb6fa",
+      "known_usage": {
+        "input_tokens": 16355,
+        "cached_input_tokens": 0,
+        "output_tokens": 5011,
+        "scope1_v2_cost_units": 36399.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 36399.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e0d0328d65400dd477857003bbf6254f54000cd9fedbbcc77adfa8c2977531d3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "497d88aadfe849a008a34756f4f853dc31459627b2ab0bb3744c8a1687aa0f34",
+  "mode": "live",
+  "prompt_tokens": 16355,
+  "uncached_prompt_tokens": 16355,
+  "cached_tokens": 0,
+  "completion_tokens": 5011,
+  "total_tokens": 21366,
+  "proxy_v1_u_025c_1o": 21366,
+  "proxy_v2_u_010c_4o": 36399,
+  "scope1_v2_cost_units": 36399.0,
+  "wall_ms": 149074.87,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near k_a = 0.39, raising k_b from 0.019 to 0.828 accompanies a rise in y from 1.84 to 2.93 despite a slight decrease in k_a. Near k_a = 0.82 the contrast is larger, consistent with a multiplicative gain rather than a constant additive slope. The first candidate tests that gain with the established c_01 input scale. The joint candidate frees the scale and tests the same concept against both unresolved domains without revising its validated callers. In dom_2, the low-m_0 query points extrapolate to a positive intercept, and the two observations near m_0 = 0.069 agree despite different m_1. The five dom_3 points warrant testing a scaled curve through zero before adding an offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b) * c_01(k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, k_b changes the amplitude of the established c_01 response without changing its input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for every fixed k_b.",
+          "regime": "k_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "At fixed positive k_a, y is affine in k_b. The slope is proportional to c_01(k_a).",
+          "regime": "k_b varied at several fixed k_a values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b) * c_01(k1 * k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 curves share a fitted input scale; k_b changes their amplitude rather than their curvature relative to amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of responses at two fixed k_b levels stays constant as k_a varies.",
+          "regime": "matched sweeps over positive k_a"
+        },
+        {
+          "expected_behavior": "The absolute difference between those responses vanishes.",
+          "regime": "k_a approaches zero at two distinct k_b levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_transfer"
+    },
+    {
+      "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2 the same response shape acts on m_0 above a positive baseline, with no m_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same positive intercept across m_1 levels.",
+          "regime": "m_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "Changing m_1 does not shift the response at fixed m_0.",
+          "regime": "matched m_0 in the original and query batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_transfer"
+    },
+    {
+      "base_theory_sha256": "8c98052253962942c496946390e1149e41c59bdaf8b7a4c9c06725b7acb63c98",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, input and amplitude rescaling of c_01 on p_1 suffice without an offset or a p_0 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero, unlike the proposed positive baseline in dom_2.",
+          "regime": "p_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The same concave response curve is recovered at different fixed p_0 values.",
+          "regime": "repeat the observed p_1 sweep while varying p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "821241c8239c292dd0294a1e99a1a12d3d2de145f5bdc9578cb5e2398dbfb6fa",
+  "started_at_utc": "2026-12-01T20:04:58.876010+00:00",
+  "ended_at_utc": "2026-12-01T20:07:21.921020+00:00"
+}

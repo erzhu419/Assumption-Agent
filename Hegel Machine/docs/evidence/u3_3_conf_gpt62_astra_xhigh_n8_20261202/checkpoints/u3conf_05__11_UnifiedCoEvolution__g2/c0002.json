@@ -1,0 +1,244 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "93eb6274dff54828958c4ffc382c2fe5",
+  "run_id": "eea352f8cb835cbe",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_eea352f8cb835cbe_c0002_y2cx81ph",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "93eb6274dff54828958c4ffc382c2fe5",
+      "attempt_uuid": "33c278e14e3a4b0a96a6757382cf0729",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_04",
+      "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+      "request_sha256": "1fc58c9aae04f1069ad8c6c3ef33d86ea589b079395ef6a750b78faad8a70c39",
+      "known_usage": {
+        "input_tokens": 16245,
+        "cached_input_tokens": 8448,
+        "output_tokens": 8557,
+        "scope1_v2_cost_units": 42869.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 42869.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "aba7e8f7251e78e46a78d5c42e94b6f18149d45144877e32cce092b9e4b4ed31",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a184c8d8584b7c7ce4371ab7d66b097bed1fea2beff0fd75b4879f9085dd734",
+  "mode": "live",
+  "prompt_tokens": 16245,
+  "uncached_prompt_tokens": 7797,
+  "cached_tokens": 8448,
+  "completion_tokens": 8557,
+  "total_tokens": 24802,
+  "proxy_v1_u_025c_1o": 18466,
+  "proxy_v2_u_010c_4o": 42869,
+  "scope1_v2_cost_units": 42869.8,
+  "wall_ms": 232762.29,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 query distinguishes amplitude modulation from an additive u_y effect: at u_y near 3 the response is only \u22120.21 when u_x is 0.02, but is \u22129.84 when u_x is 2.14. The first candidate therefore scales the validated c_01 pulse by a gain that depends on u_y. It jointly tests simpler transfers for the open historical batches: a negative pulse with an offset explains the dom_2 downturn and recovery, while a positive pulse without an offset predicts the slowing rise in dom_3. Neither validated donor is changed. The independent alternative tests whether dom_4 needs a different ratio of rise to decay rates.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * u_y) * c_01(k1 * u_x)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, u_x drives the pulse and u_y changes its amplitude. A separate baseline remains when the pulse vanishes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in u_y. Its slope tends to zero as u_x approaches zero, so a large u_y alone does not produce a large response.",
+          "regime": "Vary u_y at fixed u_x, including near u_x = 0.02"
+        },
+        {
+          "expected_behavior": "For each observed u_y, the response reaches its minimum at the same u_x and then returns toward the baseline.",
+          "regime": "Sweep u_x at several fixed u_y values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_transfer"
+    },
+    {
+      "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(k1 * g_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, a sign-reversed, rescaled pulse on g_a accounts for both the initial decrease and the recovery in the query rows.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same negative baseline regardless of g_b.",
+          "regime": "Decrease g_a toward zero at different fixed g_b values"
+        },
+        {
+          "expected_behavior": "The response becomes less negative beyond its minimum, including between g_a = 2.12 and 2.27; changing g_b at fixed g_a does not shift that minimum.",
+          "regime": "Sweep g_a through the upper query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_transfer"
+    },
+    {
+      "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 rows sample the rising side of a positive pulse on v_b. Input and output scales can differ from those of the donors without introducing an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero independently of v_a.",
+          "regime": "Decrease v_b below 0.12"
+        },
+        {
+          "expected_behavior": "The rise eventually reverses at a finite maximum rather than leveling off permanently.",
+          "regime": "Extend v_b beyond the five observed rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_transfer"
+    },
+    {
+      "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * u_y) * (1 - exp(-k1 * u_x)) * exp(-k2 * u_x)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.03,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative for dom_4 retains amplitude modulation but allows the rise and decay rates to vary independently rather than imposing the rate ratio of c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to u_y starts at zero, grows in magnitude to a single maximum, and then decays. Its late decay rate need not be the one predicted by scaling c_01 to the early rise.",
+          "regime": "Compare responses at two fixed u_y values over an extended u_x sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1fc58c9aae04f1069ad8c6c3ef33d86ea589b079395ef6a750b78faad8a70c39",
+  "started_at_utc": "2026-12-01T19:47:39.446716+00:00",
+  "ended_at_utc": "2026-12-01T19:51:24.099727+00:00"
+}

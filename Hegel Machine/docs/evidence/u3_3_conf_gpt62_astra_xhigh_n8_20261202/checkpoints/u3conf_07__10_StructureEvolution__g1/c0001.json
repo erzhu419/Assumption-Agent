@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "63ce569126a94b668e7cb5f5953c1f18",
+  "run_id": "c5d1aee94d574458",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "d336d06daac391b7b8c6a3cbf0ee8af950825f0cbc009da3b25bf04e768ed2df",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c5d1aee94d574458_c0001_3awxjp9q",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "63ce569126a94b668e7cb5f5953c1f18",
+      "attempt_uuid": "a44ceef6733f40f4811dc0d4c9d011ca",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_02",
+      "base_theory_sha256": "d336d06daac391b7b8c6a3cbf0ee8af950825f0cbc009da3b25bf04e768ed2df",
+      "request_sha256": "42e40ee6de775cbc6c035109e6c9dec0c6bab3ac5a344b6389c7d197424b8c28",
+      "known_usage": {
+        "input_tokens": 14175,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3212,
+        "scope1_v2_cost_units": 19419.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19419.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "80eb4e532de010d552f24339f064b60cbb356845b0aea04c0417008aebd4d19c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "865676c6c8bac382390e28ef07b031e83ae3fef2914209e9fcf6dc712c625df8",
+  "mode": "live",
+  "prompt_tokens": 14175,
+  "uncached_prompt_tokens": 5727,
+  "cached_tokens": 8448,
+  "completion_tokens": 3212,
+  "total_tokens": 17387,
+  "proxy_v1_u_025c_1o": 11051,
+  "proxy_v2_u_010c_4o": 19419,
+  "scope1_v2_cost_units": 19419.8,
+  "wall_ms": 111457.97,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response rises steeply with n_p and nearly levels off by 1.19 despite variation in n_q. Direct transfer from dom_0 is the simplest test, but its diagnostic RMSE of 0.071735 narrowly exceeds the 0.07 tolerance. The low-input trend extrapolates below zero, supporting an output offset; output calibration alone leaves the peak position fixed. If dom_2 turns over earlier, rescaling the input tests that difference without changing the concept already validated in dom_0 and dom_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d336d06daac391b7b8c6a3cbf0ee8af950825f0cbc009da3b25bf04e768ed2df",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 mechanism transfers to dom_2 with n_p in the role of r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains unchanged within measurement scatter.",
+          "regime": "Vary n_q at fixed n_p."
+        },
+        {
+          "expected_behavior": "Without input rescaling, the response peaks near n_p = 1.42 and then declines.",
+          "regime": "Extend n_p beyond the observed upper limit."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d336d06daac391b7b8c6a3cbf0ee8af950825f0cbc009da3b25bf04e768ed2df",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 shares the input scale of c_01 but has its own response amplitude and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than being forced to zero.",
+          "regime": "Decrease n_p toward zero."
+        },
+        {
+          "expected_behavior": "The response turns downward at the same driver value as in dom_0, regardless of n_q.",
+          "regime": "Sweep n_p across the dom_0 peak."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d336d06daac391b7b8c6a3cbf0ee8af950825f0cbc009da3b25bf04e768ed2df",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single dom_2 input scale shifts the turnover while preserving the ratio of the rise and decay rates in c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The peak occurs at the dom_0 peak position divided by k1. The same k1 must predict the decline without a separate decay-rate fit.",
+          "regime": "Measure the turnover and descending branch in dom_2."
+        },
+        {
+          "expected_behavior": "The response approaches the same baseline c0 at both limits.",
+          "regime": "Compare n_p near zero with n_p far beyond the peak."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "42e40ee6de775cbc6c035109e6c9dec0c6bab3ac5a344b6389c7d197424b8c28",
+  "started_at_utc": "2026-12-01T19:48:58.551378+00:00",
+  "ended_at_utc": "2026-12-01T19:50:45.351713+00:00"
+}

@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "968eab138f864c82b3382921523fa6a3",
+  "run_id": "aec253443e8f131d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "44391af195ee9aa2d09d2d42494c52346cf3272890399bfb38b5e1679189314c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_aec253443e8f131d_c0001_5m4rad4r",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "968eab138f864c82b3382921523fa6a3",
+      "attempt_uuid": "8f9d27a198f640ce9957f94b102701ba",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_04",
+      "base_theory_sha256": "44391af195ee9aa2d09d2d42494c52346cf3272890399bfb38b5e1679189314c",
+      "request_sha256": "f52e280b472ed5075f44e5add2dc6cefb3a7612f18836b14ab038bfe51f0c780",
+      "known_usage": {
+        "input_tokens": 16242,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3550,
+        "scope1_v2_cost_units": 22838.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22838.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "39904cf5d1c39fd08f275433157e8eea90d051befb5246318fcd16c8dae5773a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "497d88aadfe849a008a34756f4f853dc31459627b2ab0bb3744c8a1687aa0f34",
+  "mode": "live",
+  "prompt_tokens": 16242,
+  "uncached_prompt_tokens": 7794,
+  "cached_tokens": 8448,
+  "completion_tokens": 3550,
+  "total_tokens": 19792,
+  "proxy_v1_u_025c_1o": 13456,
+  "proxy_v2_u_010c_4o": 22838,
+  "scope1_v2_cost_units": 22838.8,
+  "wall_ms": 104337.81,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near k_a = 0.39, the response changes by about 1.08 across a k_b difference of 0.81; near k_a = 0.82, it changes by about 3.07 across a k_b difference of 1.37. The larger gain at larger k_a favors multiplying the inherited saturation curve by a function of k_b rather than adding a constant slope in k_b. The same curve can address the historical gaps: dom_3 shows a saturating rise with p_1, while the near-zero m_0 query rows in dom_2 indicate a positive intercept. The grouped patches test these adaptations together without changing either validated caller of c_01.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "44391af195ee9aa2d09d2d42494c52346cf3272890399bfb38b5e1679189314c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, p_1 sets the position on the inherited saturation curve; p_0 is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The predicted response tends to zero independently of p_0.",
+          "regime": "p_1 approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "44391af195ee9aa2d09d2d42494c52346cf3272890399bfb38b5e1679189314c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, m_0 drives a saturating rise from a positive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than zero, and varying m_1 at fixed m_0 does not change it.",
+          "regime": "m_0 near zero, including the active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "44391af195ee9aa2d09d2d42494c52346cf3272890399bfb38b5e1679189314c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b) * c_01(k1 * k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, k_b changes the amplitude of the saturation curve in k_a, not its input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in k_b give equal response increments. Their magnitude tends to zero as k_a tends to zero.",
+          "regime": "Sweeps of k_b at several fixed positive values of k_a"
+        },
+        {
+          "expected_behavior": "Both curves reach half their respective plateau heights at the same k_a.",
+          "regime": "Sweeps of k_a at two fixed values of k_b in the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f52e280b472ed5075f44e5add2dc6cefb3a7612f18836b14ab038bfe51f0c780",
+  "started_at_utc": "2026-12-01T19:34:07.018884+00:00",
+  "ended_at_utc": "2026-12-01T19:35:47.954661+00:00"
+}

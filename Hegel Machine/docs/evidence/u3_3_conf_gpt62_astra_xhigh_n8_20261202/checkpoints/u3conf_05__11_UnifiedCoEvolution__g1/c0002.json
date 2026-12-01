@@ -1,0 +1,181 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "1dd44cf2927041bc930624c1dbcf0f2d",
+  "run_id": "c83fb73636fc8d55",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c83fb73636fc8d55_c0002_jya2ba_w",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1dd44cf2927041bc930624c1dbcf0f2d",
+      "attempt_uuid": "faa6156ffac942ba815ffd4754cc44b9",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_02",
+      "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+      "request_sha256": "9c8cd44e4ec724098b081815fbefeba9ca03d346b9cda15bb9cfa7cc9c0f471a",
+      "known_usage": {
+        "input_tokens": 14216,
+        "cached_input_tokens": 0,
+        "output_tokens": 2098,
+        "scope1_v2_cost_units": 22608.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22608.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "98fdc73ce18e201272e170c9f8bab82f6d30db369ab4623b46b2797b6ddabe6c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81a9499e5c137a8c822a3e5e64985e50f359bc3e54fc875fc7b302760556bc72",
+  "mode": "live",
+  "prompt_tokens": 14216,
+  "uncached_prompt_tokens": 14216,
+  "cached_tokens": 0,
+  "completion_tokens": 2098,
+  "total_tokens": 16314,
+  "proxy_v1_u_025c_1o": 16314,
+  "proxy_v2_u_010c_4o": 22608,
+  "scope1_v2_cost_units": 22608.0,
+  "wall_ms": 55338.84,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response falls to -2.94 at g_a = 1.18 but recovers to -2.59 at 2.27, favoring a sign-reversed pulse over monotone saturation. Direct donor transfer is simplest, but its diagnostic RMSE of 0.0786 exceeds the 0.07 tolerance. Rescaling the input of c_01 moves the minimum while preserving the validated pulse shape; an output offset allows the near-zero query value of -0.425. Independent rates are a fallback if one scale cannot fit both limbs. None of these tests requires revising the earlier domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 donor transfers to dom_2 with g_a as its driver and a reversed output response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred response should turn upward after its minimum and be less negative at 2.27 than at 2.12.",
+          "regime": "High-g_a query rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * g_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 follows c_01 with a domain-specific input scale, negative output gain, and nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0, independently of g_b.",
+          "regime": "g_a approaching zero from above"
+        },
+        {
+          "expected_behavior": "The same input scale that fits the initial descent must predict recovery to about -2.59 at g_a = 2.27 without a separate decay parameter.",
+          "regime": "Beyond the minimum, at the upper query point"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * g_a)) * exp(-k2 * g_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.03,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, dom_2 retains the rise-and-decay form but has independently fitted rates rather than the fixed rate ratio of c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "There is one minimum, followed by recovery toward the same baseline seen at zero; the late recovery rate need not scale with the initial rise rate as prescribed by c_01.",
+          "regime": "A sweep of g_a from zero through and beyond the query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9c8cd44e4ec724098b081815fbefeba9ca03d346b9cda15bb9cfa7cc9c0f471a",
+  "started_at_utc": "2026-12-01T19:43:31.904968+00:00",
+  "ended_at_utc": "2026-12-01T19:44:24.875370+00:00"
+}

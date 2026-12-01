@@ -1,0 +1,166 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "2f79bdac828b4b20b2ddedf511707dd3",
+  "run_id": "676a514b8611f724",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_676a514b8611f724_c0002_i3w3fip7",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2f79bdac828b4b20b2ddedf511707dd3",
+      "attempt_uuid": "5ab7f8b0e00f4ac6ae3041bc99d63065",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "4f2cb4f6caa15104054a0d02a040867e0383efc1326c6686308e56174a510f23",
+      "known_usage": {
+        "input_tokens": 11217,
+        "cached_input_tokens": 8448,
+        "output_tokens": 4096,
+        "scope1_v2_cost_units": 19997.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19997.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "172553ea1a0fb6f7842d3ce5e08c860f409cd24db2c92b6ad4a401a260c9bd00",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f9d13a4262c4ffcb3e6a86e3c81556a1fbb2d9f97096fc9fbcbba917fbc85bd4",
+  "mode": "live",
+  "prompt_tokens": 11217,
+  "uncached_prompt_tokens": 2769,
+  "cached_tokens": 8448,
+  "completion_tokens": 4096,
+  "total_tokens": 15313,
+  "proxy_v1_u_025c_1o": 8977,
+  "proxy_v2_u_010c_4o": 19997,
+  "scope1_v2_cost_units": 19997.8,
+  "wall_ms": 139865.38,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises to 1.889 at p_0 = 1.18, but the three query rows fall from 1.867 to 1.849 as p_0 increases from 2.19 to 2.27. That favors testing a smooth turnover. Near p_0 = 0.385, changing p_1 from \u22120.478 to 0.386 leaves y nearly unchanged, and the low-p_0 trend is consistent with zero intercept. Both candidates therefore omit p_1 and an offset. The additive-loss law comes first because it needs only one nonlinear rate; measurements farther along the declining branch can distinguish it from multiplicative attenuation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) - B * p_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating gain opposed by a loss proportional to p_0 explains both the initial rise and the decline in the query rows.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a single maximum in this interval, with the slope decreasing smoothly through zero.",
+          "regime": "p_0 between 1.18 and 2.19"
+        },
+        {
+          "expected_behavior": "The slope is negative and approaches the constant -B as the saturating gain levels off.",
+          "regime": "p_0 beyond 2.27"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) * exp(-k2 * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, attenuation proportional to the accumulated response, rather than an additive linear loss, can produce the turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls toward zero from above. Its absolute slope eventually diminishes rather than approaching a nonzero constant.",
+          "regime": "p_0 well beyond 2.27"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4f2cb4f6caa15104054a0d02a040867e0383efc1326c6686308e56174a510f23",
+  "started_at_utc": "2026-12-01T19:05:53.435147+00:00",
+  "ended_at_utc": "2026-12-01T19:08:09.001870+00:00"
+}

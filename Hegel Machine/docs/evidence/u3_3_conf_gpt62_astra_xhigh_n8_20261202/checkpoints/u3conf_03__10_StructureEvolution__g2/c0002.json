@@ -1,0 +1,197 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "8ff6364fd3694005b09c11f5e1096e7a",
+  "run_id": "4a63396460a2c949",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "230e4f5d25dd92c72e49bdc9e2329c8778b03241362288d368d403cc95e596e2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4a63396460a2c949_c0002_m2ujk4jd",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8ff6364fd3694005b09c11f5e1096e7a",
+      "attempt_uuid": "0ca4524aa7a14e17bd9528323f3ed1cf",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_04",
+      "base_theory_sha256": "230e4f5d25dd92c72e49bdc9e2329c8778b03241362288d368d403cc95e596e2",
+      "request_sha256": "b4e373d3f99b94843dffd1f0a8ece9ebee21c178c411a7a1133a772a83fa9955",
+      "known_usage": {
+        "input_tokens": 16695,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2470,
+        "scope1_v2_cost_units": 18971.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18971.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "11e1a9890b6b3727ed5e38dc6b4178ef5e67be352e021dd0d7415b02b67fff5d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "99d0ed921329b405824dba3484807cd9bc8cedc1fdc93250a2b6bfa2712d8897",
+  "mode": "live",
+  "prompt_tokens": 16695,
+  "uncached_prompt_tokens": 8247,
+  "cached_tokens": 8448,
+  "completion_tokens": 2470,
+  "total_tokens": 19165,
+  "proxy_v1_u_025c_1o": 12829,
+  "proxy_v2_u_010c_4o": 18971,
+  "scope1_v2_cost_units": 18971.8,
+  "wall_ms": 69245.23,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly matched r_u (0.912 and 0.920), increasing r_w from 0.151 to 0.711 accompanies a rise in y from 3.50 to 4.82. The active query also shows a substantial r_w contrast near r_u = 2.2. A unary donor alone misses this dependence. An amplitude affine in r_w can reuse c_01 without changing its four validated callers. The low-r_u rows favor testing a common baseline, while the query tests whether the inherited decay shape transfers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "230e4f5d25dd92c72e49bdc9e2329c8778b03241362288d368d403cc95e596e2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * r_w) * c_01(k1 * r_u)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, r_w changes the amplitude of the c_01 response to r_u, with no baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both y and its slope with respect to r_w approach zero.",
+          "regime": "r_u approaches zero at fixed r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "230e4f5d25dd92c72e49bdc9e2329c8778b03241362288d368d403cc95e596e2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * r_w) * c_01(k1 * r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The r_w-dependent amplitude acts on c_01 above a common baseline c0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different r_w converge to c0; the baseline does not change with r_w.",
+          "regime": "r_u approaches zero"
+        },
+        {
+          "expected_behavior": "The contrast per unit change in r_w equals B * c_01(k1 * r_u), including at the larger r_u values in the active query.",
+          "regime": "Vary r_w at fixed positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "230e4f5d25dd92c72e49bdc9e2329c8778b03241362288d368d403cc95e596e2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * r_w) * (1 - exp(-k1 * r_u)) * exp(-k2 * r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If a single input scale does not transfer, dom_4 retains the same rise-and-decay form but has independently fitted rise and decay rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The peak occurs at the same r_u for every r_w with positive amplitude, and the response subsequently decays toward c0 at rate k2.",
+          "regime": "Sweep r_u through and beyond the peak at fixed r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b4e373d3f99b94843dffd1f0a8ece9ebee21c178c411a7a1133a772a83fa9955",
+  "started_at_utc": "2026-12-01T19:41:42.432940+00:00",
+  "ended_at_utc": "2026-12-01T19:42:48.292882+00:00"
+}

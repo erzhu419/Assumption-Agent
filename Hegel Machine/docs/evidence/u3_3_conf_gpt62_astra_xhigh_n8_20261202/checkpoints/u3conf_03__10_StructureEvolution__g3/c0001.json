@@ -1,0 +1,218 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "88246f23282c47d493e81dbece801c04",
+  "run_id": "1d4b5d52eeaf4e0a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "d052577a52ee9836aa9bc2ea3a486a853e450cab12d6bf1cc34fbccf335ce4cb",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1d4b5d52eeaf4e0a_c0001_rdsykp0r",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "88246f23282c47d493e81dbece801c04",
+      "attempt_uuid": "14592b27619d4fd7a841087e3161f66f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_07",
+      "base_theory_sha256": "d052577a52ee9836aa9bc2ea3a486a853e450cab12d6bf1cc34fbccf335ce4cb",
+      "request_sha256": "3588c3265a84faf182807799ed008e1c826bbe7a169f1d90334d96e209ff0d5b",
+      "known_usage": {
+        "input_tokens": 19283,
+        "cached_input_tokens": 8448,
+        "output_tokens": 7414,
+        "scope1_v2_cost_units": 41335.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 41335.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c713f48258974b92008a41e3fc5beb97c75b941f5778b34737ec37a227311894",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4741b374b651cbc7032c5ef43462eaeb7ac3f3c38649b65b0190d8cc08ef7e52",
+  "mode": "live",
+  "prompt_tokens": 19283,
+  "uncached_prompt_tokens": 10835,
+  "cached_tokens": 8448,
+  "completion_tokens": 7414,
+  "total_tokens": 26697,
+  "proxy_v1_u_025c_1o": 20361,
+  "proxy_v2_u_010c_4o": 41335,
+  "scope1_v2_cost_units": 41335.8,
+  "wall_ms": 226035.26,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The strongest clue for reciprocal attenuation is that c_01(n_p)/(1+n_q) is about 1.07 at (0.45, 0.3) and 1.10 at (2.4, 0.5): despite the large driver change, both responses are near \u22121.11. At (0.15, 1.6) the same quantity is only 0.24 and the response is near zero. This favors a negative pulse coefficient with a nonzero baseline. The dom_4 donor is a cheaper test of affine modulation, not an established transfer. No two current rows hold n_p fixed, so a controlled n_q sweep would distinguish affine modulation, an additive shift, and reciprocal attenuation without revising c_01.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d052577a52ee9836aa9bc2ea3a486a853e450cab12d6bf1cc34fbccf335ce4cb",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_59"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the affine modulation used in dom_4 transfers to dom_6, with n_p as the pulse driver and n_q as the modulator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in n_q give equal response increments at each fixed n_p, but the increment size varies with n_p.",
+          "regime": "Sweep n_q at two fixed positive values of n_p."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d052577a52ee9836aa9bc2ea3a486a853e450cab12d6bf1cc34fbccf335ce4cb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(n_p) / (1 + n_q)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a downward c_01 pulse from a common baseline, with pulse magnitude attenuated by 1/(1+n_q).",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at n_q=1 lies halfway between the response at n_q=0 and the baseline c0.",
+          "regime": "Hold n_p positive and change n_q from 0 to 1."
+        },
+        {
+          "expected_behavior": "Responses at all n_q approach the same c0.",
+          "regime": "Take n_p toward zero or far beyond the pulse peak."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d052577a52ee9836aa9bc2ea3a486a853e450cab12d6bf1cc34fbccf335ce4cb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(n_p) + B * n_q",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Alternatively, n_q shifts the baseline of the pulse rather than changing its magnitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response difference is B times the change in n_q, independent of n_p, and persists at n_p=0.",
+          "regime": "Repeat the same n_q contrast near zero and near the peak of c_01."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d052577a52ee9836aa9bc2ea3a486a853e450cab12d6bf1cc34fbccf335ce4cb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * n_p) / (1 + k2 * n_q)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ],
+        "k2": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation holds, but the driver scale and the half-attenuation point are specific to dom_6.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All response curves have their trough at the same n_p. At n_q=1/k2 the excursion from c0 is half its value at n_q=0 throughout the sweep.",
+          "regime": "Sweep n_p at several fixed nonnegative n_q values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3588c3265a84faf182807799ed008e1c826bbe7a169f1d90334d96e209ff0d5b",
+  "started_at_utc": "2026-12-01T19:45:03.737833+00:00",
+  "ended_at_utc": "2026-12-01T19:48:41.694087+00:00"
+}

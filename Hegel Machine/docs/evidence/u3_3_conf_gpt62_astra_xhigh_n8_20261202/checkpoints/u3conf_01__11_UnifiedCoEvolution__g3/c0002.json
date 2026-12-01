@@ -1,0 +1,266 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "fa1fa279610740198355bd8569562875",
+  "run_id": "67869074ba2fbd4e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "af0fe6594e7b25736bca809623de51d252b16bbe7421bcf4b9cd442f564811c3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_67869074ba2fbd4e_c0002_p4tv2d7t",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fa1fa279610740198355bd8569562875",
+      "attempt_uuid": "749216eefc5148a796fe208704524fec",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_07",
+      "base_theory_sha256": "af0fe6594e7b25736bca809623de51d252b16bbe7421bcf4b9cd442f564811c3",
+      "request_sha256": "c5392b7eccfd2335f2a3f4737c34d83638b2d482121c17f796e4eae1f861b4d7",
+      "known_usage": {
+        "input_tokens": 20733,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3462,
+        "scope1_v2_cost_units": 26977.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26977.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "02ef1cb1b5600b940b42d81ae7bf5e9ab10d7d1038da31c3af4980b2536facd1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7827b3279002d073a5e7e8df9ccc5d96441188c8ead2c432860b38ab47911c45",
+  "mode": "live",
+  "prompt_tokens": 20733,
+  "uncached_prompt_tokens": 12285,
+  "cached_tokens": 8448,
+  "completion_tokens": 3462,
+  "total_tokens": 24195,
+  "proxy_v1_u_025c_1o": 17859,
+  "proxy_v2_u_010c_4o": 26977,
+  "scope1_v2_cost_units": 26977.8,
+  "wall_ms": 87408.5,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The active query nearly holds g_b fixed at 3.5\u20133.65: as g_a rises from 0.91 to 2.49, the response falls from 0.95 to 0.75. Rows near the same g_a values but with smaller g_b have substantially larger responses. This supports retaining the descending side of the c_01 pulse while testing attenuation rather than transferring an affine-gain donor unchanged. Evaluating c_02 at a fixed first input isolates its gain up to a constant absorbed by A. The alternatives test whether that gain coefficient transfers and whether attenuation acts on the whole signal or only on its excursion above a baseline. No historical caller needs to change.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "af0fe6594e7b25736bca809623de51d252b16bbe7421bcf4b9cd442f564811c3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * g_a) / c_02(1, g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The g_a response is a zero-baseline c_01 pulse attenuated by the reciprocal of the gain already present in c_02.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every fixed g_b.",
+          "regime": "g_a approaches zero"
+        },
+        {
+          "expected_behavior": "The reciprocal response is affine in g_b, with its slope-to-intercept ratio fixed by c_02.",
+          "regime": "Vary g_b at fixed positive g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "af0fe6594e7b25736bca809623de51d252b16bbe7421bcf4b9cd442f564811c3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * g_a) / (1 + k2 * g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ],
+        "k2": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The attenuation is reciprocal, but its strength can differ from the gain coefficient in c_02.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls toward zero; the g_b value that halves the response relative to g_b = 0 is independent of g_a.",
+          "regime": "Increase g_b at several fixed positive values of g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "af0fe6594e7b25736bca809623de51d252b16bbe7421bcf4b9cd442f564811c3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * g_a) / c_02(1, g_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Only the pulse above a common baseline is attenuated by the reciprocal c_02 gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All curves approach the same baseline c0, and their peaks occur at the same g_a.",
+          "regime": "Sweep g_a from zero through the pulse peak at several fixed g_b values"
+        },
+        {
+          "expected_behavior": "The excursion from c0 changes by the inverse ratio of the corresponding c_02 gains.",
+          "regime": "Compare two g_b values at fixed positive g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "af0fe6594e7b25736bca809623de51d252b16bbe7421bcf4b9cd442f564811c3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * g_a) / (1 + k2 * g_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ],
+        "k2": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rescaled c_01 pulse sits above a common baseline, with reciprocal attenuation calibrated in dom_6.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses converge toward c0 from above, while the peak location in g_a stays fixed.",
+          "regime": "Extend g_b beyond the active-query range"
+        },
+        {
+          "expected_behavior": "The reciprocal of the excursion above c0 is affine in g_b, with the same slope-to-intercept ratio k2 at every positive g_a.",
+          "regime": "Sweep g_b at fixed g_a on either side of the pulse peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c5392b7eccfd2335f2a3f4737c34d83638b2d482121c17f796e4eae1f861b4d7",
+  "started_at_utc": "2026-12-01T19:46:41.083627+00:00",
+  "ended_at_utc": "2026-12-01T19:48:05.008526+00:00"
+}

@@ -1,0 +1,198 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "78df5de22fc542eaae5c17011068a8fc",
+  "run_id": "0f67bb8c27f7d479",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "0e84485294ab9efdbb93f0387e41980e475cccfcb3b53c6f5fdd73e1ced99945",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0f67bb8c27f7d479_c0001_h3zfwkyf",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "78df5de22fc542eaae5c17011068a8fc",
+      "attempt_uuid": "7c4907634e0e436c8604c12797867bf6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "0e84485294ab9efdbb93f0387e41980e475cccfcb3b53c6f5fdd73e1ced99945",
+      "request_sha256": "bba3e408bb1e42b3660500b89de779c71efc2dd53c02def6f900cce6b35f40c3",
+      "known_usage": {
+        "input_tokens": 20403,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3311,
+        "scope1_v2_cost_units": 26043.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26043.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9b4a8e2aa9ab1552fdfbd76b66fa76a55fe8c6d7e38569ef4b5cc3aaca709d3a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 20403,
+  "uncached_prompt_tokens": 11955,
+  "cached_tokens": 8448,
+  "completion_tokens": 3311,
+  "total_tokens": 23714,
+  "proxy_v1_u_025c_1o": 17378,
+  "proxy_v2_u_010c_4o": 26043,
+  "scope1_v2_cost_units": 26043.8,
+  "wall_ms": 93416.22,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In increasing h_0 order, the six values of y*(1+h_1) are 0.87, 2.05, 2.65, 2.99, 3.14 and 3.21. This correction removes both reversals in y and reveals the rise and flattening characteristic of c_01. It suggests reciprocal suppression rather than the enhancing affine gain observed in dom_4 and dom_5. The candidates test unit suppression first, then a fitted suppression scale, then a baseline because h_0 = 0 was not measured. None changes a historical caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0e84485294ab9efdbb93f0387e41980e475cccfcb3b53c6f5fdd73e1ced99945",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(k1*h_0)/(1+h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Multiplying y by 1 + h_1 recovers a rescaled c_01 response to h_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing h_1 from 0.5 to 2 halves y.",
+          "regime": "Fixed positive h_0 in the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0e84485294ab9efdbb93f0387e41980e475cccfcb3b53c6f5fdd73e1ced99945",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(k1*h_0)/(1+k2*h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows c_01 on a rescaled h_0 axis, with reciprocal attenuation on a separately fitted h_1 scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal 1/y increases linearly with h_1.",
+          "regime": "Sweep h_1 at fixed positive h_0 in the observed range"
+        },
+        {
+          "expected_behavior": "The ratio of the two responses is independent of h_0, and both responses approach zero as h_0 approaches zero.",
+          "regime": "Vary positive h_0 at two fixed nonnegative h_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0e84485294ab9efdbb93f0387e41980e475cccfcb3b53c6f5fdd73e1ced99945",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A*c_01(k1*h_0)/(1+k2*h_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation acts on the response above a common baseline rather than necessarily on the full output.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All response curves converge to the same fitted c0. At fixed positive h_0, increasing h_1 also drives y toward that baseline.",
+          "regime": "Compare near-zero h_0 measurements across h_1 levels, then extend the h_1 sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bba3e408bb1e42b3660500b89de779c71efc2dd53c02def6f900cce6b35f40c3",
+  "started_at_utc": "2026-12-01T20:02:47.881450+00:00",
+  "ended_at_utc": "2026-12-01T20:04:17.674733+00:00"
+}

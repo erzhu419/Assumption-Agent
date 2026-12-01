@@ -1,0 +1,235 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "7ca7511502b8436f8b69353820396901",
+  "run_id": "3ba6cec44ad156a1",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7b77b75b720ba0294f93c6263c2566bcfd5b9f93f5fb395fd10409996e693ae1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3ba6cec44ad156a1_c0002_zgi1n82s",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7ca7511502b8436f8b69353820396901",
+      "attempt_uuid": "efbd255fa4eb4fdaae3ac75433a2dc58",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_04",
+      "base_theory_sha256": "7b77b75b720ba0294f93c6263c2566bcfd5b9f93f5fb395fd10409996e693ae1",
+      "request_sha256": "c672d67798bdc64efe16f2c15de0432bfdcd095acf671af29c58b71ad03cc47b",
+      "known_usage": {
+        "input_tokens": 16635,
+        "cached_input_tokens": 8448,
+        "output_tokens": 5611,
+        "scope1_v2_cost_units": 31475.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31475.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "30e297e4b44584176c8189ff0da27a3e4ecfd90b42d5d1bbfb9e5fc18879d701",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "30d9a0fda841b50e7e9872126590d6631e6130523437e5a64afb2d6aed3fb5cb",
+  "mode": "live",
+  "prompt_tokens": 16635,
+  "uncached_prompt_tokens": 8187,
+  "cached_tokens": 8448,
+  "completion_tokens": 5611,
+  "total_tokens": 22246,
+  "proxy_v1_u_025c_1o": 15910,
+  "proxy_v2_u_010c_4o": 31475,
+  "scope1_v2_cost_units": 31475.8,
+  "wall_ms": 158064.46,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 query gives the clearest evidence against direct transfer of a one-input donor: with v_a near 2.2, output rises from 7.44 to 11.00 as v_b rises from 1.64 to 3.19. The smaller v_b effect at low v_a suggests a gain rather than an additive shift. The first candidate tests that interaction with a single exponential. The joint candidate tests whether c_01 supplies the response shape in all three unresolved domains: modulated gain in dom_4 and negative gain on k_a and g_b in dom_2 and dom_3. Neither candidate changes the validated callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7b77b75b720ba0294f93c6263c2566bcfd5b9f93f5fb395fd10409996e693ae1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B*v_b)*(1 - exp(-k1*v_a)) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, v_b changes the amplitude of a saturating response to v_a, not its rate or its zero-input level.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different v_b converge to the same positive offset.",
+          "regime": "v_a approaches zero"
+        },
+        {
+          "expected_behavior": "Equal increments of v_b produce equal positive output increments, larger than at small v_a.",
+          "regime": "v_a held near 2.2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7b77b75b720ba0294f93c6263c2566bcfd5b9f93f5fb395fd10409996e693ae1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B*v_b)*c_01(k1*v_a) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 response follows c_01 on a rescaled v_a axis, with gain affine in v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the common offset and dividing by the fitted gain, all settings trace the same rescaled c_01 curve.",
+          "regime": "Sweep v_a at several fixed v_b settings"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "signed_gain_transfer"
+    },
+    {
+      "base_theory_sha256": "7b77b75b720ba0294f93c6263c2566bcfd5b9f93f5fb395fd10409996e693ae1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A*c_01(k1*k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, k_a drives a sign-reversed c_01 response from a negative baseline; k_b is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Output stays near the high-k_a query values without a systematic shift with k_b.",
+          "regime": "Hold k_a near 2.1 and vary k_b across its observed range"
+        },
+        {
+          "expected_behavior": "Output tends to a negative offset rather than zero.",
+          "regime": "k_a approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "signed_gain_transfer"
+    },
+    {
+      "base_theory_sha256": "7b77b75b720ba0294f93c6263c2566bcfd5b9f93f5fb395fd10409996e693ae1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A*c_01(k1*g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 points are consistent with a sign-reversed c_01 response to g_b without an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Output approaches zero from below, independently of g_a.",
+          "regime": "Reduce g_b from 0.12 toward zero at different g_a settings"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "signed_gain_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c672d67798bdc64efe16f2c15de0432bfdcd095acf671af29c58b71ad03cc47b",
+  "started_at_utc": "2026-12-01T19:58:22.894752+00:00",
+  "ended_at_utc": "2026-12-01T20:00:55.031574+00:00"
+}

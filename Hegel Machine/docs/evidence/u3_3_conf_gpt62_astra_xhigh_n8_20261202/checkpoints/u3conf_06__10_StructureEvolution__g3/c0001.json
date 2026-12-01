@@ -1,0 +1,243 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "46bd71e8f1534aa8a3a0d22eb02f4df0",
+  "run_id": "18c3100a6a9f4795",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "666db6a705164a79b9b86896ea2bff2ea5ac74c27970260e86e0a16fe3b5299b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_18c3100a6a9f4795_c0001_lm2p_bmw",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "46bd71e8f1534aa8a3a0d22eb02f4df0",
+      "attempt_uuid": "4e8c4efbbee4452db7f259a5734e57af",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_07",
+      "base_theory_sha256": "666db6a705164a79b9b86896ea2bff2ea5ac74c27970260e86e0a16fe3b5299b",
+      "request_sha256": "ee389dcd058d7b32fbef3e1e9a513791e5df44bf757088c92d4f0b1fde40948b",
+      "known_usage": {
+        "input_tokens": 20467,
+        "cached_input_tokens": 8448,
+        "output_tokens": 6065,
+        "scope1_v2_cost_units": 37123.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 37123.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b86439721eba57c5d49f094332fed68621ed25f317c603bb7724ee029bd50c6e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2464fd3820ac3b02472a9218f01d1097d48b2ca2d6c7089fbc71bf77f99250e4",
+  "mode": "live",
+  "prompt_tokens": 20467,
+  "uncached_prompt_tokens": 12019,
+  "cached_tokens": 8448,
+  "completion_tokens": 6065,
+  "total_tokens": 26532,
+  "proxy_v1_u_025c_1o": 20196,
+  "proxy_v2_u_010c_4o": 37123,
+  "scope1_v2_cost_units": 37123.8,
+  "wall_ms": 156695.89,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At v_a = 0.8 and v_b = 2 the response is less negative than at v_a = 0.45 and v_b = 0.3, despite the larger driver. This motivates testing a gain modifier, but the six rows do not measure its shape at fixed v_a. The dom_5 donor provides the simplest affine-gain test. The alternatives retain c_01 and test reciprocal attenuation, which predicts diminishing changes as v_b increases. A common offset can account for the near-zero first response without weakening the driver contrast at larger v_a. None of these alternatives requires revising a historical concept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "666db6a705164a79b9b86896ea2bff2ea5ac74c27970260e86e0a16fe3b5299b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "gen_c2_dom_5_44"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_5 mechanism transfers with v_a as the driver and v_b as the gain modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of v_b produce equal changes in y, as required by the donor's affine gain.",
+          "regime": "Sweep v_b at fixed positive v_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "666db6a705164a79b9b86896ea2bff2ea5ac74c27970260e86e0a16fe3b5299b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * v_a) / (1 + v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reciprocal gain attenuates a negative c_01 response without an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for every fixed v_b.",
+          "regime": "Take v_a toward zero."
+        },
+        {
+          "expected_behavior": "Changing v_b from zero to one halves the response magnitude.",
+          "regime": "Hold v_a fixed and positive."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "666db6a705164a79b9b86896ea2bff2ea5ac74c27970260e86e0a16fe3b5299b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * v_a) / (1 + v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reciprocal attenuation acts on the driver response but leaves a common baseline unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curves converge to the same fitted baseline c0 rather than retaining a v_b-dependent separation.",
+          "regime": "Take v_a toward zero at several v_b values."
+        },
+        {
+          "expected_behavior": "The difference in y between the two driver settings is half as large at v_b = 1 as at v_b = 0.",
+          "regime": "Repeat a contrast between two v_a values at two modifier levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "666db6a705164a79b9b86896ea2bff2ea5ac74c27970260e86e0a16fe3b5299b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * v_a) / (1 + k2 * v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The reciprocal gain has a domain-specific modifier scale shared across all v_a values.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The driver contrast falls to half its value at v_b = 0 when k2 * v_b = 1, regardless of which driver pair is used.",
+          "regime": "Sweep v_b for several pairs of distinct v_a settings."
+        },
+        {
+          "expected_behavior": "At fixed v_a, (y - c0) * (1 + k2 * v_b) is constant across modifier levels.",
+          "regime": "Test held-out v_b values using the fitted c0 and k2."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ee389dcd058d7b32fbef3e1e9a513791e5df44bf757088c92d4f0b1fde40948b",
+  "started_at_utc": "2026-12-01T20:10:55.475450+00:00",
+  "ended_at_utc": "2026-12-01T20:13:26.104475+00:00"
+}

@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "d1234d81d79c4cf5844204909fa13cca",
+  "run_id": "4797f971cca03f37",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "ff7bb36a0ff7ee4cc508bd16d78f8d4803e15fa7f01ef77a213f8c80205495c1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4797f971cca03f37_c0002_s1a02mbv",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d1234d81d79c4cf5844204909fa13cca",
+      "attempt_uuid": "08e61a233de3401090378fe152a54ce5",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_05",
+      "base_theory_sha256": "ff7bb36a0ff7ee4cc508bd16d78f8d4803e15fa7f01ef77a213f8c80205495c1",
+      "request_sha256": "e333ac8bb70e759ee58d79574eca0ccf70f7b6df70a20704b1b5a55afae9d4c9",
+      "known_usage": {
+        "input_tokens": 17828,
+        "cached_input_tokens": 0,
+        "output_tokens": 2619,
+        "scope1_v2_cost_units": 28304.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28304.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d329ac86ba413ae9ffa8dd590666a99555f68690f3b31f259968a699bd2d4f69",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2c7423354d2f1012260e2cfc6ad28d2450dca0aeb424126c0031c64f35323f06",
+  "mode": "live",
+  "prompt_tokens": 17828,
+  "uncached_prompt_tokens": 17828,
+  "cached_tokens": 0,
+  "completion_tokens": 2619,
+  "total_tokens": 20447,
+  "proxy_v1_u_025c_1o": 20447,
+  "proxy_v2_u_010c_4o": 28304,
+  "scope1_v2_cost_units": 28304.0,
+  "wall_ms": 66531.78,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Direct transfer is the simplest candidate: the dom_4 donor scores 0.0944 RMSE against a tolerance of 0.095. A stronger hypothesis follows from evaluating its fitted law at the six (w_q, w_r) pairs: the observed responses are nearly proportional to those predictions. The grouped candidate tests whether one driver scale and one gain slope suffice for both domains, with only the output scale differing. Neither candidate requires a w_p term or a revision to c_01.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ff7bb36a0ff7ee4cc508bd16d78f8d4803e15fa7f01ef77a213f8c80205495c1",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_39"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_4 law to dom_5: w_q takes the driver role of c_0, and w_r takes the amplitude-modulating role of c_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in w_r produce equal increments in y, regardless of w_p.",
+          "regime": "Fixed positive w_q within the observed range"
+        },
+        {
+          "expected_behavior": "The response approaches zero for every fixed w_r.",
+          "regime": "w_q approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ff7bb36a0ff7ee4cc508bd16d78f8d4803e15fa7f01ef77a213f8c80205495c1",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the two-input law into a c_01 driver response multiplied by a gain that is affine in the second input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of responses at the two gain settings is independent of the driver value.",
+          "regime": "Sweep the positive driver at two fixed gain settings in either domain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_response",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + k2 * __a1) * c_01(k1 * __a0)",
+        "parameter_names": [
+          "k1",
+          "k2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.1,
+            3.0
+          ],
+          "k2": [
+            0.0,
+            3.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_law"
+    },
+    {
+      "base_theory_sha256": "ff7bb36a0ff7ee4cc508bd16d78f8d4803e15fa7f01ef77a213f8c80205495c1",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_4_39"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_gain_response(c_0, c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Represent dom_4 with the shared gain law and a domain-specific output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope of y against c_1 approaches zero along with the response at c_1 = 0.",
+          "regime": "Decrease c_0 toward zero while varying c_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_law"
+    },
+    {
+      "base_theory_sha256": "ff7bb36a0ff7ee4cc508bd16d78f8d4803e15fa7f01ef77a213f8c80205495c1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * c_gain_response(w_q, w_r)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "At matched driver and gain settings, dom_5 differs from dom_4 only by a constant output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The dom_5 to dom_4 response ratio remains constant as either matched input varies.",
+          "regime": "Set w_q = c_0 and w_r = c_1 at several positive driver values in the overlapping ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_law"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e333ac8bb70e759ee58d79574eca0ccf70f7b6df70a20704b1b5a55afae9d4c9",
+  "started_at_utc": "2026-12-01T19:32:22.997334+00:00",
+  "ended_at_utc": "2026-12-01T19:33:27.267775+00:00"
+}

@@ -1,0 +1,159 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "0df6c0b8279646888221e69ada302f3d",
+  "run_id": "18c3100a6a9f4795",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "666db6a705164a79b9b86896ea2bff2ea5ac74c27970260e86e0a16fe3b5299b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_18c3100a6a9f4795_c0002_zh_c1y_e",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0df6c0b8279646888221e69ada302f3d",
+      "attempt_uuid": "762f3175030b4339826130b106b0ac4a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_07",
+      "base_theory_sha256": "666db6a705164a79b9b86896ea2bff2ea5ac74c27970260e86e0a16fe3b5299b",
+      "request_sha256": "23ac12eef47c7625cf8c6b4b89bea9417943864cee736ede60e84f6c6ab5bda7",
+      "known_usage": {
+        "input_tokens": 20807,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3729,
+        "scope1_v2_cost_units": 28119.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28119.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1647482b18e7279ef099b871d5acaadce558ecd0bfc991fef3fedf69507eb79e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2464fd3820ac3b02472a9218f01d1097d48b2ca2d6c7089fbc71bf77f99250e4",
+  "mode": "live",
+  "prompt_tokens": 20807,
+  "uncached_prompt_tokens": 12359,
+  "cached_tokens": 8448,
+  "completion_tokens": 3729,
+  "total_tokens": 24536,
+  "proxy_v1_u_025c_1o": 18200,
+  "proxy_v2_u_010c_4o": 28119,
+  "scope1_v2_cost_units": 28119.8,
+  "wall_ms": 141846.11,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The query gives y = 0.257 at v_a = 0.02, so a negative multiple of c_01 alone would miss the near-zero response. At larger v_a, the response is most negative when v_b is small. Both candidates retain a positive baseline and test reciprocal attenuation rather than transferring c_02's affine gain. The first fixes the attenuation scale; the second fits it without changing any historical caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "666db6a705164a79b9b86896ea2bff2ea5ac74c27970260e86e0a16fe3b5299b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * v_a) / (1 + v_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, v_a drives a negative c_01 response below a positive baseline, and 1 + v_b attenuates its magnitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same positive baseline c0.",
+          "regime": "v_a approaches zero at different fixed values of v_b"
+        },
+        {
+          "expected_behavior": "Raising v_b from 0 to 1 halves the distance from baseline.",
+          "regime": "Fixed positive v_a in the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "666db6a705164a79b9b86896ea2bff2ea5ac74c27970260e86e0a16fe3b5299b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * v_a) / (1 + k2 * v_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The attenuation is reciprocal, but dom_6 has its own v_b scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal distance 1 / (c0 - y) increases linearly with v_b.",
+          "regime": "Sweep v_b at fixed positive v_a in the observed range"
+        },
+        {
+          "expected_behavior": "Changing v_b changes the depth of the response minimum but not its location along v_a.",
+          "regime": "Sweep v_a through the turnover at two fixed values of v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "23ac12eef47c7625cf8c6b4b89bea9417943864cee736ede60e84f6c6ab5bda7",
+  "started_at_utc": "2026-12-01T20:13:27.235946+00:00",
+  "ended_at_utc": "2026-12-01T20:15:44.234483+00:00"
+}

@@ -1,0 +1,255 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "e3a9d42313144af2a4d3488d5b097f86",
+  "run_id": "e318f62a1b7b7701",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e318f62a1b7b7701_c0001_ovk24cry",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e3a9d42313144af2a4d3488d5b097f86",
+      "attempt_uuid": "aede6c2a89974a958192d38f1aee954f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "375d88c4038f00871926329ffb62f669274a7a9a4f79b273804c1294ecd8175c",
+      "known_usage": {
+        "input_tokens": 13526,
+        "cached_input_tokens": 0,
+        "output_tokens": 6380,
+        "scope1_v2_cost_units": 39046.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 39046.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "74c6c3c2ab25a9216ac716f0a2ba2deb1eb625daede7646f8796be399174818e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "277ecdf1a2b1a19d120cd4fc323fdf303d7c25711dc6a945577a4839159f1777",
+  "mode": "live",
+  "prompt_tokens": 13526,
+  "uncached_prompt_tokens": 13526,
+  "cached_tokens": 0,
+  "completion_tokens": 6380,
+  "total_tokens": 19906,
+  "proxy_v1_u_025c_1o": 19906,
+  "proxy_v2_u_010c_4o": 39046,
+  "scope1_v2_cost_units": 39046.0,
+  "wall_ms": 175282.37,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 query distinguishes turnover from monotone saturation: the response reaches about 1.95 earlier but falls to 1.66 near n_p = 2.23. The proposed operator explains that reversal smoothly and lets each domain fit its own rise and attenuation rates. The dom_0 low-end trend is consistent with a zero intercept. The negative low-q_n query values and the steep low-s_0 trend motivate fitted offsets in the other two domains. In dom_2, a decline beyond the measured range is a prediction, not an observation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by gradual attenuation can produce both the flattening seen in all three domains and the decline observed at large n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response above baseline has exactly one maximum; it then declines toward zero rather than remaining on a positive plateau.",
+          "regime": "Both inputs increase from zero in fixed positive proportion to one driver."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_turnover(k1 * n_p, k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          6.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, n_p drives both the initial rise from near zero and the decline in the extended-range query; no separate n_q term or regime switch is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At matched n_q, the response near n_p = 2.23 is lower than near 2.16, despite the positive slope at small n_p.",
+          "regime": "Upper end of the n_p query range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_turnover(k1 * q_n, k2 * q_n) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          6.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the same response shape acts on q_n with an additive baseline, allowing the negative low-q_n query values without attributing them to q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline independent of q_m and crosses zero as q_n increases.",
+          "regime": "Near q_n = 0, varying q_m independently."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_turnover(k1 * s_0, k2 * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          6.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, s_0 drives the rise and flattening over an additive baseline; the flattening is hypothesized to precede a maximum rather than a permanent plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Once s_0 exceeds log1p(k1/k2)/k1, further increases reduce the response at fixed s_1.",
+          "regime": "Extend s_0 past the fitted maximum."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "375d88c4038f00871926329ffb62f669274a7a9a4f79b273804c1294ecd8175c",
+  "started_at_utc": "2026-12-01T19:13:55.329464+00:00",
+  "ended_at_utc": "2026-12-01T19:16:45.216549+00:00"
+}

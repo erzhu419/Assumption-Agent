@@ -1,0 +1,236 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6cf1ebfe93924e0d9019fd751695b774",
+  "run_id": "e790f78134028beb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e790f78134028beb_c0001_ckrrub9_",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6cf1ebfe93924e0d9019fd751695b774",
+      "attempt_uuid": "98b17e8e09bb4ca8a98115fc963a807e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "619e3bd7217e9f67504418901a620f8c72bd9dbde88d1688db890e4203d46759",
+      "known_usage": {
+        "input_tokens": 10852,
+        "cached_input_tokens": 0,
+        "output_tokens": 5183,
+        "scope1_v2_cost_units": 31584.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31584.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6a55430e8185cc5950338772feff73bbd2957d51d4dca78d956155d92f27a68a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1e010cb0b6a0b7456f857a8ec38e0ed84f233b18b9ff3ded8183423ab7fad1f6",
+  "mode": "live",
+  "prompt_tokens": 10852,
+  "uncached_prompt_tokens": 10852,
+  "cached_tokens": 0,
+  "completion_tokens": 5183,
+  "total_tokens": 16035,
+  "proxy_v1_u_025c_1o": 16035,
+  "proxy_v2_u_010c_4o": 31584,
+  "scope1_v2_cost_units": 31584.0,
+  "wall_ms": 158996.8,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The average slope falls from about 3.1 across the first two inputs to about 0.28 across the last two. Nearby inputs give similar responses despite changes in r_w, so no r_w term is warranted yet. The low-input trend is consistent with a zero intercept, though zero was not measured. The two-parameter candidates distinguish a plateau from a peak: both can flatten over this range, and y/r_u declines almost exponentially. The remaining candidates test departures from those shapes without introducing a regime boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * r_u))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response approaches a plateau exponentially as r_u increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in r_u produce positive response increments that shrink by a constant factor.",
+          "regime": "Equally spaced r_u values extending above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * r_u * exp(-k * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response per unit of r_u decays exponentially; the observed flattening precedes a peak rather than a plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At equally spaced inputs, successive values of y/r_u have a constant ratio.",
+          "regime": "Positive r_u"
+        },
+        {
+          "expected_behavior": "The response decreases toward zero.",
+          "regime": "r_u above the fitted peak at 1/k"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * r_u)) + B * r_u",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating exponential contribution plus a linear contribution can account for the stronger flattening at high r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches B. If the fitted linear contribution is negative, the response eventually declines with nearly constant slope.",
+          "regime": "r_u large compared with 1/k"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * r_u / (1 + k1 * r_u + k2 * r_u ** 2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The reciprocal response per unit input, r_u/y, grows quadratically with r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The second differences of r_u/y are constant.",
+          "regime": "Equally spaced positive r_u values"
+        },
+        {
+          "expected_behavior": "The response falls inversely with r_u, so r_u times y approaches A/k2.",
+          "regime": "r_u large enough for the quadratic denominator term to dominate"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "619e3bd7217e9f67504418901a620f8c72bd9dbde88d1688db890e4203d46759",
+  "started_at_utc": "2026-12-01T19:04:00.706564+00:00",
+  "ended_at_utc": "2026-12-01T19:06:34.480328+00:00"
+}

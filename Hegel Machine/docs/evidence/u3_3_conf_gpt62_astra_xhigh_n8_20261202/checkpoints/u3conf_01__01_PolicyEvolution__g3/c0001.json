@@ -1,0 +1,255 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "0cde4a834b9545048cee680012894966",
+  "run_id": "58af8094c4d7f38f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_58af8094c4d7f38f_c0001_y_v4igly",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0cde4a834b9545048cee680012894966",
+      "attempt_uuid": "513acee4860a4474bd99e61816469102",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "d8c4298ca580fedb09f2de96afe0dd482c8c1bbc8dc033afaa562e2b8e47f61b",
+      "known_usage": {
+        "input_tokens": 18024,
+        "cached_input_tokens": 8448,
+        "output_tokens": 6828,
+        "scope1_v2_cost_units": 37732.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 37732.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bb7eb328c53dab5f3d49037bb8ce35087fe1526fa6dfbaab5c3b7b6399902b8a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7827b3279002d073a5e7e8df9ccc5d96441188c8ead2c432860b38ab47911c45",
+  "mode": "live",
+  "prompt_tokens": 18024,
+  "uncached_prompt_tokens": 9576,
+  "cached_tokens": 8448,
+  "completion_tokens": 6828,
+  "total_tokens": 24852,
+  "proxy_v1_u_025c_1o": 18516,
+  "proxy_v2_u_010c_4o": 37732,
+  "scope1_v2_cost_units": 37732.8,
+  "wall_ms": 210061.37,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_6 rows suggest attenuation at higher g_b, but both inputs vary, so they do not identify the baseline or tail. The first candidate tests a zero-baseline rational pulse. The alternative uses dom_0 to constrain the pulse shape: its response is near zero at n_p = 0.02, reaches about 1.95, then falls from 1.45 to 0.55 over n_p = 2.71 to 5.90 with an approximately constant log slope. The atomic candidate tests whether that exponential tail also describes dom_6 after rescaling and attenuation. Fixed-g_b sweeps near zero and beyond the current range would distinguish the two explanations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * g_a / ((1 + k1 * g_a)**2 * (1 + k2 * g_b))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "At fixed g_b, the dom_6 response rises from zero to a single maximum and then declines. Increasing g_b attenuates the response without moving the maximum.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at both g_b settings, with a smaller initial slope at the higher g_b.",
+          "regime": "Approach g_a = 0 at two fixed positive values of g_b."
+        },
+        {
+          "expected_behavior": "Both sweeps peak at g_a = 1/k1 and have tails proportional to 1/g_a.",
+          "regime": "Sweep g_a past its observed maximum at the same two g_b settings."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shared pulse shape can represent a response that initially rises linearly but ultimately decays exponentially.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both pulses peak at the same scaled input, log1p(1/r), and their late log slopes approach the same value, -r.",
+          "regime": "Compare positive pulses after input rescaling, baseline subtraction and amplitude normalization."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-r * __a0)",
+        "parameter_names": [
+          "r"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "r": [
+            0.03,
+            1.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_pulse(k1 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One pulse in n_p explains both the initial rise and the extended decline in dom_0 without a regime boundary or an n_q term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response changes with n_p but not systematically with n_q, and extrapolates to zero at n_p = 0.",
+          "regime": "Vary n_q independently at small fixed n_p."
+        },
+        {
+          "expected_behavior": "The response continues declining toward zero, with a nearly constant negative log slope.",
+          "regime": "Extend n_p beyond the historical upper limit of 5.90."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_pulse(k1 * g_a) / (1 + k2 * g_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, g_b attenuates the shared pulse above a domain-specific baseline rather than altering its rise or decay rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All curves approach the same baseline c0 at both ends; the late approach is exponential rather than proportional to 1/g_a.",
+          "regime": "Measure near g_a = 0 and at large g_a for several fixed g_b settings."
+        },
+        {
+          "expected_behavior": "Changing g_b rescales the height above c0 but leaves the peak location unchanged.",
+          "regime": "Repeat a g_a sweep through the peak at low and high g_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d8c4298ca580fedb09f2de96afe0dd482c8c1bbc8dc033afaa562e2b8e47f61b",
+  "started_at_utc": "2026-12-01T19:36:31.336852+00:00",
+  "ended_at_utc": "2026-12-01T19:39:54.583884+00:00"
+}

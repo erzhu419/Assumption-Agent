@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "f6ba97c261344e4196cf10e3f205aa93",
+  "run_id": "08e59aa12f3637d5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "926fe762cf5ee5ec50b32a9931ce278ff849eb8f79e0294de566c1696eb0f618",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_08e59aa12f3637d5_c0003_1lz63j3d",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f6ba97c261344e4196cf10e3f205aa93",
+      "attempt_uuid": "e300f6bc1405451e88ad996364fb3429",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_05",
+      "base_theory_sha256": "926fe762cf5ee5ec50b32a9931ce278ff849eb8f79e0294de566c1696eb0f618",
+      "request_sha256": "de4722e55cd00ff3343f2e6d9c6468d70888beee7baa4303d7cebf24f43f626b",
+      "known_usage": {
+        "input_tokens": 16335,
+        "cached_input_tokens": 0,
+        "output_tokens": 6367,
+        "scope1_v2_cost_units": 41803.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 41803.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3b5c4cb330a2a8b0851e69d1e6bdf001c6024ee548d474f4005d56bcfb20ea82",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d3c669c78d1a507f262b5907881632bd84f77eb588536f56e741ed511ea32d0",
+  "mode": "live",
+  "prompt_tokens": 16335,
+  "uncached_prompt_tokens": 16335,
+  "cached_tokens": 0,
+  "completion_tokens": 6367,
+  "total_tokens": 22702,
+  "proxy_v1_u_025c_1o": 22702,
+  "proxy_v2_u_010c_4o": 41803,
+  "scope1_v2_cost_units": 41803.0,
+  "wall_ms": 197404.54,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Direct transfer from dom_4 is the cheapest test. The dom_5 query at u_y = 2.17 is particularly informative, but its large response magnitude is not by itself evidence against a peak: u_z is also at its highest observed value. The alternative separates amplitude from shape and allows the late decay rate to differ from the rate suggested by the initial rise. Dom_0 independently supports testing that shape: its response rises from near zero to about 1.95, then falls to about 1.66 near n_p = 2.2. The compound candidate shares the pulse form, not fitted rates or offsets, and leaves the validated dom_4 fit unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "926fe762cf5ee5ec50b32a9931ce278ff849eb8f79e0294de566c1696eb0f618",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 law transfers with u_y as the pulse driver and u_z as the amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing u_z changes the depth of the response but not the u_y value at its minimum.",
+          "regime": "Sweep u_y at two fixed u_z levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "926fe762cf5ee5ec50b32a9931ce278ff849eb8f79e0294de566c1696eb0f618",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay gives a single pulse whose initial slope and late decay rate can be fitted separately.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The pulse rises from zero to one maximum and then decays toward zero without a second peak.",
+          "regime": "Both inputs increase in fixed positive proportion to the same driver."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay"
+    },
+    {
+      "base_theory_sha256": "926fe762cf5ee5ec50b32a9931ce278ff849eb8f79e0294de566c1696eb0f618",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_rise_decay(k1*n_p,k2*n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, n_p alone drives a positive pulse; the lower responses near n_p = 2.2 lie on its declining side.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly in n_p, with the same slope at different n_q.",
+          "regime": "Approach n_p = 0 from above."
+        },
+        {
+          "expected_behavior": "The response continues to fall rather than leveling off at a positive plateau.",
+          "regime": "Increase n_p beyond the active-query range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay"
+    },
+    {
+      "base_theory_sha256": "926fe762cf5ee5ec50b32a9931ce278ff849eb8f79e0294de566c1696eb0f618",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0+(A+B*u_z)*c_rise_decay(k1*u_y,k2*u_y)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, u_y drives the pulse and u_z scales its amplitude linearly. The pulse vanishes at zero driver, leaving a common baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference between outputs at two u_z levels tends to zero even though the output itself tends to c0.",
+          "regime": "Approach u_y = 0 at fixed u_z levels."
+        },
+        {
+          "expected_behavior": "The output returns toward c0 after its minimum. A large u_z deepens the excursion without delaying that return.",
+          "regime": "Sweep u_y through and beyond 2.17 at fixed u_z."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "de4722e55cd00ff3343f2e6d9c6468d70888beee7baa4303d7cebf24f43f626b",
+  "started_at_utc": "2026-12-01T19:26:52.933839+00:00",
+  "ended_at_utc": "2026-12-01T19:30:03.652738+00:00"
+}

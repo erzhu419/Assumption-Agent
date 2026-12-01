@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "f8fca45eef0941ce9e1274620f2dc189",
+  "run_id": "e64400e31fede7eb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "ca208ce27b46696952c255f57b40c78915bbd237e8437a10f595dc8ff7486787",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e64400e31fede7eb_c0003_131_q_bg",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f8fca45eef0941ce9e1274620f2dc189",
+      "attempt_uuid": "eab24e049d6844439a167d8026b1fdc6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_01",
+      "base_theory_sha256": "ca208ce27b46696952c255f57b40c78915bbd237e8437a10f595dc8ff7486787",
+      "request_sha256": "c555eef8f18a547677176970f38f05d346ea06d1553924dee6b1208925861685",
+      "known_usage": {
+        "input_tokens": 12223,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3612,
+        "scope1_v2_cost_units": 19067.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19067.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a20f9c400c65cad628514a242b51c4bd0c1d76be87d996165f5dd9501a01a5fb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c4b1707758522bcf525dd2fb5cf0f7af236a776fd8cc8f00b760b0859c71f8ff",
+  "mode": "live",
+  "prompt_tokens": 12223,
+  "uncached_prompt_tokens": 3775,
+  "cached_tokens": 8448,
+  "completion_tokens": 3612,
+  "total_tokens": 15835,
+  "proxy_v1_u_025c_1o": 9499,
+  "proxy_v2_u_010c_4o": 19067,
+  "scope1_v2_cost_units": 19067.8,
+  "wall_ms": 104730.0,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1, the response drops by about 0.37 as u_y rises from 0.054 to 0.129, but by only 0.06 as it rises from 1.013 to 1.080. This flattening, despite variation in u_x, motivates testing the dom_0 donor with reversed sign. The atomic alternative shares only the exponential component: it preserves the dom_0 law on both historical batches without assuming that dom_1 also needs a nonzero tail slope.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ca208ce27b46696952c255f57b40c78915bbd237e8437a10f595dc8ff7486787",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 response form transfers to dom_1 with u_y as the driver and a reversed response sign.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The predicted response becomes more negative, but the drop per unit increase in u_y gets smaller.",
+          "regime": "Increasing u_y across the observed range at fixed u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ca208ce27b46696952c255f57b40c78915bbd237e8437a10f595dc8ff7486787",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two domains can share a normalized exponential response without sharing its amplitude or rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For equal increments in scaled input, successive increments of the normalized response have a constant ratio.",
+          "regime": "Nonnegative scaled input, after removing any domain-specific linear contribution"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_response"
+    },
+    {
+      "base_theory_sha256": "ca208ce27b46696952c255f57b40c78915bbd237e8437a10f595dc8ff7486787",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exp_rise(k * u_y)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative amplitude on the shared response can explain dom_1 without an offset, a linear tail, or dependence on u_x.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with slope A*k, independently of u_x.",
+          "regime": "u_y approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches the fitted negative amplitude A rather than continuing to fall at a constant rate.",
+          "regime": "u_y well above the fitted scale 1/k"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_response"
+    },
+    {
+      "base_theory_sha256": "ca208ce27b46696952c255f57b40c78915bbd237e8437a10f595dc8ff7486787",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_rise(k * v_a) + B * v_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 law can use the same exponential component while retaining its fitted linear tail; this is algebraically identical to the existing mechanism for nonnegative v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope approaches B rather than necessarily approaching zero; after subtracting B*v_a, the response approaches A.",
+          "regime": "v_a well above the fitted scale 1/k"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c555eef8f18a547677176970f38f05d346ea06d1553924dee6b1208925861685",
+  "started_at_utc": "2026-12-01T19:25:54.268586+00:00",
+  "ended_at_utc": "2026-12-01T19:27:35.669795+00:00"
+}

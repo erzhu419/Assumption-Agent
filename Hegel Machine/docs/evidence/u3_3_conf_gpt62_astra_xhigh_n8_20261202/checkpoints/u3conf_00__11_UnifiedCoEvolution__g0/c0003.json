@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "697a1860fd074678b522474776f81694",
+  "run_id": "3ae40e60b8f31fd2",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "aa5b51b39de96e01d876d897f4727e530f4aac2480950a5b71c78be45e21d1c8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3ae40e60b8f31fd2_c0003_bp14j7fu",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "697a1860fd074678b522474776f81694",
+      "attempt_uuid": "54311b15a8dd459ebc611a753952bf03",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_01",
+      "base_theory_sha256": "aa5b51b39de96e01d876d897f4727e530f4aac2480950a5b71c78be45e21d1c8",
+      "request_sha256": "fbe97568b098404958774a6659b5c9aab48356341252eb8de1ba69d688e326f4",
+      "known_usage": {
+        "input_tokens": 12319,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3714,
+        "scope1_v2_cost_units": 19571.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19571.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4f9b385d93656e5eca5aa744ad010e629fe4087695139b3c1fdcdd0cfa3307c3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3f510137adf26a416695c53b3885afb6f81355a09dc727fd0602b2b044f2e846",
+  "mode": "live",
+  "prompt_tokens": 12319,
+  "uncached_prompt_tokens": 3871,
+  "cached_tokens": 8448,
+  "completion_tokens": 3714,
+  "total_tokens": 16033,
+  "proxy_v1_u_025c_1o": 9697,
+  "proxy_v2_u_010c_4o": 19571,
+  "scope1_v2_cost_units": 19571.8,
+  "wall_ms": 107611.97,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1, the slope against p_1 falls from about 6.3 over the first interval to about 1.1 over the last, while p_0 fluctuates. This warrants testing donor reuse first, but does not establish a shared tail. The alternative tests one plateau law with domain-specific scales and a baseline offset only in dom_1. The high-m_0 query is the historical check on removing the donor's linear term.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "aa5b51b39de96e01d876d897f4727e530f4aac2480950a5b71c78be45e21d1c8",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing dom_0 response transfers to dom_1: the rise with p_1 slows in both domains' observed response ranges.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred response should reproduce both the steep initial rise and the shallower final rise within the batch tolerance.",
+          "regime": "Observed p_1 range in dom_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "aa5b51b39de96e01d876d897f4727e530f4aac2480950a5b71c78be45e21d1c8",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shared exponential approach to a plateau can explain diminishing slopes without requiring the eventual downturn implied by the donor's negative linear term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments have a constant ratio below one within each domain.",
+          "regime": "Equal positive driver steps within a domain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_plateau"
+    },
+    {
+      "base_theory_sha256": "aa5b51b39de96e01d876d897f4727e530f4aac2480950a5b71c78be45e21d1c8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_rise(k1 * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, test the zero-baseline plateau law against both the initial rise and the three high-m_0 query responses.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response should continue increasing toward a finite plateau rather than turn downward.",
+          "regime": "m_0 above the historical query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_plateau"
+    },
+    {
+      "base_theory_sha256": "aa5b51b39de96e01d876d897f4727e530f4aac2480950a5b71c78be45e21d1c8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exp_rise(k1 * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the steep slope between the two smallest p_1 values extrapolates to a negative baseline. Allow an offset while retaining the shared response shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response should approach a negative intercept with little change as p_0 varies at fixed p_1.",
+          "regime": "p_1 near zero"
+        },
+        {
+          "expected_behavior": "The response should approach A + c0 from below.",
+          "regime": "p_1 above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_plateau"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fbe97568b098404958774a6659b5c9aab48356341252eb8de1ba69d688e326f4",
+  "started_at_utc": "2026-12-01T19:48:40.189496+00:00",
+  "ended_at_utc": "2026-12-01T19:50:24.327323+00:00"
+}

@@ -1,0 +1,231 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "1402f21e9eba4c3ea3e324602aaf0e41",
+  "run_id": "405db993eeab5a41",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "887ad0415ef4491de5dcc27909fb22b5e13577828165b4f233973bd4126d9d08",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_405db993eeab5a41_c0001_l6lefxqu",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1402f21e9eba4c3ea3e324602aaf0e41",
+      "attempt_uuid": "3944699fac60490083e97d1c528ace9a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_04",
+      "base_theory_sha256": "887ad0415ef4491de5dcc27909fb22b5e13577828165b4f233973bd4126d9d08",
+      "request_sha256": "9ab42de9d5e910a671e437110f2ad6634a32cea887708b650af0d5a7a3f6d5b4",
+      "known_usage": {
+        "input_tokens": 16270,
+        "cached_input_tokens": 0,
+        "output_tokens": 6239,
+        "scope1_v2_cost_units": 41226.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 41226.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1d58699825b841c110831ee3e0143dd7daf6f1136c3ded95eb0175a2cf412dba",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "06cde3e8e3050e961595289ab34b3d1dbfa78d4d2434f0b9d0068cdf6ab18254",
+  "mode": "live",
+  "prompt_tokens": 16270,
+  "uncached_prompt_tokens": 16270,
+  "cached_tokens": 0,
+  "completion_tokens": 6239,
+  "total_tokens": 22509,
+  "proxy_v1_u_025c_1o": 22509,
+  "proxy_v2_u_010c_4o": 41226,
+  "scope1_v2_cost_units": 41226.0,
+  "wall_ms": 205928.57,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near q_m = 0.96, y changes from 4.27 to 10.44 as q_n changes from 0.17 to 1.89. A unary donor misses this contrast, but dividing y by 1 + q_n reveals a smooth rise with diminishing slope in q_m. The first candidate tests that simple gain above a fitted baseline. The joint candidate frees the relative gain and tests the same established c_01 shape against the falling dom_2 and rising dom_3 responses, without changing either validated caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "887ad0415ef4491de5dcc27909fb22b5e13577828165b4f233973bd4126d9d08",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * (1 + q_n) * c_01(k1 * q_m)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, q_n multiplies the scaled c_01 response by 1 + q_n above a common baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio (y - c0)/(1 + q_n) is constant at fixed q_m.",
+          "regime": "Vary q_n at fixed positive q_m."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "887ad0415ef4491de5dcc27909fb22b5e13577828165b4f233973bd4126d9d08",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * q_n) * c_01(k1 * q_m)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, the baseline is independent of q_n, but the amplitude of the c_01 response is affine in q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Each unit increase in q_n changes y by B * c_01(k1 * q_m); this slope grows with q_m over the observed range.",
+          "regime": "Sweep q_n at several fixed values of q_m."
+        },
+        {
+          "expected_behavior": "Responses at different fixed q_n converge to the same c0.",
+          "regime": "Let q_m approach zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    },
+    {
+      "base_theory_sha256": "887ad0415ef4491de5dcc27909fb22b5e13577828165b4f233973bd4126d9d08",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(k1 * w_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sign-reversed, shifted c_01 response to w_p explains both dom_2 batches without a w_q term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed w_q, increasing w_p produces a smaller drop per unit w_p than it does near zero; changing w_q alone leaves y unchanged.",
+          "regime": "Compare matched measurements near w_p = 2 with measurements near zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    },
+    {
+      "base_theory_sha256": "887ad0415ef4491de5dcc27909fb22b5e13577828165b4f233973bd4126d9d08",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c0 + A * c_01(k1 * n_q)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 responses follow a shifted, positively scaled c_01 curve in n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of n_q produce successively smaller increases in y, with no shift when n_p alone changes.",
+          "regime": "Step n_q from 0.12 to 1.15 at two fixed values of n_p."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9ab42de9d5e910a671e437110f2ad6634a32cea887708b650af0d5a7a3f6d5b4",
+  "started_at_utc": "2026-12-01T19:12:12.999825+00:00",
+  "ended_at_utc": "2026-12-01T19:15:32.528618+00:00"
+}

@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "e2df67816e544c2c98374a8b89669858",
+  "run_id": "26c72b017673ee23",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_26c72b017673ee23_c0002_s1j0pf_q",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e2df67816e544c2c98374a8b89669858",
+      "attempt_uuid": "d2cd38807921492983f6f939f62a9cd4",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_05",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "74ee489c5a8e675b8568f28f17131db973fcab30202f68858ffbfb6844189237",
+      "known_usage": {
+        "input_tokens": 15582,
+        "cached_input_tokens": 8448,
+        "output_tokens": 5267,
+        "scope1_v2_cost_units": 29046.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29046.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c3424bdfcd5b4aad681a3ea67de3f315b3c03b5fce0ba1e7929358e68880edaf",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_04__00_Frozen__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2c7423354d2f1012260e2cfc6ad28d2450dca0aeb424126c0031c64f35323f06",
+  "mode": "live",
+  "prompt_tokens": 15582,
+  "uncached_prompt_tokens": 7134,
+  "cached_tokens": 8448,
+  "completion_tokens": 5267,
+  "total_tokens": 20849,
+  "proxy_v1_u_025c_1o": 14513,
+  "proxy_v2_u_010c_4o": 29046,
+  "scope1_v2_cost_units": 29046.8,
+  "wall_ms": 167356.34,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 active query gives the clearest evidence for saturation: responses change by less than 0.01 across the three high-v_a rows despite substantial variation in v_b. In dom_5, the response at w_q = 0.88 and w_r = 2 exceeds that at either larger dose with smaller w_r, so a monotone dose-only law misses the ordering. The proposed transaction tests whether dom_4 and dom_5 share the dom_0 rise shape with a plateau that depends on the second feature. Each domain fits its own rate and amplitude; no shared numerical calibration or assignment to the remaining domains is assumed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common response starts at zero and approaches a plateau exponentially. The plateau height can vary without changing the fraction reached at a given scaled dose.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed plateau height, each successive dose increment closes the same fraction of the remaining gap to the plateau.",
+          "regime": "Equal positive increments in scaled dose"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_plateau_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "__a1 * (1 - exp(-__a0))",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_plateau_response"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c_plateau_rise(k * v_a, A)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, v_a controls the approach to a constant plateau, accounting for both the initial rise and the nearly level active-query responses.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Further increases in v_a give small positive increments that shrink toward zero, independently of v_b.",
+          "regime": "v_a above the active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_plateau_response"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c_plateau_rise(k * c_0, A + B * c_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, c_0 controls the fraction of the plateau reached, while c_1 changes the plateau height linearly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response difference between the two c_1 values approaches zero as c_0 approaches zero and grows toward a constant as c_0 increases.",
+          "regime": "Sweep c_0 at two fixed values of c_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_plateau_response"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c_plateau_rise(k * w_q, A + B * w_r)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, w_q is the dose and w_r changes the plateau height rather than the dose scale. No w_p term or additive baseline is required.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of responses at the two doses stays constant across w_r, and changing w_p at fixed w_q and w_r has no systematic effect.",
+          "regime": "Repeat two positive w_q doses across several w_r values"
+        },
+        {
+          "expected_behavior": "Responses approach zero for every tested w_r rather than retaining a w_r-dependent offset.",
+          "regime": "w_q approaching zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_plateau_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "74ee489c5a8e675b8568f28f17131db973fcab30202f68858ffbfb6844189237",
+  "started_at_utc": "2026-12-01T19:14:09.080940+00:00",
+  "ended_at_utc": "2026-12-01T19:16:49.962137+00:00"
+}

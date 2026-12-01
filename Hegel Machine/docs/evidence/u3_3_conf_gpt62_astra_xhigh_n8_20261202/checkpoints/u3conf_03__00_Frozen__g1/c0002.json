@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "f32fff03a8d644d1b87ae04ed8977375",
+  "run_id": "f986a8fd5152dcbb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f986a8fd5152dcbb_c0002_coefw88i",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f32fff03a8d644d1b87ae04ed8977375",
+      "attempt_uuid": "da368e30c12645f4b3baf2cfa4bc6434",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_03",
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "request_sha256": "43d769a06c5088b7047aaa5bc9f7bb39b3aef9e7e8f6181a41784bb49cf36b15",
+      "known_usage": {
+        "input_tokens": 13754,
+        "cached_input_tokens": 0,
+        "output_tokens": 5575,
+        "scope1_v2_cost_units": 36054.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 36054.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "00f8fe11e73601f703274865df0b00d0d89d8049691ffacee67e08fbf45f775e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_03__00_Frozen__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "603847f4d8e097c1283e044ad3f423cf9a58fab7949ef3e113497f81202b8bb4",
+  "mode": "live",
+  "prompt_tokens": 13754,
+  "uncached_prompt_tokens": 13754,
+  "cached_tokens": 0,
+  "completion_tokens": 5575,
+  "total_tokens": 19329,
+  "proxy_v1_u_025c_1o": 19329,
+  "proxy_v2_u_010c_4o": 36054,
+  "scope1_v2_cost_units": 36054.0,
+  "wall_ms": 181047.12,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 donor matches the five dom_3 rows with RMSE 0.059487, below 0.075, so no new dom_3 expression is needed. The strongest constraint on the unresolved histories comes from dom_0: a monotone plateau cannot explain both the observed maximum of 1.929 and the subsequent decline to 1.672. A saturating gain minus a linear loss can explain both with one curve. Domain-specific scales let dom_1 test the same form without presuming it has already reached a peak. The atomic candidate tests both historical fits alongside donor reuse.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_2_2"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the dom_2 quadratic in dom_3, with f_1 taking the role of d_m. The donor match is within tolerance over the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from f_1 = 0.12 and has a much smaller slope near the upper end. At fixed f_1 it does not vary with f_0.",
+          "regime": "New dom_3 measurements within the sampled f_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "donor_and_history"
+    },
+    {
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether a saturating gain minus a loss proportional to the driver explains the two unresolved historical domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With positive gain and both inputs scaled from the same driver, the slope decreases continuously. A curve that initially rises can turn down once but cannot rise again.",
+          "regime": "Increasing nonnegative driver at fixed domain scales"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_net_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0) - __a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "donor_and_history"
+    },
+    {
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_net_rise(k1 * b_u, k2 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, the initial rise and the decline at high b_u are parts of one smooth response rather than separate regimes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately in proportion to b_u.",
+          "regime": "b_u approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response decreases as b_u increases, including when b_v is held fixed.",
+          "regime": "b_u between 2.24 and 2.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "donor_and_history"
+    },
+    {
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_net_rise(k1 * c_1, k2 * c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, c_1 drives the rising part of the same response family. The shorter observed range need not identify a downturn.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal positive steps in c_1 yield progressively smaller gains in y; changing c_0 at fixed c_1 has no effect.",
+          "regime": "c_1 varied across 0.09 to 1.09"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "donor_and_history"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "43d769a06c5088b7047aaa5bc9f7bb39b3aef9e7e8f6181a41784bb49cf36b15",
+  "started_at_utc": "2026-12-01T19:14:14.144097+00:00",
+  "ended_at_utc": "2026-12-01T19:17:09.789769+00:00"
+}

@@ -1,0 +1,192 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "3b8a5306b7674c868ef0d60da9bd557b",
+  "run_id": "9b702e0c95d1477c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9b702e0c95d1477c_c0001_24w55srx",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3b8a5306b7674c868ef0d60da9bd557b",
+      "attempt_uuid": "23750640986b4eadacbe6f16379e2b6e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "5c9cc19b8445229a09dc33214cef737176a40cc5c06ca358b176b78da4c7ed41",
+      "known_usage": {
+        "input_tokens": 10864,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1815,
+        "scope1_v2_cost_units": 10520.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10520.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "043215b081a0c3025775d50b6cfce0000c6d9aa64ea31de71533573811131681",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_06__00_Frozen__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "52736c91e3942e56427485928a5e33a34e517460bcb56f846d92bea71ab20397",
+  "mode": "live",
+  "prompt_tokens": 10864,
+  "uncached_prompt_tokens": 2416,
+  "cached_tokens": 8448,
+  "completion_tokens": 1815,
+  "total_tokens": 12679,
+  "proxy_v1_u_025c_1o": 6343,
+  "proxy_v2_u_010c_4o": 10520,
+  "scope1_v2_cost_units": 10520.8,
+  "wall_ms": 53576.45,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At q_m near 0.30, 0.58, 0.89 and 1.18, the response gains over roughly equal intervals shrink from 0.65 to 0.46 to 0.26. This favors testing exponential saturation first. The response stays smooth as q_n changes sign, so none of the candidates requires q_n. Measurements at larger q_m can distinguish exponential from algebraic saturation; measurements near zero can test the baseline directly.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * q_m))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "For equal increases in q_m, the response gains shrink by a constant factor. The response is zero at q_m = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope.",
+          "regime": "q_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "Successive response gains form a decreasing geometric sequence, independent of q_n.",
+          "regime": "Equally spaced q_m values extending beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * q_m / (1 + k1 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A competing zero-baseline law approaches its plateau algebraically rather than exponentially.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling q_m approximately halves the remaining gap to the plateau.",
+          "regime": "q_m much larger than 1/k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * q_m))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The exponential gain law holds, but its baseline is not required to be zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response approaches the fitted c0 for every q_n.",
+          "regime": "Measurements approaching q_m = 0"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A, with a constant fraction of the remaining gap closed per unit increase in q_m.",
+          "regime": "Increasing q_m beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5c9cc19b8445229a09dc33214cef737176a40cc5c06ca358b176b78da4c7ed41",
+  "started_at_utc": "2026-12-01T19:37:39.262934+00:00",
+  "ended_at_utc": "2026-12-01T19:38:31.687366+00:00"
+}

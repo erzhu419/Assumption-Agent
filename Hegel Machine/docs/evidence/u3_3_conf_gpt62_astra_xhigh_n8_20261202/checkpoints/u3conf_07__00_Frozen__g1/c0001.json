@@ -1,0 +1,246 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "65179de182d44ebeb1bb47a700b248bb",
+  "run_id": "dc10269368cc194c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_dc10269368cc194c_c0001_ra9daa6z",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "65179de182d44ebeb1bb47a700b248bb",
+      "attempt_uuid": "2b6b43fd8c5a47d294700e57ca23e922",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "183c0bc03ffd80bb32866464487f8b74bda19544c710c43be629d7b06f09c285",
+      "known_usage": {
+        "input_tokens": 13511,
+        "cached_input_tokens": 8448,
+        "output_tokens": 6832,
+        "scope1_v2_cost_units": 33235.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 33235.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b66beab58f861cd65d79b3e5417968913ef103723c0cdeb11fe5bb96defad92d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_07__00_Frozen__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "865676c6c8bac382390e28ef07b031e83ae3fef2914209e9fcf6dc712c625df8",
+  "mode": "live",
+  "prompt_tokens": 13511,
+  "uncached_prompt_tokens": 5063,
+  "cached_tokens": 8448,
+  "completion_tokens": 6832,
+  "total_tokens": 20343,
+  "proxy_v1_u_025c_1o": 14007,
+  "proxy_v2_u_010c_4o": 33235,
+  "scope1_v2_cost_units": 33235.8,
+  "wall_ms": 194528.3,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical queries distinguish turnover from simple saturation: dom_0 falls from 1.599 to 1.574 as r_u increases from 2.203 to 2.278, and dom_1 falls from 2.053 to 1.972 as w_q increases from 1.804 to 2.043. Dom_2 shows diminishing increments but no observed decline yet. The atomic candidate tests whether one turnover shape, with domain-specific driver and response scales, explains all three. Its clearest new test is a high-n_p sweep in dom_2.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating gain opposed by a steadily accumulating loss can explain both the initial rise and the later decline. In scaled driver units, the marginal gain decays exponentially while the marginal loss stays constant.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Each response has one maximum, at the same scaled driver value where exp(-__a0) equals d. Beyond it the slope is negative, rather than approaching zero from above.",
+          "regime": "Positive driver swept through and beyond the turnover in each domain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_net_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0) - d * __a0",
+        "parameter_names": [
+          "d"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "d": [
+            0.01,
+            0.5
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_net_rise(k1 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, r_u drives a response consistent with zero at the origin; the high-r_u query samples its declining side.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as r_u tends to zero and decreases as r_u increases near 2.2, regardless of r_w.",
+          "regime": "r_u near zero and near the high-driver query"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_net_rise(k1 * w_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, w_q drives the turnover. The negative response at w_q = 0.02 calls for a baseline offset rather than a dependence on w_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed w_p the response is lower at 2.04 than at 1.80; changing w_p at either fixed w_q does not reverse or shift the decline.",
+          "regime": "w_q between 1.80 and 2.04, with w_p varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_net_rise(k1 * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, the flattening with n_p is the approach to a maximum, not a permanent plateau. The steep rise from the two lowest observations suggests a negative baseline here as well.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at 2 is below that near 1.19, even with n_q held fixed. Continued rise or a sustained plateau would distinguish this domain from the proposed shared law.",
+          "regime": "Extend n_p from 1.19 to 2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "183c0bc03ffd80bb32866464487f8b74bda19544c710c43be629d7b06f09c285",
+  "started_at_utc": "2026-12-01T19:36:57.527998+00:00",
+  "ended_at_utc": "2026-12-01T19:40:05.241963+00:00"
+}

@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "ee3efa52f55149d6a02046fc300006b0",
+  "run_id": "6cdd8dd3db6474bb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6cdd8dd3db6474bb_c0002_sas36bxh",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ee3efa52f55149d6a02046fc300006b0",
+      "attempt_uuid": "14c496b1a1444a1b801b9291efd124ab",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "dca605083471d3fbc823951224fa07272f477a6c003ed7fd0d72bf91b4266aa3",
+      "known_usage": {
+        "input_tokens": 11213,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3622,
+        "scope1_v2_cost_units": 18097.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18097.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b50f419ac3c1777123cf7424af076dd03b95a36323a79b82c8aa7cdc7d2f6564",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7742a944f5a3df5589a65a0254d8d5e4f22d0ea24b0fcc71cb68cfff1d48db91",
+  "mode": "live",
+  "prompt_tokens": 11213,
+  "uncached_prompt_tokens": 2765,
+  "cached_tokens": 8448,
+  "completion_tokens": 3622,
+  "total_tokens": 14835,
+  "proxy_v1_u_025c_1o": 8499,
+  "proxy_v2_u_010c_4o": 18097,
+  "scope1_v2_cost_units": 18097.8,
+  "wall_ms": 109901.42,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across the 24 current rows, y rises with m_0 at a diminishing slope despite fluctuations in m_1. The three historical rows extend m_0 from about 1.97 to 2.27 while y rises only from 2.768 to 2.798. This favors one saturating law rather than a separate high-range branch. The low-end trend is consistent with a near-zero intercept but does not measure it directly. The alternatives test an offset and a changing rate of approach to the plateau separately.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gap to a plateau closes at a constant fractional rate in m_0, starting from zero response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The plateau gap shrinks by the same factor in each interval, regardless of m_1.",
+          "regime": "Equal increments of m_0 across the current and historical ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same exponential approach holds, but the response at zero need not vanish.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 at zero and A + c0 at large m_0.",
+          "regime": "Measurements near zero and beyond the historical upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0 - k2 * m_0 ** 2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The fractional rate at which the plateau gap closes may increase linearly with m_0 rather than remain constant.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If k2 is positive, successive equal increments of m_0 remove increasingly large fractions of the remaining gap to A.",
+          "regime": "Closely spaced measurements spanning the interval between the two batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dca605083471d3fbc823951224fa07272f477a6c003ed7fd0d72bf91b4266aa3",
+  "started_at_utc": "2026-12-01T19:28:08.637205+00:00",
+  "ended_at_utc": "2026-12-01T19:29:54.122467+00:00"
+}

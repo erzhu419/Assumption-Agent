@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "1ef1c19a64454f10a92f8919daae5283",
+  "run_id": "541e3df2f03a3b8a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "62582c127866be0c4a2d80a3e98e2b251b13cd722c620a07acd3246392b9a22d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_541e3df2f03a3b8a_c0002_gtsy6ynr",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1ef1c19a64454f10a92f8919daae5283",
+      "attempt_uuid": "a2086bff9c7f4dfe808e248e17746c09",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_02",
+      "base_theory_sha256": "62582c127866be0c4a2d80a3e98e2b251b13cd722c620a07acd3246392b9a22d",
+      "request_sha256": "4ba88ba3aae17aee01260579298924386dc7d8cbb979edf79132b2c72ee2e403",
+      "known_usage": {
+        "input_tokens": 14457,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2279,
+        "scope1_v2_cost_units": 15969.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15969.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d6b6ca02d4c5c3d33afd46a262fc3431e63b9edd45354cd2e0996cd2a8c6f56a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7179c22a63b712c90e65b250406fa43d6ad97afe23abd3e64cce91888b3ab905",
+  "mode": "live",
+  "prompt_tokens": 14457,
+  "uncached_prompt_tokens": 6009,
+  "cached_tokens": 8448,
+  "completion_tokens": 2279,
+  "total_tokens": 16736,
+  "proxy_v1_u_025c_1o": 10400,
+  "proxy_v2_u_010c_4o": 15969,
+  "scope1_v2_cost_units": 15969.8,
+  "wall_ms": 64888.91,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2 the observed slope with respect to w_p changes from about -4.5 at the low end to -0.38 between the two upper query points. This smooth flattening resembles dom_1, while the positive response at w_p = 0.021 indicates that dom_2 needs a different baseline. Test donor transfer first, then explicit scaling of the validated concept. The last candidate relaxes only the drift coefficient, so the upper query points can test that restriction without revising either historical domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "62582c127866be0c4a2d80a3e98e2b251b13cd722c620a07acd3246392b9a22d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_1_29"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the decreasing response in dom_1 transfers to dom_2, with w_p playing the role of r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to decrease but flattens: it is near -3.69 at w_p = 2.13 and near -3.75 at w_p = 2.28 despite the change in w_q.",
+          "regime": "Upper dom_2 query points"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "62582c127866be0c4a2d80a3e98e2b251b13cd722c620a07acd3246392b9a22d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established c_01 shape suffices if dom_2 has its own input scale, signed output scale, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response crosses zero between these inputs and approaches a positive baseline as w_p approaches zero.",
+          "regime": "w_p from 0.02 to 0.094"
+        },
+        {
+          "expected_behavior": "Changing w_q at fixed w_p leaves the response unchanged. The scales fitted to the main batch also predict the flattening at the upper query points without a separate slope adjustment.",
+          "regime": "w_p from 2.13 to 2.28"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "62582c127866be0c4a2d80a3e98e2b251b13cd722c620a07acd3246392b9a22d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * w_p) + B * w_p + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "As an alternative, dom_2 shares the exponential curvature of c_01 but requires an independently fitted linear drift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the fitted baseline and scaled c_01 response, the remaining signal is proportional to w_p with the same coefficient in both batches.",
+          "regime": "Main batch and extended dom_2 query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4ba88ba3aae17aee01260579298924386dc7d8cbb979edf79132b2c72ee2e403",
+  "started_at_utc": "2026-12-01T19:55:56.660117+00:00",
+  "ended_at_utc": "2026-12-01T19:56:59.164493+00:00"
+}

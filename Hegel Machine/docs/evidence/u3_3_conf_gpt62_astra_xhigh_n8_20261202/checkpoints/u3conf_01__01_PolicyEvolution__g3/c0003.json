@@ -1,0 +1,228 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "39397b32b3414a5b8e7e0fa3de48c985",
+  "run_id": "58af8094c4d7f38f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_09",
+  "step_index": 9,
+  "domain": "dom_7",
+  "base_theory_sha256": "00466f8fb159196400486b1203a22d65314dc55991a0d090a39de649eb6c3559",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_58af8094c4d7f38f_c0003_p0b0cxiz",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "39397b32b3414a5b8e7e0fa3de48c985",
+      "attempt_uuid": "84570499393b4cd682694d89d76b0834",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_09",
+      "base_theory_sha256": "00466f8fb159196400486b1203a22d65314dc55991a0d090a39de649eb6c3559",
+      "request_sha256": "a4e38c85ff7a1efbdcf93cfe593d2c84387520d63d76169f42e13f832a999b7e",
+      "known_usage": {
+        "input_tokens": 20399,
+        "cached_input_tokens": 8448,
+        "output_tokens": 5035,
+        "scope1_v2_cost_units": 32935.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32935.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "80a0702875f40e78992029a7b6260137b4d2834477ba7b359b3f27754c804304",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g3/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1fda4c7c5a31eddfc9500dc4dd252d6622dbb2795134cebf4e926e412f17cc45",
+  "mode": "live",
+  "prompt_tokens": 20399,
+  "uncached_prompt_tokens": 11951,
+  "cached_tokens": 8448,
+  "completion_tokens": 5035,
+  "total_tokens": 25434,
+  "proxy_v1_u_025c_1o": 19098,
+  "proxy_v2_u_010c_4o": 32935,
+  "scope1_v2_cost_units": 32935.8,
+  "wall_ms": 169333.17,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_7, crossings near 1.63 and 3.26 imply a half-period of about 1.63. The trough magnitude of about 2.17 then implies an origin slope near 4.18, consistent with the historical slope of 4.15. This favors a zero-centered sine over a regime split and gives no reason to merge dom_7 with dom_6. The offset candidate tests centering alone. The joint candidate also addresses dom_0: its nearly constant fractional decline at large n_p supports an exponential tail, while a saturating rise accounts for the near-zero measurements and the intervening peak.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "00466f8fb159196400486b1203a22d65314dc55991a0d090a39de649eb6c3559",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_3"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both dom_7 batches follow one sinusoid in v_a. The earlier linear slope is its slope at the origin, A*k1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response crosses zero with negative slope, approximately one half-period after the rising crossing near 3.26.",
+          "regime": "v_a near 4.9"
+        },
+        {
+          "expected_behavior": "Neither the phase nor the amplitude changes systematically.",
+          "regime": "Vary v_b at fixed v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "00466f8fb159196400486b1203a22d65314dc55991a0d090a39de649eb6c3559",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_3"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * v_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_7 oscillation may be centered on a constant baseline rather than exactly on zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response equals the midpoint of the neighboring maximum and minimum; each half-period reverses the displacement from that midpoint.",
+          "regime": "v_a at zero and at successive half-periods"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "00466f8fb159196400486b1203a22d65314dc55991a0d090a39de649eb6c3559",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_3"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the zero-centered dom_7 sinusoid while independently testing a repair of the unresolved dom_0 history.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A*k1, consistent with the earlier five-point batch.",
+          "regime": "v_a approaching zero"
+        },
+        {
+          "expected_behavior": "The response crosses from positive to negative without a change of regime.",
+          "regime": "v_a near 4.9"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "repair_7_and_0"
+    },
+    {
+      "base_theory_sha256": "00466f8fb159196400486b1203a22d65314dc55991a0d090a39de649eb6c3559",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          4.0
+        ],
+        "k2": [
+          0.05,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay explains the initial rise, single peak and positive tail in dom_0 without an n_q term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly with slope A*k1, independent of n_q.",
+          "regime": "Small positive n_p, including the active-query range"
+        },
+        {
+          "expected_behavior": "The response remains positive and decreases toward zero; its logarithmic slope approaches -k2.",
+          "regime": "n_p beyond the observed tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "repair_7_and_0"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a4e38c85ff7a1efbdcf93cfe593d2c84387520d63d76169f42e13f832a999b7e",
+  "started_at_utc": "2026-12-01T19:43:08.824559+00:00",
+  "ended_at_utc": "2026-12-01T19:45:51.233141+00:00"
+}

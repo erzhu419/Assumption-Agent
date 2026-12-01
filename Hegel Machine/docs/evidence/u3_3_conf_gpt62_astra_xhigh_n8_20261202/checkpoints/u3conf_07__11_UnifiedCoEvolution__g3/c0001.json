@@ -1,0 +1,250 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "df344cb4e27a48449151aeedb306b7d2",
+  "run_id": "d498c5109907f7ef",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "69e9aee16fd3b273f6bdfba3d216166dbaefe279aaf4d201a25e911c9a475293",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d498c5109907f7ef_c0001_lynanqjx",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "df344cb4e27a48449151aeedb306b7d2",
+      "attempt_uuid": "32438d6d075a458392bf9ff947af2dbc",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_07",
+      "base_theory_sha256": "69e9aee16fd3b273f6bdfba3d216166dbaefe279aaf4d201a25e911c9a475293",
+      "request_sha256": "87676fc565777c913f30af96559f12773c38a31c512b206eaeeeed32b00a7f44",
+      "known_usage": {
+        "input_tokens": 18424,
+        "cached_input_tokens": 8448,
+        "output_tokens": 11046,
+        "scope1_v2_cost_units": 55004.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 55004.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "85bde88b40638b455ec96496a7dedbe17dee03c8f09c162fe3beffd0200dadf9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0e120db11d34c6fde9ff383fe1f58aaa26bba3ad60042e8f07011815573a172e",
+  "mode": "live",
+  "prompt_tokens": 18424,
+  "uncached_prompt_tokens": 9976,
+  "cached_tokens": 8448,
+  "completion_tokens": 11046,
+  "total_tokens": 29470,
+  "proxy_v1_u_025c_1o": 23134,
+  "proxy_v2_u_010c_4o": 55004,
+  "scope1_v2_cost_units": 55004.8,
+  "wall_ms": 312009.65,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_6, the response becomes less negative as p_0 rises from 0.45 to 0.8 and again from 1.1 to 1.6; both reversals coincide with increases in p_1. A single-input donor pulse misses this pattern. The proposed test is whether multiplying the displacement from baseline by 1 + p_1 collapses all six rows onto one rescaled c_01 curve. The historical dom_4 and dom_5 data instead suggest increasing gain: for example, at nearly equal s_0 (0.194 and 0.204), the larger s_1 accompanies a response more than twice as large. The joint candidate tests affine gain in those two domains without imposing that gain law on dom_6 or revising the validated pulse.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "69e9aee16fd3b273f6bdfba3d216166dbaefe279aaf4d201a25e911c9a475293",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * p_0) / (1 + p_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, p_0 drives a negative pulse whose magnitude is attenuated by p_1. The baseline is outside the attenuation factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Doubling 1 + p_1 halves the displacement from c0 without moving the p_0 value at the trough.",
+          "regime": "Sweep p_0 at two fixed nonnegative p_1 levels."
+        },
+        {
+          "expected_behavior": "The curves approach the same baseline c0 at all p_1 levels.",
+          "regime": "Take p_0 toward zero."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_gain_transfer"
+    },
+    {
+      "base_theory_sha256": "69e9aee16fd3b273f6bdfba3d216166dbaefe279aaf4d201a25e911c9a475293",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A second input can change the amplitude of c_01 without changing the location of its peak. Test this as a reusable operator for dom_4 and dom_5.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference between gains is proportional to c_01 over the entire driver sweep, including its declining limb.",
+          "regime": "Compare two fixed values of the second input while sweeping the first."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + __a1) * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_gain_transfer"
+    },
+    {
+      "base_theory_sha256": "69e9aee16fd3b273f6bdfba3d216166dbaefe279aaf4d201a25e911c9a475293",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * c_gain_pulse(k1 * s_0, k2 * s_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, s_0 drives the pulse and s_1 increases its amplitude rather than adding a driver-independent offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increment shrinks toward zero at vanishing s_0; at fixed positive s_0 it is proportional to the s_1 increment.",
+          "regime": "Vary s_1 at low and intermediate s_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_gain_transfer"
+    },
+    {
+      "base_theory_sha256": "69e9aee16fd3b273f6bdfba3d216166dbaefe279aaf4d201a25e911c9a475293",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + A * c_gain_pulse(k1 * g_b, k2 * g_c)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, g_b drives the pulse and g_c controls its gain; g_a is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing g_c raises the peak without shifting it along g_b. Varying g_a alone leaves the response unchanged.",
+          "regime": "Sweep g_b at fixed g_c levels and repeat at another g_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_gain_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "87676fc565777c913f30af96559f12773c38a31c512b206eaeeeed32b00a7f44",
+  "started_at_utc": "2026-12-01T19:22:18.547935+00:00",
+  "ended_at_utc": "2026-12-01T19:27:19.519659+00:00"
+}

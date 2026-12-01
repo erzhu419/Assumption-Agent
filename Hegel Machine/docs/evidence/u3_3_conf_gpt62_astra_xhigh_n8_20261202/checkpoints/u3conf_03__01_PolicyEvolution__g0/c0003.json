@@ -1,0 +1,216 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "deabcc34fe444014ae030a685f01dbfb",
+  "run_id": "08a1823437c8fcdb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "24387c7199088bc690257cb191ebae011b07d1cd222886b8273926b12ba20fa1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_08a1823437c8fcdb_c0003_gjnpgo9m",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "deabcc34fe444014ae030a685f01dbfb",
+      "attempt_uuid": "401ea5b7a60d459c8a018f598d995cf0",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_01",
+      "base_theory_sha256": "24387c7199088bc690257cb191ebae011b07d1cd222886b8273926b12ba20fa1",
+      "request_sha256": "9a02c968dbb3880aefc52db85461e125cb46cc12897245779e495e465d81cd06",
+      "known_usage": {
+        "input_tokens": 12193,
+        "cached_input_tokens": 8448,
+        "output_tokens": 7522,
+        "scope1_v2_cost_units": 34677.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 34677.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3583ac9e4fbe3b16eb658aade6019ad616538d4cef60e464ca2a32b765636fe9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "749b224b9d821611030919d88307ef8ce0b730565514a5fa31b28a79b951ff4e",
+  "mode": "live",
+  "prompt_tokens": 12193,
+  "uncached_prompt_tokens": 3745,
+  "cached_tokens": 8448,
+  "completion_tokens": 7522,
+  "total_tokens": 19715,
+  "proxy_v1_u_025c_1o": 13379,
+  "proxy_v2_u_010c_4o": 34677,
+  "scope1_v2_cost_units": 34677.8,
+  "wall_ms": 227068.29,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises with c_1 but gains progressively less as c_1 increases; c_0 fluctuates throughout that rise. Near driver value 0.51, dom_1 gives 2.26 versus 1.49 in dom_0, suggesting a difference in scale. Direct donor reuse is the simplest test. The atomic alternative preserves the donor's exact functional form while allowing separate calibrations. Only dom_0 has an observed decline, so measurements beyond the predicted dom_1 peak would distinguish shared turnover from saturation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "24387c7199088bc690257cb191ebae011b07d1cd222886b8273926b12ba20fa1",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 rise is compatible with the rising portion of the dom_0 turnover law, with c_1 playing the role of b_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains unchanged within tolerance.",
+          "regime": "Vary c_0 at fixed c_1."
+        },
+        {
+          "expected_behavior": "The response reaches a maximum and then falls rather than approaching a positive plateau.",
+          "regime": "Extend c_1 beyond the fitted peak."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "24387c7199088bc690257cb191ebae011b07d1cd222886b8273926b12ba20fa1",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains can share one dimensionless turnover curve while fitting their input and output scales separately.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both curves peak at scaled input 1/3 and have the same normalized shape on either side.",
+          "regime": "Compare the domains after rescaling their inputs and outputs."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_quartic_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0/(1+__a0)**4",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_turnover"
+    },
+    {
+      "base_theory_sha256": "24387c7199088bc690257cb191ebae011b07d1cd222886b8273926b12ba20fa1",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_quartic_turnover(k*b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.001,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The scaled concept is an exact reparameterization of the validated dom_0 law, including its descending branch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases with b_u independently of b_v, including at the historical intervention points.",
+          "regime": "b_u above 1/(3*k)."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_turnover"
+    },
+    {
+      "base_theory_sha256": "24387c7199088bc690257cb191ebae011b07d1cd222886b8273926b12ba20fa1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_quartic_turnover(k*c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.001,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Local scales can account for the larger dom_1 response without changing the turnover shape or adding an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with slope A*k.",
+          "regime": "c_1 approaches zero from above."
+        },
+        {
+          "expected_behavior": "The slope changes from positive to negative at that input, regardless of c_0.",
+          "regime": "c_1 crosses 1/(3*k)."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "scaled_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9a02c968dbb3880aefc52db85461e125cb46cc12897245779e495e465d81cd06",
+  "started_at_utc": "2026-12-01T19:57:09.548651+00:00",
+  "ended_at_utc": "2026-12-01T20:00:48.318654+00:00"
+}

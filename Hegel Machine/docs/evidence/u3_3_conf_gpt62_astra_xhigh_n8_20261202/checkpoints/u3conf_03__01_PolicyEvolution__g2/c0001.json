@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "449c5934e5ca4f3a8a61ff06724a7810",
+  "run_id": "a94c3c1bb218d060",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a94c3c1bb218d060_c0001_q5882pml",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "449c5934e5ca4f3a8a61ff06724a7810",
+      "attempt_uuid": "6f4003e83b8c4014b8a0c1bae83c8091",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ddf05fa1338acc6eda55afa2acd10bbdf0d285843e79d21e83dc26850acdfb6a",
+      "known_usage": {
+        "input_tokens": 14741,
+        "cached_input_tokens": 8448,
+        "output_tokens": 9118,
+        "scope1_v2_cost_units": 43609.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 43609.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "41cc80338c707b51466dc58ae89f995db9c354fca4afbeffccdf74eef5583c8b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "99d0ed921329b405824dba3484807cd9bc8cedc1fdc93250a2b6bfa2712d8897",
+  "mode": "live",
+  "prompt_tokens": 14741,
+  "uncached_prompt_tokens": 6293,
+  "cached_tokens": 8448,
+  "completion_tokens": 9118,
+  "total_tokens": 23859,
+  "proxy_v1_u_025c_1o": 17523,
+  "proxy_v2_u_010c_4o": 43609,
+  "scope1_v2_cost_units": 43609.8,
+  "wall_ms": 262811.53,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near r_u = 0.91, increasing r_w from 0.15 to 0.71 accompanies a response increase from 3.50 to 4.82 despite little change in r_u. Yet the response is only 1.12 at r_u = 0.054 even with r_w = 1.64. This favors a gain that grows from near zero rather than a constant additive effect of r_w. The first candidate tests that interaction locally. The shared alternative also addresses dom_0, where the response reaches 1.93 but falls to 1.67\u20131.70 in the extended query. Its inverse-driver tail distinguishes it from exponential attenuation without requiring a regime boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*r_w)*r_u*exp(-k*r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, r_w changes the amplitude of a response that rises with r_u and then turns over; it does not change the baseline or the peak location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different r_w converge to c0.",
+          "regime": "r_u approaches zero"
+        },
+        {
+          "expected_behavior": "At fixed r_w with positive fitted amplitude, the response peaks at r_u = 1/k and subsequently decays toward c0 exponentially, apart from the linear r_u factor.",
+          "regime": "r_u extended beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single scaled response curve can account for both the turnover in dom_0 and the driver-dependent gain in dom_4.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curve peaks at scaled input z = 1 and gives equal responses at z and 1/z.",
+          "regime": "Positive scaled driver on opposite sides of the peak"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0/(1 + __a0 + __a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_turnover(s*b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The original rise and the lower active-query responses in dom_0 lie on opposite sides of one smooth b_u response, without a b_v term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response decreases with b_u near 2.3 and does not shift when only b_v changes.",
+          "regime": "Additional measurements around the extended b_u query"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*r_w)*c_turnover(s*r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4 the rational turnover acts on r_u, while r_w modulates its amplitude above a common baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to r_w is largest at r_u = 1/s and falls inversely with r_u far beyond the peak, rather than exponentially.",
+          "regime": "Sweeps of r_w at progressively larger r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ddf05fa1338acc6eda55afa2acd10bbdf0d285843e79d21e83dc26850acdfb6a",
+  "started_at_utc": "2026-12-01T20:06:21.488221+00:00",
+  "ended_at_utc": "2026-12-01T20:10:34.629348+00:00"
+}

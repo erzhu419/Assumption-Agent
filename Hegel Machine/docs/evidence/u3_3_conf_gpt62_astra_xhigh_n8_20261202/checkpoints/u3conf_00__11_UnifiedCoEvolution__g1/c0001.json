@@ -1,0 +1,221 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "99331903b58846fbbaf44342935fa7c5",
+  "run_id": "cac2cf29e59ee1e2",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7b77b75b720ba0294f93c6263c2566bcfd5b9f93f5fb395fd10409996e693ae1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cac2cf29e59ee1e2_c0001_xeb25f7r",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "99331903b58846fbbaf44342935fa7c5",
+      "attempt_uuid": "85f45558d3b64261be1a1d52823b985f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_02",
+      "base_theory_sha256": "7b77b75b720ba0294f93c6263c2566bcfd5b9f93f5fb395fd10409996e693ae1",
+      "request_sha256": "d3215d44b1e639ef5f1cf8d950aa0a8e84ad831d8b0a71e55e48fce83370799e",
+      "known_usage": {
+        "input_tokens": 14180,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2549,
+        "scope1_v2_cost_units": 16772.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16772.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9362e5f7e06868fc8653e322fd1da3ab1b1d668bee1cda490ea4a8972cfd9171",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2861e92c613603afee3759e6dd3f11a94ec87ff74152d59c17497ca584e2f231",
+  "mode": "live",
+  "prompt_tokens": 14180,
+  "uncached_prompt_tokens": 5732,
+  "cached_tokens": 8448,
+  "completion_tokens": 2549,
+  "total_tokens": 16729,
+  "proxy_v1_u_025c_1o": 10393,
+  "proxy_v2_u_010c_4o": 16772,
+  "scope1_v2_cost_units": 16772.8,
+  "wall_ms": 74609.6,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2 the slope against k_a weakens from about \u22124.1 in the first pair of rows to \u22121.0 in the last pair, despite fluctuations in k_b. Extrapolating the first pair to zero suggests a negative baseline. This supports testing the established c_01 shape with a reversed output scale and an offset before changing its input scale. The historical fits do not need revision. A pure exponential is a useful alternative because the observed flattening alone does not establish the eventual slope reversal predicted by the scaled concept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7b77b75b720ba0294f93c6263c2566bcfd5b9f93f5fb395fd10409996e693ae1",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_0_29"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 response shape transfers to dom_2 with k_a as its input and a reversed output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean response does not change with k_b.",
+          "regime": "Vary k_b at fixed k_a."
+        },
+        {
+          "expected_behavior": "Equal increases in k_a produce progressively smaller decreases in response.",
+          "regime": "Increase k_a across the observed interval."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7b77b75b720ba0294f93c6263c2566bcfd5b9f93f5fb395fd10409996e693ae1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An output scale and offset suffice to transfer c_01 without changing its input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline c0 rather than zero.",
+          "regime": "k_a approaches zero from above."
+        },
+        {
+          "expected_behavior": "After subtracting the baseline, the response is a constant negative multiple of c_01(k_a) throughout the interval.",
+          "regime": "Compare low, middle and high k_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7b77b75b720ba0294f93c6263c2566bcfd5b9f93f5fb395fd10409996e693ae1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One positive input scale adapts the curvature of c_01 to dom_2 while leaving the historical callers unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same fitted input scale predicts the rate of flattening in each band; no separate high-k_a adjustment is needed.",
+          "regime": "Withhold successive bands of k_a within the observed interval."
+        },
+        {
+          "expected_behavior": "With a negative output scale, the linear term in c_01 eventually reverses the decline rather than allowing a permanent plateau.",
+          "regime": "Extend k_a well beyond the observed interval."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7b77b75b720ba0294f93c6263c2566bcfd5b9f93f5fb395fd10409996e693ae1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-s * k_a))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential decay toward a finite plateau explains dom_2 without the linear tail of c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For equally spaced k_a values, the ratio of successive response decrements is constant.",
+          "regime": "Sample k_a on a uniform grid at fixed k_b."
+        },
+        {
+          "expected_behavior": "The response continues to decrease toward c0 + A and does not turn upward.",
+          "regime": "Extend k_a well beyond the observed interval."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d3215d44b1e639ef5f1cf8d950aa0a8e84ad831d8b0a71e55e48fce83370799e",
+  "started_at_utc": "2026-12-01T19:53:36.760086+00:00",
+  "ended_at_utc": "2026-12-01T19:54:47.833194+00:00"
+}

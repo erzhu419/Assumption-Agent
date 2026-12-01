@@ -1,0 +1,140 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "ce9883b24ea247aaa56004b2ff06725b",
+  "run_id": "c5d1aee94d574458",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "d336d06daac391b7b8c6a3cbf0ee8af950825f0cbc009da3b25bf04e768ed2df",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c5d1aee94d574458_c0002_t749xtzl",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ce9883b24ea247aaa56004b2ff06725b",
+      "attempt_uuid": "668be08fccdf4113ace77a6b3091bf3f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_02",
+      "base_theory_sha256": "d336d06daac391b7b8c6a3cbf0ee8af950825f0cbc009da3b25bf04e768ed2df",
+      "request_sha256": "9d15a14f9a45b1204f8a74051f723bec996c3e9ff8d19f1078d94eb54dba3ffe",
+      "known_usage": {
+        "input_tokens": 14508,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2963,
+        "scope1_v2_cost_units": 18756.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18756.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "53023f70fc888ef0723769f9e9751136f9aa870618a262377d726196e9cf7cb3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "865676c6c8bac382390e28ef07b031e83ae3fef2914209e9fcf6dc712c625df8",
+  "mode": "live",
+  "prompt_tokens": 14508,
+  "uncached_prompt_tokens": 6060,
+  "cached_tokens": 8448,
+  "completion_tokens": 2963,
+  "total_tokens": 17471,
+  "proxy_v1_u_025c_1o": 11135,
+  "proxy_v2_u_010c_4o": 18756,
+  "scope1_v2_cost_units": 18756.8,
+  "wall_ms": 89686.67,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response rises to 1.83 at n_p = 1.19, then falls to 1.54 at 2.13 and 1.47 at 2.28. That decline favors the established c_01 law over monotone saturation. Test donor unification first. The reported donor match is just outside tolerance, and the response is already negative at n_p = 0.02, so the second candidate fits the peak location, height, and baseline locally while preserving the shared curve shape and both earlier domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d336d06daac391b7b8c6a3cbf0ee8af950825f0cbc009da3b25bf04e768ed2df",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 rise-and-decay law transfers to dom_2 with n_p in the driver role.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has a single peak, with a lower value at 2.28 than at 1.19.",
+          "regime": "n_p from 1.19 to 2.28"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d336d06daac391b7b8c6a3cbf0ee8af950825f0cbc009da3b25bf04e768ed2df",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A dom_2 input scale, output gain, and baseline suffice without changing c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline rather than zero.",
+          "regime": "n_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response remains unchanged within measurement scatter.",
+          "regime": "n_q varied at fixed n_p"
+        },
+        {
+          "expected_behavior": "The response continues to decrease toward the same baseline as at zero.",
+          "regime": "n_p increasing beyond 2.28"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9d15a14f9a45b1204f8a74051f723bec996c3e9ff8d19f1078d94eb54dba3ffe",
+  "started_at_utc": "2026-12-01T19:50:45.922240+00:00",
+  "ended_at_utc": "2026-12-01T19:52:12.122333+00:00"
+}

@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "c41aeadbd0d64cf39ace4bb1812b5338",
+  "run_id": "9a502069508a70d5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "b34eb2a06d19f391622fafc371325c596bd3fee7cb3db0d634a8f994ff430477",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9a502069508a70d5_c0002_ult7xne6",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c41aeadbd0d64cf39ace4bb1812b5338",
+      "attempt_uuid": "4a4a59bdb2184380a6e460a094779d9d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_04",
+      "base_theory_sha256": "b34eb2a06d19f391622fafc371325c596bd3fee7cb3db0d634a8f994ff430477",
+      "request_sha256": "d490ffa17f78db82b24000b00a507d7d384d4096995cb259d8fd6451f3a73c0f",
+      "known_usage": {
+        "input_tokens": 16571,
+        "cached_input_tokens": 8448,
+        "output_tokens": 4319,
+        "scope1_v2_cost_units": 26243.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26243.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c2baf9b6151f4842d9cdcf0332e5e0832f1e4241c7f81fa1d2482ed6e5b397d3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d425d66138482089f32213c72326465deed1187ee91dbaff2e2a23d9ce5230e5",
+  "mode": "live",
+  "prompt_tokens": 16571,
+  "uncached_prompt_tokens": 8123,
+  "cached_tokens": 8448,
+  "completion_tokens": 4319,
+  "total_tokens": 20890,
+  "proxy_v1_u_025c_1o": 14554,
+  "proxy_v2_u_010c_4o": 26243,
+  "scope1_v2_cost_units": 26243.8,
+  "wall_ms": 110181.12,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near p_0 = 1.1, increasing p_1 from 0.55 to 1.61 accompanies a drop in y from \u22124.90 to \u22127.83. Yet the query at p_0 = 0.02 gives y = \u22120.91 despite p_1 = 2.93. This favors modulation of a response that vanishes at zero over a constant additive p_1 effect. The first candidate tests that interaction in dom_4. The joint candidate also tests the earlier debts: dom_2 shows a positive peak followed by decline, while dom_3 shows a negative trough. Both can use the established c_01 shape with their own calibrations, without changing either validated caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b34eb2a06d19f391622fafc371325c596bd3fee7cb3db0d634a8f994ff430477",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * p_1) * c_01(k1 * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, p_0 sets the response shape and p_1 changes its amplitude, not its baseline or peak location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope of y versus p_1 approaches zero, and all p_1 levels approach the same baseline.",
+          "regime": "p_0 approaching zero"
+        },
+        {
+          "expected_behavior": "Increasing p_1 deepens the response minimum without shifting its p_0 location.",
+          "regime": "p_0 sweeps at several fixed, observed p_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b34eb2a06d19f391622fafc371325c596bd3fee7cb3db0d634a8f994ff430477",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise and decline in dom_2 follow c_01 on s_0 with a domain-specific scale and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at s_0 near 2.25 is lower than at 2.10; varying s_1 at fixed s_0 does not change the predicted response.",
+          "regime": "High-s_0 query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "three_domain_transfer"
+    },
+    {
+      "base_theory_sha256": "b34eb2a06d19f391622fafc371325c596bd3fee7cb3db0d634a8f994ff430477",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * m_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shallow minimum in dom_3 is consistent with an inverted c_01 response driven by m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After the minimum, y rises toward its baseline rather than continuing downward. Changing m_0 at fixed m_1 does not shift the minimum.",
+          "regime": "An m_1 sweep extending beyond 1.15"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "three_domain_transfer"
+    },
+    {
+      "base_theory_sha256": "b34eb2a06d19f391622fafc371325c596bd3fee7cb3db0d634a8f994ff430477",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * p_1) * c_01(k1 * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_4 uses the same c_01 shape as the other domains but requires an amplitude that varies linearly with p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The change in y is proportional to the p_1 increment and is larger in magnitude near the response minimum than near p_0 = 0.",
+          "regime": "Matched p_1 increments at different fixed p_0 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "three_domain_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d490ffa17f78db82b24000b00a507d7d384d4096995cb259d8fd6451f3a73c0f",
+  "started_at_utc": "2026-12-01T19:15:32.762870+00:00",
+  "ended_at_utc": "2026-12-01T19:17:18.597365+00:00"
+}

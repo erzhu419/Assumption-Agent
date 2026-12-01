@@ -1,0 +1,240 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "4abda979169e45c1ada011d62e4b9325",
+  "run_id": "eea352f8cb835cbe",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_eea352f8cb835cbe_c0001_v2t33_bd",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4abda979169e45c1ada011d62e4b9325",
+      "attempt_uuid": "18dd75665e084020bef922fb663b4e98",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_04",
+      "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+      "request_sha256": "0f05ce01c2e978cc84b150e044ec66b53a195677e7abd572d9fe09e03f404b40",
+      "known_usage": {
+        "input_tokens": 15908,
+        "cached_input_tokens": 8448,
+        "output_tokens": 6688,
+        "scope1_v2_cost_units": 35056.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 35056.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ca348ce59e17fb0b32a3365ae0bdd6c856c19fabce2bf5235e8d5e0e45b07b4b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a184c8d8584b7c7ce4371ab7d66b097bed1fea2beff0fd75b4879f9085dd734",
+  "mode": "live",
+  "prompt_tokens": 15908,
+  "uncached_prompt_tokens": 7460,
+  "cached_tokens": 8448,
+  "completion_tokens": 6688,
+  "total_tokens": 22596,
+  "proxy_v1_u_025c_1o": 16260,
+  "proxy_v2_u_010c_4o": 35056,
+  "scope1_v2_cost_units": 35056.8,
+  "wall_ms": 195472.02,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "A direct one-driver transfer misses a clear dom_4 contrast: at u_x near 0.4, the output is \u22121.48 when u_y is 0.04 but \u22123.04 when u_y is 0.97, despite the latter row having smaller u_x. The first candidate tests whether u_y scales the amplitude of c_01 while leaving a common baseline. It uses the same established concept to explain the far-range recovery in dom_2 and the slowing rise in dom_3, without modifying either validated caller. The independent alternative relaxes only the rise-to-decay rate ratio in dom_4; measurements past the turnover would distinguish the two shapes.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(s * g_a)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, a negative output scale and a nonzero baseline turn c_01 into a trough driven by g_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a minimum and then becomes less negative, as in the extended-range query. The location of the minimum does not shift with g_b.",
+          "regime": "Sweep g_a from the original batch into the query range at fixed g_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_shape"
+    },
+    {
+      "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 observations sample the rising part of c_01 on a rescaled v_b axis, without requiring a baseline or a v_a term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for both signs of v_a.",
+          "regime": "Measure below the smallest observed v_b, toward zero."
+        },
+        {
+          "expected_behavior": "The rise eventually reverses rather than approaching a positive plateau.",
+          "regime": "Extend v_b past the fitted peak."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_shape"
+    },
+    {
+      "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * u_y) * c_01(s * u_x)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, u_x drives the shared curve while u_y changes its amplitude, not its baseline or peak location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference between responses at two u_y settings approaches zero; both approach the same fitted baseline.",
+          "regime": "Hold two distinct u_y settings fixed and reduce u_x toward zero."
+        },
+        {
+          "expected_behavior": "The output is affine and decreasing in u_y. Its slope is proportional to c_01(s * u_x), not constant across u_x.",
+          "regime": "Sweep u_y at several fixed positive u_x values in the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_shape"
+    },
+    {
+      "base_theory_sha256": "7d07cf20e8d9f7b752d250e050bf847d089de89d5bff729f5c74489dd9b5744a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * u_y) * (1 - exp(-k1 * u_x)) * exp(-k2 * u_x)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative for dom_4 retains amplitude modulation but allows the rise and decay rates to vary independently instead of fixing their ratio through c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves at different u_y settings turn at the same u_x and return toward a common baseline. The measured tail decay can be tested against the rate implied by the scaled c_01 fit.",
+          "regime": "Extend u_x beyond the turnover at two fixed u_y settings."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0f05ce01c2e978cc84b150e044ec66b53a195677e7abd572d9fe09e03f404b40",
+  "started_at_utc": "2026-12-01T19:44:30.177036+00:00",
+  "ended_at_utc": "2026-12-01T19:47:38.746898+00:00"
+}

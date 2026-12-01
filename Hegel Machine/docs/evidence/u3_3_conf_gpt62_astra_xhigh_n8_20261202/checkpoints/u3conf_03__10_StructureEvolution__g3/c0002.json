@@ -1,0 +1,262 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "c71a91e19a584b01bf7604df38be1a93",
+  "run_id": "1d4b5d52eeaf4e0a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "d052577a52ee9836aa9bc2ea3a486a853e450cab12d6bf1cc34fbccf335ce4cb",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1d4b5d52eeaf4e0a_c0002_nz7bez54",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c71a91e19a584b01bf7604df38be1a93",
+      "attempt_uuid": "80654f4cca2d49a5b06deac33a7a817e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_07",
+      "base_theory_sha256": "d052577a52ee9836aa9bc2ea3a486a853e450cab12d6bf1cc34fbccf335ce4cb",
+      "request_sha256": "c21563511c38eb37205730c2478a23b007d46482e2bd9c7d4a23b54202f710d6",
+      "known_usage": {
+        "input_tokens": 19628,
+        "cached_input_tokens": 8448,
+        "output_tokens": 7214,
+        "scope1_v2_cost_units": 40880.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 40880.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1ea7b9c974b5a1c7adbf2605d36d86f1ad921d0d673a7fe057f2f3b215d596a0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4741b374b651cbc7032c5ef43462eaeb7ac3f3c38649b65b0190d8cc08ef7e52",
+  "mode": "live",
+  "prompt_tokens": 19628,
+  "uncached_prompt_tokens": 11180,
+  "cached_tokens": 8448,
+  "completion_tokens": 7214,
+  "total_tokens": 26842,
+  "proxy_v1_u_025c_1o": 20506,
+  "proxy_v2_u_010c_4o": 40880,
+  "scope1_v2_cost_units": 40880.8,
+  "wall_ms": 190892.38,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly matched n_p (1.60 and 1.59), raising n_q from 1.20 to 3.65 moves y from \u22120.830 to \u22120.242. At low n_q, the response at n_p = 4.01 is less negative than at 2.40 despite the smaller n_q, consistent with recovery after a trough. A negative c_01 pulse with reciprocal attenuation explains both contrasts without transferring the affine gain of c_02. The offset allows the near-zero response at n_p = 0.15 to arise from cancellation rather than requiring a negligible pulse. All four candidates leave earlier domains unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d052577a52ee9836aa9bc2ea3a486a853e450cab12d6bf1cc34fbccf335ce4cb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(n_p) / (1 + n_q)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a negative copy of the c_01 pulse about a constant baseline, with amplitude divided by 1 + n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing n_q from 1 to 3 halves the distance below c0.",
+          "regime": "Fixed positive n_p"
+        },
+        {
+          "expected_behavior": "The response minimum occurs at the unscaled peak location of c_01, independent of n_q.",
+          "regime": "Sweep n_p at fixed n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d052577a52ee9836aa9bc2ea3a486a853e450cab12d6bf1cc34fbccf335ce4cb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * n_p) / (1 + n_q)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific scale on n_p shifts the pulse minimum while preserving the reciprocal attenuation by n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curves of (y - c0) * (1 + n_q) against n_p coincide and have the shape of c_01(k1 * n_p).",
+          "regime": "Repeat the n_p sweep at several n_q values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d052577a52ee9836aa9bc2ea3a486a853e450cab12d6bf1cc34fbccf335ce4cb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * n_p) / (1 + k2 * n_q)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ],
+        "k2": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The n_p pulse scale and the n_q level required to halve its amplitude are independently calibrated in dom_6.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing n_q from zero to 1/k2 halves the distance from c0 at every tested n_p.",
+          "regime": "Vary n_q on either side of the n_p pulse minimum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d052577a52ee9836aa9bc2ea3a486a853e450cab12d6bf1cc34fbccf335ce4cb",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p) / (1 + k3 * n_q)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          5.0
+        ],
+        "k2": [
+          0.05,
+          1.5
+        ],
+        "k3": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The pulse may have independent rise and decay rates in dom_6 rather than the fixed rate ratio inherited from c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The distance below c0 decays exponentially at rate k2 for every n_q, even if the early rise differs from a rescaled c_01 pulse.",
+          "regime": "Large n_p at fixed n_q"
+        },
+        {
+          "expected_behavior": "All n_q levels give the same baseline c0.",
+          "regime": "n_p = 0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c21563511c38eb37205730c2478a23b007d46482e2bd9c7d4a23b54202f710d6",
+  "started_at_utc": "2026-12-01T19:48:42.492701+00:00",
+  "ended_at_utc": "2026-12-01T19:51:46.402415+00:00"
+}

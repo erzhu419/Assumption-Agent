@@ -1,0 +1,181 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "5a0487170d234ce0b50248425f1a8e97",
+  "run_id": "fc30d26c17bba277",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "cefb7b5b0b52cd6cd4ef5bebc4d71d01a4f986e60eccf515fcbd6cc8d67f1adf",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fc30d26c17bba277_c0004_uk026wxv",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5a0487170d234ce0b50248425f1a8e97",
+      "attempt_uuid": "812b3c8902eb4c238344e3b4798575be",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_01",
+      "base_theory_sha256": "cefb7b5b0b52cd6cd4ef5bebc4d71d01a4f986e60eccf515fcbd6cc8d67f1adf",
+      "request_sha256": "e655412f9cd2838eefe253b31c693faad046e878c04ad34a86a7499af80bb872",
+      "known_usage": {
+        "input_tokens": 12638,
+        "cached_input_tokens": 0,
+        "output_tokens": 4283,
+        "scope1_v2_cost_units": 29770.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29770.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "93c98730ee885d6760c61ff833038f32698769dfc69c2679acddaa722832c81e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "12f1e2392737906c8e234a1b7f8d967fd042c90e9f79d82dc3066946cf0bfee3",
+  "mode": "live",
+  "prompt_tokens": 12638,
+  "uncached_prompt_tokens": 12638,
+  "cached_tokens": 0,
+  "completion_tokens": 4283,
+  "total_tokens": 16921,
+  "proxy_v1_u_025c_1o": 16921,
+  "proxy_v2_u_010c_4o": 29770,
+  "scope1_v2_cost_units": 29770.0,
+  "wall_ms": 118833.17,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1 the slope with respect to r_w changes from about \u22126.5 between the first two observations to about \u22120.2 between the two highest-r_w queries. The decline stays smooth despite changes in r_u. This flattening motivates testing the dom_0 donor first, but extrapolating the first dom_1 secant to zero gives a negative intercept rather than the donor's zero baseline. The independent candidates therefore allow a free baseline and test whether one constant relaxation rate explains both batches before adding a rate correction.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cefb7b5b0b52cd6cd4ef5bebc4d71d01a4f986e60eccf515fcbd6cc8d67f1adf",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing saturation law transfers to dom_1 with r_w as the driver and the response direction reversed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law should reproduce the shallow decline from the query at r_w near 1.82 to the query near 2.06 within the batch tolerance, despite the variation in r_u.",
+          "regime": "dom_1 active-query batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cefb7b5b0b52cd6cd4ef5bebc4d71d01a4f986e60eccf515fcbd6cc8d67f1adf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0+A*exp(-k*r_w)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response approaches a dom_1-specific plateau exponentially in r_w, without requiring a zero response at the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For equal increments in r_w, the remaining gap to c0 shrinks by the same fraction.",
+          "regime": "Positive r_w across both dom_1 batches"
+        },
+        {
+          "expected_behavior": "Changing r_u alone does not shift the predicted response.",
+          "regime": "Fixed r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cefb7b5b0b52cd6cd4ef5bebc4d71d01a4f986e60eccf515fcbd6cc8d67f1adf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0+A*exp(-k*r_w-q*r_w**2)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "q"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ],
+        "q": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If constant-rate relaxation misses the extended-range queries, the fractional rate of approach to the plateau may increase with r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If q is positive, an equal increment in r_w removes a larger fraction of the remaining plateau gap at high r_w than at low r_w. If q fits to zero, the simpler exponential suffices.",
+          "regime": "Low-r_w observations compared with the extended query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e655412f9cd2838eefe253b31c693faad046e878c04ad34a86a7499af80bb872",
+  "started_at_utc": "2026-12-01T19:08:37.666670+00:00",
+  "ended_at_utc": "2026-12-01T19:10:33.323364+00:00"
+}

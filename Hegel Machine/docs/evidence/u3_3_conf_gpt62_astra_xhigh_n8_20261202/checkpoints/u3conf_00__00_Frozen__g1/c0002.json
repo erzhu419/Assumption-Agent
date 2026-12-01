@@ -1,0 +1,238 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "600810047344403c92cb3bcba1f16c5d",
+  "run_id": "c7218dfeef6117d6",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c7218dfeef6117d6_c0002_7c791qtr",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "600810047344403c92cb3bcba1f16c5d",
+      "attempt_uuid": "afec70e9a8064383938513524d5c5af0",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_03",
+      "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+      "request_sha256": "64a23bc930cd37ffb51442b770e4161b8ec4241a70e2521a853f67befeb62869",
+      "known_usage": {
+        "input_tokens": 14149,
+        "cached_input_tokens": 8448,
+        "output_tokens": 4110,
+        "scope1_v2_cost_units": 22985.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22985.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ec9c435ce3822e0e21c1f9fd74363098a3b9368cd7e29d06b056b3e83f7a78ee",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_00__00_Frozen__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1570d0d4bd17601a9b72885006f4f35568207fa35491bd05b974060c9ef6a01f",
+  "mode": "live",
+  "prompt_tokens": 14149,
+  "uncached_prompt_tokens": 5701,
+  "cached_tokens": 8448,
+  "completion_tokens": 4110,
+  "total_tokens": 18259,
+  "proxy_v1_u_025c_1o": 11923,
+  "proxy_v2_u_010c_4o": 22985,
+  "scope1_v2_cost_units": 22985.8,
+  "wall_ms": 112718.92,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_3 the successive slope magnitudes are 4.69, 2.72, 1.52 and 0.89: they fall by nearly the same fraction over comparable driver increments. The dom_2 donor flattens too slowly. Even refitting its output scale and offset on g_b while retaining its denominator gives RMSE about 0.087, above 0.075. The proposed exponential instead tests that slope pattern and the plateaus in the unresolved dom_0 and dom_1 queries in one transaction, leaving the validated dom_2 law unchanged. Only dom_1 needs an offset: its observed response changes sign at positive driver values.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An equal increment in scaled driver removes a fixed fraction of the remaining distance to the plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response increments have a constant ratio below one in magnitude, independent of the starting driver value.",
+          "regime": "Equally spaced positive driver values within a domain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "exponential_saturation"
+    },
+    {
+      "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_exp_sat(k1 * g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The decrease toward a negative plateau follows g_b, without a baseline offset or a g_a term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero regardless of g_a.",
+          "regime": "g_b approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to decrease, but its slope magnitude decays exponentially.",
+          "regime": "g_b above 1.15"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "exponential_saturation"
+    },
+    {
+      "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_sat(k1 * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise with m_0 and the nearly flat high-m_0 query responses are two portions of the same saturation curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope.",
+          "regime": "m_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response rises only slightly with further increases in m_0 and does not change with m_1 at fixed m_0.",
+          "regime": "m_0 near and above 2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "exponential_saturation"
+    },
+    {
+      "base_theory_sha256": "6b66712b55843f41d5b2f02377af0ce558c556f3f064418c70b1ec09983c0b8f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exp_sat(k1 * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response increases with p_1 from a negative baseline toward a positive plateau. The offset allows the low-p_1 query and the high-p_1 queries to lie on one curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response crosses zero once, at the same p_1 for different p_0 values.",
+          "regime": "p_1 between 0.02 and 0.085"
+        },
+        {
+          "expected_behavior": "Further equal increments in p_1 produce progressively smaller positive gains.",
+          "regime": "p_1 above 2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "exponential_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "64a23bc930cd37ffb51442b770e4161b8ec4241a70e2521a853f67befeb62869",
+  "started_at_utc": "2026-12-01T19:12:43.459089+00:00",
+  "ended_at_utc": "2026-12-01T19:14:32.967769+00:00"
+}

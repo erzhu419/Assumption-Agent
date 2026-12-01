@@ -1,0 +1,161 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "66d71aedc3444c4d8babb8ea095239c5",
+  "run_id": "4881d10a77233816",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "a11d93643ab0b60cc4a140a6f27c2bb4aade6afa07524ec0bce012a26cc6c0b4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4881d10a77233816_c0002_0nqr6r8k",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "66d71aedc3444c4d8babb8ea095239c5",
+      "attempt_uuid": "c5d4ef50b4ec4936959d3bcd77bc7169",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_04",
+      "base_theory_sha256": "a11d93643ab0b60cc4a140a6f27c2bb4aade6afa07524ec0bce012a26cc6c0b4",
+      "request_sha256": "8e33e8c5beb1fee2981a894646d843760b8992e54ef227d8f256afa3a9c7e6ea",
+      "known_usage": {
+        "input_tokens": 16681,
+        "cached_input_tokens": 0,
+        "output_tokens": 3772,
+        "scope1_v2_cost_units": 31769.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31769.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d1bfc41b358e9463ffc80904572c80aa4d20a968637a5fea6197c11f989c623f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_03__11_UnifiedCoEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "99d0ed921329b405824dba3484807cd9bc8cedc1fdc93250a2b6bfa2712d8897",
+  "mode": "live",
+  "prompt_tokens": 16681,
+  "uncached_prompt_tokens": 16681,
+  "cached_tokens": 0,
+  "completion_tokens": 3772,
+  "total_tokens": 20453,
+  "proxy_v1_u_025c_1o": 20453,
+  "proxy_v2_u_010c_4o": 31769,
+  "scope1_v2_cost_units": 31769.0,
+  "wall_ms": 117917.89,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near r_u = 0.91, increasing r_w from 0.15 to 0.71 accompanies an output increase from 3.50 to 4.82 despite little change in r_u. A one-input donor would miss this contrast. Modulating the amplitude of c_01 lets the contrast shrink near zero, where the query gives an output of only 0.66 despite r_w above 2. The first candidate preserves the established rise-to-decay rate ratio; the second frees that ratio only in dom_4. Neither changes the four validated historical callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a11d93643ab0b60cc4a140a6f27c2bb4aade6afa07524ec0bce012a26cc6c0b4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * r_w) * c_01(s * r_u) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, r_w changes the amplitude of the established c_01 response to r_u, but not its peak location or baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different r_w converge to the same baseline c0.",
+          "regime": "r_u approaches zero at fixed r_w"
+        },
+        {
+          "expected_behavior": "Output is affine and increasing in r_w at fixed positive r_u. Curves traced against r_u peak at the same r_u for all observed r_w.",
+          "regime": "Independent sweeps of r_w and r_u over their observed ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a11d93643ab0b60cc4a140a6f27c2bb4aade6afa07524ec0bce012a26cc6c0b4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * r_w) * (1 - exp(-k1 * r_u)) * exp(-k2 * r_u) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The amplitude modulation is the same, but dom_4 may require rise and decay rates whose ratio differs from that in c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The output contrast between two fixed r_w levels starts at zero and grows approximately linearly with r_u.",
+          "regime": "Small positive r_u"
+        },
+        {
+          "expected_behavior": "After the rise saturates, the contrast between those same r_w levels decays exponentially at rate k2, regardless of the chosen levels.",
+          "regime": "Large r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8e33e8c5beb1fee2981a894646d843760b8992e54ef227d8f256afa3a9c7e6ea",
+  "started_at_utc": "2026-12-01T19:14:41.669755+00:00",
+  "ended_at_utc": "2026-12-01T19:16:35.266060+00:00"
+}

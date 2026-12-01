@@ -1,0 +1,205 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "ed0fa8c71c6b4cbeb0007c5fc087664a",
+  "run_id": "213352ce402a7dae",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "68d43a123954f1e36f9acd1e77df5d7b360c01f04d5892bc1db2098bad2faf0b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_213352ce402a7dae_c0001_q9l3ksg3",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ed0fa8c71c6b4cbeb0007c5fc087664a",
+      "attempt_uuid": "8b7a13715df54d1aa128eb8aa1c823e9",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_02",
+      "base_theory_sha256": "68d43a123954f1e36f9acd1e77df5d7b360c01f04d5892bc1db2098bad2faf0b",
+      "request_sha256": "02c9358b003c2bbaa6ed17940b88d806a33fca18da6895dc0d2c76413d859c09",
+      "known_usage": {
+        "input_tokens": 14176,
+        "cached_input_tokens": 0,
+        "output_tokens": 2971,
+        "scope1_v2_cost_units": 26060.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26060.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3e79a9d3c1d4f0a39013e70c7a7deb540d6d60be04b0ebba6380a5c03eedcf70",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2861e92c613603afee3759e6dd3f11a94ec87ff74152d59c17497ca584e2f231",
+  "mode": "live",
+  "prompt_tokens": 14176,
+  "uncached_prompt_tokens": 14176,
+  "cached_tokens": 0,
+  "completion_tokens": 2971,
+  "total_tokens": 17147,
+  "proxy_v1_u_025c_1o": 17147,
+  "proxy_v2_u_010c_4o": 26060,
+  "scope1_v2_cost_units": 26060.0,
+  "wall_ms": 89775.62,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The secant slope in k_a changes from about \u22124.1 on the first interval to \u22121.0 on the last, while k_b fluctuates without visible breaks in the trend. Extrapolating the first interval to zero suggests a negative baseline. This supports testing the validated c_01 shape with a reflected output and an offset before changing its curvature scale. The observed decline does not yet establish whether the response eventually turns upward or approaches a plateau, so a standalone exponential provides a distinct test without revising either historical domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "68d43a123954f1e36f9acd1e77df5d7b360c01f04d5892bc1db2098bad2faf0b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_0_29"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 donor transfers to dom_2 with k_a as its driver and a reversed output orientation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The aligned donor predicts a steep initial decrease that becomes shallower as k_a increases, without a k_b term.",
+          "regime": "Across the observed dom_2 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "68d43a123954f1e36f9acd1e77df5d7b360c01f04d5892bc1db2098bad2faf0b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative output scale and a baseline shift suffice; the input scale of c_01 need not change.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of the response change on the first interval to that on the second equals the corresponding ratio for unscaled-input c_01, regardless of output scale or baseline.",
+          "regime": "Any three distinct, increasing k_a values within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "68d43a123954f1e36f9acd1e77df5d7b360c01f04d5892bc1db2098bad2faf0b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same c_01 shape transfers with a dom_2-specific input scale as well as a reflected, shifted output.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The decline shallows and eventually reverses: a positive input scale preserves the concept's linear tail, and a negative output scale turns that tail upward.",
+          "regime": "Extending k_a beyond the observed upper end"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "68d43a123954f1e36f9acd1e77df5d7b360c01f04d5892bc1db2098bad2faf0b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * exp(-k1 * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset exponential explains the decline without the linear tail inherited from c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Successive response decrements shrink by a constant ratio. The response approaches c0 from above and never turns upward.",
+          "regime": "Equal positive increments of k_a extending beyond the measured range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "02c9358b003c2bbaa6ed17940b88d806a33fca18da6895dc0d2c76413d859c09",
+  "started_at_utc": "2026-12-01T19:12:28.103362+00:00",
+  "ended_at_utc": "2026-12-01T19:13:54.678149+00:00"
+}

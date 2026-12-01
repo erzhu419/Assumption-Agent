@@ -1,0 +1,221 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "f877479512fe41afa2cf196f87d783ca",
+  "run_id": "bfb75440e5efd22f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "2d8543763fdfe850d60a07608728dc3443bb8097f22e48b7d34cccd0115e1240",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bfb75440e5efd22f_c0003_qc33smfb",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f877479512fe41afa2cf196f87d783ca",
+      "attempt_uuid": "211595c2db034476a4311d71699d6666",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "2d8543763fdfe850d60a07608728dc3443bb8097f22e48b7d34cccd0115e1240",
+      "request_sha256": "a7770ec69a5b70a904c8d7db97bbfd0d7c4c1611e37885d5bc65a2bf0eba63b4",
+      "known_usage": {
+        "input_tokens": 12232,
+        "cached_input_tokens": 8448,
+        "output_tokens": 6740,
+        "scope1_v2_cost_units": 31588.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31588.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "52181021a2db8514a76dae26985d88b3f9b498a43c988b1b1cda0bdf512f5f86",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_01__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 12232,
+  "uncached_prompt_tokens": 3784,
+  "cached_tokens": 8448,
+  "completion_tokens": 6740,
+  "total_tokens": 18972,
+  "proxy_v1_u_025c_1o": 12636,
+  "proxy_v2_u_010c_4o": 31588,
+  "scope1_v2_cost_units": 31588.8,
+  "wall_ms": 236522.16,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises with q_n and turns down near q_n = 1 despite fluctuations in q_m. This resembles the dom_0 peak, but the low-input behavior distinguishes the domains: y/q_n rises from about 1.28 to 3.75 over the first two rows, whereas the donor's unshifted response per unit input decreases. Direct reuse is the simplest test. The atomic alternative tests whether a baseline and scale changes suffice without introducing a second shape law or sacrificing the historical dom_0 tail.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2d8543763fdfe850d60a07608728dc3443bb8097f22e48b7d34cccd0115e1240",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether q_n plays the donor's n_p role without an additional calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The unshifted donor law predicts a decreasing y/q_n. The observed rise in this ratio at the first few points is the strongest test against direct reuse.",
+          "regime": "Small positive q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2d8543763fdfe850d60a07608728dc3443bb8097f22e48b7d34cccd0115e1240",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use one attenuation kernel for both domains, with dom_0 fixing its input and output scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The kernel has a single maximum at input 1/(k*(h-1)); beyond it the response decreases toward zero.",
+          "regime": "Positive kernel input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_atten",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "g*__a0/(1+k*__a0)**h",
+        "parameter_names": [
+          "g",
+          "k",
+          "h"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "g": [
+            0.01,
+            30.0
+          ],
+          "h": [
+            1.01,
+            12.0
+          ],
+          "k": [
+            0.01,
+            4.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    },
+    {
+      "base_theory_sha256": "2d8543763fdfe850d60a07608728dc3443bb8097f22e48b7d34cccd0115e1240",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_atten(n_p)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Keep the verified dom_0 functional form as the reference curve, without adding a baseline or a dependence on n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The high-n_p observations remain on the declining side of the same curve that explains the initial rise.",
+          "regime": "Historical n_p extension above 2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    },
+    {
+      "base_theory_sha256": "2d8543763fdfe850d60a07608728dc3443bb8097f22e48b7d34cccd0115e1240",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_atten(s*q_n)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow dom_1 its own baseline, amplitude and input scale, but require the attenuation exponent to agree with dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 rather than being forced through zero. After baseline subtraction, (y-c0)/q_n should decrease.",
+          "regime": "Small positive q_n"
+        },
+        {
+          "expected_behavior": "The response should decline smoothly toward c0, with no second peak or systematic shift with q_m at fixed q_n.",
+          "regime": "Beyond the observed maximum near q_n = 1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a7770ec69a5b70a904c8d7db97bbfd0d7c4c1611e37885d5bc65a2bf0eba63b4",
+  "started_at_utc": "2026-12-01T19:51:53.912271+00:00",
+  "ended_at_utc": "2026-12-01T19:55:42.235099+00:00"
+}

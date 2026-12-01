@@ -1,0 +1,250 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "dcb0430db80e4512b765e53c4bc2b933",
+  "run_id": "650ca01cbf884386",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "62582c127866be0c4a2d80a3e98e2b251b13cd722c620a07acd3246392b9a22d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_650ca01cbf884386_c0002_p_rn9csm",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dcb0430db80e4512b765e53c4bc2b933",
+      "attempt_uuid": "65da92f765e94983983c954e64d2ad29",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "62582c127866be0c4a2d80a3e98e2b251b13cd722c620a07acd3246392b9a22d",
+      "request_sha256": "3d0417fd70071d22aeb2eff2c4af01c70d9dc87c4ce57d2e3db5594fa8d22d04",
+      "known_usage": {
+        "input_tokens": 18777,
+        "cached_input_tokens": 8448,
+        "output_tokens": 8680,
+        "scope1_v2_cost_units": 45893.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 45893.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c97c3128e1e431ae7dc47cec27aefdace191643dca24b686bfdc2c3efd8adb68",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 18777,
+  "uncached_prompt_tokens": 10329,
+  "cached_tokens": 8448,
+  "completion_tokens": 8680,
+  "total_tokens": 27457,
+  "proxy_v1_u_025c_1o": 21121,
+  "proxy_v2_u_010c_4o": 45893,
+  "scope1_v2_cost_units": 45893.8,
+  "wall_ms": 257927.91,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly matched m_0 (0.150 and 0.152), the response rises from 0.678 to 0.806 as m_1 falls from 1.60 to 0.85. A one-driver donor would miss this contrast. The first candidate retains the validated c_01 driver shape and tests reciprocal attenuation, with a baseline because the response is still 0.337 at m_0 = 0.02. The atomic alternative also addresses dom_4: at q_n near 3 the response is only 0.870 for q_m = 0.02 but reaches 18.300 for q_m = 2.084. It tests a shared multiplicative structure without assuming that the two domains have the same dependence on their second feature or changing either validated caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "62582c127866be0c4a2d80a3e98e2b251b13cd722c620a07acd3246392b9a22d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * m_0) / (1 + k * m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, m_1 attenuates the c_01 response to m_0 by a reciprocal gain, leaving the baseline unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses measured at different m_1 values converge to the same baseline c0.",
+          "regime": "m_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The ratio of responses above baseline at two m_1 settings is independent of m_0.",
+          "regime": "Repeat an m_1 contrast at several positive m_0 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "62582c127866be0c4a2d80a3e98e2b251b13cd722c620a07acd3246392b9a22d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_6 and dom_4 share a c_01 response multiplied by a gain. The gain, not the raw second feature, is the common input role.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing gain scales the response amplitude but does not move the driver value at which the response peaks.",
+          "regime": "Driver sweep at two fixed positive gains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * __a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "gain_test"
+    },
+    {
+      "base_theory_sha256": "62582c127866be0c4a2d80a3e98e2b251b13cd722c620a07acd3246392b9a22d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_gain(s * m_0, 1 / (1 + k * m_1))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_6 gain decreases reciprocally with m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal of the response above c0 is affine in m_1.",
+          "regime": "Sweep m_1 at fixed m_0 with nonzero response above baseline"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "gain_test"
+    },
+    {
+      "base_theory_sha256": "62582c127866be0c4a2d80a3e98e2b251b13cd722c620a07acd3246392b9a22d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * c_gain(s * q_m, 1 + k * q_n)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, q_n amplifies rather than attenuates the driver response; its effect is proportional to c_01 evaluated on scaled q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal q_n increments give equal response increments at each fixed q_m. Those increments vanish as q_m approaches zero.",
+          "regime": "Repeat a q_n sweep at small and moderate q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "gain_test"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3d0417fd70071d22aeb2eff2c4af01c70d9dc87c4ce57d2e3db5594fa8d22d04",
+  "started_at_utc": "2026-12-01T20:08:09.682146+00:00",
+  "ended_at_utc": "2026-12-01T20:12:17.921925+00:00"
+}

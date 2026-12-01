@@ -1,0 +1,211 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "c073d48ebffb448180949ab69196d853",
+  "run_id": "b6bac9111dddaeec",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "321e88d6a6b586caa83fc946f247d559c7ccaf3af6a783fc9d89dbec703a140a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b6bac9111dddaeec_c0003_di8anj06",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c073d48ebffb448180949ab69196d853",
+      "attempt_uuid": "7d4c93872dd0465d857408b43f2ac4ec",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_01",
+      "base_theory_sha256": "321e88d6a6b586caa83fc946f247d559c7ccaf3af6a783fc9d89dbec703a140a",
+      "request_sha256": "56a6b1d60dc0c7cdfdb469d038a8d328717e1f4f08dbee3b6b2c519050fda24c",
+      "known_usage": {
+        "input_tokens": 12230,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3901,
+        "scope1_v2_cost_units": 20230.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20230.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4946c691c18e876cba60ec5a333181cb24b8dc8b4929f738a44030d4a5efdcbc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3d50ef1f798fae071ea729e23dcb32debc4ebffea59d244490db1c5382404eec",
+  "mode": "live",
+  "prompt_tokens": 12230,
+  "uncached_prompt_tokens": 3782,
+  "cached_tokens": 8448,
+  "completion_tokens": 3901,
+  "total_tokens": 16131,
+  "proxy_v1_u_025c_1o": 9795,
+  "proxy_v2_u_010c_4o": 20230,
+  "scope1_v2_cost_units": 20230.8,
+  "wall_ms": 109067.09,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises with diminishing slope as w_q increases, despite fluctuations in w_p. This matches the rising portion of the dom_0 curve. The lowest dom_1 measurements extrapolate below zero, however, so amplitude scaling alone is unlikely to suffice. After testing direct reuse, the grouped candidate retains the historical attenuation law and shares its two shape parameters, allowing a baseline shift only where the data suggest one. Extending w_q through the dom_0 peak would test the shared shape more strongly than another measurement on the rising portion.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "321e88d6a6b586caa83fc946f247d559c7ccaf3af6a783fc9d89dbec703a140a",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test direct reuse of the dom_0 response shape with w_q as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The dom_1 response turns over rather than continuing to rise toward a plateau.",
+          "regime": "w_q extended beyond the fitted peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "321e88d6a6b586caa83fc946f247d559c7ccaf3af6a783fc9d89dbec703a140a",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shared attenuation law determines the shape and peak location, while response amplitude and baseline can differ by domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At matched driver values, the two responses remain affinely related, including through the peak at 1/(k1*(p-1)).",
+          "regime": "Overlapping positive driver ranges"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_drive",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0/(1+k1*__a0)**p",
+        "parameter_names": [
+          "k1",
+          "p"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.01,
+            4.0
+          ],
+          "p": [
+            1.01,
+            24.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    },
+    {
+      "base_theory_sha256": "321e88d6a6b586caa83fc946f247d559c7ccaf3af6a783fc9d89dbec703a140a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_attenuated_drive(r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The historical dom_0 curve is the zero-baseline instance of the shared law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with limiting slope A.",
+          "regime": "r_u approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    },
+    {
+      "base_theory_sha256": "321e88d6a6b586caa83fc946f247d559c7ccaf3af6a783fc9d89dbec703a140a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_attenuated_drive(w_q)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 curve follows the same driver dependence with its own amplitude and a negative baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls below zero and approaches c0, independent of w_p.",
+          "regime": "w_q approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks at the same driver value as in dom_0 and then declines.",
+          "regime": "w_q extended across the dom_0 turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "56a6b1d60dc0c7cdfdb469d038a8d328717e1f4f08dbee3b6b2c519050fda24c",
+  "started_at_utc": "2026-12-01T20:00:59.541410+00:00",
+  "ended_at_utc": "2026-12-01T20:02:45.077591+00:00"
+}

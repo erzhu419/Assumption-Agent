@@ -1,0 +1,224 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "95a0c8e031f54e46a270bacedb2ff938",
+  "run_id": "f9c81dcef4a5d0a9",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "709f8689ba92ad30190c8b4531a42a58dffd4de7e1197a88fcfebe3471c179e4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f9c81dcef4a5d0a9_c0004_eowqveib",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "95a0c8e031f54e46a270bacedb2ff938",
+      "attempt_uuid": "62bc9c28cd1b49ea84c199985b9ec007",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_01",
+      "base_theory_sha256": "709f8689ba92ad30190c8b4531a42a58dffd4de7e1197a88fcfebe3471c179e4",
+      "request_sha256": "97b26ddeb863a4fc84c9701f2253eb490773c20f0ae3160380862f0dae89e455",
+      "known_usage": {
+        "input_tokens": 12587,
+        "cached_input_tokens": 8448,
+        "output_tokens": 6166,
+        "scope1_v2_cost_units": 29647.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29647.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "aa42a520abc56932a3e668605fbfa62ee553e4f47df18ace6db747802ccbc0a1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3d50ef1f798fae071ea729e23dcb32debc4ebffea59d244490db1c5382404eec",
+  "mode": "live",
+  "prompt_tokens": 12587,
+  "uncached_prompt_tokens": 4139,
+  "cached_tokens": 8448,
+  "completion_tokens": 6166,
+  "total_tokens": 18753,
+  "proxy_v1_u_025c_1o": 12417,
+  "proxy_v2_u_010c_4o": 29647,
+  "scope1_v2_cost_units": 29647.8,
+  "wall_ms": 187109.83,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 main batch alone suggests saturation, but the query distinguishes a plateau from a turnover: the response drops from 2.053 at w_q = 1.804 to 1.972 at 2.043. The donor already captures a similar turnover. The strongest evidence against unadjusted reuse is at the opposite end: dom_1 reaches \u22120.200 at w_q = 0.02, whereas the fitted donor rises from zero. The second candidate therefore preserves the donor law and tests whether the same shape with a domain-specific amplitude, rates, and baseline explains all dom_1 rows.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "709f8689ba92ad30190c8b4531a42a58dffd4de7e1197a88fcfebe3471c179e4",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test direct reuse: the rise and turnover in w_q resemble the response to r_u in the donor domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "An unshifted donor response approaches zero from above. The negative observation at w_q = 0.02 tests whether direct reuse can meet tolerance without a baseline adjustment.",
+          "regime": "Near-zero w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "709f8689ba92ad30190c8b4531a42a58dffd4de7e1197a88fcfebe3471c179e4",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may share a saturating gain multiplied by exponential attenuation, with the rates and output calibration fitted by each caller.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The kernel starts at zero, has one interior maximum, and then decays toward zero.",
+          "regime": "Both inputs proportional to the same nonnegative driver with positive rates"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_transient",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1-exp(-__a0))*exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_transient"
+    },
+    {
+      "base_theory_sha256": "709f8689ba92ad30190c8b4531a42a58dffd4de7e1197a88fcfebe3471c179e4",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_transient(k*r_u,s*r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ],
+        "s": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The donor needs no new term: calling the shared kernel preserves its existing response family exactly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains on the declining branch and is lower at the largest queried r_u, irrespective of r_w.",
+          "regime": "Historical query at r_u between 2.20 and 2.28"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_transient"
+    },
+    {
+      "base_theory_sha256": "709f8689ba92ad30190c8b4531a42a58dffd4de7e1197a88fcfebe3471c179e4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A*c_transient(k*w_q,s*w_q)+c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ],
+        "s": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1 the same transient rises from a negative baseline. A single curve in w_q can explain both the initial rise and the decline in the active query without a w_p term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is negative close to zero and crosses zero before w_q reaches 0.07. Varying w_p at fixed w_q does not shift the crossing.",
+          "regime": "Low w_q"
+        },
+        {
+          "expected_behavior": "The response peaks between these driver values and then falls smoothly, placing the query at w_q near 2.04 below the one near 1.80.",
+          "regime": "Between the end of the main batch at w_q near 1.07 and the query at w_q near 1.80, then beyond"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_transient"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "97b26ddeb863a4fc84c9701f2253eb490773c20f0ae3160380862f0dae89e455",
+  "started_at_utc": "2026-12-01T19:45:56.050190+00:00",
+  "ended_at_utc": "2026-12-01T19:48:57.368928+00:00"
+}

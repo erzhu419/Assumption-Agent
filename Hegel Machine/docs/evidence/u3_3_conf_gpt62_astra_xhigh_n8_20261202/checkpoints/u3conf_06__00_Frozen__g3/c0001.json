@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "2267a76f60e04ec29c30d1a659da4cca",
+  "run_id": "7eba9a6f18ada5a2",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7eba9a6f18ada5a2_c0001_yhe5zfxc",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2267a76f60e04ec29c30d1a659da4cca",
+      "attempt_uuid": "5e5091db6b52439788c4f7bc3313d52d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "adb95900b6a4678e8d1b761094997b901adce120cf4e39a67e2eadc7612b08bc",
+      "known_usage": {
+        "input_tokens": 17546,
+        "cached_input_tokens": 8448,
+        "output_tokens": 10592,
+        "scope1_v2_cost_units": 52310.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 52310.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b9eb6beb7b75d3636c1cf4cd00efe40908fa248f3fecc8167e1445d53b246071",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_06__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2464fd3820ac3b02472a9218f01d1097d48b2ca2d6c7089fbc71bf77f99250e4",
+  "mode": "live",
+  "prompt_tokens": 17546,
+  "uncached_prompt_tokens": 9098,
+  "cached_tokens": 8448,
+  "completion_tokens": 10592,
+  "total_tokens": 28138,
+  "proxy_v1_u_025c_1o": 21802,
+  "proxy_v2_u_010c_4o": 52310,
+  "scope1_v2_cost_units": 52310.8,
+  "wall_ms": 325693.36,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_6 rows do not vary either input in isolation. An additive model is therefore a useful first test against multiplicative attenuation. The latter also addresses the dom_0 history: the response is near zero at q_m = 0.02, peaks around 2.6, then declines through 5.86. Driving saturation and attenuation with the same feature predicts that turnover without a threshold. In dom_6, repeating a v_b step near zero v_a would distinguish the candidates: only the multiplicative model predicts that the step loses its effect.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * exp(-k1 * v_a) + B * log1p(v_b)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, v_a lowers the response toward a plateau, while v_b raises it by an additive logarithmic term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The change in response from the v_b step is the same at both v_a values.",
+          "regime": "Repeat the same v_b step at low and high v_a."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to saturation multiplied by an attenuation factor can describe either a modulated plateau or a peak, depending on which input controls attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same attenuation increment reduces the output by the same fraction at each first-input value.",
+          "regime": "Increase the attenuation input while holding the first input fixed and positive."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "attenuated_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_attenuated_rise(k1 * q_m, k2 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, q_m drives both the initial rise and its slower attenuation; no branch change or q_n term is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope, independently of q_n.",
+          "regime": "Approach q_m = 0 at different q_n values."
+        },
+        {
+          "expected_behavior": "After a single peak the response continues to decline, remaining positive rather than settling at a positive plateau.",
+          "regime": "Extend q_m beyond the observed peak."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "attenuated_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_attenuated_rise(k1 * v_a, k2 * v_b)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, v_a drives a negative excursion from a common baseline, and v_b attenuates its magnitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curves converge to c0; the effect of v_b vanishes at zero v_a.",
+          "regime": "Reduce v_a toward zero at two distinct v_b values."
+        },
+        {
+          "expected_behavior": "The higher v_b produces the less negative excursion, with a constant ratio of baseline-subtracted responses across positive v_a.",
+          "regime": "Sweep positive v_a at two fixed v_b values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "attenuated_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "adb95900b6a4678e8d1b761094997b901adce120cf4e39a67e2eadc7612b08bc",
+  "started_at_utc": "2026-12-01T19:57:56.736142+00:00",
+  "ended_at_utc": "2026-12-01T20:03:10.571842+00:00"
+}

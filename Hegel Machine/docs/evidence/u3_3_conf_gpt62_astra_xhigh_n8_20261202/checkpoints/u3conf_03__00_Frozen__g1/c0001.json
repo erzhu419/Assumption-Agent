@@ -1,0 +1,262 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "869b549ff049435e86011a86fc851887",
+  "run_id": "f986a8fd5152dcbb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f986a8fd5152dcbb_c0001__z5uow18",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "869b549ff049435e86011a86fc851887",
+      "attempt_uuid": "7ec6785cbb36403396e67b0205dc0853",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "49c5ef7f09bdcaab49bbcc5c437a98011a3d2058f6bea669a8b3af1bf6ee19a5",
+      "known_usage": {
+        "input_tokens": 13075,
+        "cached_input_tokens": 8448,
+        "output_tokens": 7044,
+        "scope1_v2_cost_units": 33647.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 33647.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4a6a9670d49b9887dff69c1e37ac8b1a378ca33f7c70f1ab452bf71857a46f4c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_03__00_Frozen__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a520594f5d14a04b1fa821e2663347603a9fbc1d516bb5864853d44a12e97763",
+  "mode": "live",
+  "prompt_tokens": 13075,
+  "uncached_prompt_tokens": 4627,
+  "cached_tokens": 8448,
+  "completion_tokens": 7044,
+  "total_tokens": 20119,
+  "proxy_v1_u_025c_1o": 13783,
+  "proxy_v2_u_010c_4o": 33647,
+  "scope1_v2_cost_units": 33647.8,
+  "wall_ms": 212192.36,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 active query distinguishes a turnover from simple saturation: the response falls from 1.699 to 1.672 as b_u increases from 2.24 to 2.32. Dom_2 shows a smaller decline after d_m reaches 1.05. A shared rise-and-attenuation law explains why a narrower range, such as that observed in dom_1, could show only flattening growth. The low-driver values support a zero intercept in dom_0 and dom_1, but extrapolate to a positive intercept in dom_2.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation can produce both the initial growth and the later decline without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response above baseline has exactly one maximum, then decays toward zero.",
+          "regime": "Both inputs increase from zero at positive rates proportional to the same driver."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_attenuated_rise(k1 * b_u, k2 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The ordinary and active-query observations in dom_0 sample opposite sides of one peak in b_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to fall as b_u increases, even with b_v held fixed.",
+          "regime": "b_u near and above the active-query range of 2.24 to 2.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_attenuated_rise(k1 * c_1, k2 * c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The flattening rise in dom_1 is consistent with the rising side of the same response, driven by c_1 rather than c_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with the same initial slope across c_0 values.",
+          "regime": "c_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The slope becomes negative rather than remaining positive on approach to a plateau.",
+          "regime": "c_1 exceeds the fitted peak location log1p(k1 / k2) / k1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_attenuated_rise(k1 * d_m, k2 * d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.001,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2 the pulse adds to a nonzero baseline and turns over near d_m = 1.05.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the positive fitted baseline c0, not zero.",
+          "regime": "d_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response decreases toward c0 as d_m increases; changing d_n at fixed d_m does not shift the peak.",
+          "regime": "d_m beyond the observed maximum-response region"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "49c5ef7f09bdcaab49bbcc5c437a98011a3d2058f6bea669a8b3af1bf6ee19a5",
+  "started_at_utc": "2026-12-01T19:10:49.199520+00:00",
+  "ended_at_utc": "2026-12-01T19:14:13.885881+00:00"
+}

@@ -1,0 +1,257 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "220de69e01e1465895ab56c3ceabf6bd",
+  "run_id": "650ca01cbf884386",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "62582c127866be0c4a2d80a3e98e2b251b13cd722c620a07acd3246392b9a22d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_650ca01cbf884386_c0001_bq7fg5mo",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "220de69e01e1465895ab56c3ceabf6bd",
+      "attempt_uuid": "cc384b7ab199401eac2039dd958346c7",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "62582c127866be0c4a2d80a3e98e2b251b13cd722c620a07acd3246392b9a22d",
+      "request_sha256": "23e248791e92ae70a285b008171ff392c3c482b96175fab53fea0768c4f0e6d8",
+      "known_usage": {
+        "input_tokens": 18435,
+        "cached_input_tokens": 18432,
+        "output_tokens": 10845,
+        "scope1_v2_cost_units": 45226.2
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 45226.2,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "18bcf17e568c4324df159526b3eabe9a79dc1da6e7570c8328d6d6b697c8d6a9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 18435,
+  "uncached_prompt_tokens": 3,
+  "cached_tokens": 18432,
+  "completion_tokens": 10845,
+  "total_tokens": 29280,
+  "proxy_v1_u_025c_1o": 15456,
+  "proxy_v2_u_010c_4o": 45226,
+  "scope1_v2_cost_units": 45226.2,
+  "wall_ms": 301137.55,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_6, y falls from 1.891 to 1.472 as m_0 rises from 0.45 to 0.8 and m_1 rises from 0.3 to 2.0. A second fall accompanies the increase from (1.1, 0.7) to (1.6, 1.2). These reversals argue against transferring a one-driver node unchanged. Reciprocal attenuation preserves the established c_01 response while allowing both reversals. A sweep of m_1 near zero m_0 distinguishes a zero, constant, or attenuated background. The joint candidate also tests dom_4, where nearby q_m values show larger responses at higher q_n: it shares the driver response without imposing the same sign or form of modulation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "62582c127866be0c4a2d80a3e98e2b251b13cd722c620a07acd3246392b9a22d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * m_0) / (1 + k * m_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          4.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, m_1 attenuates the response to m_0 by a reciprocal factor, with no response at zero drive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at every fixed m_1.",
+          "regime": "m_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The ratio of responses at two m_1 levels is independent of m_0.",
+          "regime": "Vary m_1 at several positive m_0 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "62582c127866be0c4a2d80a3e98e2b251b13cd722c620a07acd3246392b9a22d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * m_0) / (1 + k * m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          4.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, m_1 attenuates the driven response but leaves a constant background unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements at different m_1 levels converge to the same fitted background c0.",
+          "regime": "m_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The reciprocal of y - c0 is affine in m_1.",
+          "regime": "Hold m_0 fixed where the driven response is nonzero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "62582c127866be0c4a2d80a3e98e2b251b13cd722c620a07acd3246392b9a22d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(c0 + A * c_01(s * m_0)) / (1 + k * m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          4.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An alternative for dom_6 is that m_1 attenuates the entire signal, including its background.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The intercept is c0 / (1 + k * m_1), rather than a common background.",
+          "regime": "Sweep m_1 at zero m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "gain_comparison"
+    },
+    {
+      "base_theory_sha256": "62582c127866be0c4a2d80a3e98e2b251b13cd722c620a07acd3246392b9a22d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * c_01(s * q_m) * (1 + k * q_n)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          4.0
+        ],
+        "k": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, q_n amplifies the driven component. Its effect should therefore be weak near zero q_m and strong where the response to q_m is large.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in q_n, with slope A * k * c_01(s * q_m).",
+          "regime": "Sweep q_n at fixed q_m"
+        },
+        {
+          "expected_behavior": "The response tends to c0 even at the elevated q_n levels sampled by the active query.",
+          "regime": "q_m approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "gain_comparison"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "23e248791e92ae70a285b008171ff392c3c482b96175fab53fea0768c4f0e6d8",
+  "started_at_utc": "2026-12-01T20:03:19.703951+00:00",
+  "ended_at_utc": "2026-12-01T20:08:08.841954+00:00"
+}

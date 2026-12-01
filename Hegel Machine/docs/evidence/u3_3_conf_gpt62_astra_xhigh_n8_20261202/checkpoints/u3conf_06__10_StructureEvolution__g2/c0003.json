@@ -1,0 +1,220 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "a38c17ac8f1440b5a64c61aac36ad392",
+  "run_id": "b5501cc890df6c66",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "5f04a604f30a7f145ee0d25447c435a8aca48ba2bc1d9aa163dd6a895ed07811",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b5501cc890df6c66_c0003_02xkcvkw",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a38c17ac8f1440b5a64c61aac36ad392",
+      "attempt_uuid": "0d54a50dbf9d4c449919a5eb7767a735",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_05",
+      "base_theory_sha256": "5f04a604f30a7f145ee0d25447c435a8aca48ba2bc1d9aa163dd6a895ed07811",
+      "request_sha256": "1d3c0092d47f6ffaee9547f2791d3db5315f03f7f23c99e6c9cdb028c7ee2b18",
+      "known_usage": {
+        "input_tokens": 18594,
+        "cached_input_tokens": 8448,
+        "output_tokens": 3642,
+        "scope1_v2_cost_units": 25558.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25558.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d7f0391a2e8bf3bdb23d3735594e6880832c02259867ccc114f99c71aa240ad2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b1bf5a1c24824c8bd8e5ce00cb2b9946fcba9942a8768542ab8ebd25028289d0",
+  "mode": "live",
+  "prompt_tokens": 18594,
+  "uncached_prompt_tokens": 10146,
+  "cached_tokens": 8448,
+  "completion_tokens": 3642,
+  "total_tokens": 22236,
+  "proxy_v1_u_025c_1o": 15900,
+  "proxy_v2_u_010c_4o": 25558,
+  "scope1_v2_cost_units": 25558.8,
+  "wall_ms": 91346.08,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Evaluating the existing dom_4 law at k_a = h_1 and k_b = h_2 gives an observed-to-predicted ratio near 1.21 on all six dom_5 rows. This supports testing donor transfer before fitting a new curve or adding an offset. The atomic alternative makes the same hypothesis explicit: dom_4 calibrates the coupled response, and dom_5 fits only its output scale. Neither candidate requires changing c_01 or treating the unverified wormholes as evidence.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5f04a604f30a7f145ee0d25447c435a8aca48ba2bc1d9aa163dd6a895ed07811",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_43"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 donor transfers to dom_5 with h_1 as the driver, h_2 as the gain modifier, and one change in output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of the dom_5 response to the dom_4 response stays constant as either matched input varies.",
+          "regime": "Matched positive h_1 = k_a and h_2 = k_b in the domains' overlapping ranges"
+        },
+        {
+          "expected_behavior": "The response does not change with h_0.",
+          "regime": "Vary h_0 at fixed h_1 and h_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "5f04a604f30a7f145ee0d25447c435a8aca48ba2bc1d9aa163dd6a895ed07811",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable two-input concept combines the established c_01 driver response with an affine gain in the second input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in the modifier produce equal output increments at a fixed driver. Those increments vanish as the driver approaches zero.",
+          "regime": "Sweep the second input at several nonnegative first-input values"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_response",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(g0 + g1 * __a1) * c_01(s * __a0)",
+        "parameter_names": [
+          "g0",
+          "g1",
+          "s"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "g0": [
+            0.0,
+            10.0
+          ],
+          "g1": [
+            0.0,
+            10.0
+          ],
+          "s": [
+            0.1,
+            4.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_response"
+    },
+    {
+      "base_theory_sha256": "5f04a604f30a7f145ee0d25447c435a8aca48ba2bc1d9aa163dd6a895ed07811",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_4_43"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": "c_gain_response(k_a, k_b)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_4 fixes the output scale of the coupled concept, preserving its existing law for k_a and k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of outputs at the two k_b levels is independent of k_a, including in the upper driver range probed by the historical query.",
+          "regime": "Compare two fixed k_b levels across positive k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_response"
+    },
+    {
+      "base_theory_sha256": "5f04a604f30a7f145ee0d25447c435a8aca48ba2bc1d9aa163dd6a895ed07811",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * c_gain_response(h_1, h_2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_5 uses the same driver scale and relative gain modulation as dom_4; only the output amplitude is domain-specific.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for every fixed h_2 rather than retaining an additive baseline.",
+          "regime": "Take h_1 toward zero at different h_2 levels"
+        },
+        {
+          "expected_behavior": "The same output scale relates dom_5 to dom_4 at every matched pair, without refitting the gain for larger drivers.",
+          "regime": "Extend h_1 above 1.18 within the dom_4 driver range and vary h_2 independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1d3c0092d47f6ffaee9547f2791d3db5315f03f7f23c99e6c9cdb028c7ee2b18",
+  "started_at_utc": "2026-12-01T20:09:24.557847+00:00",
+  "ended_at_utc": "2026-12-01T20:10:52.226041+00:00"
+}

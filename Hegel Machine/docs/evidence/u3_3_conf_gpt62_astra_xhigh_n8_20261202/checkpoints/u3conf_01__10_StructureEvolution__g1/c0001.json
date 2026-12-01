@@ -1,0 +1,165 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "93ae13cf4833401586753c544d185b50",
+  "run_id": "119ce4d8599f8fc6",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "b34eb2a06d19f391622fafc371325c596bd3fee7cb3db0d634a8f994ff430477",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_119ce4d8599f8fc6_c0001_8ib_y0uw",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "93ae13cf4833401586753c544d185b50",
+      "attempt_uuid": "b49f228583c6472a81dc81060912c23b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_02",
+      "base_theory_sha256": "b34eb2a06d19f391622fafc371325c596bd3fee7cb3db0d634a8f994ff430477",
+      "request_sha256": "03368efd94e575b82a68aa4b1d6a09b75fa94daa23deaf56570dd69f1df075c9",
+      "known_usage": {
+        "input_tokens": 14115,
+        "cached_input_tokens": 8448,
+        "output_tokens": 1583,
+        "scope1_v2_cost_units": 12843.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12843.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "079790282f2f2517d91e13e45f1371991e2fd6c9414adad9818d3e3bbb88d0ca",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "277ecdf1a2b1a19d120cd4fc323fdf303d7c25711dc6a945577a4839159f1777",
+  "mode": "live",
+  "prompt_tokens": 14115,
+  "uncached_prompt_tokens": 5667,
+  "cached_tokens": 8448,
+  "completion_tokens": 1583,
+  "total_tokens": 15698,
+  "proxy_v1_u_025c_1o": 9362,
+  "proxy_v2_u_010c_4o": 12843,
+  "scope1_v2_cost_units": 12843.8,
+  "wall_ms": 42893.77,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, the slope with respect to s_0 falls from about 4.5 over the first interval to about 0.13 over the last, despite variation in s_1. This is consistent with approaching the peak of c_01, though no decline has yet been observed in dom_2. The early rise extrapolates to a negative intercept, while the largest response slightly exceeds the dom_0 peak, motivating a baseline and gain before adding an input scale. None of these tests requires revising the validated concept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b34eb2a06d19f391622fafc371325c596bd3fee7cb3db0d634a8f994ff430477",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_2 can share the dom_0 mechanism, with s_0 playing the role of n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises to a maximum and then declines rather than remaining at a plateau.",
+          "regime": "Extend s_0 beyond the observed flattening region."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b34eb2a06d19f391622fafc371325c596bd3fee7cb3db0d634a8f994ff430477",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The input scale of c_01 transfers unchanged; only the response gain and baseline differ in dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks at the same driver value as c_01, approximately 1.20, independently of s_1.",
+          "regime": "Sweep s_0 across 1.20 at fixed s_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b34eb2a06d19f391622fafc371325c596bd3fee7cb3db0d634a8f994ff430477",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single dom_2 input scale adjusts both the initial rise and the location of the peak, without changing c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The peak occurs where k1 * s_0 is approximately 1.20; at much larger s_0 the response returns toward c0, its value at zero.",
+          "regime": "Hold the fitted scales fixed and extend the s_0 sweep beyond its current maximum."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "03368efd94e575b82a68aa4b1d6a09b75fa94daa23deaf56570dd69f1df075c9",
+  "started_at_utc": "2026-12-01T19:12:02.929012+00:00",
+  "ended_at_utc": "2026-12-01T19:12:43.665797+00:00"
+}

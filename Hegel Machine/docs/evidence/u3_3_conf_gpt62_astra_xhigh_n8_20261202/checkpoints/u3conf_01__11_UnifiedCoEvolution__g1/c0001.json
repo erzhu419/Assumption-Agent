@@ -1,0 +1,169 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "c0470a8fc51840178497eff025842963",
+  "run_id": "43cb1baecf7f9108",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "20ca74b1a53f65dcb168358249934e1c867be2da3afc89fe4e4a72c05eee62e3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_43cb1baecf7f9108_c0001_36vccryn",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c0470a8fc51840178497eff025842963",
+      "attempt_uuid": "ceb813454147480d884bf6ab9a0c76e2",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_02",
+      "base_theory_sha256": "20ca74b1a53f65dcb168358249934e1c867be2da3afc89fe4e4a72c05eee62e3",
+      "request_sha256": "f06aaf08cc81b2fb69faeb108b3cc4e2a6feda894828c8da896fa2a4c78dd5ee",
+      "known_usage": {
+        "input_tokens": 14117,
+        "cached_input_tokens": 8448,
+        "output_tokens": 2087,
+        "scope1_v2_cost_units": 14861.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14861.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2cc64d16deccb661574b99473cbde5da6316cc217a6ef1769a01d6fc401b6a60",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "277ecdf1a2b1a19d120cd4fc323fdf303d7c25711dc6a945577a4839159f1777",
+  "mode": "live",
+  "prompt_tokens": 14117,
+  "uncached_prompt_tokens": 5669,
+  "cached_tokens": 8448,
+  "completion_tokens": 2087,
+  "total_tokens": 16204,
+  "proxy_v1_u_025c_1o": 9868,
+  "proxy_v2_u_010c_4o": 14861,
+  "scope1_v2_cost_units": 14861.8,
+  "wall_ms": 62318.65,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2 the response rises steeply with s_0 and nearly levels off by 1.17 despite fluctuations in s_1. This is consistent with the rising side of c_01, but dom_2 has not yet shown a decline. The lowest rows extrapolate to a negative intercept, motivating an output offset. Test the reference peak location before fitting an input scale, an adaptation already validated in dom_1; neither test requires revising the historical concept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "20ca74b1a53f65dcb168358249934e1c867be2da3afc89fe4e4a72c05eee62e3",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_0's c_01 response transfers to dom_2 with s_0 as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response stays constant within tolerance.",
+          "regime": "Vary s_1 at fixed s_0."
+        },
+        {
+          "expected_behavior": "The response reaches a maximum and then declines rather than remaining on a plateau.",
+          "regime": "Extend s_0 beyond the observed flattening region."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "20ca74b1a53f65dcb168358249934e1c867be2da3afc89fe4e4a72c05eee62e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Only the output amplitude and baseline differ from the reference response; the peak location is unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks near s_0 = 1.2, the peak of the unscaled c_01, and is lower on either side.",
+          "regime": "Sample s_0 on both sides of 1.2."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "20ca74b1a53f65dcb168358249934e1c867be2da3afc89fe4e4a72c05eee62e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific input scale can shift the peak while preserving the shape of c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The peak occurs near s_0 = 1.2/k1; beyond it the response declines toward the same baseline c0 predicted at zero.",
+          "regime": "Measure near zero and beyond the peak predicted by the fitted input scale."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f06aaf08cc81b2fb69faeb108b3cc4e2a6feda894828c8da896fa2a4c78dd5ee",
+  "started_at_utc": "2026-12-01T19:37:46.687936+00:00",
+  "ended_at_utc": "2026-12-01T19:38:46.739646+00:00"
+}

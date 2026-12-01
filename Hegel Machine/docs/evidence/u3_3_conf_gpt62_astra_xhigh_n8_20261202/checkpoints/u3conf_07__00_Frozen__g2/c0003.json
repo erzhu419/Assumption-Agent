@@ -1,0 +1,257 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "d63a0c3693424641bc8a268e2bc57507",
+  "run_id": "b5eb387080aff2ea",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b5eb387080aff2ea_c0003_tmlvp65d",
+  "model": "gpt-6.2-astra",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d63a0c3693424641bc8a268e2bc57507",
+      "attempt_uuid": "9f1811fb98604007965a731fbed270ce",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_06",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "1501d758076140fad2b677e8e4360d59c9b9f3264238b29cc105959bb88e6bfb",
+      "known_usage": {
+        "input_tokens": 16253,
+        "cached_input_tokens": 8448,
+        "output_tokens": 4737,
+        "scope1_v2_cost_units": 27597.8
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 27597.8,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "503113994ec2864ba018e931b3e12948ef54bbc1399cec1e666431db362c542c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_conf_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_07__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cea7aba89b2292167431d52b6b8568b590574c6a8800fedd17af33f0d31a8588",
+  "mode": "live",
+  "prompt_tokens": 16253,
+  "uncached_prompt_tokens": 7805,
+  "cached_tokens": 8448,
+  "completion_tokens": 4737,
+  "total_tokens": 20990,
+  "proxy_v1_u_025c_1o": 14654,
+  "proxy_v2_u_010c_4o": 27597,
+  "scope1_v2_cost_units": 27597.8,
+  "wall_ms": 129341.35,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "A line fits the current dom_0 tail within tolerance but has the wrong slope for the early batch. A pulse with a linear onset and an exponential tail accounts for the early rise, the decline already visible at r_u near 2.2, and the fall to 0.57 at 5.88. The near-origin data support testing zero background first. The second candidate tests transfer to dom_1: its response starts below zero, rises, and is lower at w_q = 2.04 than at 1.80. Sharing the pulse shape makes the dom_1 tail testable without assuming that the other domains have the same turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * r_u)) * exp(-k2 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a saturating rise multiplied by exponential decay explains both sides of the peak without a regime switch or an r_w term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly, with the same initial slope at different r_w values.",
+          "regime": "r_u approaching zero from above"
+        },
+        {
+          "expected_behavior": "There is a single maximum between the early rising batch and the declining query points, near r_u = 1.4. Beyond the maximum the response decreases toward zero.",
+          "regime": "r_u from 1.2 through the observed tail and beyond"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_0 and dom_1 share a pulse shape, including the ratio of the rise and decay rates, after rescaling the driver and response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting each baseline and normalizing by peak height and peak location, the two curves coincide on both the rising and falling limbs.",
+          "regime": "dom_0 and dom_1 measured on both sides of their peaks"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_transient",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "G * (1 - exp(-kr * __a0)) * exp(-kd * __a0)",
+        "parameter_names": [
+          "G",
+          "kr",
+          "kd"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "G": [
+            0.01,
+            20.0
+          ],
+          "kd": [
+            0.01,
+            3.0
+          ],
+          "kr": [
+            0.01,
+            8.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c_transient(r_u) + c0",
+      "linear_parameters": [
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use dom_0 to set the reference driver and amplitude scales of the pulse, allowing a constant background.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at zero and the limiting response far along the declining tail equal the same background c0.",
+          "regime": "r_u near zero versus r_u well above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "B * c_transient(s * w_q) + c1",
+      "linear_parameters": [
+        "B",
+        "c1"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, w_q drives a rescaled copy of the reference pulse above a domain-specific baseline; w_p is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The decline seen between the query points at 1.80 and 2.04 continues toward the low-w_q baseline rather than leveling off near the peak.",
+          "regime": "w_q above 2.04"
+        },
+        {
+          "expected_behavior": "Changing w_p alone leaves the predicted response unchanged.",
+          "regime": "fixed w_q, varied w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1501d758076140fad2b677e8e4360d59c9b9f3264238b29cc105959bb88e6bfb",
+  "started_at_utc": "2026-12-01T19:50:48.859089+00:00",
+  "ended_at_utc": "2026-12-01T19:52:53.574989+00:00"
+}
