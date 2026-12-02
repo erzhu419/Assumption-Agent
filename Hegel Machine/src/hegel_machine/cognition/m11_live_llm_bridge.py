@@ -1290,9 +1290,14 @@ def _build_u4_empowered_instructions(max_patches: int, *, allow_concept_inventio
         "     atomic multi-domain group using a shared `compound_group_id` (e.g. one shared `InventOperator` plus\n"
         "     all affected domain bindings/local exceptions in ONE candidate transaction), competing directly against\n"
         "     simpler single-domain patches.\n"
-        "   - Selective shared revision: before updating a shared concept, verify from public observables which domains\n"
-        "     genuinely share that mechanism, which domains require a local exception fork (`Specialize`), and which\n"
-        "     unrelated domains must remain untouched. Never merge domains whose public evidence disagrees.\n"
+        "   - Selective shared revision: when a domain already bound to an active shared concept `c_id` enters a wider\n"
+        "     regime where `c_id` fails, include an `InventOperator` candidate revising `c_id` (same `concept_id`,\n"
+        "     upgraded `body_ir` that conservatively reduces to the prior law on narrow-range sibling batches; set\n"
+        "     `proposed_expression: null` if the domain already calls `c_id`) alongside any domain-local `Generalize`\n"
+        "     candidate. The host re-verifies every dependent domain in the revision blanket automatically—rejecting\n"
+        "     the shared revision if any sibling contradicts it, and selectively propagating `c_id` to consistent\n"
+        "     siblings while leaving unrelated domains untouched. Use a local `Specialize` fork when a domain exhibits\n"
+        "     a genuine domain-specific exception, and never merge domains whose public evidence disagrees.\n"
         "   - Historical re-emergence & drift: inspect `u4_archived_living_tree_nodes` for previously superseded laws that\n"
         "     may re-emerge. Both piecewise threshold/hinge terms via `maximum(...)`/`minimum(...)` and explicit dependence\n"
         "     on observed context/time variables (or `proposed_guard` windows) are allowed whenever supported by public data.\n"
@@ -1863,8 +1868,12 @@ class IsolatedGPTTheoryProposer:
             dialectical_context=self.dialectical_context, generation_context=self.generation_context,
             u4_empowered_context=self.u4_empowered_context,
         )
-        ctx_json = json.dumps(public_context, indent=2, sort_keys=True, ensure_ascii=False)
-        schema_json = json.dumps(output_schema, indent=2, sort_keys=True, ensure_ascii=False)
+        if self.u4_empowered_context:
+            ctx_json = json.dumps(public_context, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
+            schema_json = json.dumps(output_schema, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
+        else:
+            ctx_json = json.dumps(public_context, indent=2, sort_keys=True, ensure_ascii=False)
+            schema_json = json.dumps(output_schema, indent=2, sort_keys=True, ensure_ascii=False)
         req_sha = hashlib.sha256((instructions_txt + "\0" + schema_json + "\0" + ctx_json).encode("utf-8")).hexdigest()
         return {
             "public_context": public_context, "output_schema": output_schema, "instructions_txt": instructions_txt,

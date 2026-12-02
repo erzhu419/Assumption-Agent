@@ -298,8 +298,8 @@ def _calibrate_theory_slice_readonly(theory: GlobalTheoryState, cal_obs: WorldOb
     cands, c_idx = [], th_c.active_concept_index()
     score_fn = lambda r, k: (r / tol) ** 2 + 0.03 * max(k, 1) / max(n_rows, 1)
     def record(fit, node_args, concept_update=None):
-        rmse = float(fit["rmse"])
-        cands.append((score_fn(rmse, int(fit["effective_dof"])), rmse, (node_args, concept_update)))
+        reg = {**c_idx, concept_update[0].concept_id: replace(concept_update[0], version=concept_update[1], parameter_values=concept_update[2])} if concept_update else c_idx
+        if u4_transport.strict_expression_valid_on_box(node_args[2], fnames, x_mat, fit["params"], concept_registry=reg): cands.append((score_fn(float(fit["rmse"]), int(fit["effective_dof"])), float(fit["rmse"]), (node_args, concept_update)))
     if allow_concepts:
         for cid, c_obj in list(c_idx.items())[:4]:
             arity = len(c_obj.input_roles)

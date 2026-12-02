@@ -2957,7 +2957,11 @@ class PolicyGuidedRevisionEngine:
                 if has_oracle_now
                 else 0
             )
-            query_available = has_oracle_now and rem_q_now > 0 and len(obs.x_rows) >= 6
+            has_attempted_aq = u4_emp_step and (
+                f"{obs.evidence_id}_active_query" in theory.obligations
+                or any(rec.get("evidence_id") == obs.evidence_id for rec in (getattr(theory, "active_query_ledger", None) or {}).values())
+            )
+            query_available = has_oracle_now and rem_q_now > 0 and (u4_emp_step or len(obs.x_rows) >= 6) and not has_attempted_aq
             phase_cap = self.max_candidate_evals_per_step if remaining_cap is None else remaining_cap
             if u4_emp_step and query_available and remaining_cap is None and phase_cap >= 4:
                 phase_cap -= min(4, phase_cap // 4)
@@ -3072,7 +3076,7 @@ class PolicyGuidedRevisionEngine:
                     obs,
                     diagnosis,
                     pre_blanket,
-                    eligible_families=eligible_set,
+                    eligible_families=(eligible_set | {"AcquireObservation"}) if (u4_emp_step and query_available) else eligible_set,
                     remaining_budgets=search_budgets,
                 )
                 selected_meta_action = str(meta_dec["selected_meta_action"])
@@ -3339,6 +3343,21 @@ class PolicyGuidedRevisionEngine:
                     u4_authorized_action = "AcquireObservation"
                     if u4_policy_selected_action != "AcquireObservation":
                         u4_override_reason = "u4_underdetermined_active_disambiguation"
+                elif (
+                    query_available
+                    and hasattr(self.engine, "_u4_is_identifiability_deficient")
+                    and self.engine._u4_is_identifiability_deficient(theory, obs)
+                    and self.should_trigger_active_query(
+                        theory=theory,
+                        obs=obs,
+                        normalized_disagreement=max(4.0, float(getattr(self.engine, "disagreement_tol_multiplier", 2.0)) + 1.0),
+                        remaining_budget=rem_q_now,
+                    )
+                ):
+                    skip_external_u4 = True
+                    u4_authorized_action = "AcquireObservation"
+                    if u4_policy_selected_action != "AcquireObservation":
+                        u4_override_reason = "u4_sparse_or_degenerate_exploratory_query"
                 elif u4_policy_selected_action == "Reuse":
                     u4_authorized_action = "ExploreStructure"
                     u4_override_reason = f"zero_call_gate_rejected:{u4_zero_gate['reason']}"

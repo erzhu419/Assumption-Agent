@@ -23,7 +23,7 @@ from hegel_machine.cognition.m11_theory_state import (  # noqa: E402
 import run_u3_bare_gpt_baseline as u3_bare  # noqa: E402
 from u4_transport import (  # noqa: E402
     U4_CODEX_EXTRA_ARGS, U4_DEFAULT_TIMEOUT_SECONDS, build_u4_external_instructions, build_u4_external_json_schema,
-    expand_u4_external_context_refs, project_u4_external_context_for_transport, serialize_u4_external_payload,
+    expand_u4_external_context_refs, project_u4_external_context_for_transport, serialize_u4_external_payload, strict_expression_valid_on_box,
 )
 from u4_benchmark_worlds import episode_prediction_digests, prediction_digest, U4_CANARY_FORBIDDEN_STRINGS, U4_NESTED_CAL_SIZES, U4ActiveQueryOracle, U4LineageSpec, assert_u4_zero_leakage, estimate_serialized_prefix_tokens  # noqa: E402
 U4_EXTERNAL_ARMS: tuple[str, ...] = ("Strong_Online_MemoryArchive", "Online_PrefixFullHistory", "Online_SelfRefine", "Offline_FullHistoryBatch")
@@ -241,7 +241,7 @@ class U4MemoryArchiveState:
             except Exception:  # noqa: BLE001
                 return float("inf")
             self.fit_count, self.cpu_ms = self.fit_count + 1, self.cpu_ms + float(fit.get("fit_cpu_ms", 0.0))
-            if not fit["ok"]: return float("inf")
+            if not fit["ok"] or not strict_expression_valid_on_box(expanded, fnames, x_mat, fit["params"], rmap): return float("inf")
             score = (float(fit["rmse"]) / tol) ** 2 + 0.02 * float(max(0, int(fit["effective_dof"]) - 1)) / float(max(n_rows, 1))
             candidates.append({"ok": True, "mode": label, "family_id": fid, "raw_expression": raw_expr, "expression": expanded, "shared_param_names": sh_u, "local_param_names": loc_u, "params": dict(fit["params"]), "param_bounds": dict(bounds_map), "role_map": dict(rmap or {}), "rmse": float(fit["rmse"]), "rss": float(fit["rss"]), "regularized_objective": float(fit["regularized_objective"]), "predictions": fit["predictions"], "support_summary": fit["support_summary"], "aicc_status": fit["aicc_status"], "aicc_value": fit["aicc_value"], "effective_dof": fit["effective_dof"], "score": score, "_frz_c": frz_c, "_reg_set": set(pn_a)})
             return float(fit["rmse"])

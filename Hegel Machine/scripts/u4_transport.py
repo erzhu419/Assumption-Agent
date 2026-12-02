@@ -7,12 +7,50 @@ import os
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
-from itertools import cycle, islice
+from itertools import cycle, islice, product
 from multiprocessing import get_context
 from typing import Any
 
+import numpy as np
+
 from hegel_machine.cognition import experiment_runtime
+from hegel_machine.cognition.m11_theory_state import build_feature_env, evaluate_basis_term
 from hegel_machine.cognition.parallel_prediction import shutdown_prediction_workers
+
+
+def strict_expression_valid_on_box(
+    expression: str,
+    feature_names: Sequence[str],
+    x_mat: Any,
+    params: Mapping[str, float],
+    role_map: Mapping[str, str] | None = None,
+    concept_registry: Mapping[str, Any] | None = None,
+) -> bool:
+    """Reject fits whose strict evaluation fails on training rows or their bounding-box corners."""
+    try:
+        arr = np.asarray(x_mat, dtype=float)
+        if arr.ndim == 1:
+            arr = arr.reshape(-1, len(feature_names))
+        if arr.size == 0:
+            return True
+        d = arr.shape[1]
+        lo, hi = np.min(arr, axis=0), np.max(arr, axis=0)
+        if d <= 4:
+            corners = np.asarray(list(product(*((float(lo[j]), float(hi[j])) for j in range(d)))), dtype=float)
+        else:
+            corners = np.vstack([lo, hi])
+        probe_x = np.vstack([arr, corners])
+        env = {**build_feature_env(tuple(feature_names), probe_x, dict(role_map) if role_map else None), **params}
+        vals = np.asarray(
+            np.broadcast_to(
+                evaluate_basis_term(expression, env, strict=True, concept_registry=concept_registry),
+                (probe_x.shape[0],),
+            ),
+            dtype=float,
+        )
+        return bool(np.all(np.isfinite(vals)))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 U4_DEFAULT_TIMEOUT_SECONDS: float = 2400.0

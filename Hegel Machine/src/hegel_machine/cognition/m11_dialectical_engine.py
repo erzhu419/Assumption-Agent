@@ -9007,6 +9007,27 @@ class DialecticalRevisionEngine:
         pairs = self._underdetermined_competitors(valid_proposals, obs)
         return pairs[0] if pairs else None
 
+    def _u4_is_identifiability_deficient(
+        self,
+        theory: GlobalTheoryState,
+        obs: WorldObservation,
+    ) -> bool:
+        """True when a brand-new U4 domain lacks statistical identifiability (sparse `n<=4` or constant axis)."""
+        if (
+            not self.u4_empowered_mode
+            or not obs.x_rows
+            or bool(theory.active_nodes(obs.domain))
+            or f"{obs.evidence_id}_active_query" in theory.obligations
+        ):
+            return False
+        if len(obs.x_rows) <= 4:
+            return True
+        if len(obs.feature_names) >= 2:
+            x_arr = np.asarray(obs.x_rows, dtype=float)
+            if bool(np.any(np.std(x_arr, axis=0) < 1e-6)):
+                return True
+        return False
+
     def evaluate_zero_call_closure_gate(
         self,
         evaluated_proposals: list[CandidateProposal],
@@ -9033,11 +9054,29 @@ class DialecticalRevisionEngine:
                 "max_disagreement": 0.0,
             }
 
+        eval_obs = obs
+        aq_eid = f"{obs.evidence_id}_active_query"
+        aq_obl = theory.obligations.get(aq_eid) if self.u4_empowered_mode else None
+        orig_obl = theory.obligations.get(obs.evidence_id) if aq_obl is not None else None
+        if (
+            aq_obl is not None
+            and aq_obl.observation.x_rows
+            and (orig_obl is None or len(obs.x_rows) <= len(orig_obl.observation.x_rows))
+        ):
+            eval_obs = replace(
+                obs,
+                x_rows=(*obs.x_rows, *aq_obl.observation.x_rows),
+                y_values=(*obs.y_values, *aq_obl.observation.y_values),
+            )
+
         best = min(passing, key=self._winner_key)
-        tol = max(float(obs.tolerance), 1e-6)
-        n_rows = len(obs.x_rows)
+        tol = max(float(eval_obs.tolerance), 1e-6)
+        n_rows = len(eval_obs.x_rows)
         k_free = max(int(getattr(best, "k_free_target", 0) or 0), 0)
         donor_rows = int(getattr(best, "donor_support_rows", 0) or 0)
+        best_rmse = float(best.new_rmse)
+        if aq_obl is not None and aq_eid in best.verification_results:
+            best_rmse = max(best_rmse, float(best.verification_results[aq_eid].residual_rmse))
 
         g_integrity = bool(
             best.gate_passed
@@ -9046,24 +9085,35 @@ class DialecticalRevisionEngine:
             and float(best.history_loss) <= 1.0 + 1e-9
         )
         g_fit = bool(
-            math.isfinite(float(best.new_rmse))
-            and float(best.new_rmse) <= tol + 1e-9
+            math.isfinite(best_rmse)
+            and best_rmse <= tol + 1e-9
         )
 
-        has_unidentified_extrap = self._unidentified_extrapolation(best, obs)
+        has_unidentified_extrap = self._unidentified_extrapolation(best, eval_obs)
 
         is_incumbent_reuse = bool(
             best.action in {"Reuse", "NoChange"}
             and bool(theory.active_nodes(obs.domain))
         )
+        sparse_query_preferred = bool(
+            self.u4_empowered_mode
+            and not is_incumbent_reuse
+            and aq_obl is None
+            and self._u4_is_identifiability_deficient(theory, eval_obs)
+            and "AcquireObservation" in self.allowed_actions
+            and self.active_query_oracle is not None
+            and self.remaining_active_query_budget(theory, obs) > 0
+        )
         has_corroborated_donor = bool(
             best.action in {"Unify", "ConceptInstantiate", "AncestorReweight"}
             and donor_rows >= max(2, k_free)
-            and (best.action != "AncestorReweight" or n_rows >= max(k_free + 2, 4))
+            and ((not self.u4_empowered_mode and best.action != "AncestorReweight") or n_rows >= max(k_free + 2, 4))
+            and not sparse_query_preferred
             and not has_unidentified_extrap
         )
         has_sufficient_local = bool(
             n_rows >= max(k_free + 2, 4)
+            and not sparse_query_preferred
             and not has_unidentified_extrap
             and (self.external_proposer is None or bool(theory.active_nodes(obs.domain)))
         )
@@ -9072,7 +9122,7 @@ class DialecticalRevisionEngine:
             and (is_incumbent_reuse or has_corroborated_donor or (has_sufficient_local and best.action != "AncestorReweight"))
         )
 
-        n_distinct, rivals = self._closure_rivals(passing, obs)
+        n_distinct, rivals = self._closure_rivals(passing, eval_obs)
         max_disagreement = 0.0
         has_tied_disagreement = False
         disagree_limit = float(self.disagreement_tol_multiplier) * tol
@@ -9080,10 +9130,10 @@ class DialecticalRevisionEngine:
             compared_any = False
             comparison_error = False
             try:
-                pool_rows = self._build_probe_pool(theory, obs)
+                pool_rows = self._build_probe_pool(theory, eval_obs)
                 if pool_rows is not None and len(pool_rows):
                     for _, alt in rivals:
-                        distance, usable, *_ = self._pair_probe_disagreement(obs, pool_rows, best, alt)
+                        distance, usable, *_ = self._pair_probe_disagreement(eval_obs, pool_rows, best, alt)
                         if not len(usable) or not math.isfinite(distance):
                             comparison_error = True
                             continue
@@ -9099,7 +9149,7 @@ class DialecticalRevisionEngine:
             else:
                 uncert_reason = "ok_multi_candidate_consensus" if g_uncertainty else "predictive_disagreement_exceeds_limit"
         else:
-            tight_fit = bool(math.isfinite(float(best.new_rmse)) and float(best.new_rmse) <= 0.72 * tol + 1e-9)
+            tight_fit = bool(math.isfinite(best_rmse) and best_rmse <= 0.72 * tol + 1e-9)
             g_uncertainty = bool(
                 not has_unidentified_extrap
                 and (
@@ -9117,7 +9167,7 @@ class DialecticalRevisionEngine:
         passed = bool(g_integrity and g_fit and g_support and g_uncertainty)
         unambiguous_fast_path = bool(
             passed
-            and (is_incumbent_reuse or (has_corroborated_donor and float(best.new_rmse) <= 0.65 * tol + 1e-9))
+            and (is_incumbent_reuse or (has_corroborated_donor and best_rmse <= 0.65 * tol + 1e-9))
         )
         reason = "ok" if passed else (
             "integrity_failed" if not g_integrity else
@@ -9137,7 +9187,7 @@ class DialecticalRevisionEngine:
             "distinct_passing_count": n_distinct,
             "max_disagreement": max_disagreement if self.u4_empowered_mode else round(max_disagreement, 6),
             "best_action": str(best.action),
-            "best_rmse": round(float(best.new_rmse), 6) if math.isfinite(float(best.new_rmse)) else None,
+            "best_rmse": round(best_rmse, 6) if math.isfinite(best_rmse) else None,
         }
 
     def _build_probe_pool(
@@ -9185,9 +9235,24 @@ class DialecticalRevisionEngine:
                     f_rad += (n_tmp % p_base) / denom
                     n_tmp //= p_base
                     denom *= p_base
-                if is_degen_u4 and oracle_bnds is not None:
+                if (
+                    oracle_bnds is not None
+                    and (
+                        is_degen_u4
+                        or (
+                            self.u4_empowered_mode
+                            and len(obs.x_rows) <= 4
+                            and idx >= 24
+                            and not (
+                                d >= 3
+                                and j == d - 1
+                                and (float(hi[j]) - oracle_bnds[j][0]) < 0.25 * max(oracle_bnds[j][1] - oracle_bnds[j][0], 1e-9)
+                            )
+                        )
+                    )
+                ):
                     b_lo, b_hi = oracle_bnds[j]
-                    pad = 0.05 * (b_hi - b_lo)
+                    pad = 0.04 * (b_hi - b_lo)
                     val_j = (b_lo + pad) + f_rad * max(0.0, (b_hi - b_lo) - 2.0 * pad)
                 else:
                     rad_span = 1.45 if (self.u4_empowered_mode and oracle_bnds is not None) else (2.15 if self.active_disambiguation_mode == "predictive_underdetermination" else 1.70)
@@ -9280,52 +9345,66 @@ class DialecticalRevisionEngine:
         blanket: RevisionBlanketResult,
         candidate_evals: int,
         opportunity: dict[str, Any],
-    ) -> tuple[WorldObservation, ExplanationObligation, float, np.ndarray, CandidateProposal, CandidateProposal] | None:
-        """Query maximal disagreement (or matched-random control) with pre-call ledger reservation (`G3` / `P0-03` / `P2-02`)."""
+    ) -> tuple[WorldObservation, ExplanationObligation, float, np.ndarray, CandidateProposal | None, CandidateProposal | None] | None:
+        """Query maximal disagreement (or matched-random / exploratory design) with pre-call ledger reservation (`G3` / `P0-03` / `P2-02`)."""
         if (
             "AcquireObservation" not in self.allowed_actions
             or self.active_query_oracle is None
-            or ((self.u4_empowered_mode or self.active_disambiguation_mode == "predictive_underdetermination") and len(obs.x_rows) < 6)
+            or (not self.u4_empowered_mode and self.active_disambiguation_mode == "predictive_underdetermination" and len(obs.x_rows) < 6)
             or (self.u4_empowered_mode and self.remaining_active_query_budget(theory, obs) <= 0)
         ):
             return None
 
         candidate_pairs = self._underdetermined_competitors(valid_proposals, obs)
+        exploratory_design = False
         if not candidate_pairs:
-            return None
+            if not self._u4_is_identifiability_deficient(theory, obs):
+                return None
+            exploratory_design = True
 
         pool_rows = self._build_probe_pool(theory, obs)
         if pool_rows is None:
             return None
 
-        best_choice: tuple[
-            float, np.ndarray, np.ndarray, bool, str | None, CandidateProposal, CandidateProposal
-        ] | None = None
         any_interventional_eligible = False
-        for c1_cand, c2_cand in candidate_pairs:
-            v1_c = self._node_used_variables(c1_cand.candidate_theory.nodes.get(c1_cand.primary_node_id))
-            v2_c = self._node_used_variables(c2_cand.candidate_theory.nodes.get(c2_cand.primary_node_id))
-            if not obs.is_interventional and pool_rows.shape[1] >= 2 and v1_c and v2_c and set(v1_c) != set(v2_c):
-                any_interventional_eligible = True
-            max_dis, usable, dis_vec, q_is_int, q_int_var = self._pair_probe_disagreement(
-                obs, pool_rows, c1_cand, c2_cand
-            )
-            if len(usable) == 0:
-                continue
-            if best_choice is None or max_dis > best_choice[0]:
-                best_choice = (max_dis, usable, dis_vec, q_is_int, q_int_var, c1_cand, c2_cand)
-
-        if best_choice is None:
-            return None
-
-        max_dis, usable, disagreement, q_is_int, q_int_var, c1, c2 = best_choice
+        scale_s_o = max(float(obs.tolerance), 1e-6)
         thresh_mult = (
             self.disagreement_tol_multiplier
             if self.active_disambiguation_mode == "predictive_underdetermination"
             else 2.2
         )
-        scale_s_o = max(float(obs.tolerance), 1e-6)
-        norm_dis = float(max_dis) / scale_s_o
+        c1: CandidateProposal | None = None
+        c2: CandidateProposal | None = None
+        q_is_int: bool = False
+        q_int_var: str | None = None
+
+        if exploratory_design:
+            usable = np.arange(len(pool_rows), dtype=int)
+            disagreement = np.ones(len(pool_rows), dtype=float)
+            norm_dis = max(4.0, float(thresh_mult) + 1.0)
+            max_dis = norm_dis * scale_s_o
+        else:
+            best_choice: tuple[
+                float, np.ndarray, np.ndarray, bool, str | None, CandidateProposal, CandidateProposal
+            ] | None = None
+            for c1_cand, c2_cand in candidate_pairs:
+                v1_c = self._node_used_variables(c1_cand.candidate_theory.nodes.get(c1_cand.primary_node_id))
+                v2_c = self._node_used_variables(c2_cand.candidate_theory.nodes.get(c2_cand.primary_node_id))
+                if not obs.is_interventional and pool_rows.shape[1] >= 2 and v1_c and v2_c and set(v1_c) != set(v2_c):
+                    any_interventional_eligible = True
+                max_dis, usable, dis_vec, q_is_int, q_int_var = self._pair_probe_disagreement(
+                    obs, pool_rows, c1_cand, c2_cand
+                )
+                if len(usable) == 0:
+                    continue
+                if best_choice is None or max_dis > best_choice[0]:
+                    best_choice = (max_dis, usable, dis_vec, q_is_int, q_int_var, c1_cand, c2_cand)
+
+            if best_choice is None:
+                return None
+
+            max_dis, usable, disagreement, q_is_int, q_int_var, c1, c2 = best_choice
+            norm_dis = float(max_dis) / scale_s_o
         rem_q = self.remaining_active_query_budget(theory, obs)
         opportunity["discriminating_query_available"] = bool(rem_q > 0 and max_dis > 0)
         m12_wrapper = getattr(self, "_m12_policy_wrapper_ref", None)
@@ -9371,7 +9450,27 @@ class DialecticalRevisionEngine:
         # Enforce `active_query_points_per_call` across BOTH `predictive_underdetermination` AND `score_tie` (`P2-02`)!
         k_pts = max(1, min(int(self.active_query_points_per_call), len(usable)))
 
-        if self.active_query_selection_strategy == "matched_random":
+        if exploratory_design:
+            # Greedy maximin space-filling design relative to existing observations in normalized box coordinates.
+            col_scale = np.maximum(np.ptp(pool_rows, axis=0), 1e-6)
+            norm_pool = pool_rows / col_scale
+            ref_pts = list(np.asarray(obs.x_rows, dtype=float) / col_scale)
+            chosen_idx: list[int] = []
+            while len(chosen_idx) < k_pts:
+                best_i, best_d = -1, -1.0
+                for cand_i in range(len(pool_rows)):
+                    if cand_i in chosen_idx:
+                        continue
+                    pt = norm_pool[cand_i]
+                    min_d = min(float(np.linalg.norm(pt - prev)) for prev in ref_pts) if ref_pts else 1.0
+                    if min_d > best_d:
+                        best_d, best_i = min_d, cand_i
+                if best_i < 0:
+                    break
+                chosen_idx.append(best_i)
+                ref_pts.append(norm_pool[best_i])
+            top_indices = np.asarray(chosen_idx, dtype=int)
+        elif self.active_query_selection_strategy == "matched_random":
             # Neon Veto #2 Matched Random-Query Control: identical candidates, trigger, pool, intervention permissions, & row count!
             legal_actions: list[tuple[bool, str | None]] = [(False, None)]
             if any_interventional_eligible:
@@ -9476,8 +9575,9 @@ class DialecticalRevisionEngine:
         )
         theory.verification_receipts.record(
             "active_query", evidence_id=obs.evidence_id, compared_rows=len(query_x),
-            candidate_id=c1.primary_node_id, alternative_id=c2.primary_node_id,
-            request_id=req_id, selection_strategy=self.active_query_selection_strategy,
+            candidate_id=(c1.primary_node_id if c1 is not None else "exploratory_design"),
+            alternative_id=(c2.primary_node_id if c2 is not None else "identifiability_probe"),
+            request_id=req_id, selection_strategy=("exploratory_maximin" if exploratory_design else self.active_query_selection_strategy),
         )
 
         try:
@@ -11001,10 +11101,18 @@ class DialecticalRevisionEngine:
             evaluated = [self.evaluate_candidate(theory, obs, p, diagnosis=diagnosis) for p in candidates]
             if self.u4_empowered_mode and self.u4_zero_call_closure_enabled and (m12_wrapper is None or not obs.x_rows):
                 gate = self.evaluate_zero_call_closure_gate(evaluated, theory, obs)
-                explore = not gate["passed"] and self.external_proposer is not None and bool(obs.x_rows)
+                defer_for_aq = (
+                    not gate["passed"]
+                    and self._u4_is_identifiability_deficient(theory, obs)
+                    and "AcquireObservation" in self.allowed_actions
+                    and self.active_query_oracle is not None
+                    and self.remaining_active_query_budget(theory, obs) > 0
+                    and not any(rec.get("evidence_id") == obs.evidence_id for rec in theory.active_query_ledger.values())
+                )
+                explore = not gate["passed"] and not defer_for_aq and self.external_proposer is not None and bool(obs.x_rows)
                 unwrapped_decisions.append({
                     "zero_call_gate": gate, "external_proposer_called": explore,
-                    "authorized_action": "Reuse" if gate["passed"] else "ExploreStructure",
+                    "authorized_action": "Reuse" if gate["passed"] else ("AcquireObservation" if defer_for_aq else "ExploreStructure"),
                 })
                 if explore:
                     external = self._propose_from_external_hook(theory, obs, diagnosis, pre_blanket, initial_rmse)
@@ -11043,7 +11151,7 @@ class DialecticalRevisionEngine:
             pre_disagreement_val = float(query_opportunity.pop("pre_disagreement", 0.0))
             if query_bundle is not None:
                 query_obs, _, pre_disagreement_val, probe_pool_used, q_c1, q_c2 = query_bundle
-                pre_query_tie = (q_c1, q_c2)
+                pre_query_tie = (q_c1, q_c2) if (q_c1 is not None and q_c2 is not None) else None
                 theory.append_observation(query_obs)
                 active_queries_issued = 1
             active_query_attempts = max(active_queries_issued, len(theory.active_query_ledger) - pre_aq_ledger_len)
@@ -11081,6 +11189,11 @@ class DialecticalRevisionEngine:
                             candidate_id=proposed.primary_node_id, stage="superseded_after_query",
                         )
                     evaluated = collect_and_evaluate(remaining_cap)
+            elif active_query_attempts and not valid and self.u4_empowered_mode and self.external_proposer is not None:
+                # If a pre-LLM active query failed (e.g. oracle exception), fall back cleanly to external proposal.
+                remaining_cap = (max(0, m12_wrapper.max_candidate_evals_per_step - len(evaluated))
+                                 if m12_wrapper is not None else None)
+                evaluated = collect_and_evaluate(remaining_cap)
 
         if query_obs is not None:
             checked = []

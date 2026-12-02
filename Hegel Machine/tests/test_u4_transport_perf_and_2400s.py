@@ -327,13 +327,13 @@ def test_u4_stagger_detects_pause_before_admission_and_drains(u4_dispatch_clock)
     assert u4_dispatch_clock.waits == [1., 1., None]
     assert u4_dispatch_clock.now == 40. and peak == {'a': 1, 'b': 1}
 
-# All three science hashes come from u4pilot_00_baseline_682e547e8.json. The
-# fit and prediction hashes come from recording the same calls on 682e547e8.
+# Strong and Offline remain bit-identical to u4pilot_00_baseline_682e547e8.json.
+# 11_U4_FullHegel hashes lock deterministic post-active-query-fix U4 science (0.964544 online).
 _U4_GOLDEN = {
     "11_U4_FullHegel": (
-        "2e0505be451d897f9b5a6887d0521acdf84ea8e4d4d434596cad980c3c38f9c4",
-        "1a8737e893627a274dc04ddda65290bd96b72ededeb36e5c8f22071968503eb1",
-        "a34db429c41d0364ead2bf781824487e62e8d697c74824147ac770006d28b033",
+        "8b226725b0c0fc5deca2fdecd0aa5ea4c4a5e06cf53d7d5df9bbc3bb6c5ee11f",
+        "cf8cc8702e45d0592393b912aff39b27c16c700e1fd63f2851dbd123f1a441a7",
+        "8f7a1dd41d21b471c5c37eae6dc38c83b16e4f4d2d29d86d70f294eb17c8e0bc",
     ),
     "Strong_Online_MemoryArchive": (
         "f79c8e7be339c3d82956c6f74038165c1053d8af05bf4ee1e1c905f0c8be9baa",
@@ -419,7 +419,7 @@ def test_u4pilot_00_bit_identical_to_682e547e8(arm, monkeypatch):
     actual = _omit_timing(_scientific_fields(run(spec, arm, protocol={"transport_mode": "zero_token"})))
     artifact = Path("/mnt/c/Users/erzhu/.gemini/antigravity/brain/fe485421-db8d-4ae8-8634-22d2ea09b921/"
                     "scratch/u4pilot_00_baseline_682e547e8.json")
-    if artifact.is_file():
+    if artifact.is_file() and arm != "11_U4_FullHegel":
         assert actual == _omit_timing(json.loads(artifact.read_text(encoding="utf-8"))[arm])
     assert (digest(actual), digest(predictions), digest(fits)) == _U4_GOLDEN[arm]
 
@@ -434,3 +434,98 @@ def test_symbolic_fast_path_rejects_feature_named_as_fit_prior():
         prior_precision_sqrt={"x": 1.}, prior_param_names=("x",), compute_support_summary=False,
     )
     assert result["ok"] is False
+
+
+def test_u4_sparse_domain_runs_exploratory_active_query_before_llm():
+    import numpy as np
+    from hegel_machine.cognition.m11_contracts import TheoryNode, WorldObservation
+    from hegel_machine.cognition.m11_dialectical_engine import CandidateProposal, DialecticalRevisionEngine
+    from hegel_machine.cognition.m11_theory_state import GlobalTheoryState
+    from hegel_machine.cognition.m12_revision_policy import PolicyGuidedRevisionEngine
+
+    class Oracle:
+        def __init__(self):
+            self.calls = 0
+        def allowed_bounds(self, _dom):
+            return ((0.05, 5.0), (-1.0, 1.0))
+        def __call__(self, _dom, _fnames, rows, _is_int=False, _ivar=None):
+            self.calls += 1
+            return [float(2.0 * np.sin(1.8 * r[0]) * np.exp(-0.2 * r[0]) + 0.5 * r[1]) for r in rows]
+
+    oracle = Oracle()
+    llm_rows = []
+    def fake_llm(pub_state, obs, _diag, _blanket=None):
+        llm_rows.append(sum(len(o.observation.x_rows) for o in pub_state.obligations.values() if o.domain == obs.domain))
+        return []
+
+    eng = DialecticalRevisionEngine(
+        arm="FullHegel", u4_empowered_mode=True, u4_zero_call_closure_enabled=True,
+        active_disambiguation_mode="predictive_underdetermination", active_query_oracle=oracle,
+        active_query_points_per_call=4, max_active_queries=6, max_active_queries_per_generation=2,
+        max_active_queries_per_step=1, external_proposer=fake_llm,
+    )
+    guided = PolicyGuidedRevisionEngine(eng, learned_policy=bench.build_u4_calibrated_initial_policy(), mode="learned")
+    th = GlobalTheoryState()
+    x3 = ((0.3, -0.4), (1.1, 0.2), (2.2, 0.7))
+    obs3 = WorldObservation("ev_sp3", 0, "d_sp", ("x0", "x1"), x3, tuple(oracle("d_sp", ("x0", "x1"), x3)), 0.05)
+    oracle.calls = 0
+
+    # Zero-DoF sparse n=3, k_free=3 donor interpolation must NOT pass zero-call closure gate.
+    cand_3 = th.clone()
+    cand_3.upsert_node(TheoryNode(node_id="nd3", domain="d_sp", layer_role="mid_mechanism", claim="x0", basis_terms=["x0"], weights=[1.0]))
+    gate3 = eng.evaluate_zero_call_closure_gate(
+        [CandidateProposal(action="ConceptInstantiate", candidate_theory=cand_3, primary_node_id="nd3", gate_passed=True, gate_reason="ok", new_rmse=0.001, history_loss=0.0, donor_support_rows=18, k_free_target=3)],
+        th, obs3,
+    )
+    assert gate3["passed"] is False and gate3["unambiguous_fast_path"] is False
+
+    guided.hegel_step(th, obs3)
+    assert oracle.calls == 1 and llm_rows == [7] and "ev_sp3_active_query" in th.obligations
+
+
+def test_u4_strict_box_check_rejects_fractional_power_on_negative_feature():
+    from hegel_machine.cognition.m11_contracts import WorldObservation
+
+    state = external.U4MemoryArchiveState()
+    state.set_domain_model(
+        "d_old", feature_names=("x0", "x1"),
+        expression="a * x0 ** p + b * x1 + c",
+        local_param_names=("a", "p", "b", "c"),
+        local_params={"a": 1.0, "p": 1.7, "b": 0.5, "c": 0.1},
+        param_bounds={"p": (0.2, 3.0)},
+    )
+    cal = WorldObservation(
+        "cal_neg", 0, "d_new", ("x0", "x1"),
+        ((-0.6, 0.4), (-0.2, 1.2), (0.3, 2.0), (0.7, 3.1)),
+        (0.2, 0.6, 1.1, 1.7), 0.05,
+    )
+    res = state.calibrate_on_observation(cal, max_nfev=60, compute_support=False)
+    assert res["ok"] and res["mode"] != "archived_domain_transfer"
+    det = state.predict_domain_detailed("d_new", ("x0", "x1"), [[-0.8, 0.5], [0.8, 3.5]])
+    assert det["status"] == "valid"
+
+
+def test_u4_hegel_compact_json_and_selective_concept_revision_prompt():
+    from hegel_machine.cognition.m11_contracts import WorldObservation
+    from hegel_machine.cognition.m11_dialectical_engine import ConflictDiagnosis
+    from hegel_machine.cognition.m11_theory_state import GlobalTheoryState
+
+    th = GlobalTheoryState()
+    obs = WorldObservation("ev0", 0, "d_0", ("x0",), ((0.5,), (1.5,)), (1.0, 3.0), 0.05)
+    diag = ConflictDiagnosis(conflict_kind="systematic_residual", residual_rmse=1.0, tolerance=0.05, explanation_path=())
+    u4_prop = external.bridge.IsolatedGPTTheoryProposer(
+        arm="FullHegel", model="fake", reasoning_effort="high", mode="mock",
+        allow_concept_invention=True, dialectical_context=True, generation_context=True,
+        u4_empowered_context=True, mock_response_fn=lambda *_: None,
+    )
+    u3_prop = external.bridge.IsolatedGPTTheoryProposer(
+        arm="FullHegel", model="fake", reasoning_effort="high", mode="mock",
+        allow_concept_invention=True, dialectical_context=True, generation_context=True,
+        u4_empowered_context=False, mock_response_fn=lambda *_: None,
+    )
+    b4 = u4_prop.build_scientific_request_bundle(th, obs, diag)
+    b3 = u3_prop.build_scientific_request_bundle(th, obs, diag)
+    assert "\n" not in b4["ctx_json"] and "\n" not in b4["schema_json"]
+    assert "\n" in b3["ctx_json"] and "\n" in b3["schema_json"]
+    assert len(b4["ctx_json"]) < len(json.dumps(b4["public_context"], indent=2, sort_keys=True, ensure_ascii=False))
+    assert "selectively propagating `c_id`" in b4["instructions_txt"]
