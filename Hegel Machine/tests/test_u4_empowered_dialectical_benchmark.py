@@ -19,7 +19,7 @@ Covers every gate required for Stage U4:
   - `Z10`: Failed queries, failed fits, retries, unknown usage (`paused_unknown_usage`, `conserved=False`),
     budget exhaustion, retired-account block, and `non_llm_work` all enter the ledger cleanly;
   - `Z11`: Exact zero interaction (`I == 0.0`) and `0.05 vs 0.049999` MCID boundary tests;
-  - `Z12` + E2E: Episode timeline reconstruction (`prediction_time_step <= observation_time_step <= scoring_time_step`,
+  - `Z12` + E2E: Episode timeline reconstruction (`observation_time_step < revision_time_step < prediction_time_step < scoring_time_step`,
     strictly monotonic `state_version`, `Offline_FullHistoryBatch` never pooled with online), plus end-to-end mock
     Stage 1 + Stage 2 + `--resume` (`0` extra calls) + `--seal` (`SHA256SUMS.txt`) + `small/medium/large` scale smoke.
 """
@@ -311,6 +311,7 @@ def test_z04_noise_tolerant_historical_contract_and_non_amnesic_3tier_retention_
     assert snap00["obligation_count"] >= len(spec.episodes)
     assert snap00["active_node_count"] >= 3
     assert snap00["active_concepts"] == {}
+    assert snap00["validated_wormhole_count"] == 0
     assert r00["historical_retention_mean"] is not None and r00["historical_retention_mean"] > 0.40
     for nd_entry in snap00["active_nodes"]:
         assert nd_entry["epistemic_tier"] in U4_EPISTEMIC_TIERS
@@ -577,7 +578,7 @@ def test_z09_mutate_u4_private_truth_zero_training_change_g6() -> None:
 # ============================================================================
 
 
-def test_z10_failed_queries_failed_fits_retries_unknown_usage_budget_and_account_guards(tmp_path: Path) -> None:
+def test_z10_failed_queries_failed_fits_retries_unknown_usage_budget_and_account_guards(tmp_path: Path, monkeypatch) -> None:
     # 1. Retired account `"erzhu419-me"` blocked & worker cap > 8 rejected
     with pytest.raises(ValueError, match="erzhu419-me"):
         u4r.parse_u4_codex_accounts("erzhu419-gmail,erzhu419-me")
@@ -598,15 +599,21 @@ def test_z10_failed_queries_failed_fits_retries_unknown_usage_budget_and_account
     attempt_counter = {"n": 0}
     good_mock = u4r.make_u4_mock_response_fn(allow_concept_invention=True)
 
-    def _flaky_mock(sandbox_dir: Path, host_ctx: dict[str, Any]) -> dict[str, Any]:
+    from hegel_machine.cognition.m11_live_llm_bridge import _CliAttemptOutput
+    def isolated_reply(self, *, sandbox_dir, stdin_payload):
+        assert u4r.os.environ["CODEX_ROUTER_ACCOUNT"] == "zl701465"
         attempt_counter["n"] += 1
-        if attempt_counter["n"] == 1:
-            return {"raw_text": "{broken_json", "usage": {"prompt_tokens": 500, "cached_tokens": 0, "completion_tokens": 40}}
-        return good_mock(sandbox_dir, host_ctx)
-
-    r_retry = u4r.run_u4_hegel_stream(spec, "11_U4_FullHegel", transport="mock", max_retries=1, max_calls_per_lineage=2, mock_response_fn=_flaky_mock)
+        valid = good_mock(sandbox_dir, json.loads(stdin_payload))
+        content = "{broken_json" if attempt_counter["n"] == 1 else json.dumps({"patches": valid["patches"], "scientific_rationale": "public"})
+        usage = {"input_tokens": 500, "cached_input_tokens": 0, "output_tokens": 40}
+        return _CliAttemptOutput(returncode=0, bwrap_kernel_isolated=True, response=content,
+                                 stdout=json.dumps({"type": "turn.completed", "usage": usage}))
+    monkeypatch.setattr(u4r.IsolatedGPTTheoryProposer, "_invoke_codex_sandbox", isolated_reply)
+    r_retry = u4r.run_u4_hegel_stream(spec, "11_U4_FullHegel", transport="live", account_name="zl701465", max_retries=1, max_calls_per_lineage=1, out_dir=tmp_path)
     assert r_retry["status"] == "completed"
-    assert r_retry["call_ledger"]["prompt_tokens"] >= 1400  # includes failed 1st attempt + succeeded retry!
+    receipt, = r_retry["raw_call_receipts"]
+    assert [attempt["status"] for attempt in receipt["attempt_receipts"]] == ["malformed_json", "ok"]
+    assert receipt["prompt_tokens"] == 1000 and attempt_counter["n"] == 2
 
     # 4. Unknown usage (`usage=None`) pauses fail-closed (`status="paused_unknown_usage"`, `conserved=False`)
     def _unknown_usage_mock(sandbox_dir: Path, host_ctx: dict[str, Any]) -> dict[str, Any]:
@@ -708,6 +715,9 @@ def test_z12_timeline_causality_and_end_to_end_stage1_stage2_resume_seal_and_sca
     assert u4r.verify_u4_sha256sums(s1_dir) >= 4
     json.loads((s1_dir / "u4_summary.json").read_text(encoding="utf-8"))
 
+    with pytest.raises(u4r.U4ProtocolError, match="sealed"):
+        u4r.run_u4_benchmark(out_dir=s1_dir, resume=True)
+
     # 2. End-to-end Stage 2 (`00_U4_LocalFixed`, `10_U4_StructureFixed`, `01_U4_LocalPolicy`, `Online_SelfRefine`)
     s2_dir = tmp_path / "u4_stage2"
     sum_s2 = u4r.run_u4_benchmark(
@@ -738,3 +748,145 @@ def test_z12_timeline_causality_and_end_to_end_stage1_stage2_resume_seal_and_sca
         assert sc[k]["llm_calls"] == 0
         assert sc[k]["fits"] >= sc[k]["n_episodes"]
         assert sc[k]["verifications"] > 0
+
+
+def test_exact_screen_and_gate_evidence():
+    primary = "11_U4_FullHegel_minus_Strong_Online_MemoryArchive"
+    secondary = "11_U4_FullHegel_minus_Online_PrefixFullHistory"
+    timeline = [{"observation_time_step": 4*i, "revision_time_step": 4*i+1, "prediction_time_step": 4*i+2,
+                 "scoring_time_step": 4*i+3, "state_version": i+1, "producing_state_version": i+1,
+                 "prediction_digest": "a"*64, "zero_call_closed": True} for i in range(2)]
+    row = {"arm": "11_U4_FullHegel", "status": "completed", "episode_timeline": timeline}
+    def gates(row, values, expected=1):
+        contrasts = {primary: u4r.compute_u4_paired_contrast(values, [0]*4), secondary: {"per_lineage": [-1]*4, "mean": -1}}
+        return u4r.evaluate_u4_gates([row], {"conserved": True}, contrasts, {primary: 1}, expected_streams=expected)
+    exact = gates(row, [0.02]*3 + [0.019999])["stage1_investment_screening_gate"]
+    assert not exact["passed"] and exact["by_baseline"][primary]["mean_delta"] == 0.01999975
+    assert gates(row, [0.02]*4)["stage1_investment_screening_gate"]["passed"]
+    for invalid in ({"episode_timeline": []}, {"blanket_audit_failures": 1}, {"episode_timeline": [dict(e, zero_call_closed=False) for e in timeline]}):
+        assert not gates(row | invalid, [1]*4)["contract_integrity_gate"]["passed"]
+    assert not gates(row, [1]*4, expected=2)["contract_integrity_gate"]["passed"]
+
+
+def test_cli_opt_in_and_live_guards(tmp_path, monkeypatch):
+    accounts = "erzhu419-gmail,zl701465,erzhu419-me"
+    captured = {}
+    def benchmark(**kwargs):
+        captured.update(kwargs)
+        raise StopIteration
+    monkeypatch.setattr(u4r, "run_u4_benchmark", benchmark)
+    with pytest.raises(StopIteration):
+        u4r.main(["--output-dir", str(tmp_path), "--allow-retired-accounts", "--codex-accounts", accounts])
+    assert u4r.parse_u4_codex_accounts(captured["codex_accounts"], allow_retired=captured["allow_retired_accounts"]) == tuple(accounts.split(","))
+    with pytest.raises(ValueError, match="Unknown"):
+        u4r.parse_u4_codex_accounts("other", allow_retired=True)
+    spec = u4w.build_u4_lineage("pilot", 0, scale="small")
+    for stream, arm in ((u4r.run_u4_hegel_stream, "11_U4_FullHegel"), (u4ext.run_u4_external_stream, "Online_SelfRefine")):
+        with pytest.raises(ValueError, match="bwrap"):
+            stream(spec, arm, transport="live", use_bwrap_isolation=False)
+        with pytest.raises(ValueError, match="Retired"):
+            stream(spec, arm, transport="live", account_name="erzhu419-me")
+
+
+def test_interrupted_hegel_intent_pauses_without_dispatch(tmp_path):
+    spec = u4w.build_u4_lineage("pilot", 0, scale="small")
+    arm = "11_U4_FullHegel"
+    path = tmp_path / "checkpoints/calls" / f"{spec.lineage_id}__{arm}" / "intents/i0001_1.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"call_uuid": "interrupted", "attempt_uuid": "lost", "call_seq": 1}))
+    result = u4r.run_u4_hegel_stream(spec, arm, out_dir=tmp_path, mock_response_fn=lambda *_: pytest.fail("orphan redispatched"))
+    assert result["status"] == "paused_unknown_usage" and result["unknown_usage_count"] == 1
+
+
+def test_dispatch_stops_on_pause_and_manifest_coverage(tmp_path, monkeypatch):
+    calls = []
+    def paused(job):
+        calls.append(job)
+        return {"status": "paused_unknown_usage"}
+    monkeypatch.setattr(u4r, "_execute_single_u4_job", paused)
+    rows, _ = u4r._dispatch_u4_jobs_bounded([()] * 4, workers=1, accounts=("zl701465",), max_workers_per_account=1)
+    assert len(rows) == len(calls) == 1
+    (tmp_path / "a").write_text("a")
+    manifest = u4r._seal_directory_sha256(tmp_path)
+    (tmp_path / "b").write_text("b")
+    with pytest.raises(u4r.U4ProtocolError, match="coverage"):
+        u4r.verify_u4_sha256sums(tmp_path)
+    manifest.write_text("")
+    with pytest.raises(u4r.U4ProtocolError, match="Empty"):
+        u4r.verify_u4_sha256sums(tmp_path)
+
+
+def test_stage2_imports_only_sealed_passing_stage1_pairs(tmp_path, monkeypatch):
+    scores = {"11_U4_FullHegel": .8, "10_U4_StructureFixed": .6, "01_U4_LocalPolicy": .5, "00_U4_LocalFixed": .4}
+    def dispatch(jobs, **kwargs):
+        rows = []
+        for spec, arm, _, _ in jobs:
+            online = not arm.startswith("Offline_")
+            timeline = [{"observation_time_step": 4*i, "revision_time_step": 4*i+1, "prediction_time_step": 4*i+2,
+                         "scoring_time_step": 4*i+3, "state_version": i+1, "producing_state_version": i+1,
+                         "prediction_digest": "a"*64, "step_valid": True, "fits_in_episode": 1} for i in range(len(spec.episodes))]
+            rows.append({"lineage_id": spec.lineage_id, "arm": arm, "is_online": online, "status": "completed",
+                         "online_utility_mean": scores.get(arm, .3) if online else None, "terminal_utility": .5,
+                         "episode_timeline": timeline if online else [], "non_llm_work": {}, "raw_call_receipts": []})
+        return rows, {}
+    monkeypatch.setattr(u4r, "_dispatch_u4_jobs_bounded", dispatch)
+    opts = {"mode": "mock", "scale": "small", "lineage_indices": "0"}
+    stage1 = tmp_path / "stage1"
+    prior = u4r.run_u4_benchmark(out_dir=stage1, seal=True, **opts)
+    assert prior["gates"]["stage1_investment_screening_gate"]["passed"]
+    result = u4r.run_u4_benchmark(out_dir=tmp_path / "stage2", stage="stage2_ablations", stage1_dir=stage1, **opts)
+    factorial = result["secondary_contrasts"]["hegel_2x2_factorial"]
+    assert factorial["interaction"]["mean"] == .1
+    assert [factorial["secondary"]["11_minus_" + code]["mean"] for code in ("10", "01", "00")] == [.2, .3, .4]
+    assert len(result["streams"]) == 4
+    with pytest.raises(u4r.U4ProtocolError, match="stage1-dir"):
+        u4r.run_u4_benchmark(out_dir=tmp_path / "live", mode="live", stage="stage2_ablations")
+    scores["11_U4_FullHegel"] = .1
+    failed_dir = tmp_path / "failed_stage1"
+    failed = u4r.run_u4_benchmark(out_dir=failed_dir, seal=True, **opts)
+    assert not failed["gates"]["stage1_investment_screening_gate"]["passed"]
+    with pytest.raises(u4r.U4ProtocolError, match="gate"):
+        u4r.run_u4_benchmark(out_dir=tmp_path / "blocked", stage="stage2_ablations", stage1_dir=failed_dir, **opts)
+    (stage1 / "u4_report.md").write_text("changed")
+    with pytest.raises(u4r.U4ProtocolError, match="checksum"):
+        u4r.run_u4_benchmark(out_dir=tmp_path / "tampered", stage="stage2_ablations", stage1_dir=stage1, **opts)
+
+
+def test_hegel_partial_resume_replays_paid_episode_at_cap(tmp_path):
+    spec = u4w.build_u4_lineage("pilot", 0, scale="small")
+    arm = "11_U4_FullHegel"
+    opts = {"out_dir": tmp_path, "max_calls_per_lineage": 1}
+    first = u4r.run_u4_hegel_stream(spec, arm, **opts)
+    intent, = (tmp_path / "checkpoints/calls" / f"{spec.lineage_id}__{arm}" / "intents").glob("*.json")
+    receipt, = first["raw_call_receipts"]
+    assert json.loads(intent.read_text())["attempt_uuid"] == receipt["attempt_receipts"][0]["attempt_uuid"]
+    (tmp_path / "checkpoints/streams" / f"{spec.lineage_id}__{arm}.json").unlink()
+    replay = u4r.run_u4_hegel_stream(spec, arm, **opts, mock_response_fn=lambda *_: pytest.fail("paid re-dispatch"))
+    assert replay["status"] == "completed"
+    assert replay["episode_timeline"][0]["llm_calls_in_episode"] == 1
+    assert not replay["episode_timeline"][0]["zero_call_closed"]
+    assert replay["final_state_digest"] == first["final_state_digest"]
+
+
+def test_scale_suite_built_once(monkeypatch):
+    calls = []
+    def builder(index):
+        calls.append(index)
+        return dict.fromkeys(("small", "medium", "large", "extra"), index)
+    monkeypatch.setattr(u4r, "build_u4_scale_ladder_suite", builder)
+    assert u4r.build_u4_suite_specs("scale_ladder") == [0]*4
+    assert calls == [0]
+
+
+def test_pool_uses_physical_cpu_initializer(monkeypatch):
+    groups = u4r.experiment_runtime.physical_cpu_groups(2, 2)
+    monkeypatch.setattr(u4r, "_execute_single_u4_job", _read_worker_limits)
+    results, _ = u4r._dispatch_u4_jobs_bounded([()] * 4, workers=2, accounts=("zl701465",), max_workers_per_account=2)
+    assert all(r["cpus"] in groups and r["omp"] == "1" and all(n == 1 for n in r["blas"]) for r in results)
+
+
+def _read_worker_limits(job):
+    import os
+    from threadpoolctl import threadpool_info
+    return {"status": "completed", "cpus": tuple(os.sched_getaffinity(0)), "omp": os.environ.get("OMP_NUM_THREADS"),
+            "blas": [pool["num_threads"] for pool in threadpool_info() if pool["user_api"] == "blas"]}

@@ -26,6 +26,7 @@ from __future__ import annotations
 from dataclasses import replace
 import json
 import math
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -33,6 +34,7 @@ import pytest
 
 from hegel_machine.cognition.m11_contracts import (
     ConceptContract,
+    ConservativeExtensionCert,
     GeneralizedWormhole,
     ParameterSupportSummary,
     SharedDependencyEvidence,
@@ -61,6 +63,12 @@ from hegel_machine.cognition.m11_theory_state import (
     fit_symbolic_regularized,
     is_temporal_drift_scoped,
     scope_guard_for_time_window,
+)
+from hegel_machine.cognition.m12_replay_kernel import (
+    U4_V4_OPTIONAL_KEYS,
+    compute_replay_config_digest,
+    extract_engine_replay_config,
+    normalize_replay_execution_config,
 )
 
 
@@ -617,7 +625,7 @@ def test_z05_selective_propagation_blanket_parity_and_fault_injection() -> None:
     assert cand_valid.full_checkpoint_digest() == cand_dig
 
     # Controlled fault injections: ALL THREE must be caught and refuse to report `v_blanket_over_v_full`
-    for f_mode in ("drop_dependency_edge", "stale_certificate", "skip_cache_invalidation"):
+    for f_mode in ("drop_dependency_edge", "missing_dependency", "stale_certificate", "skip_cache_invalidation", "cache_poison"):
         fault_audit = audit_blanket_with_fault_injection(theory, cand_valid, fault_mode=f_mode)
         assert fault_audit["defect_detected"] is True, f"Fault {f_mode} was not detected!"
         assert fault_audit["audit_passed"] is False
@@ -919,3 +927,235 @@ def test_u4_b_retrieve_executable_hypotheses_includes_scoped_branch_and_limiting
     no_archived = theory.retrieve_executable_hypotheses(obs_query, include_archived=False, max_candidates=32)
     assert all(item["node_id"] != "retired_limiting_law" for item in no_archived)
     assert all(item["priority_tier"] < 5 for item in no_archived)
+
+
+def test_fast_fit_skips_identification_and_both_fitters_measure_process_time(monkeypatch) -> None:
+    import hegel_machine.cognition.m11_theory_state as state
+
+    cpu_times = iter([1.0, 1.25, 2.0, 2.5, 3.0, 3.125])
+    monkeypatch.setattr(state, "time", SimpleNamespace(process_time=lambda: next(cpu_times)))
+    data = dict(feature_names=("x",), x_rows=[[1]] * 5, y_values=[2] * 5)
+    args = dict(expression="a*x+b*x", param_names=("a", "b"), **data)
+    full = fit_symbolic_regularized(**args)
+    assert full["fit_cpu_ms"] == 250
+    assert full["support_summary"].jacobian_rank == full["unique_support_rows"] == 1
+    assert full["identifiability"] == {"a": "unidentified", "b": "unidentified"}
+    assert (full["aicc_status"], full["aicc"]) == ("not_applicable", None)
+
+    joint = fit_joint_shared_mechanism({"d": data}, "a*x", ("a",))
+    assert joint["fit_cpu_ms"] == 500
+
+    def unexpected_analysis(*args, **kwargs):
+        pytest.fail("fast fit ran a support diagnostic")
+
+    monkeypatch.setattr(state, "analyze_parameter_identifiability", unexpected_analysis)
+    monkeypatch.setattr(state, "compute_aicc_safe", unexpected_analysis)
+    fast = fit_symbolic_regularized(**args, compute_support_summary=False)
+    assert fast["ok"] and fast["params"] == full["params"] and fast["rmse"] == full["rmse"]
+    assert fast["unique_support_rows"] == 1 and fast["effective_dof"] == 3
+    assert fast["support_summary"] is fast["identifiability"] is None
+    assert fast["aicc_status"] == "not_computed" and fast["aicc_value"] is fast["aicc"] is None
+    assert fast["fit_cpu_ms"] == 125
+
+
+def test_exact_fit_aicc_uses_unique_support_and_its_residuals() -> None:
+    # The first two inputs are close but distinct. The last input has two responses.
+    x = [0.0, 1e-10, 1.0, 2.0, 2.0]
+    y = [0.0, 1e-10, 1.0, 3.0, 5.0]
+    args = dict(expression="a*x", param_names=("a",), frozen_params={"a": 1.0},
+                feature_names=("x",), x_rows=x, y_values=y)
+    fit = fit_symbolic_regularized(**args)
+    assert fit["ok"] and fit["unique_support_rows"] == 4
+    assert fit_symbolic_regularized(**args, compute_support_summary=False)["unique_support_rows"] == 4
+    # One mean response of 4 at x=2 gives support RSS=4. Raw prediction RSS remains 10.
+    assert fit["rss"] == pytest.approx(10)
+    assert (fit["aicc_status"], fit["aicc_value"]) == compute_aicc_safe(4.0, n=4, k_params=0)
+
+
+def test_joint_precision_counts_each_domain_input_once() -> None:
+    def fit(repeats):
+        x = [1] + [2] * repeats
+        d = dict(feature_names=("x",), x_rows=x, y_values=x)
+        return fit_joint_shared_mechanism({"one": d, "two": d}, "a*x", ("a",))
+
+    for result in (fit(1), fit(10)):
+        assert result["ok"]
+        assert result["support_summary"].unique_support_rows == 4
+        np.testing.assert_allclose(result["prior_precision_sqrt"], [[math.sqrt(10)]])
+        np.testing.assert_allclose(result["shared_covariance"], [[0.1]])
+
+
+def test_joint_precision_is_invariant_to_repeated_mixed_noise_observation_batches() -> None:
+    observations = [
+        _obs("quiet", "d", ("x",), [[1]], [2], tolerance=1.0),
+        _obs("noisy", "d", ("x",), [[2]], [4], tolerance=2.0),
+    ]
+
+    def fit(rows):
+        return fit_joint_shared_mechanism({"d": rows}, "a*x", ("a",))
+
+    original = fit(observations)
+    duplicate = fit([*observations, replace(observations[0], evidence_id="quiet-copy")])
+    np.testing.assert_allclose(duplicate["prior_precision_sqrt"], original["prior_precision_sqrt"])
+    np.testing.assert_allclose(duplicate["shared_covariance"], original["shared_covariance"])
+    assert duplicate["support_summary"].unique_support_rows == 2
+
+
+@pytest.mark.parametrize("anchor", ["b", "unrelated"])
+def test_gauge_label_cannot_pin_a_free_parameter(anchor) -> None:
+    data = dict(expression="a*b*x", feature_names=("x",), x_rows=[1, 2], y_values=[2, 4],
+                shared_params=("a",), local_params=("b",), param_values={"a": 1, "b": 2},
+                gauge_anchor_domain=anchor)
+    free = analyze_parameter_identifiability(**data)
+    assert free.gauge_ambiguity_detected
+    assert free.identifiability_status == {"a": "unidentified", "b": "unidentified"}
+    pinned = analyze_parameter_identifiability(**data, frozen_params={"b": 2})
+    assert pinned.identifiability_status == {"a": "identified", "b": "regularized"}
+
+
+@pytest.mark.parametrize("value,accepted", [(-2e-9, False), (1 + 2e-9, False), (1 + 5e-10, True)])
+def test_frozen_bounds_apply_to_shared_local_and_anchor_values(value, accepted) -> None:
+    data = dict(feature_names=("x",), x_rows=[1, 2], y_values=[1, 2])
+    bounds = {"a": (0, 1)}
+    results = [
+        fit_symbolic_regularized("a*x", **data, param_names=(), frozen_params={"a": value}, param_bounds=bounds),
+        fit_joint_shared_mechanism({"d": data}, "a*x", ("a",), frozen_params={"a": value}, param_bounds=bounds),
+        fit_joint_shared_mechanism({"d": data}, "a*x", (), {"d": ("a",)}, frozen_params={"d::a": value},
+                                   local_param_bounds_by_domain={"d": bounds}),
+        fit_joint_shared_mechanism({"d": data}, "a*x", (), {"d": ("a",)}, gauge_anchor_domain="d",
+                                   anchor_local_values={"a": value}, local_param_bounds_by_domain={"d": bounds}),
+    ]
+    for result in results:
+        assert result["ok"] is accepted
+        if not accepted:
+            assert result["reason"] == "frozen_param_out_of_bounds"
+
+
+@pytest.mark.parametrize("overrides,witnessed", [
+    ({}, True),
+    ({"source_model_version": 999}, False),
+    ({"source_model_version": 1.9}, False),
+    ({"source_model_version": True}, False),
+    ({"target_domain": "other"}, False),
+    ({"supporting_observation_ids": []}, False),
+    ({"supporting_observation_ids": ["ev", "absent"]}, False),
+    ({"identified_parameter_directions": []}, False),
+    ({"identified_parameter_directions": "theta"}, False),
+])
+def test_selective_propagation_requires_live_witnesses(overrides, witnessed) -> None:
+    theory = GlobalTheoryState()
+    root = TheoryNode("source", "src", "mid_mechanism", "source law", basis_terms=["x"], weights=[2])
+    theory.upsert_node(root)
+    record = dict(dependency_id="source", source_model_version=root.version, target_domain="dst",
+                  supporting_observation_ids=["ev"], identified_parameter_directions=["slope"],
+                  epistemic_tier="active_shared")
+    theory.upsert_node(TheoryNode("target", "dst", "mid_mechanism", "target law", basis_terms=["x"], weights=[3],
+                                  metadata={"shared_dependency_evidence": {**record, **overrides}}))
+    theory.append_obligation(_obs("ev", "dst", ("x",), [[1]], [3]))
+    result = compute_selective_propagation_sets(theory, "source")
+    assert ("target" in result["b_verify_node_ids"]) is witnessed
+
+
+def test_blanket_audits_superseded_certificate_against_fresh_obligations() -> None:
+    prior = GlobalTheoryState()
+    node = prior.upsert_node(TheoryNode("law", "d", "mid_mechanism", "law", basis_terms=["x"], weights=[1]))
+    obs = _obs("ev", "d", ("x",), [[1], [2]], [1, 2])
+    other = _obs("ev2", "d", ("x",), [[3]], [3])
+    for observation in (obs, other):
+        prior.append_obligation(observation)
+        prior.explain_obligation(observation)
+    cert = ConservativeExtensionCert(
+        certificate_id="v1-cert", action="Generalize", candidate_node_id="law", parent_node_ids=[],
+        old_success_preservation=1, residual_explanation_gain=1, limiting_case_reduction_fidelity=1,
+        mdl_compression_delta=-1, novel_prediction_readiness=1, max_historical_regression=0,
+        relation_types=[], approved=True, candidate_node_version=node.version,
+        candidate_semantic_digest=prior.node_semantic_digest("law"), candidate_guard_digest=node.guard_digest(),
+        bound_evidence_digests={o.evidence_id: o.observation_digest() for o in (obs, other)},
+    )
+    prior.certificates.append(cert)
+    assert audit_blanket_with_fault_injection(prior, prior)["audit_passed"]
+    unversioned_edit = prior.clone()
+    unversioned_edit.upsert_node(replace(node, weights=[1.001]))
+    unversioned_edit.explain_obligation(obs)
+    assert audit_blanket_with_fault_injection(prior, unversioned_edit)["stale_certificate_ids"] == ["v1-cert"]
+    candidate = prior.clone()
+    candidate.upsert_node(replace(node, version=node.version + 1))
+    assert audit_blanket_with_fault_injection(prior, candidate)["stale_certificate_ids"] == ["v1-cert"]
+    assert candidate.explain_obligation(obs).is_currently_validated
+    assert audit_blanket_with_fault_injection(prior, candidate)["stale_certificate_ids"] == ["v1-cert"]
+    assert candidate.explain_obligation(other).is_currently_validated
+    audit = audit_blanket_with_fault_injection(prior, candidate)
+    assert audit["audit_passed"] and audit["verdict_equivalent"] and not audit["stale_certificate_ids"]
+    for mode in ("stale_certificate", "missing_dependency", "cache_poison"):
+        fault = audit_blanket_with_fault_injection(prior, candidate, fault_mode=mode)
+        assert fault["defect_detected"] and not fault["audit_passed"]
+        assert "v1-cert" not in fault["stale_certificate_ids"]
+    candidate.upsert_node(replace(node, epistemic_status="deprecated"))
+    assert not audit_blanket_with_fault_injection(prior, candidate)["stale_certificate_ids"]
+
+
+def test_retrieval_preserves_fitted_laws_guards_and_requested_duplicates(monkeypatch) -> None:
+    state = GlobalTheoryState()
+    for name, weight, cutoff in [("a", 2, 0), ("b", 3, 0), ("c", 3, 1), ("z", 3, 0)]:
+        state.upsert_node(TheoryNode(name, name, "mid_mechanism", "slope", basis_terms=["x"], weights=[weight],
+                                     scope_guard=[{"field": "x", "op": ">", "value": cutoff}]))
+    for name, slope in (("p", 2), ("q", 3)):
+        mechanism = SymbolicMechanism(expression="a*x", linear_parameters=("a",), parameter_values={"a": slope})
+        state.upsert_node(TheoryNode(name, name, "mid_mechanism", "slope",
+                                     metadata={"symbolic_mechanism": mechanism.to_dict()}))
+    obs = _obs("ev", "dst", ("x",), [[2]], [4])
+
+    def ids(**kwargs):
+        return [item["node_id"] for item in state.retrieve_executable_hypotheses(obs, **kwargs)]
+
+    assert ids() == ["p", "q", "a", "b", "c"]
+    assert ids(max_candidates=1, include_node_ids=("z",)) == ["z"]
+    assert set(ids(max_candidates=0, include_node_ids={"b", "z"})) == {"b", "z"}
+    assert len(ids(max_candidates=3, include_node_ids=("z",))) == 3
+
+    visited = []
+    descriptor = state._node_hypothesis_descriptor
+
+    def tracked(node, *args, **kwargs):
+        visited.append(node.node_id)
+        return descriptor(node, *args, **kwargs)
+
+    monkeypatch.setattr(state, "_node_hypothesis_descriptor", tracked)
+    assert ids(allowed_scope=["q", "z"], max_candidates=1) == visited == ["q"]
+
+
+def test_u4_replay_round_trip_preserves_explicit_false_subflags() -> None:
+    for disabled in U4_V4_OPTIONAL_KEYS - {"u4_empowered_mode"}:
+        engine = DialecticalRevisionEngine(u4_empowered_mode=True, **{disabled: False})
+        config = normalize_replay_execution_config(extract_engine_replay_config(engine))
+        flags = {key: config[key] for key in U4_V4_OPTIONAL_KEYS}
+        assert flags == {key: key != disabled for key in U4_V4_OPTIONAL_KEYS}
+        restored = DialecticalRevisionEngine(**flags)
+        assert getattr(restored, disabled) is False
+        assert extract_engine_replay_config(restored) == config
+
+
+@pytest.mark.parametrize("kwargs,legacy_digest", [
+    ({}, "3ae5000cfced151f223734ccd4720ef165761a18d14b876b51e601611e997daa"),
+    ({"epistemic_scoring_mode": "unified_nll_mdl"}, "4f5c6b0a1f616941429717b02ecac6ba20db0235b7ffee5597b901b8c2d554ca"),
+])
+def test_u4_disabled_replay_matches_pre_u4_digest(kwargs, legacy_digest) -> None:
+    flags = {key: key != "u4_empowered_mode" for key in U4_V4_OPTIONAL_KEYS}
+    engine = DialecticalRevisionEngine(**kwargs, **flags)
+    legacy = extract_engine_replay_config(DialecticalRevisionEngine(**kwargs))
+    assert U4_V4_OPTIONAL_KEYS.isdisjoint(legacy)
+    assert extract_engine_replay_config(engine) == legacy
+    assert normalize_replay_execution_config({**legacy, **flags}) == legacy
+    assert compute_replay_config_digest(execution_config=legacy) == legacy_digest
+
+
+def test_u3_lineage_with_disabled_u4_matches_pre_u4_digest() -> None:
+    engine = DialecticalRevisionEngine()
+    engine.lineage_id = "legacy-lineage"
+    engine.generation_index = 1
+    config = extract_engine_replay_config(engine)
+    digest = "e9d15de1613bb7d0154b079ff5144da972c0997d9c96263cb5885ca29fc1656c"
+    flags = {key: key != "u4_empowered_mode" for key in U4_V4_OPTIONAL_KEYS}
+    assert U4_V4_OPTIONAL_KEYS.isdisjoint(config)
+    assert normalize_replay_execution_config({**config, **flags}) == config
+    assert compute_replay_config_digest(execution_config=config) == digest

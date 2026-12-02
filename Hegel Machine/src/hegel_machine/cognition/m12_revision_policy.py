@@ -2498,6 +2498,30 @@ class PolicyGuidedRevisionEngine:
         self._pending_step_decisions.append(rec)
         self._pending_step_decision = self._pending_step_decisions[0]
 
+    def record_post_query_verification(
+        self, theory: GlobalTheoryState, obs: WorldObservation, diagnosis: ConflictDiagnosis,
+        blanket: RevisionBlanketResult, survivors: list[CandidateProposal],
+    ) -> None:
+        """Record the evidence-conditioned commit when a verified proposal survives the query."""
+        actions = {"Reuse" if p.action in {"Reuse", "NoChange"} else "ExploreStructure" for p in survivors}
+        winner = min(survivors, key=self.engine._winner_key)
+        self._record_pending_step_decision({
+            "evidence_id": obs.evidence_id,
+            "executed_feature_vector": list(map(float, extract_policy_state_features(
+                theory, obs, diagnosis, blanket, feature_names=U3_POLICY_FEATURE_NAMES,
+            ))),
+            "policy_digest": (self._pending_step_decision or {}).get("policy_digest", ""),
+            "eligible_actions": sorted({p.action for p in survivors}),
+            "eligible_meta_actions": sorted(actions),
+            "selected_meta_action": "VerifyOrReuse",
+            "policy_selected_action": None,
+            "authorized_action": "Reuse" if winner.action in {"Reuse", "NoChange"} else "ExploreStructure",
+            "override_reason": "post_query_candidate_verified",
+            "zero_call_gate": None,
+            "budget_before": {"remaining_active_queries": self.engine.remaining_active_query_budget(theory, obs)},
+        })
+        self._pending_step_decisions[-1]["policy_selected_meta_action"] = None
+
     @property
     def u3_subfamilies_active(self) -> bool:
         return bool(self.learned_policy is not None and self.learned_policy.u3_coevolution_enabled)
@@ -2911,8 +2935,10 @@ class PolicyGuidedRevisionEngine:
                 or bool(getattr(self.engine, "retrospective_relifting_enabled", False))
                 or bool(getattr(self.engine, "concept_evolution_enabled", False))
             )
+            u4_emp_step = self.engine.u4_empowered_mode
+            u4_zero_enabled = u4_emp_step and self.engine.u4_zero_call_closure_enabled
             emit_u3_decision = bool(
-                u3_subfamilies_active
+                u4_emp_step or u3_subfamilies_active
                 or int(getattr(theory, "generation_index", 0)) > 0
                 or bool(getattr(theory, "lineage_id", ""))
             )
@@ -2929,6 +2955,7 @@ class PolicyGuidedRevisionEngine:
                 if has_oracle_now
                 else 0
             )
+            query_available = has_oracle_now and rem_q_now > 0 and len(obs.x_rows) >= 6
             unsearched_structural = eligible_set.intersection(EXPLORE_STRUCTURE_FAMILIES)
             search_budgets = {
                 "remaining_active_queries": rem_q_now,
@@ -2943,7 +2970,7 @@ class PolicyGuidedRevisionEngine:
 
             # Match `DialecticalRevisionEngine._collect_all_proposals` via shared `eligible_revision_families` (`U24-G8`)
             if initial_rmse <= obs.tolerance and diagnosis.explanation_path:
-                if emit_u3_decision:
+                if emit_u3_decision and not u4_zero_enabled:
                     u3_early_vec = [
                         float(v)
                         for v in extract_policy_state_features(
@@ -2960,6 +2987,10 @@ class PolicyGuidedRevisionEngine:
                         ),
                         "eligible_actions": sorted(eligible_set | {"Reuse"}),
                         "selected_meta_action": "VerifyOrReuse",
+                        **({
+                            "policy_selected_action": "Reuse", "authorized_action": "Reuse",
+                            "eligible_meta_actions": ["Reuse"], "override_reason": "", "zero_call_gate": None,
+                        } if u4_emp_step else {}),
                         "budget_before": search_budgets,
                     })
                 if self.selective_stop_loss and "Collapse" in eligible_set:
@@ -2986,10 +3017,11 @@ class PolicyGuidedRevisionEngine:
                     proposals.extend(
                         self.engine._propose_retrospective_relifting(theory, obs, pre_blanket, proposals, initial_rmse)
                     )
-                self.fit_eval_cpu_ms_total += (time.process_time() - t_f0) * 1000.0
-                return proposals
+                if not u4_zero_enabled:
+                    self.fit_eval_cpu_ms_total += (time.process_time() - t_f0) * 1000.0
+                    return proposals
 
-            if diagnosis.conflict_kind == "noise_only" and diagnosis.explanation_path:
+            if not u4_zero_enabled and diagnosis.conflict_kind == "noise_only" and diagnosis.explanation_path:
                 if emit_u3_decision:
                     u3_noise_vec = [
                         float(v)
@@ -3007,6 +3039,10 @@ class PolicyGuidedRevisionEngine:
                         ),
                         "eligible_actions": sorted(eligible_set | {"NoChange"}),
                         "selected_meta_action": "VerifyOrReuse",
+                        **({
+                            "policy_selected_action": "Reuse", "authorized_action": "Reuse",
+                            "eligible_meta_actions": ["Reuse"], "override_reason": "", "zero_call_gate": None,
+                        } if u4_emp_step else {}),
                         "budget_before": search_budgets,
                     })
                 self.fit_eval_cpu_ms_total += (time.process_time() - t_f0) * 1000.0
@@ -3073,12 +3109,25 @@ class PolicyGuidedRevisionEngine:
             hard_eval_cap_hit = False
             selective_stop_triggered = False
             had_prior_domain_nodes = len(theory.active_nodes(obs.domain)) >= 1
-            u4_emp_step = bool(getattr(self.engine, "u4_empowered_mode", False))
+            has_ext_proposer = self.engine.external_proposer is not None
+            internal_cap = self.max_candidate_evals_per_step
+            if u4_emp_step and has_ext_proposer:
+                internal_cap -= min(4, max(1, internal_cap // 4))
             if u4_emp_step:
+                # Incumbent/noise-only shortcuts enter the same verified closure gate as family search.
+                incumbents, proposals = proposals, []
+                for candidate in incumbents[:max(0, internal_cap)]:
+                    ev = _memoized_evaluate_candidate(theory, obs, candidate, diagnosis=diagnosis)
+                    memo_evaluated[id(ev)] = ev
+                    proposals.append(ev)
+                    step_cand_evals += 1
+                    if ev.gate_passed and (best_overall_passed is None or ev.objective_score < best_overall_passed.objective_score):
+                        best_overall_passed = ev
+                        any_gate_passed = True
                 _U4_STEP_PROPOSAL_CACHE[id(self.engine)] = {}
             try:
                 for fam_idx, fam in enumerate(ranked_families):
-                    if step_cand_evals >= self.max_candidate_evals_per_step:
+                    if step_cand_evals >= internal_cap:
                         hard_eval_cap_hit = True
                         break
 
@@ -3127,7 +3176,7 @@ class PolicyGuidedRevisionEngine:
                     for p in fam_props:
                         if u4_emp_step and id(p) in memo_evaluated:
                             continue
-                        if step_cand_evals >= self.max_candidate_evals_per_step:
+                        if step_cand_evals >= internal_cap:
                             hard_eval_cap_hit = True
                             break
                         t_ev0 = time.process_time()
@@ -3251,7 +3300,6 @@ class PolicyGuidedRevisionEngine:
                 if u4_emp_step:
                     _U4_STEP_PROPOSAL_CACHE.pop(id(self.engine), None)
 
-            u4_zero_enabled = bool(getattr(self.engine, "u4_zero_call_closure_enabled", False))
             u4_zero_gate: dict[str, Any] | None = None
             u4_policy_selected_action = (
                 "Reuse"
@@ -3262,11 +3310,10 @@ class PolicyGuidedRevisionEngine:
             u4_override_reason = ""
             skip_external_u4 = False
 
-            if u4_zero_enabled and hasattr(self.engine, "evaluate_zero_call_closure_gate"):
+            if u4_zero_enabled:
                 u4_zero_gate = self.engine.evaluate_zero_call_closure_gate(proposals, theory, obs)
-                has_ext_proposer = getattr(self.engine, "external_proposer", None) is not None
                 distinct_passing = int(u4_zero_gate.get("distinct_passing_count", 0) or 0)
-                if u4_zero_gate["unambiguous_fast_path"] and (
+                if u4_zero_gate["passed"] and u4_zero_gate["unambiguous_fast_path"] and (
                     u4_policy_selected_action != "AcquireObservation" or distinct_passing < 2
                 ):
                     # Shared fast-path (`U4-C`): unambiguous corroborated reuse closes at 0 LLM calls across all arms.
@@ -3279,30 +3326,24 @@ class PolicyGuidedRevisionEngine:
                     u4_authorized_action = "Reuse"
                 elif (
                     not u4_zero_gate["g_uncertainty"]
+                    and u4_zero_gate.get("has_tied_disagreement", False)
                     and distinct_passing >= 2
-                    and has_oracle_now
-                    and rem_q_now > 0
+                    and query_available
                 ):
                     skip_external_u4 = True
                     u4_authorized_action = "AcquireObservation"
                     if u4_policy_selected_action != "AcquireObservation":
                         u4_override_reason = "u4_underdetermined_active_disambiguation"
                 elif u4_policy_selected_action == "Reuse":
-                    if best_overall_passed is not None and not has_ext_proposer:
-                        skip_external_u4 = True
-                        u4_authorized_action = "Reuse"
-                    else:
-                        u4_authorized_action = "ExploreStructure"
-                        u4_override_reason = (
-                            f"zero_call_gate_rejected:{u4_zero_gate['reason']}"
-                            if best_overall_passed is not None
-                            else "no_valid_reuse_candidate"
-                        )
+                    u4_authorized_action = "ExploreStructure"
+                    u4_override_reason = f"zero_call_gate_rejected:{u4_zero_gate['reason']}"
+                    if not has_ext_proposer:
+                        u4_override_reason += ":no_external_proposer"
                 elif u4_policy_selected_action == "AcquireObservation":
-                    if has_oracle_now and rem_q_now > 0 and (distinct_passing >= 2 or not has_ext_proposer):
+                    if query_available and distinct_passing >= 2 and u4_zero_gate.get("has_tied_disagreement", False):
                         skip_external_u4 = True
                         u4_authorized_action = "AcquireObservation"
-                    elif not (has_oracle_now and rem_q_now > 0):
+                    elif not query_available:
                         u4_authorized_action = "ExploreStructure"
                         u4_override_reason = "active_query_unavailable_or_exhausted"
                     else:
@@ -3339,15 +3380,10 @@ class PolicyGuidedRevisionEngine:
             )
             ext_raw = (
                 []
-                if skip_external_for_verify
+                if skip_external_for_verify or step_cand_evals >= self.max_candidate_evals_per_step
                 else self.engine._propose_from_external_hook(theory, obs, diagnosis, pre_blanket, initial_rmse)
             )
-            u4_executed_action = (
-                "ExploreStructure"
-                if (not skip_external_for_verify and getattr(self.engine, "external_proposer", None) is not None)
-                else u4_authorized_action
-            )
-            if u24_guard_active:
+            if u24_guard_active or u4_emp_step:
                 if (
                     getattr(self.engine, "concept_evolution_enabled", False)
                     and getattr(self.engine, "retrospective_relifting_enabled", False)
@@ -3371,18 +3407,30 @@ class PolicyGuidedRevisionEngine:
             else:
                 proposals.extend(ext_raw)
 
+            routing = {}
+            if u4_emp_step:
+                eligible_metas = {"Reuse" if m == "VerifyOrReuse" else m for m in meta_dec["eligible_meta_actions"]}
+                if has_ext_proposer or visited_families or u4_authorized_action == "ExploreStructure":
+                    eligible_metas.add("ExploreStructure")
+                if not query_available:
+                    eligible_metas.discard("AcquireObservation")
+                    if u4_authorized_action == "AcquireObservation":
+                        u4_authorized_action = "ExploreStructure"
+                        u4_override_reason = "active_query_unavailable_or_exhausted"
+                eligible_metas.add(u4_authorized_action)
+                routing = {
+                    "eligible_meta_actions": sorted(eligible_metas),
+                    "policy_selected_action": u4_policy_selected_action,
+                    "authorized_action": u4_authorized_action,
+                    "override_reason": u4_override_reason,
+                    "zero_call_gate": u4_zero_gate,
+                }
             if emit_u3_decision:
-                self._pending_step_decisions[-1]["unsearched_structural_families"] = sorted(unsearched_structural)
-                if u4_zero_enabled:
-                    self._pending_step_decisions[-1].update(
-                        {
-                            "policy_selected_action": u4_policy_selected_action,
-                            "authorized_action": u4_authorized_action,
-                            "executed_action": u4_executed_action,
-                            "override_reason": u4_override_reason,
-                            "zero_call_gate": u4_zero_gate,
-                        }
-                    )
+                pending = self._pending_step_decisions[-1]
+                pending["unsearched_structural_families"] = sorted(unsearched_structural)
+                pending.update(routing)
+                if u4_emp_step:
+                    pending["telemetry_index"] = len(self.telemetry_log)
             unvisited_struct = (
                 sorted(({"Generalize", "Unify"} & eligible_set) - set(visited_families))
                 if (u24_guard_active and hard_eval_cap_hit)
@@ -3406,18 +3454,8 @@ class PolicyGuidedRevisionEngine:
                     "unvisited_structural_families": unvisited_struct,
                     "decision_state_features_u1": online_u1_features,
                     **({"decision_state_features_u3": online_u3_features} if online_u3_features else {}),
-                    **(
-                        {
-                            "eligible_actions": sorted(eligible_set | {"Reuse"}),
-                            "policy_selected_action": u4_policy_selected_action,
-                            "authorized_action": u4_authorized_action,
-                            "executed_action": u4_executed_action,
-                            "override_reason": u4_override_reason,
-                            "zero_call_gate": u4_zero_gate,
-                        }
-                        if u4_zero_enabled
-                        else {}
-                    ),
+                    **routing,
+                    **({"eligible_actions": routing["eligible_meta_actions"]} if routing else {}),
                 }
             )
             return proposals

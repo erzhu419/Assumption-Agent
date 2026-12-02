@@ -335,3 +335,42 @@ def test_regime4_token_scaling_oracle_budget_and_seed_disjointness() -> None:
         oracle_fresh(dom, fnames, [(99.0, 0.0) if len(fnames) == 2 else (99.0, 0.0, 0.1)])
     with pytest.raises(KeyError):
         oracle_fresh("d_99", ("x0", "x1"), [(0.5, 0.1)])
+
+
+def test_online_oracle_reveals_only_observed_domains_and_time():
+    spec = u4w.build_u4_lineage("pilot", 0, scale="medium")
+    oracle = spec.oracle.clone_budget_clean(causal_reveal=True)
+    assert oracle.allowed_domains() == ()
+    for ep in spec.episodes:
+        obs = ep.observations[-1]
+        if obs.domain not in oracle.allowed_domains():
+            with pytest.raises(KeyError):
+                oracle(obs.domain, obs.feature_names, [obs.x_rows[0]])
+        oracle.reveal_observation(obs)
+        public = oracle.public_spec()
+        assert set(public["feature_names_by_domain"]) == set(oracle.allowed_domains())
+        assert set(public["allowed_bounds_by_domain"]) == set(oracle.allowed_domains())
+        if "ctx_t" in obs.feature_names:
+            col = obs.feature_names.index("ctx_t")
+            hi = oracle.allowed_bounds(obs.domain)[col][1]
+            assert hi == max(oracle.revealed_domains[obs.domain], max(r[col] for r in obs.x_rows))
+            future = list(obs.x_rows[0])
+            future[col] = hi + 0.001
+            with pytest.raises(ValueError, match="outside bounds"):
+                oracle(obs.domain, obs.feature_names, [tuple(future)])
+            assert len(oracle(obs.domain, obs.feature_names, [obs.x_rows[0]])) == 1
+
+
+def test_b_terminal_range_tracks_each_domains_reveal():
+    for spec in u4w.build_u4_pilot_suite():
+        revealed = {ep.observations[0].domain for ep, regime in zip(spec.episodes, spec.private_truth.episode_regimes)
+                    if regime == "revealed_regime_family_b"}
+        for p in spec.terminal_probes:
+            if spec.private_truth.domain_roles[p.domain] == "family_b_control":
+                high = p.domain in revealed
+                assert p.probe_kind == ("transition_ood" if high else "limiting_case")
+                law = spec.private_truth.domain_specs[p.domain]["dom_spec"]
+                u = np.asarray(p.x_rows)[:, law["drv"]] * law["s"]
+                lo, hi = (2.1, 4.6) if high else (.15, 1.35)
+                assert np.all((lo <= u) & (u <= hi))
+    assert not any(s in "saturating oscillator extrapolation" for s in u4w.U4_CANARY_FORBIDDEN_STRINGS)

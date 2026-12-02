@@ -1,13 +1,8 @@
 #!/usr/bin/env python3
-"""Stage U4 Empowered Dialectical Benchmark Runner (`run_u4_empowered_dialectical_benchmark.py`, <900 lines).
-
-Track 3B: Fair Non-Amnesic 2x2 Hegel Factorial (`00/10/01/11`), Two-Stage External & Ablation Execution,
-Account Safety (`erzhu419-me` blocked, `<=8` workers/account), `cost_policy` v2 Call-UUID Conservation,
-Exact Contrasts (`Z11`), Causal Online Checkpoints (`Z12`), and Zero-Token Multi-Scale Diagnostics.
-"""
+"""Run the U4 two-stage continual benchmark and its equal-power comparisons."""
 from __future__ import annotations
 
-import argparse, hashlib, importlib, json, math, os, sys, time
+import argparse, hashlib, json, math, os, sys, time
 from collections.abc import Iterable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from contextlib import contextmanager
@@ -26,7 +21,7 @@ for _p in (Path(__file__).resolve().parents[1] / "src", Path(__file__).resolve()
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from hegel_machine.cognition import cost_policy  # noqa: E402
+from hegel_machine.cognition import experiment_runtime, cost_policy  # noqa: E402
 from hegel_machine.cognition.checkpoint_storage import read_json_checkpoint, write_json_checkpoint  # noqa: E402
 from hegel_machine.cognition.m11_contracts import EXECUTION_ERROR, EXTRAPOLATED_UNVERIFIED, M11_ACTION_SPACE, NONFINITE, OUT_OF_SCOPE, UNEXPLAINED, UNIFIED_NLL_MDL_MODE, VALID_IN_SCOPE, EvaluationProbe, SymbolicMechanism, TheoryNode, WorldObservation  # noqa: E402
 from hegel_machine.cognition.m11_dialectical_engine import DialecticalRevisionEngine  # noqa: E402
@@ -36,7 +31,10 @@ from hegel_machine.cognition.m11_theory_state import GlobalTheoryState, compute_
 from hegel_machine.cognition.m12_revision_policy import LearnedRevisionPolicy, PolicyGuidedRevisionEngine, update_policy_from_generation_trajectories  # noqa: E402
 from hegel_machine.cognition.parallel_prediction import shutdown_prediction_workers  # noqa: E402
 from run_u1_unified_kernel_validation import exact_sign_test_two_sided, exact_wilcoxon_signed_rank, scaled_decimal_units, scaled_paired_bootstrap_ci, sha256_bytes  # noqa: E402
-from u4_benchmark_worlds import U4_CANARY_FORBIDDEN_STRINGS, U4_NESTED_CAL_SIZES, U4LineageSpec, assert_u4_zero_leakage, build_u4_confirmation_suite, build_u4_dev_suite, build_u4_pilot_suite, build_u4_scale_ladder_suite, estimate_serialized_prefix_tokens  # noqa: E402
+from u4_benchmark_worlds import verify_u4_timeline_causality, U4_CANARY_FORBIDDEN_STRINGS, U4_NESTED_CAL_SIZES, U4LineageSpec, assert_u4_zero_leakage, build_u4_confirmation_suite, build_u4_dev_suite, build_u4_pilot_suite, build_u4_scale_ladder_suite, estimate_serialized_prefix_tokens  # noqa: E402
+
+from run_u3_recursive_coevolution import parse_lineage_indices, source_code_digest, _verify_sealed_sha256_manifest, U3ProtocolError
+import u4_external_baselines as external
 
 IsolatedGPTPatchProposer = IsolatedGPTTheoryProposer
 U4_HEGEL_ARMS: tuple[str, ...] = ("00_U4_LocalFixed", "10_U4_StructureFixed", "01_U4_LocalPolicy", "11_U4_FullHegel")
@@ -48,35 +46,24 @@ U4_STAGE_ARMS: dict[str, tuple[str, ...]] = {
     "stage2_ablations": ("00_U4_LocalFixed", "10_U4_StructureFixed", "01_U4_LocalPolicy", "Online_SelfRefine"),
     "all": ("11_U4_FullHegel", "Strong_Online_MemoryArchive", "Online_PrefixFullHistory", "Offline_FullHistoryBatch", "00_U4_LocalFixed", "10_U4_StructureFixed", "01_U4_LocalPolicy", "Online_SelfRefine")}
 DEFAULT_CODEX_ACCOUNTS, RETIRED_CODEX_ACCOUNTS = ("erzhu419-gmail", "zl701465"), frozenset({"erzhu419-me"})
+ALLOWED_CODEX_ACCOUNTS = frozenset({*DEFAULT_CODEX_ACCOUNTS, *RETIRED_CODEX_ACCOUNTS})
 DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_CALLS_PER_LINEAGE = 1200.0, 24
 U4_BUDGET_DEFAULTS: dict[str, Any] = {"max_calls_per_lineage": DEFAULT_MAX_CALLS_PER_LINEAGE, "max_retries": 1, "max_patches": 4,
                                       "max_active_queries_per_step": 1, "max_active_queries_per_generation": 2, "max_active_queries_per_lineage": 6, "active_query_points_per_call": 4}
 
 class U4ProtocolError(RuntimeError):
     """Raised on Stage U4 scientific, isolation, conservation, or account-safety contract violations."""
-def _load_external_baselines() -> Any: return importlib.import_module("u4_external_baselines")
 def _json_sha256(payload: Any) -> str: return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")).hexdigest()
 def _light_structural_clone(th: GlobalTheoryState) -> GlobalTheoryState:
     c = th.clone(purpose="revision_candidate")
     c.verification_receipts, c.active_query_ledger = type(th.verification_receipts)(), {}
     return c
-def parse_lineage_indices(raw: str | Sequence[int] | None) -> list[int] | None:
-    if raw is None or (isinstance(raw, str) and not raw.strip()): return None
-    out: list[int] = [int(x) for x in raw] if (isinstance(raw, Sequence) and not isinstance(raw, str)) else []
-    if not out:
-        for tok in (t.strip() for t in str(raw).split(",") if t.strip()):
-            if "-" in tok and not tok.startswith("-"):
-                lo, hi = (int(x) for x in tok.split("-", 1))
-                if hi < lo: raise ValueError(f"Invalid lineage index range: {tok!r}")
-                out.extend(range(lo, hi + 1))
-            else: out.append(int(tok))
-    if not out or len(set(out)) != len(out) or any(i < 0 for i in out): raise ValueError(f"Invalid or duplicate lineage_indices: {raw!r}")
-    return out
 def parse_u4_codex_accounts(raw: str | Sequence[str] | None, *, allow_retired: bool = False) -> tuple[str, ...]:
     if raw is None or (isinstance(raw, str) and not raw.strip()): return DEFAULT_CODEX_ACCOUNTS
     items = tuple(a.strip() for a in (raw.split(",") if isinstance(raw, str) else raw) if str(a).strip()) or DEFAULT_CODEX_ACCOUNTS
     if (retired := sorted(set(items) & RETIRED_CODEX_ACCOUNTS)) and not allow_retired:
         raise ValueError(f"Retired Codex account(s) blocked for Stage U4: {retired}. Use {list(DEFAULT_CODEX_ACCOUNTS)}.")
+    if set(items) - ALLOWED_CODEX_ACCOUNTS: raise ValueError(f"Unknown Codex account in {items}")
     return tuple(dict.fromkeys(items))
 def resolve_u4_max_workers_per_account(limit: int | None) -> int:
     val = 8 if limit is None else int(limit)
@@ -84,55 +71,36 @@ def resolve_u4_max_workers_per_account(limit: int | None) -> int:
     return val
 def build_u4_suite_specs(suite: str, *, lineage_indices: str | Sequence[int] | None = None, scale: str = "medium") -> list[U4LineageSpec]:
     builders = {"pilot": lambda: build_u4_pilot_suite(scale=scale), "dev": lambda: build_u4_dev_suite(n=16, scale=scale),
-                "confirmation": lambda: build_u4_confirmation_suite(n=24, scale=scale), "scale_ladder": lambda: [build_u4_scale_ladder_suite(0)[k] for k in ("small", "medium", "large", "extra")]}
+                "confirmation": lambda: build_u4_confirmation_suite(n=24, scale=scale), "scale_ladder": lambda: list(build_u4_scale_ladder_suite(0).values())}
     if suite not in builders: raise ValueError(f"Unsupported U4 suite: {suite!r}")
     all_specs, idxs = builders[suite](), parse_lineage_indices(lineage_indices)
     if idxs is not None and any(i >= len(all_specs) for i in idxs): raise ValueError(f"Lineage index out of bounds for suite {suite!r} (len={len(all_specs)})")
     return all_specs if idxs is None else [all_specs[i] for i in idxs]
 
-# --- 1. Canonical Probe Scoring & Read-Only Evaluators (`Z01`, `Z09`, `Z12`) ---
-
-def score_u4_predictions_fallback(preds: np.ndarray | None, probe: EvaluationProbe, *, status: str = "valid", error_message: str = "") -> dict[str, Any]:
-    try:
-        if callable(fn := getattr(_load_external_baselines(), "score_u4_predictions_on_probe", None)):
-            return dict(fn(preds, probe, status=status, error_message=error_message))
-    except ImportError:
-        pass
-    if status == "abstained":
-        return {"loss": 10.0, "utility": 0.0, "classification": "scientific_abstention", "rmse": None}
-    if status != "valid" or preds is None:
-        return {"loss": 10.0, "utility": 0.0, "classification": "engine_contract_error", "rmse": None, "error_message": str(error_message)}
-    arr, target = np.asarray(preds, dtype=float).reshape(-1), np.asarray(probe.y_values, dtype=float).reshape(-1)
-    if arr.shape != target.shape or not np.all(np.isfinite(arr)):
-        return {"loss": 10.0, "utility": 0.0, "classification": "engine_contract_error", "rmse": None, "error_message": error_message or "nonfinite"}
-    rmse = float(np.sqrt(np.mean((arr - target) ** 2)))
-    loss = min(10.0, rmse / max(float(probe.tolerance), 1e-6))
-    return {"loss": float(loss), "utility": round(1.0 - loss / 10.0, 6), "classification": "evaluated", "rmse": rmse}
+score_u4_predictions_fallback = external.score_u4_predictions_on_probe
 
 def score_u4_probe_on_theory(theory: GlobalTheoryState, probe: EvaluationProbe) -> dict[str, Any]:
     pred = theory.predict_rows_detailed(probe.domain, probe.feature_names, probe.x_rows, is_interventional=probe.is_interventional, intervened_var=probe.intervened_var, allow_extrapolation=True)
     st = str(pred.execution_status)
+    digest = external.prediction_digest(st, pred.values)
     if st in {UNEXPLAINED, OUT_OF_SCOPE}:
-        return score_u4_predictions_fallback(None, probe, status="abstained")
+        return {"prediction_digest": digest} | score_u4_predictions_fallback(None, probe, status="abstained")
     if st in {VALID_IN_SCOPE, EXTRAPOLATED_UNVERIFIED} and bool(pred.explanation_path) and len(pred.values) == len(probe.x_rows) and all(pred.valid_mask) and np.all(np.isfinite(pred.values)):
-        return score_u4_predictions_fallback(np.asarray(pred.values, dtype=float), probe, status="valid")
-    return score_u4_predictions_fallback(None, probe, status="error", error_message=str(pred.failure_reason) if st in {EXECUTION_ERROR, NONFINITE} else f"unexpected:{st}")
+        return {"prediction_digest": digest} | score_u4_predictions_fallback(np.asarray(pred.values, dtype=float), probe, status="valid")
+    return {"prediction_digest": digest} | score_u4_predictions_fallback(None, probe, status="error", error_message=str(pred.failure_reason) if st in {EXECUTION_ERROR, NONFINITE} else f"unexpected:{st}")
 
 def _evaluate_probes_readonly(theory: GlobalTheoryState, policy: LearnedRevisionPolicy, probes: Sequence[EvaluationProbe], *, verify_digest: bool = True) -> dict[str, Any]:
-    if not probes:
-        return {"utility": None, "per_probe": {}, "abstentions": 0, "errors": 0}
     pre_dig = str(theory.full_checkpoint_digest(policy)) if verify_digest else ""
     clone = _light_structural_clone(theory) if verify_digest else theory
     per_probe, losses, abstentions, errors = {}, [], 0, 0
     for pr in probes:
         sc = score_u4_probe_on_theory(clone, pr)
-        per_probe[pr.probe_id] = {"domain": pr.domain, **sc}
+        per_probe[pr.probe_id] = {"domain": pr.domain, "probe_kind": pr.probe_kind, **sc}
         losses.append(float(sc["loss"]))
         abstentions += int(sc["classification"] == "scientific_abstention")
         errors += int(sc["classification"] == "engine_contract_error")
-    if verify_digest and str(theory.full_checkpoint_digest(policy)) != pre_dig:
-        raise U4ProtocolError("Read-only probe evaluation mutated training state digest!")
-    return {"utility": round(1.0 - float(np.mean(losses)) / 10.0, 6), "per_probe": per_probe, "abstentions": abstentions, "errors": errors}
+    if verify_digest and str(theory.full_checkpoint_digest(policy)) != pre_dig: raise U4ProtocolError("Read-only probe evaluation mutated training state digest!")
+    return {"utility": round(1.0 - float(np.mean(losses)) / 10.0, 6) if losses else None, "per_probe": per_probe, "abstentions": abstentions, "errors": errors}
 
 def build_u4_calibrated_initial_policy() -> LearnedRevisionPolicy:
     base = LearnedRevisionPolicy()
@@ -154,7 +122,7 @@ def make_u4_hegel_engine(arm: str, policy: LearnedRevisionPolicy, *, oracle: Any
     lin_q = max(0, int(b["max_active_queries_per_lineage"]))
     gen_q = min(max(0, int(b["max_active_queries_per_generation"])), lin_q)
     return PolicyGuidedRevisionEngine(DialecticalRevisionEngine(
-        arm="FullHegel", use_blanket=True, epistemic_scoring_mode=UNIFIED_NLL_MDL_MODE, active_disambiguation_mode="predictive_underdetermination",
+        arm="FullHegel" if struct_on else "EqualExprLocal", use_blanket=True, epistemic_scoring_mode=UNIFIED_NLL_MDL_MODE, active_disambiguation_mode="predictive_underdetermination",
         max_active_queries=gen_q, max_active_queries_per_step=min(max(0, int(b["max_active_queries_per_step"])), gen_q), max_active_queries_per_generation=gen_q, max_active_queries_per_lineage=lin_q,
         active_query_ledger_baseline_ids=active_query_ledger_baseline_ids, active_query_points_per_call=int(b["active_query_points_per_call"]),
         active_query_oracle=(oracle if lin_q > 0 else None), external_proposer=external_proposer,
@@ -275,12 +243,16 @@ class U4JournaledProposer(IsolatedGPTTheoryProposer):
                  mock_response_fn: Callable[[Path, dict[str, Any]], Any] | None = None, extra_forbidden_strings: Sequence[str] = ()) -> None:
         self.stream_key, self.max_calls_per_lineage, self.budget_exhaustion, self._mock_unk = str(stream_key), max(0, int(max_calls_per_lineage)), None, False
         self.calls_dir = (Path(out_dir) / "checkpoints" / "calls" / self.stream_key) if out_dir is not None else None
+        self.orphan_intent = False
         prior: list[dict[str, Any]] = []
         if self.calls_dir is not None:
             self.calls_dir.mkdir(parents=True, exist_ok=True)
             prior = [read_json_checkpoint(p) for p in sorted(self.calls_dir.glob("c*.json"))]
-        base_ops = tuple(op for op in M11_ACTION_SPACE if op != "AcquireObservation")
-        ops = (*base_ops, "InventOperator") if allow_concept_invention else base_ops
+            attempts = {(r["call_uuid"], a.get("attempt_uuid")) for r in prior for a in r["attempt_receipts"]}
+            paths = [*(self.calls_dir / "intents").glob("*.json"), *(Path(out_dir) / "raw_events" / self.stream_key).glob("*.json")]
+            self.orphan_intent = any((i.get("call_uuid"), i.get("attempt_uuid")) not in attempts for i in map(read_json_checkpoint, paths))
+        base_ops = tuple(op for op in M11_ACTION_SPACE if op not in {"AcquireObservation", "InventOperator"} and (allow_concept_invention or op != "Unify"))
+        ops = tuple(dict.fromkeys((*base_ops, "InventOperator") if allow_concept_invention else base_ops))
         raw_fn = (mock_response_fn or make_u4_mock_response_fn(allow_concept_invention=allow_concept_invention)) if transport == "mock" else None
         def _wrapped_mock(sdir: Path, pctx: dict[str, Any]) -> Any:
             resp = raw_fn(sdir, pctx)  # type: ignore[misc]
@@ -288,13 +260,18 @@ class U4JournaledProposer(IsolatedGPTTheoryProposer):
                 self._mock_unk = True
             return resp
         forb = tuple(dict.fromkeys([*U4_CANARY_FORBIDDEN_STRINGS, *(str(s) for s in extra_forbidden_strings if s)]))
-        super().__init__(
-            arm="FullHegel", allowed_operations=ops, allow_concept_invention=allow_concept_invention, model=model, reasoning_effort=reasoning_effort,
+        super().__init__(attempt_intent_callback=self._save_intent,
+            arm="FullHegel" if allow_concept_invention else "EqualExprLocal", allowed_operations=ops, allow_concept_invention=allow_concept_invention, model=model, reasoning_effort=reasoning_effort,
             timeout_seconds=timeout_seconds, max_retries=max_retries, max_patches=max_patches, run_id=hashlib.sha256(f"{run_nonce}:{stream_key}".encode("utf-8")).hexdigest()[:16],
             use_bwrap_isolation=use_bwrap_isolation, canary_forbidden_strings=forb, mock_response_fn=(_wrapped_mock if raw_fn is not None else None),
             mode="mock" if transport == "mock" else "live", pause_on_infra_failure=True,
             raw_events_dir=(Path(out_dir) / "raw_events" / self.stream_key) if out_dir is not None else None,
             prior_call_receipts=prior, dialectical_context=True, generation_context=True, u4_empowered_context=True)
+
+    def _save_intent(self, intent):
+        if self.calls_dir:
+            path = self.calls_dir / "intents" / f"i{intent['call_seq']:04d}_{intent.get('attempt_index', 0)}.json"
+            write_json_checkpoint(path, intent, allow_nan=False)
 
     def _persist_new_receipts(self, start_idx: int) -> None:
         if self._mock_unk and len(self.call_receipts) > start_idx:
@@ -305,7 +282,7 @@ class U4JournaledProposer(IsolatedGPTTheoryProposer):
         if self.calls_dir is not None:
             for rec in self.call_receipts[start_idx:]:
                 d = rec.to_dict() if isinstance(rec, ProposerCallReceipt) else dict(rec)
-                seq = int(d.get("call_seq", 0) or len(list(self.calls_dir.glob("c*.json"))) + 1)
+                seq = d["call_seq"]
                 if not (path := self.calls_dir / f"c{seq:04d}.json").exists():
                     write_json_checkpoint(path, d, base=path, allow_nan=False)
 
@@ -313,13 +290,18 @@ class U4JournaledProposer(IsolatedGPTTheoryProposer):
         if any((not r.usage_known) or r.usage_unknown_attempt_count > 0 for r in self.call_receipts):
             self.budget_exhaustion = "unknown_usage_unbounded"
             return []
-        pair = (obs.evidence_id, public_state.theory_sha256())
-        if not any(c.evidence_id == pair[0] and c.base_theory_sha256 == pair[1] and c.status == "ok" and c.usage_known for c in self.call_receipts) and len(self.call_receipts) >= self.max_calls_per_lineage:
+        completed, bundle = self.find_completed_call(public_state, obs, diagnosis, blanket)
+        if completed and completed.request_sha256 != bundle["req_sha"]:
+            completed = None
+        if self.orphan_intent:
+            self.budget_exhaustion = "unknown_usage_unbounded"
+            return []
+        if completed is None and len(self.call_receipts) >= self.max_calls_per_lineage:
             self.budget_exhaustion = "max_calls_per_lineage_exhausted"
             return []
         before = len(self.call_receipts)
         try:
-            out = super().__call__(public_state, obs, diagnosis, blanket)
+            out = super().__call__(public_state, obs, diagnosis, blanket, _prepared_request=(completed, bundle))
         finally:
             self._persist_new_receipts(before)
         if any((not r.usage_known) or r.usage_unknown_attempt_count > 0 for r in self.call_receipts):
@@ -408,43 +390,24 @@ def _calibrate_theory_slice_readonly(theory: GlobalTheoryState, cal_obs: WorldOb
 def evaluate_nested_calibration_on_theory(theory: GlobalTheoryState, policy: LearnedRevisionPolicy, spec: U4LineageSpec, arm: str = "11_U4_FullHegel") -> dict[str, Any]:
     pre_dig, roles = str(theory.full_checkpoint_digest(policy)), spec.private_truth.nested_task_roles
     by_n_vals, good_vals, bad_vals = ({n: [] for n in U4_NESTED_CAL_SIZES} for _ in range(3))
+    errors = abstentions = 0
     per_task, allow_c = {}, bool(U4_HEGEL_ARM_FLAGS.get(arm, {"structure_growth": True})["structure_growth"])
     for task in spec.nested_calibration_tasks:
         per_task[task.task_id], t_role = {}, roles.get(task.task_id, "")
         for n_cal in U4_NESTED_CAL_SIZES:
             th_cal = _calibrate_theory_slice_readonly(theory, task.calibration_by_n[n_cal], allow_concepts=allow_c)
-            u_val = float(_evaluate_probes_readonly(th_cal, policy, task.probes, verify_digest=False)["utility"] or 0.0)
+            scored = _evaluate_probes_readonly(th_cal, policy, task.probes, verify_digest=False)
+            errors, abstentions = errors + scored["errors"], abstentions + scored["abstentions"]
+            u_val = float(scored["utility"] or 0.0)
             per_task[task.task_id][str(n_cal)] = u_val
             by_n_vals[n_cal].append(u_val)
             (good_vals[n_cal] if t_role == "good_prior" else bad_vals[n_cal]).append(u_val)
     if str(theory.full_checkpoint_digest(policy)) != pre_dig:
         raise U4ProtocolError("Nested calibration mutated terminal state digest!")
     by_n_cal = {str(n): round(float(np.mean(by_n_vals[n])), 6) if by_n_vals[n] else 0.0 for n in U4_NESTED_CAL_SIZES}
-    return {"by_n_cal": by_n_cal, "utilities_by_n": dict(by_n_cal), "per_task": per_task, "state_digest_unchanged": True,
+    return {"engine_error_count": errors, "scientific_abstention_count": abstentions, "by_n_cal": by_n_cal, "utilities_by_n": dict(by_n_cal), "per_task": per_task, "state_digest_unchanged": True,
             "good_prior_by_n_cal": {str(n): round(float(np.mean(good_vals[n])), 6) if good_vals[n] else None for n in U4_NESTED_CAL_SIZES},
             "bad_prior_by_n_cal": {str(n): round(float(np.mean(bad_vals[n])), 6) if bad_vals[n] else None for n in U4_NESTED_CAL_SIZES}}
-
-def _compute_selective_propagation_metrics(spec: U4LineageSpec, terminal_per_probe: Mapping[str, Mapping[str, Any]], domain_history_utilities: Mapping[str, Sequence[tuple[int, float]]]) -> dict[str, float | None]:
-    roles, sent_ep, buckets = spec.private_truth.domain_roles, int(spec.private_truth.sentinel_episode_index), {"fam_a": [], "exc": [], "relift": [], "undet": []}
-    for pr_info in terminal_per_probe.values():
-        u_val, role = float(pr_info["utility"]), roles.get(str(pr_info["domain"]), "")
-        if role in {"family_a_shared", "family_a_relift", "family_a_sentinel", "wormhole_scaled_permuted"}:
-            buckets["fam_a"].append(u_val)
-        for rk, bk in (("family_a_local_exception", "exc"), ("family_a_relift", "relift"), ("underdetermined", "undet")):
-            if role == rk:
-                buckets[bk].append(u_val)
-    fam_b_drops: list[float] = []
-    for dom, role in roles.items():
-        if role == "family_b_control":
-            hist = domain_history_utilities.get(dom, ())
-            pre, post = [u for ep_i, u in hist if ep_i < sent_ep], [u for ep_i, u in hist if ep_i >= sent_ep]
-            if pre and post:
-                fam_b_drops.append(max(0.0, max(pre) - min(post)))
-            elif term_b := [float(p["utility"]) for p in terminal_per_probe.values() if str(p["domain"]) == dom]:
-                fam_b_drops.append(max(0.0, 1.0 - float(np.mean(term_b))))
-    mean_or_none = lambda xs: round(float(np.mean(xs)), 6) if xs else None
-    return {"family_a_high_utility": mean_or_none(buckets["fam_a"]), "family_b_degradation": round(float(max(fam_b_drops)), 6) if fam_b_drops else 0.0,
-            "local_exception_utility": mean_or_none(buckets["exc"]), "retro_relift_utility": mean_or_none(buckets["relift"]), "underdetermined_utility": mean_or_none(buckets["undet"])}
 
 def _build_state_snapshot(theory: GlobalTheoryState, policy: LearnedRevisionPolicy) -> dict[str, Any]:
     active_nodes = [{"node_id": nd.node_id, "domain": nd.domain, "layer_role": nd.layer_role, "version": int(nd.version),
@@ -479,31 +442,35 @@ def run_u4_hegel_stream(spec: U4LineageSpec, arm: str, *, protocol: Mapping[str,
     if arm not in U4_HEGEL_ARMS or transport not in {"zero_token", "mock", "live"}:
         raise ValueError(f"Invalid arm={arm!r} or transport={transport!r}")
     stream_key, proto_dict = f"{spec.lineage_id}__{arm}", dict(protocol or {})
+    account_name = _stream_account(account_name, transport, use_bwrap_isolation, proto_dict)
     proto_dig = _json_sha256(proto_dict)
     stream_ckpt = (Path(out_dir) / "checkpoints" / "streams" / f"{stream_key}.json") if out_dir is not None else None
-    if stream_ckpt is not None and stream_ckpt.exists():
-        cached = read_json_checkpoint(stream_ckpt)
-        if isinstance(cached, dict) and cached.get("protocol_digest") == proto_dig and cached.get("status") == "completed":
-            return dict(cached["result"])
     flags = U4_HEGEL_ARM_FLAGS[arm]
-    budget = {**U4_BUDGET_DEFAULTS, **(proto_dict.get("budget") or {}), "max_calls_per_lineage": int(max_calls_per_lineage), "max_retries": int(max_retries)}
+    budget = {**U4_BUDGET_DEFAULTS, "max_calls_per_lineage": int(max_calls_per_lineage), "max_retries": int(max_retries), **(proto_dict.get("budget") or {})}
     if "max_active_queries_per_lineage" in proto_dict and "max_active_queries_per_lineage" not in (proto_dict.get("budget") or {}):
         budget["max_active_queries_per_lineage"] = int(proto_dict["max_active_queries_per_lineage"])
     lin_q, pts = max(0, int(budget["max_active_queries_per_lineage"])), int(budget["active_query_points_per_call"])
-    oracle = spec.oracle.clone_budget_clean(max_calls=lin_q, max_total_rows=lin_q * pts, max_points_per_call=pts) if lin_q > 0 else None
-    lin_forb = tuple(sorted({*(p.probe_id for ep in spec.episodes for p in (*ep.eval_probes, *ep.retention_probes)), *(p.probe_id for p in spec.terminal_probes), *(t.task_id for t in spec.nested_calibration_tasks), *(p.probe_id for t in spec.nested_calibration_tasks for p in t.probes)}))
+    oracle = spec.online_oracle(lin_q, pts) if lin_q > 0 else None
     proposer = None if transport == "zero_token" else U4JournaledProposer(
         stream_key=stream_key, allow_concept_invention=flags["structure_growth"], transport=transport, model=model, reasoning_effort=reasoning_effort,
         timeout_seconds=timeout_seconds, max_calls_per_lineage=int(budget["max_calls_per_lineage"]), max_retries=int(budget["max_retries"]),
         max_patches=int(budget["max_patches"]), use_bwrap_isolation=use_bwrap_isolation, out_dir=out_dir,
-        run_nonce=str(proto_dict.get("run_nonce", "u4_run")), mock_response_fn=mock_response_fn, extra_forbidden_strings=lin_forb)
+        run_nonce=str(proto_dict.get("run_nonce", "u4_run")), mock_response_fn=mock_response_fn, extra_forbidden_strings=external.u4_lineage_forbidden_strings(spec))
+    if stream_ckpt is not None and stream_ckpt.exists() and not (proposer and proposer.orphan_intent):
+        cached = read_json_checkpoint(stream_ckpt)
+        if isinstance(cached, dict) and cached.get("protocol_digest") == proto_dig and cached.get("status") == "completed":
+            return dict(cached["result"])
     state, policy, current_gen = GlobalTheoryState(), build_u4_calibrated_initial_policy(), 0
     state.lineage_id, state.generation_index = spec.lineage_id, 0
     eng, t0_cpu = make_u4_hegel_engine(arm, policy, oracle=oracle, external_proposer=proposer, transport=transport, budget=budget), time.process_time()
     public_trajectory, episode_timeline, blanket_ratios, domain_hist_utils = [], [], [], {}
-    state_version = total_abstentions = total_errors = 0
+    state_version = total_abstentions = total_errors = blanket_failures = 0
+    ep_probe_records, observed = [], []
     status = "completed"
     for ep in spec.episodes:
+        if proposer and proposer.orphan_intent:
+            status = "paused_unknown_usage"
+            break
         if int(ep.generation_index) > current_gen:
             if flags["policy_learning"] and public_trajectory:
                 policy = update_policy_from_generation_trajectories(policy, [{"trajectory_id": stream_key, "split": "public", "steps": list(public_trajectory)}], delayed_reuse_weight=0.5)
@@ -512,13 +479,15 @@ def run_u4_hegel_stream(spec: U4LineageSpec, arm: str, *, protocol: Mapping[str,
             eng = make_u4_hegel_engine(arm, policy, oracle=oracle, external_proposer=proposer, transport=transport,
                                        budget={**budget, "max_active_queries_per_generation": min(int(budget["max_active_queries_per_generation"]), rem_lin_q), "max_active_queries_per_lineage": rem_lin_q},
                                        active_query_ledger_baseline_ids=frozenset(state.active_query_ledger))
-        pred_step, pre_state = 3 * int(ep.episode_index), state.clone(purpose="revision_candidate")
-        calls_before = len(proposer.call_receipts) if proposer is not None else 0
+        pred_step, pre_state = 4 * int(ep.episode_index), state.clone(purpose="revision_candidate")
         exp_before, cand_before, q_before = _receipt_count(state, "explain_obligation"), _receipt_count(state, "candidate_eval"), set(state.active_query_ledger)
         rep = None
         try:
             for obs in ep.observations:
-                rep = eng.hegel_step(state, obs)
+                observed.append(obs)
+                if oracle: oracle.reveal_observation(obs)
+                with _account_env_context(account_name):
+                    rep = eng.hegel_step(state, obs)
         except InfraExecutionPausedError:
             status = "paused_cli_failure"
             break
@@ -526,8 +495,8 @@ def run_u4_hegel_stream(spec: U4LineageSpec, arm: str, *, protocol: Mapping[str,
             status = "paused_unknown_usage"
             break
         assert rep is not None
-        calls_ep = (len(proposer.call_receipts) if proposer is not None else 0) - calls_before
-        verif_ep, fits_ep = _receipt_count(state, "explain_obligation") - exp_before, max(1, _receipt_count(state, "candidate_eval") - cand_before)
+        calls_ep = sum(r.evidence_id in {o.evidence_id for o in ep.observations} for r in proposer.call_receipts) if proposer else 0
+        verif_ep, fits_ep = _receipt_count(state, "explain_obligation") - exp_before, _receipt_count(state, "candidate_eval") - cand_before
         q_ep = sum(1 for qid in (set(state.active_query_ledger) - q_before) if state.active_query_ledger[qid].get("status") == "succeeded")
         dts = [deepcopy(d) for d in (getattr(rep, "decision_transitions", None) or ())]
         for dt_item in dts:
@@ -541,6 +510,7 @@ def run_u4_hegel_stream(spec: U4LineageSpec, arm: str, *, protocol: Mapping[str,
             v_ratio = round(len(tb.obligations_to_reverify) / float(len(pre_state.obligations)), 6)
             if len(spec.episodes) <= 12 or int(ep.episode_index) in {1, len(spec.episodes) // 2, len(spec.episodes) - 1}:
                 b_aud = audit_blanket_with_fault_injection(_light_structural_clone(pre_state), _light_structural_clone(state), fault_mode="none")
+                blanket_failures += int(not b_aud.get("audit_passed"))
                 v_ratio = round(float(b_aud["v_blanket_over_v_full"]), 6) if (b_aud.get("audit_passed") and b_aud.get("v_blanket_over_v_full") is not None) else None
             if v_ratio is not None:
                 blanket_ratios.append(v_ratio)
@@ -551,27 +521,28 @@ def run_u4_hegel_stream(spec: U4LineageSpec, arm: str, *, protocol: Mapping[str,
         ev_res, ret_res = _evaluate_probes_readonly(state, policy, ep.eval_probes, verify_digest=False), _evaluate_probes_readonly(state, policy, ep.retention_probes, verify_digest=False)
         total_abstentions += int(ev_res["abstentions"]) + int(ret_res["abstentions"])
         total_errors += int(ev_res["errors"]) + int(ret_res["errors"])
-        for pr_meta in (*ev_res["per_probe"].values(), *ret_res["per_probe"].values()):
-            domain_hist_utils.setdefault(str(pr_meta["domain"]), []).append((int(ep.episode_index), float(pr_meta["utility"])))
+        probes = [*ev_res["per_probe"].values(), *ret_res["per_probe"].values()]
+        ep_probe_records.append((ep.episode_index, probes))
+        for pr_meta in probes:
+            domain_hist_utils.setdefault((pr_meta["domain"], pr_meta["probe_kind"]), []).append((int(ep.episode_index), float(pr_meta["utility"])))
         episode_timeline.append({"episode_index": int(ep.episode_index), "generation_index": int(ep.generation_index), "domain": last_obs.domain,
-            "prediction_time_step": pred_step, "observation_time_step": pred_step + 1, "state_version": state_version, "scoring_time_step": pred_step + 2,
+            "observation_time_step": pred_step, "revision_time_step": pred_step + 1, "prediction_time_step": pred_step + 2, "scoring_time_step": pred_step + 3,
+            "state_version": state_version, "producing_state_version": state_version, "prediction_digest": _json_sha256([p["prediction_digest"] for p in probes]), "step_valid": step_valid,
             "episode_utility": ev_res["utility"], "retention_utility": ret_res["utility"], "zero_call_closed": bool(calls_ep == 0 and step_valid),
             "eligible_actions": elig_actions, "policy_selected_action": pol_sel, "authorized_action": str(dt0.get("authorized_action") or pol_sel),
             "executed_action": str(dt0.get("executed_action") or rep.chosen_action), "override_reason": str(dt0.get("override_reason") or ""),
             "llm_calls_in_episode": calls_ep, "active_queries_in_episode": q_ep, "fits_in_episode": fits_ep, "verifications_in_episode": verif_ep, "v_blanket_over_v_full": v_ratio})
     if status == "completed" and flags["policy_learning"] and public_trajectory:
         policy = update_policy_from_generation_trajectories(policy, [{"trajectory_id": stream_key, "split": "public", "steps": list(public_trajectory)}], delayed_reuse_weight=0.5)
-    cpu_ms = round((time.process_time() - t0_cpu) * 1000.0, 3)
     raw_receipts = [{**(r.to_dict() if isinstance(r, ProposerCallReceipt) else dict(r)), "lineage_id": spec.lineage_id, "arm_label": arm} for r in (proposer.call_receipts if proposer is not None else ())]
     if (unknown_cnt := sum(1 for r in raw_receipts if (not bool(r.get("usage_known", True))) or int(r.get("usage_unknown_attempt_count", 0) or 0) > 0)) > 0:
         status = "paused_unknown_usage"
     term_eval = _evaluate_probes_readonly(state, policy, spec.terminal_probes, verify_digest=True) if status == "completed" else {"utility": None, "per_probe": {}, "abstentions": 0, "errors": 0}
-    total_abstentions += int(term_eval["abstentions"])
-    total_errors += int(term_eval["errors"])
-    if status == "completed" and total_errors > 0:
-        status = "engine_contract_error"
     nested_curve = evaluate_nested_calibration_on_theory(state, policy, spec, arm=arm) if status == "completed" else {}
-    sel_metrics = _compute_selective_propagation_metrics(spec, term_eval["per_probe"], domain_hist_utils) if status == "completed" else {}
+    total_errors += term_eval["errors"] + nested_curve.get("engine_error_count", 0)
+    total_abstentions += term_eval["abstentions"] + nested_curve.get("scientific_abstention_count", 0)
+    if total_errors and status == "completed": status = "engine_contract_error"
+    sel_metrics = external._compute_selective_propagation_metrics(spec, term_eval["per_probe"].values(), ep_probe_records) if status == "completed" else {}
     ep_utils = [float(e["episode_utility"]) for e in episode_timeline if e["episode_utility"] is not None]
     ret_utils = [float(e["retention_utility"]) for e in episode_timeline if e["retention_utility"] is not None]
     forgetting_drop = 0.0
@@ -584,9 +555,9 @@ def run_u4_hegel_stream(spec: U4LineageSpec, arm: str, *, protocol: Mapping[str,
     q_attempts = list(state.active_query_ledger.values())
     q_succ = sum(1 for q in q_attempts if q.get("status") == "succeeded")
     zc_rate = round(sum(1 for e in episode_timeline if e["zero_call_closed"]) / len(episode_timeline), 6) if episode_timeline else 0.0
-    tok_est = estimate_serialized_prefix_tokens(spec)
+    tok_est = estimate_serialized_prefix_tokens(observed)
     non_llm_work = {"fits": int(sum(int(e["fits_in_episode"]) for e in episode_timeline)), "verifications": int(sum(int(e["verifications_in_episode"]) for e in episode_timeline)),
-                    "cpu_ms": cpu_ms, "serialized_prefix_tokens": int(tok_est["approx_bpe_tokens"]), "serialized_prefix_token_details": tok_est,
+                    "cpu_ms": round((time.process_time() - t0_cpu) * 1000, 3), "actual_prompt_tokens_sent": sum(r["prompt_tokens"] for r in raw_receipts), "serialized_prefix_tokens": int(tok_est["approx_bpe_tokens"]), "serialized_prefix_token_details": tok_est,
                     "v_blanket_over_v_full": round(float(np.mean(blanket_ratios)), 6) if blanket_ratios else None, "active_query_attempts": len(q_attempts),
                     "active_query_succeeded": q_succ, "active_query_failed": len(q_attempts) - q_succ,
                     "active_query_rows_requested": sum(int(q.get("requested_rows", 0) or 0) for q in q_attempts),
@@ -598,7 +569,7 @@ def run_u4_hegel_stream(spec: U4LineageSpec, arm: str, *, protocol: Mapping[str,
         "forgetting_max_drop": round(float(forgetting_drop), 6), "selective_propagation_metrics": sel_metrics, "nested_calibration_curve": nested_curve,
         "episode_timeline": episode_timeline, "successful_zero_call_closure_rate": zc_rate, "call_ledger": _format_ledger(raw_receipts),
         "non_llm_work": non_llm_work, "final_state_digest": _deterministic_hegel_state_digest(state, policy), "state_snapshot": _build_state_snapshot(state, policy),
-        "raw_call_receipts": raw_receipts, "engine_error_count": int(total_errors), "scientific_abstention_count": int(total_abstentions), "unknown_usage_count": int(unknown_cnt)}
+        "raw_call_receipts": raw_receipts, "engine_error_count": int(total_errors), "scientific_abstention_count": int(total_abstentions), "blanket_audit_failures": blanket_failures, "unknown_usage_count": int(unknown_cnt) + int(bool(proposer and proposer.orphan_intent))}
     if stream_ckpt is not None and status == "completed":
         write_json_checkpoint(stream_ckpt, {"protocol_digest": proto_dig, "status": status, "result": result}, base=stream_ckpt, allow_nan=False)
     return result
@@ -607,7 +578,7 @@ def run_u4_do_pi_intervention(spec: U4LineageSpec, state: GlobalTheoryState, *, 
     pre_dig, ep, b_cfg, outcomes = str(state.full_checkpoint_digest(pi_a)), spec.episodes[int(episode_index)], {**U4_BUDGET_DEFAULTS, **(dict(budget_overrides) if budget_overrides else {})}, {}
     for label, pol in (("pi_a", pi_a), ("pi_b", pi_b)):
         th_c, pol_c, q_cap = state.clone(purpose="isolated_branch"), LearnedRevisionPolicy.from_dict(pol.to_dict()), int(b_cfg["max_active_queries_per_lineage"])
-        orc_c = spec.oracle.clone_budget_clean(max_calls=q_cap, max_total_rows=max(0, q_cap * 4), max_points_per_call=4) if q_cap > 0 else None
+        orc_c = spec.online_oracle(q_cap, int(b_cfg["active_query_points_per_call"]), episode_index) if q_cap > 0 else None
         rep = make_u4_hegel_engine("11_U4_FullHegel", pol_c, oracle=orc_c, transport="zero_token", budget=b_cfg, active_query_ledger_baseline_ids=frozenset(th_c.active_query_ledger)).hegel_step(th_c, ep.observations[-1])
         dt0, ev = (getattr(rep, "decision_transitions", None) or [{}])[0], _evaluate_probes_readonly(th_c, pol_c, ep.eval_probes)
         outcomes[label] = {"eligible_actions": list(dt0.get("eligible_actions") or ()), "policy_selected_action": str(dt0.get("policy_selected_action") or dt0.get("selected_meta_action") or ""),
@@ -622,30 +593,32 @@ def run_u4_do_pi_intervention(spec: U4LineageSpec, state: GlobalTheoryState, *, 
 def run_u4_do_h_intervention(spec: U4LineageSpec, state_with_h: GlobalTheoryState, policy: LearnedRevisionPolicy, *, generation_index: int = 1) -> dict[str, Any]:
     pre_dig, cids = str(state_with_h.full_checkpoint_digest(policy)), sorted(state_with_h.active_concept_index().keys())
     h_plus = state_with_h.clone(purpose="isolated_branch")
-    h_minus = state_with_h.clone(purpose="isolated_branch").clone_without_concepts(cids, allow_rediscovery=False) if cids else GlobalTheoryState()
+    h_minus = h_plus.clone_without_concepts(cids, allow_rediscovery=False)
     gen_eps, out = (spec.generation_episodes(generation_index) or spec.episodes[:2]), {}
     for tag, th_init in (("h_plus", h_plus), ("h_minus", h_minus)):
-        pol_in, orc = LearnedRevisionPolicy.from_dict(policy.to_dict()), spec.oracle.clone_budget_clean(max_calls=2, max_total_rows=8, max_points_per_call=4)
-        eng = make_u4_hegel_engine("11_U4_FullHegel" if tag == "h_plus" else "01_U4_LocalPolicy", pol_in, oracle=orc, transport="zero_token", active_query_ledger_baseline_ids=frozenset(th_init.active_query_ledger))
-        steps = [_traj_step_record(ep.generation_index, ep.observations[-1], rep := eng.hegel_step(th_init, ep.observations[-1]), [deepcopy(d) for d in (getattr(rep, "decision_transitions", None) or ())]) for ep in gen_eps]
-        pol_next = update_policy_from_generation_trajectories(pol_in, [{"trajectory_id": f"{spec.lineage_id}__{tag}", "split": "public", "steps": steps}])
+        pol_in, orc = LearnedRevisionPolicy.from_dict(policy.to_dict()), spec.online_oracle(2, 4, gen_eps[0].episode_index - 1)
+        eng = make_u4_hegel_engine("11_U4_FullHegel", pol_in, oracle=orc, transport="zero_token", active_query_ledger_baseline_ids=frozenset(th_init.active_query_ledger))
+        steps = []
+        for ep in gen_eps:
+            for obs in ep.observations:
+                orc.reveal_observation(obs)
+                rep = eng.hegel_step(th_init, obs)
+                steps.append(_traj_step_record(ep.generation_index, obs, rep, deepcopy(rep.decision_transitions or [])))
+        pol_next = update_policy_from_generation_trajectories(pol_in, [{"trajectory_id": spec.lineage_id, "split": "public", "steps": steps}])
         out[tag] = {"features": [s["executed_feature_vector"] for s in steps], "actions": [s["chosen_action"] for s in steps], "next_policy_digest": pol_next.policy_digest()}
     if str(state_with_h.full_checkpoint_digest(policy)) != pre_dig:
         raise U4ProtocolError("run_u4_do_h_intervention mutated caller state!")
     return {**out, "features_changed": out["h_plus"]["features"] != out["h_minus"]["features"], "policy_trajectory_altered": out["h_plus"]["next_policy_digest"] != out["h_minus"]["next_policy_digest"]}
 
-# --- 4. Exact Contrasts (`Z11`), Gates, Scale Diagnostics, & Two-Stage Suite Runner ---
-
 def compute_u4_paired_contrast(vals_a: Sequence[float | Decimal], vals_b: Sequence[float | Decimal], *, estimand: str = "A - B") -> dict[str, Any]:
     if len(vals_a) != len(vals_b):
         raise ValueError("Paired contrast requires equal-length vectors")
-    if not vals_a:
-        return {"estimand": estimand, "n_lineages": 0, "mean": None, "mcid_005_supported": False}
+    if not vals_a: return {"estimand": estimand, "n_lineages": 0, "mean": None, "mcid_005_supported": False}
     units, scale = scaled_decimal_units([*vals_a, *vals_b])
     n = len(vals_a)
     deltas = [a - b for a, b in zip(units[:n], units[n:])]
     bootstrap, low, high = scaled_paired_bootstrap_ci(deltas, scale, full_precision_ci=True)
-    return {"estimand": estimand, "n_lineages": n, "per_lineage": [round(d / scale, 6) for d in deltas], "mean": bootstrap["mean_delta"],
+    return {"estimand": estimand, "n_lineages": n, "exact_deltas": [str(Fraction(d, scale)) for d in deltas], "per_lineage": [round(d / scale, 6) for d in deltas], "mean": bootstrap["mean_delta"],
             "bootstrap": bootstrap, "sign_test": exact_sign_test_two_sided(deltas, eps=0), "wilcoxon": exact_wilcoxon_signed_rank(deltas, eps=0),
             "decision_outcome": "positive" if low > 0 else ("negative" if high < 0 else "inconclusive_direction"), "mcid_005_supported": bool(low >= Fraction(1, 20))}
 
@@ -664,40 +637,32 @@ def compute_u4_factorial_contrasts(arm_scores_by_lineage: Mapping[str, Mapping[s
             "secondary": {f"11_minus_{tag}": compute_u4_paired_contrast([arm_scores_by_lineage[l]["11_U4_FullHegel"] for l in lids], [arm_scores_by_lineage[l][arm_b] for l in lids], estimand=f"11_U4_FullHegel - {arm_b}")
                           for tag, arm_b in (("10", "10_U4_StructureFixed"), ("01", "01_U4_LocalPolicy"), ("00", "00_U4_LocalFixed"))}}
 
-def verify_u4_timeline_causality(row: Mapping[str, Any]) -> list[str]:
-    arm, is_online = str(row.get("arm", "")), bool(row.get("is_online", True))
-    if arm == "Offline_FullHistoryBatch":
-        return ["offline_batch_pooled_as_online"] if (is_online or row.get("online_utility_mean") is not None) else []
-    issues = [] if is_online else [f"online_arm_marked_offline:{arm}"]
-    prev_ver, prev_score_t = 0, -1
-    for item in row.get("episode_timeline") or ():
-        tp, to, ts, sv = int(item["prediction_time_step"]), int(item["observation_time_step"]), int(item["scoring_time_step"]), int(item["state_version"])
-        if not (tp <= to <= ts):
-            issues.append(f"non_causal_episode_timestamps:{tp},{to},{ts}")
-        if prev_score_t >= 0 and tp < prev_score_t:
-            issues.append(f"cross_episode_time_inversion:{tp}<{prev_score_t}")
-        if sv <= prev_ver:
-            issues.append(f"non_monotonic_state_version:{sv}<={prev_ver}")
-        prev_ver, prev_score_t = sv, ts
-    return issues
-
-def evaluate_u4_gates(rows: Sequence[Mapping[str, Any]], conservation: Mapping[str, Any], primary_contrasts: Mapping[str, Mapping[str, Any]], cost_ratios: Mapping[str, float | None]) -> dict[str, Any]:
+def evaluate_u4_gates(rows: Sequence[Mapping[str, Any]], conservation: Mapping[str, Any], primary_contrasts: Mapping[str, Mapping[str, Any]], cost_ratios: Mapping[str, Any], *, expected_streams: int | None = None, expected_episodes=None) -> dict[str, Any]:
     tl_issues = [iss for r in rows for iss in verify_u4_timeline_causality(r)]
     err_tot, unk_tot, all_done = sum(int(r.get("engine_error_count", 0) or 0) for r in rows), sum(int(r.get("unknown_usage_count", 0) or 0) for r in rows), all(r.get("status") == "completed" for r in rows)
-    integ_ok = bool(all_done and err_tot == 0 and unk_tot == 0 and bool(conservation.get("conserved")) and not tl_issues)
-    integ_gate = {"passed": integ_ok, "all_streams_completed": all_done, "engine_error_count": err_tot, "unknown_usage_count": unk_tot, "ledger_conserved": bool(conservation.get("conserved")), "timeline_violations": tl_issues}
+    if expected_episodes is not None:
+        actual = {(r["lineage_id"], r["arm"]): len(r.get("episode_timeline") or []) for r in rows}
+        if actual != expected_episodes: tl_issues.append("incomplete_stream_or_episode_coverage")
+    audits = sum(r.get("blanket_audit_failures", 0) for r in rows)
+    activated = all(len(t := r.get("episode_timeline") or []) <= 1 or any(e.get("zero_call_closed") or (e.get("step_valid") and e.get("fits_in_episode", 0) > 0) for e in t) for r in rows)
+    integ_ok = bool(rows and len(rows) == expected_streams and activated and not audits and all_done and err_tot == 0 and unk_tot == 0 and bool(conservation.get("conserved")) and not tl_issues)
+    integ_gate = {"passed": integ_ok, "expected_streams": expected_streams, "activation_passed": activated, "blanket_audit_failures": audits, "all_streams_completed": all_done, "engine_error_count": err_tot, "unknown_usage_count": unk_tot, "ledger_conserved": bool(conservation.get("conserved")), "timeline_violations": tl_issues}
     scr_by_base: dict[str, Any] = {}
     for key, contrast in primary_contrasts.items():
-        deltas, mean_d, ratio = contrast.get("per_lineage") or [], contrast.get("mean"), cost_ratios.get(key)
+        deltas, mean_d, ratio = contrast.get("exact_deltas") or contrast.get("per_lineage") or [], contrast.get("mean"), cost_ratios.get(key)
         if not deltas or mean_d is None:
             scr_by_base[key] = {"passed": False, "reason": "incomplete_pairs"}
             continue
-        non_inf, max_drop = sum(1 for d in deltas if float(d) >= -0.02 - 1e-12) / len(deltas), max(0.0, -min(float(d) for d in deltas))
-        path_a, path_b = (float(mean_d) >= 0.02 - 1e-12 and non_inf >= 0.75 - 1e-12), (float(mean_d) >= -0.02 - 1e-12 and (ratio is not None and float(ratio) <= 0.80 + 1e-12))
-        scr_by_base[key] = {"passed": bool(integ_ok and max_drop <= 0.05 + 1e-12 and (path_a or path_b)), "mean_delta": float(mean_d),
-                            "non_inferior_fraction": round(non_inf, 6), "max_single_world_drop": round(max_drop, 6), "scope1_v2_ratio": ratio,
+        exact = [Fraction(str(d)) for d in deltas]
+        mean_d = sum(exact) / len(exact)
+        non_inf, max_drop = Fraction(sum(d >= -Fraction(1, 50) for d in exact), len(exact)), max(0, -min(exact))
+        path_a = mean_d >= Fraction(1, 50) and non_inf >= Fraction(3, 4)
+        path_b = mean_d >= -Fraction(1, 50) and ratio is not None and Fraction(str(ratio)) <= Fraction(4, 5)
+        scr_by_base[key] = {"passed": integ_ok and max_drop <= Fraction(1, 20) and (path_a or path_b), "mean_delta": float(mean_d),
+                            "non_inferior_fraction": float(non_inf), "max_single_world_drop": float(max_drop), "scope1_v2_ratio": float(ratio) if ratio is not None else None,
                             "quality_lead_path": path_a, "efficiency_lead_path": path_b}
-    return {"contract_integrity_gate": integ_gate, "stage1_investment_screening_gate": {"passed": bool(integ_ok and scr_by_base and all(v["passed"] for v in scr_by_base.values())), "by_baseline": scr_by_base}}
+    primary = scr_by_base.get("11_U4_FullHegel_minus_Strong_Online_MemoryArchive", scr_by_base.get("Strong_Online_MemoryArchive", {}))
+    return {"contract_integrity_gate": integ_gate, "stage1_investment_screening_gate": {"passed": bool(primary.get("passed")), "by_baseline": scr_by_base}}
 
 def run_u4_scale_diagnostics(scale_specs: dict[str, U4LineageSpec] | None = None) -> dict[str, Any]:
     specs = scale_specs if scale_specs is not None else build_u4_scale_ladder_suite(0)
@@ -711,6 +676,12 @@ def run_u4_scale_diagnostics(scale_specs: dict[str, U4LineageSpec] | None = None
                               "terminal_utility": res["terminal_utility"], "llm_calls": res["call_ledger"]["call_count"], "final_state_digest": res["final_state_digest"]}
     return {"mode": "zero_token", "paid_llm_calls": 0, "scales": per_scale}
 
+def _stream_account(account, mode, isolated, proto):
+    if mode == "live" and (not isolated or not proto.get("use_bwrap_isolation", True)): raise ValueError("Live U4 requires bwrap isolation")
+    assigned = account or (os.environ.get("CODEX_ROUTER_ACCOUNT") or DEFAULT_CODEX_ACCOUNTS[0] if mode == "live" else None)
+    if assigned: parse_u4_codex_accounts((assigned,), allow_retired=proto.get("allow_retired_accounts", False))
+    return assigned
+
 @contextmanager
 def _account_env_context(account_name: str | None) -> Any:
     prev = os.environ.get("CODEX_ROUTER_ACCOUNT")
@@ -721,7 +692,6 @@ def _account_env_context(account_name: str | None) -> Any:
     finally:
         if account_name:
             os.environ.pop("CODEX_ROUTER_ACCOUNT", None) if prev is None else os.environ.__setitem__("CODEX_ROUTER_ACCOUNT", prev)
-        shutdown_prediction_workers()
 
 def _execute_single_u4_job(job: tuple[Any, ...]) -> dict[str, Any]:
     spec, arm, protocol, out_dir_str, account_name = job
@@ -735,32 +705,40 @@ def _execute_single_u4_job(job: tuple[Any, ...]) -> dict[str, Any]:
     kw = {"protocol": proto_d, "out_dir": out_dir, "transport": str(proto_d["transport"]), "model": str(proto_d["model"]), "reasoning_effort": str(proto_d["reasoning_effort"]),
           "timeout_seconds": float(proto_d["timeout_seconds"]), "max_calls_per_lineage": int(proto_d["budget"]["max_calls_per_lineage"]),
           "max_retries": int(proto_d["budget"]["max_retries"]), "use_bwrap_isolation": bool(proto_d.get("use_bwrap_isolation", True)), "account_name": account_name}
-    with _account_env_context(account_name):
+    try:
         if arm in U4_HEGEL_ARMS:
             return run_u4_hegel_stream(spec, arm, **kw)
-        res = dict(_load_external_baselines().run_u4_external_stream(spec, arm, **kw))
+        res = dict(external.run_u4_external_stream(spec, arm, **kw))
         res["call_ledger"] = _format_ledger(res.get("raw_call_receipts") or ())
         if ext_ckpt is not None and res.get("status") == "completed":
             write_json_checkpoint(ext_ckpt, {"protocol_digest": proto_dig, "status": "completed", "result": res}, base=ext_ckpt, allow_nan=False)
         return res
+    finally:
+        shutdown_prediction_workers()
 
 def _dispatch_u4_jobs_bounded(jobs: Sequence[tuple[Any, ...]], *, workers: int, accounts: tuple[str, ...], max_workers_per_account: int) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    if not jobs:
-        return [], {a: 0 for a in accounts}
     cap, peak = min(max(1, int(workers)), len(jobs), max_workers_per_account * len(accounts)), {a: 0 for a in accounts}
-    if cap == 1:
+    if cap <= 1:
         rows = []
         for idx, jb in enumerate(jobs):
             acc = accounts[idx % len(accounts)]
             peak[acc] = max(peak[acc], 1)
             rows.append(_execute_single_u4_job((*jb[:4], acc)))
+            if rows[-1]["status"].startswith("paused"): break
         return rows, peak
     shutdown_prediction_workers()
     active, results = {a: 0 for a in accounts}, [None] * len(jobs)
-    with ProcessPoolExecutor(max_workers=cap, mp_context=get_context("fork")) as ex:
+    ctx = get_context("fork")
+    groups = experiment_runtime.physical_cpu_groups(cap, cap)
+    queue = ctx.Queue()
+    for group in groups: queue.put(group)
+    def initialize():
+        experiment_runtime._initialize_worker(queue.get())
+    cap = len(groups)
+    with ProcessPoolExecutor(max_workers=cap, mp_context=ctx, initializer=initialize) as ex:
         pending, nxt = {}, 0
         while nxt < len(jobs) or pending:
-            while nxt < len(jobs) and len(pending) < cap:
+            while nxt < len(jobs) and len(pending) < cap and not any(f.done() for f in pending):
                 acc = min(active, key=active.__getitem__)
                 if active[acc] >= max_workers_per_account:
                     break
@@ -772,22 +750,22 @@ def _dispatch_u4_jobs_bounded(jobs: Sequence[tuple[Any, ...]], *, workers: int, 
                 pos, acc = pending.pop(fut)
                 try:
                     results[pos] = fut.result()
+                    if results[pos]["status"].startswith("paused"): nxt = len(jobs)
                 finally:
                     active[acc] -= 1
     return [r for r in results if r is not None], peak
 
 def _seal_directory_sha256(out_dir: Path) -> Path:
-    files = [p for p in sorted(out_dir.rglob("*")) if p.is_file() and p.name != "SHA256SUMS.txt"]
+    files = [p for p in sorted(out_dir.rglob("*")) if p.is_file() and p != out_dir / "SHA256SUMS.txt"]
     sums_path, tmp_path = out_dir / "SHA256SUMS.txt", out_dir / f".SHA256SUMS.{uuid4().hex}.tmp"
     tmp_path.write_text("".join(f"{sha256_bytes(p)}  {p.relative_to(out_dir).as_posix()}\n" for p in files), encoding="utf-8")
     os.replace(tmp_path, sums_path)
     return sums_path
 def verify_u4_sha256sums(out_dir: Path) -> int:
-    if not (sums_path := Path(out_dir) / "SHA256SUMS.txt").is_file(): raise U4ProtocolError(f"Missing SHA256SUMS.txt in {out_dir}")
-    entries = [ln for ln in sums_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
-    for dig, rel in (ln.split("  ", 1) for ln in entries):
-        if sha256_bytes(Path(out_dir) / rel) != dig: raise U4ProtocolError(f"SHA256 mismatch on {rel}")
-    return len(entries)
+    try:
+        return len(_verify_sealed_sha256_manifest(Path(out_dir)))
+    except U3ProtocolError as exc:
+        raise U4ProtocolError(str(exc)) from exc
 def _render_u4_markdown(summary: Mapping[str, Any]) -> str:
     proto = summary["protocol"]
     lines = [f"# Stage U4 Empowered Dialectical Benchmark (`stage={proto['stage']}`, `mode={proto['transport']}`)", "",
@@ -804,25 +782,40 @@ def _render_u4_markdown(summary: Mapping[str, Any]) -> str:
         bs = v.get("bootstrap") or {}
         lines.append(f"- **`{k}`**: mean `{v.get('mean')}` (95% CI `[{bs.get('ci95_low')}, {bs.get('ci95_high')}]`, Scope-1 v2 ratio `{summary['scope1_v2_cost_ratios'].get(k)}`)")
     return "\n".join(lines) + "\n"
-def run_u4_benchmark(*, out_dir: Path, suite: str = "pilot", stage: str = "stage1_external", mode: str = "mock", lineage_indices: str | Sequence[int] | None = None,
+def run_u4_benchmark(*, out_dir: Path, stage1_dir: Path | None = None, suite: str = "pilot", stage: str = "stage1_external", mode: str = "mock", lineage_indices: str | Sequence[int] | None = None,
                      scale: str = "medium", model: str = "gpt-6.2-astra", reasoning_effort: str = "high", codex_accounts: str | Sequence[str] | None = None,
                      allow_retired_accounts: bool = False, max_workers_per_account: int = 8, workers: int = 8, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
                      max_calls_per_lineage: int = DEFAULT_MAX_CALLS_PER_LINEAGE, use_bwrap_isolation: bool = True, resume: bool = False, seal: bool = False) -> dict[str, Any]:
     if stage not in U4_STAGE_ARMS or mode not in {"zero_token", "mock", "live"}: raise ValueError(f"Invalid stage={stage!r} or mode={mode!r}")
     accounts, per_acc_cap, out_dir = parse_u4_codex_accounts(codex_accounts, allow_retired=allow_retired_accounts), resolve_u4_max_workers_per_account(max_workers_per_account), Path(out_dir).resolve()
-    if (out_dir / "SHA256SUMS.txt").exists() and not resume: raise U4ProtocolError(f"{out_dir} is already sealed with SHA256SUMS.txt")
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if os.path.lexists(out_dir / "SHA256SUMS.txt"): raise U4ProtocolError(f"{out_dir} is already sealed with SHA256SUMS.txt")
+    _stream_account(accounts[0], mode, use_bwrap_isolation, {"allow_retired_accounts": allow_retired_accounts})
+    if mode == "live" and (stage == "all" or (stage == "stage2_ablations" and not stage1_dir)): raise U4ProtocolError("Live ablations require a separate passing --stage1-dir")
     specs, arms = build_u4_suite_specs(suite, lineage_indices=lineage_indices, scale=scale), U4_STAGE_ARMS[stage]
     manifest = {"schema_version": "u4_benchmark_protocol_v1", "suite": suite, "scale": scale, "stage": stage, "arms": list(arms), "lineage_ids": [s.lineage_id for s in specs],
                 "transport": mode, "transport_mode": mode, "model": model, "reasoning_effort": reasoning_effort, "codex_accounts": list(accounts), "max_workers_per_account": per_acc_cap,
                 "timeout_seconds": float(timeout_seconds), "max_calls_per_lineage": int(max_calls_per_lineage), "max_retries": 1, "use_bwrap_isolation": bool(use_bwrap_isolation),
                 "budget": {**U4_BUDGET_DEFAULTS, "max_calls_per_lineage": int(max_calls_per_lineage)}}
+    manifest.update(allow_retired_accounts=allow_retired_accounts, source_code_digest=_json_sha256([source_code_digest(), *(sha256_bytes(Path(__file__).with_name(n)) for n in (Path(__file__).name, "u4_benchmark_worlds.py", "u4_external_baselines.py", "run_u3_bare_gpt_baseline.py"))]),
+                    world_prefix_digest=_json_sha256([s.public_prefix_digest() for s in specs]))
+    inherited = {}
+    if stage == "stage2_ablations" and mode == "live" and suite == "pilot" and len(specs) != 4:
+        raise U4ProtocolError("Live pilot ablations require the four screened lineages")
+    if stage == "stage2_ablations" and stage1_dir:
+        verify_u4_sha256sums(stage1_dir)
+        prior = read_json_checkpoint(Path(stage1_dir) / "u4_summary.json")
+        match = ("transport", "model", "reasoning_effort", "lineage_ids", "source_code_digest", "world_prefix_digest", "budget", "use_bwrap_isolation")
+        if prior.get("status") != "completed" or not prior["gates"]["contract_integrity_gate"]["passed"] or prior["protocol"]["stage"] != "stage1_external" or not prior["gates"]["stage1_investment_screening_gate"]["passed"] or any(prior["protocol"].get(k) != manifest[k] for k in match):
+            raise U4ProtocolError("Stage 1 gate or protocol mismatch")
+        inherited = {r["lineage_id"]: r["online_utility_mean"] for r in prior["streams"] if r["arm"] == "11_U4_FullHegel" and r["status"] == "completed"}
+        if set(inherited) != set(manifest["lineage_ids"]): raise U4ProtocolError("Incomplete Stage 1 FullHegel coverage")
+        manifest["stage1_seal"] = sha256_bytes(Path(stage1_dir) / "SHA256SUMS.txt")
     proto_path = out_dir / "checkpoints" / "u4_protocol.json"
     if proto_path.exists():
         if not resume: raise U4ProtocolError(f"{out_dir} already holds checkpoints; pass --resume")
         protocol = read_json_checkpoint(proto_path)
-        for k in ("suite", "scale", "arms", "lineage_ids", "transport", "model", "reasoning_effort"):
-            if protocol.get(k) != manifest[k]: raise U4ProtocolError(f"--resume protocol mismatch on {k!r}")
+        for k in manifest.keys() | {"stage1_seal"}:
+            if protocol.get(k) != manifest.get(k): raise U4ProtocolError(f"--resume protocol mismatch on {k!r}")
     else:
         protocol = {**manifest, "run_nonce": uuid4().hex}
         write_json_checkpoint(proto_path, protocol, base=proto_path, allow_nan=False)
@@ -831,6 +824,9 @@ def run_u4_benchmark(*, out_dir: Path, suite: str = "pilot", stage: str = "stage
     stream_ledgers = [_format_ledger([{**dict(c), "lineage_id": r["lineage_id"], "arm_label": r["arm"]} for c in (r.get("raw_call_receipts") or ())]) for r in rows]
     total_ledger, by_arm_ledger = _format_ledger(all_receipts), {a: _format_ledger(c for c in all_receipts if c["arm_label"] == a) for a in arms}
     conservation = cost_policy.assert_hierarchical_ledger_conservation(reference_arm_ledger=total_ledger, named_partition_ledgers={"arms": by_arm_ledger.values(), "streams": stream_ledgers}, context_label="U4 benchmark partition")
+    disk = [item.get("receipt", item) for p in (out_dir / "checkpoints/calls").glob("*/c*.json") for item in [read_json_checkpoint(p)]]
+    if len({r["call_uuid"] for r in disk}) != len(disk) or sorted(r["call_uuid"] for r in disk) != sorted(r["call_uuid"] for r in all_receipts) or _format_ledger(disk) != total_ledger:
+        conservation = {**conservation, "conserved": False, "reason": "disk_receipts_mismatch"}
     if sum(int(r.get("unknown_usage_count", 0) or 0) for r in rows) > 0:
         conservation = {**conservation, "conserved": False, "reason": "unknown_usage_detected"}
     arm_summaries, non_llm_by_arm, online_by_arm_lid = {}, {}, {a: {} for a in arms}
@@ -855,12 +851,15 @@ def run_u4_benchmark(*, out_dir: Path, suite: str = "pilot", stage: str = "stage
             key = f"11_U4_FullHegel_minus_{ext_arm}"
             primary_contrasts[key] = compute_u4_paired_contrast([online_by_arm_lid["11_U4_FullHegel"][l] for l in common], [online_by_arm_lid[ext_arm][l] for l in common], estimand=f"11_U4_FullHegel - {ext_arm} (online_utility_mean)")
             t_11, t_ex = int(by_arm_ledger["11_U4_FullHegel"]["scope1_v2_known_tenths"]), int(by_arm_ledger[ext_arm]["scope1_v2_known_tenths"])
-            cost_ratios[key] = 1.0 if (t_11 == 0 and t_ex == 0) else (round(t_11 / t_ex, 6) if t_ex > 0 else None)
+            cost_ratios[key] = 1.0 if (t_11 == 0 and t_ex == 0) else (Fraction(t_11, t_ex) if t_ex > 0 else None)
+    if inherited: online_by_arm_lid["11_U4_FullHegel"] = inherited
     if all(a in online_by_arm_lid for a in U4_HEGEL_ARMS):
         secondary_contrasts["hegel_2x2_factorial"] = compute_u4_factorial_contrasts({s.lineage_id: {a: online_by_arm_lid[a][s.lineage_id] for a in U4_HEGEL_ARMS if s.lineage_id in online_by_arm_lid[a]} for s in specs})
     if "11_U4_FullHegel" in online_by_arm_lid and "Online_SelfRefine" in online_by_arm_lid and (c_sr := [s.lineage_id for s in specs if s.lineage_id in online_by_arm_lid["11_U4_FullHegel"] and s.lineage_id in online_by_arm_lid["Online_SelfRefine"]]):
         secondary_contrasts["11_U4_FullHegel_minus_Online_SelfRefine"] = compute_u4_paired_contrast([online_by_arm_lid["11_U4_FullHegel"][l] for l in c_sr], [online_by_arm_lid["Online_SelfRefine"][l] for l in c_sr], estimand="11_U4_FullHegel - Online_SelfRefine")
-    gates = evaluate_u4_gates(rows, conservation, primary_contrasts, cost_ratios)
+    gates = evaluate_u4_gates(rows, conservation, primary_contrasts, cost_ratios, expected_streams=len(specs) * len(arms),
+                              expected_episodes={(s.lineage_id, a): 0 if a == "Offline_FullHistoryBatch" else len(s.episodes) for s in specs for a in arms})
+    cost_ratios = {k: float(v) if v is not None else None for k, v in cost_ratios.items()}
     overall_status = ("paused_unknown_usage" if any(str(r.get("status", "")).startswith("paused_unknown_usage") for r in rows) else
                       "paused" if any(str(r.get("status", "")).startswith("paused") for r in rows) else "engine_contract_error" if any(r.get("status") != "completed" for r in rows) else "completed")
     summary: dict[str, Any] = {
@@ -879,12 +878,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     for flag, kw in (("--suite", {"choices": ("pilot", "dev", "confirmation", "scale_ladder"), "default": "pilot"}), ("--stage", {"choices": ("stage1_external", "stage2_ablations", "all"), "default": "stage1_external"}),
                      ("--mode", {"choices": ("zero_token", "mock", "live"), "default": "mock"}), ("--allow-paid-live", {"action": "store_true"}), ("--model", {"type": str, "default": "gpt-6.2-astra"}),
                      ("--reasoning-effort", {"type": str, "default": "high"}), ("--codex-accounts", {"type": str, "default": "erzhu419-gmail,zl701465"}), ("--max-workers-per-account", {"type": int, "default": 8}),
-                     ("--workers", {"type": int, "default": 8}), ("--lineage-indices", {"type": str, "default": None}), ("--output-dir", {"type": Path, "required": True}), ("--resume", {"action": "store_true"}), ("--seal", {"action": "store_true"})):
+                     ("--stage1-dir", {"type": Path}), ("--allow-retired-accounts", {"action": "store_true"}), ("--workers", {"type": int, "default": 8}), ("--lineage-indices", {"type": str, "default": None}), ("--output-dir", {"type": Path, "required": True}), ("--resume", {"action": "store_true"}), ("--seal", {"action": "store_true"})):
         ap.add_argument(flag, **kw)
     return ap.parse_args(argv)
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     if args.mode == "live" and not args.allow_paid_live: raise SystemExit("Refusing live paid execution without --allow-paid-live.")
+    if os.path.lexists(args.output_dir / "SHA256SUMS.txt"): raise U4ProtocolError("Output directory is already sealed")
     if args.suite == "scale_ladder" and args.mode == "zero_token":
         diag, out = run_u4_scale_diagnostics(build_u4_scale_ladder_suite(0)), Path(args.output_dir).resolve()
         out.mkdir(parents=True, exist_ok=True)
@@ -892,7 +892,7 @@ def main(argv: list[str] | None = None) -> None:
         if args.seal: _seal_directory_sha256(out)
         print(json.dumps({"status": "completed", "mode": "zero_token_scale_ladder", "scales": list(diag["scales"])}, indent=2)); return
     s = run_u4_benchmark(out_dir=args.output_dir, suite=args.suite, stage=args.stage, mode=args.mode, lineage_indices=args.lineage_indices, model=args.model, reasoning_effort=args.reasoning_effort,
-                         codex_accounts=args.codex_accounts, max_workers_per_account=args.max_workers_per_account, workers=args.workers, resume=args.resume, seal=args.seal)
+                         stage1_dir=args.stage1_dir, allow_retired_accounts=args.allow_retired_accounts, codex_accounts=args.codex_accounts, max_workers_per_account=args.max_workers_per_account, workers=args.workers, resume=args.resume, seal=args.seal)
     print(json.dumps({"status": s["status"], "pilot_descriptive_only": s["pilot_descriptive_only"], "calls": s["cost"]["total"]["call_count"], "conserved": s["cost"]["conservation"]["conserved"],
                       "integrity_gate": s["gates"]["contract_integrity_gate"]["passed"], "stage1_gate": s["gates"]["stage1_investment_screening_gate"]["passed"]}, indent=2))
 if __name__ == "__main__": main()

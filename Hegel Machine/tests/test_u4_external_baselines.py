@@ -455,7 +455,8 @@ def test_idempotent_resume_keyboard_interrupt_unknown_usage_z10_and_z12_timeline
     prev_ver = 0
     for idx, entry in enumerate(tl):
         assert entry["episode_index"] == idx
-        assert entry["prediction_time_step"] <= entry["observation_time_step"] <= entry["scoring_time_step"]
+        assert entry["observation_time_step"] < entry["revision_time_step"] < entry["prediction_time_step"] < entry["scoring_time_step"]
+        assert entry["producing_state_version"] == entry["state_version"] and len(entry["prediction_digest"]) == 64
         assert entry["state_version"] > prev_ver
         prev_ver = entry["state_version"]
     assert sum(e["llm_calls_in_episode"] for e in tl) == first["call_ledger"]["call_count"]
@@ -513,3 +514,60 @@ def test_idempotent_resume_keyboard_interrupt_unknown_usage_z10_and_z12_timeline
 
     with pytest.raises(ValueError, match="erzhu419-me"):
         u4b.run_u4_external_stream(spec1, "Strong_Online_MemoryArchive", transport="live", account_name="erzhu419-me")
+
+
+def test_malformed_family_and_empty_guard_preserve_archive():
+    obs = _make_obs("seen", "d_00", ("x0",), np.arange(4), 2 * np.arange(4))
+    state = u4b.U4MemoryArchiveState()
+    state.register_shared_model("prior", expression="2 * v0", input_vars=["v0"])
+    state.set_domain_model(obs.domain, feature_names=obs.feature_names, expression="prior(x0)", family_id="prior",
+                           scope_guards=[{"field": "x0", "op": ">=", "value": 0}])
+    before = state.state_digest()
+    family = {"family_id": "prior", "input_vars": ["v0"], "expression": "p * (", "shared_param_names": ["p"],
+              "param_bounds": [], "member_domains": [obs.domain], "gauge_anchor_domain": obs.domain}
+    domain = {"domain": obs.domain, "family_id": None, "expression": "999", "local_param_names": [], "param_bounds": [],
+              "scope_guards": [{"field": "x0", "op": ">", "value": 99}], "scope_mode": "replace"}
+    proposal = {"scientific_rationale": "test", "shared_model_updates": [family], "domain_updates": [domain]}
+    assert u4b.bridge._matches_output_schema(proposal, u4b.build_u4_external_json_schema())
+    result = u4b._apply_external_proposal(state, proposal, {obs.domain: [obs]})
+    assert result.state_digest() == state.state_digest() == before
+    assert result.predict_domain_detailed(obs.domain, obs.feature_names, [[-1]])["status"] == "abstained"
+
+
+def test_four_member_joint_fit_uses_every_proposed_local_bound(monkeypatch):
+    xs = np.arange(6, dtype=float)
+    prefix = {f"d_{i:02}": [_make_obs(f"e{i}", f"d_{i:02}", ("x0",), xs, xs + i)] for i in range(4)}
+    bounds = [{"param": "offset", "low": -5, "high": 5}]
+    domains = [{"domain": dom, "family_id": "curve", "expression": "curve(x0) + offset",
+                "local_param_names": ["offset"], "param_bounds": bounds, "scope_guards": []} for dom in prefix]
+    family = {"family_id": "curve", "expression": "p * v0", "input_vars": ["v0"], "shared_param_names": ["p"],
+              "param_bounds": [{"param": "p", "low": 0.5, "high": 2.0}], "member_domains": list(prefix)}
+    captured = {}
+    joint = u4b.fit_joint_shared_mechanism
+    def record(**kwargs):
+        captured.update(kwargs)
+        return joint(**kwargs)
+    monkeypatch.setattr(u4b, "fit_joint_shared_mechanism", record)
+    res = u4b._apply_external_proposal(u4b.U4MemoryArchiveState(), {"shared_model_updates": [family], "domain_updates": domains}, prefix)
+    assert set(captured["domain_datasets"]) == set(prefix)
+    assert captured["local_param_bounds_by_domain"] == {dom: {"offset": (-5., 5.)} for dom in prefix}
+    assert set(res.domain_models) == set(prefix)
+
+
+def test_external_partial_resume_at_cap_and_query_caps(tmp_path):
+    spec = u4w.build_u4_lineage("pilot", 0, scale="small")
+    calls = []
+    mock = u4b.make_u4_external_mock_response_fn()
+    def observed(*args):
+        calls.append(1)
+        return mock(*args)
+    kwargs = {"out_dir": tmp_path, "max_calls_per_lineage": 1, "mock_response_fn": observed,
+              "protocol": {"budget": {"max_active_queries_per_step": 0}}}
+    first = u4b.run_u4_external_stream(spec, "Online_SelfRefine", **kwargs)
+    replay = u4b.run_u4_external_stream(spec, "Online_SelfRefine", **kwargs)
+    assert len(calls) == 1
+    assert [e["llm_calls_in_episode"] for e in replay["episode_timeline"]] == [1] + [0] * (len(spec.episodes)-1)
+    assert first["final_state_digest"] == replay["final_state_digest"]
+    assert replay["raw_call_receipts"][0]["parsed_proposals"] > 0
+    assert replay["non_llm_work"]["active_query_attempts"] == 0
+    assert replay["non_llm_work"]["actual_prompt_tokens_sent"] == replay["call_ledger"]["prompt_tokens"]

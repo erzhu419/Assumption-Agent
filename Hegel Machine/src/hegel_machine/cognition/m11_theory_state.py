@@ -18,6 +18,7 @@ from copy import deepcopy
 from dataclasses import asdict, replace
 from functools import lru_cache
 from graphlib import CycleError, TopologicalSorter
+import heapq
 import json
 import math
 from pathlib import Path
@@ -942,13 +943,17 @@ def extract_called_concepts(basis_terms: list[str] | tuple[str, ...]) -> list[st
     return seen
 
 
-def extract_node_called_concepts(node: TheoryNode) -> list[str]:
+def extract_node_called_concepts(node: TheoryNode, *, include_bindings: bool = True) -> list[str]:
     """Collect all `concept_id`s referenced in `node`'s basis, symbolic mechanism, or structural equations."""
     if node.layer_role == "concept":
         raw_cc = node.metadata.get("concept_contract")
         if isinstance(raw_cc, dict):
+            if not include_bindings:
+                return extract_called_concepts([raw_cc.get("body_ir", "")])
             return sorted(str(k) for k in (raw_cc.get("dependency_concept_versions") or {}).keys())
         if isinstance(raw_cc, ConceptContract):
+            if not include_bindings:
+                return extract_called_concepts([raw_cc.body_ir])
             return sorted(raw_cc.dependency_concept_versions.keys())
         return []
     exprs: list[str] = list(node.basis_terms)
@@ -965,6 +970,8 @@ def extract_node_called_concepts(node: TheoryNode) -> list[str]:
             elif isinstance(spec, dict):
                 exprs.extend(str(t) for t in (spec.get("basis_terms") or ()))
     called = extract_called_concepts(exprs)
+    if not include_bindings:
+        return called
     for b_cid in (node.metadata.get("bound_concept_versions") or {}).keys():
         if str(b_cid) not in called:
             called.append(str(b_cid))
@@ -1539,37 +1546,34 @@ def _transitive_registry_concepts(
     return tuple(ordered)
 
 
-def _deduplicate_observation_support(
-    x_rows: Any | None,
-    y_values: np.ndarray,
-    n_unique_rows: int | None,
-) -> tuple[np.ndarray, int]:
-    """Return `(dedup_obs_indices, unique_x_support_rows)` preventing duplicate rows from inflating support (`Z06`)."""
-    n_obs = int(y_values.size)
-    if n_obs == 0:
-        return np.empty(0, dtype=int), 0
-    if x_rows is not None:
-        x_arr = np.asarray(x_rows, dtype=float)
-        if x_arr.ndim == 1:
-            x_arr = x_arr.reshape(-1, 1)
-        if x_arr.shape[0] != n_obs:
-            raise ValueError(f"x_rows row count ({x_arr.shape[0]}) != y_values length ({n_obs})")
-        seen_x: set[tuple[float, ...]] = set()
-        seen_xy: set[tuple[tuple[float, ...], float]] = set()
-        dedup_indices: list[int] = []
-        for idx in range(n_obs):
-            rx = tuple(float(v) for v in np.round(x_arr[idx], 9))
-            ry = float(np.round(float(y_values[idx]), 9))
-            seen_x.add(rx)
-            if (rx, ry) not in seen_xy:
-                seen_xy.add((rx, ry))
-                dedup_indices.append(idx)
-        unique_x_count = len(seen_x)
-        if n_unique_rows is not None:
-            unique_x_count = max(0, min(unique_x_count, int(n_unique_rows)))
-        return np.asarray(dedup_indices, dtype=int), unique_x_count
-    eff_unique = n_obs if n_unique_rows is None else max(0, min(n_obs, int(n_unique_rows)))
-    return np.arange(n_obs, dtype=int), eff_unique
+def _unique_input_support(
+    x_rows: Any, y_values: np.ndarray, sigma: float | np.ndarray = 1.0,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """One response and noise scale per input, retaining first-observed row order."""
+    x = np.asarray(x_rows, dtype=float)
+    if x.ndim == 1:
+        x = x.reshape(-1, 1)
+    if x.ndim != 2 or len(x) != len(y_values):
+        raise ValueError("x_rows and y_values must have aligned rows")
+    scales = np.broadcast_to(sigma, y_values.shape)
+    _, first, group = np.unique(x, axis=0, return_index=True, return_inverse=True)
+    if len(first) == len(y_values):
+        return np.arange(len(y_values)), y_values, scales
+
+    # Discard exact copies before pooling conflicting measurements of the same
+    # input. Mean precision gives each input one vote in the information matrix.
+    group = group.reshape(-1)
+    _, distinct = np.unique(np.column_stack((group, y_values, scales)), axis=0, return_index=True)
+    if len(distinct) == len(first):
+        first.sort()
+        return first, y_values[first], scales[first]
+    group = group[distinct]
+    precision = 1.0 / scales[distinct] ** 2
+    precision_sum = np.bincount(group, weights=precision)
+    mean_y = np.bincount(group, weights=y_values[distinct] * precision) / precision_sum
+    mean_sigma = np.sqrt(np.bincount(group) / precision_sum)
+    order = np.argsort(first)
+    return first[order], mean_y[order], mean_sigma[order]
 
 
 def analyze_parameter_identifiability(
@@ -1604,7 +1608,13 @@ def analyze_parameter_identifiability(
 
     y_arr = np.asarray(y_values, dtype=float).reshape(-1)
     n_obs = int(y_arr.size)
-    dedup_idx, unique_rows = _deduplicate_observation_support(x_rows, y_arr, n_unique_rows)
+    if x_rows is None:
+        dedup_idx, support_y = np.arange(n_obs), y_arr
+    else:
+        dedup_idx, support_y, _ = _unique_input_support(x_rows, y_arr)
+    unique_rows = len(dedup_idx)
+    if n_unique_rows is not None:
+        unique_rows = max(0, min(unique_rows, int(n_unique_rows)))
 
     shared_all = tuple(dict.fromkeys(str(p) for p in shared_params))
     local_all = tuple(dict.fromkeys(str(p) for p in local_params if str(p) not in shared_all))
@@ -1672,8 +1682,7 @@ def analyze_parameter_identifiability(
 
     with np.errstate(all="ignore"):
         f_base = _eval_fn(base_vals)
-        rss_full = float(np.sum((y_arr - f_base) ** 2))
-        rss_dedup = float(np.sum((y_arr[dedup_idx] - f_base[dedup_idx]) ** 2)) if dedup_idx.size else 0.0
+        rss_for_aicc = float(np.sum((support_y - f_base[dedup_idx]) ** 2))
 
     free_shared = [p for p in shared_all if p not in frozen_map]
     free_local = [p for p in local_all if p not in frozen_map]
@@ -1706,45 +1715,6 @@ def analyze_parameter_identifiability(
 
     j_theta = _compute_jacobian_cols(free_shared)
     j_eta = _compute_jacobian_cols(free_local)
-
-    # Check if caller declared `gauge_anchor_domain` while leaving the anchor domain's collinear scale parameter in `local_params`
-    anchor_pinned: set[str] = set()
-    if anchor_dom and free_shared and free_local and j_theta.size > 0 and j_eta.size > 0:
-        with np.errstate(all="ignore"):
-            i_tt_raw = w_scalar * (j_theta.T @ j_theta)
-            i_te_raw = w_scalar * (j_theta.T @ j_eta)
-            i_ee_raw = w_scalar * (j_eta.T @ j_eta)
-            schur_raw = i_tt_raw - i_te_raw @ np.linalg.pinv(i_ee_raw, rcond=1e-8) @ i_te_raw.T
-        collinear_shared_indices = [
-            idx_s
-            for idx_s in range(len(free_shared))
-            if float(i_tt_raw[idx_s, idx_s]) > max(info_tol, 1e-12 * w_scalar)
-            and float(schur_raw[idx_s, idx_s]) <= max(info_tol, 1e-7 * float(i_tt_raw[idx_s, idx_s]))
-        ]
-        if collinear_shared_indices:
-            cand_anchor_idx: int | None = None
-            for idx_l, lp in enumerate(free_local):
-                if anchor_dom in lp:
-                    cand_anchor_idx = idx_l
-                    break
-            if cand_anchor_idx is None:
-                s0_idx = collinear_shared_indices[0]
-                jt_norm = float(np.linalg.norm(j_theta[:, s0_idx]))
-                if jt_norm > 1e-12:
-                    best_overlap = 0.0
-                    for idx_l in range(len(free_local)):
-                        je_norm = float(np.linalg.norm(j_eta[:, idx_l]))
-                        if je_norm > 1e-12:
-                            overlap = abs(float(np.dot(j_theta[:, s0_idx], j_eta[:, idx_l]))) / (jt_norm * je_norm)
-                            if overlap > best_overlap and overlap > 1e-3:
-                                best_overlap = overlap
-                                cand_anchor_idx = idx_l
-            if cand_anchor_idx is not None:
-                pinned_name = free_local[cand_anchor_idx]
-                anchor_pinned.add(pinned_name)
-                reg_set.add(pinned_name)
-                free_local = [lp for i_l, lp in enumerate(free_local) if i_l != cand_anchor_idx]
-                j_eta = np.delete(j_eta, cand_anchor_idx, axis=1)
 
     p_theta = len(free_shared)
     p_eta = len(free_local)
@@ -1831,7 +1801,7 @@ def analyze_parameter_identifiability(
                 if p_free > 1:
                     gauge_ambiguity = True
                     break
-        if not gauge_ambiguity and not anchor_dom and p_free > 1:
+        if not gauge_ambiguity and p_free > 1:
             for idx_k, pname in enumerate([*free_shared, *free_local]):
                 marg = float(i_joint[idx_k, idx_k])
                 proj = param_eigs[pname]
@@ -1842,7 +1812,7 @@ def analyze_parameter_identifiability(
     status_map: dict[str, str] = {}
     free_index_lookup = {pname: idx for idx, pname in enumerate([*free_shared, *free_local])}
     for pname in all_param_names:
-        if pname in frozen_map or pname in anchor_pinned:
+        if pname in frozen_map:
             status_map[pname] = "regularized"
             continue
         k_idx = free_index_lookup[pname]
@@ -1879,11 +1849,9 @@ def analyze_parameter_identifiability(
         k_model = p_free
 
     eff_dof = int(k_model) + (1 if include_variance_param else 0)
-    n_for_aicc = min(n_obs, int(dedup_idx.size), max(unique_rows, 0)) if x_rows is not None else min(n_obs, unique_rows)
-    rss_for_aicc = rss_dedup if (x_rows is not None and dedup_idx.size < n_obs) else rss_full
     aicc_status, aicc_val = compute_aicc_safe(
         rss_for_aicc,
-        n_for_aicc,
+        unique_rows,
         k_model,
         include_variance_param=include_variance_param,
     )
@@ -2015,7 +1983,7 @@ def fit_symbolic_regularized(
     """
     from scipy.optimize import least_squares
 
-    t_start = time.perf_counter()
+    t_start = time.process_time()
     if not isinstance(expression, str) or not expression.strip():
         raise ValueError("expression must be a non-empty string")
     if not isinstance(noise_sigma, (int, float, np.integer, np.floating)) or isinstance(noise_sigma, bool) or not math.isfinite(float(noise_sigma)) or float(noise_sigma) <= 0.0:
@@ -2050,9 +2018,6 @@ def fit_symbolic_regularized(
                 concept_param_pool.update(f"{cid}.{pn}" for pn in c_obj.parameter_names)
 
     frozen_map = {str(k): float(v) for k, v in (frozen_params or {}).items()}
-    for fk, fv in frozen_map.items():
-        if not math.isfinite(fv):
-            raise ValueError(f"Frozen parameter {fk!r} must be finite")
 
     expr_vars = set(extract_basis_variables([expr_clean]))
     unknown_vars = expr_vars - (set(features_env.keys()) | set(ordered_params) | set(frozen_map.keys()))
@@ -2061,7 +2026,7 @@ def fit_symbolic_regularized(
 
     all_declared = tuple(dict.fromkeys([*ordered_params, *(k for k in frozen_map if k not in features_env)]))
     bounds_map: dict[str, tuple[float, float]] = {}
-    for pname in ordered_params:
+    for pname in dict.fromkeys((*ordered_params, *frozen_map)):
         raw_b = (param_bounds or {}).get(pname)
         if raw_b is None and concept_registry:
             for cid in called_cids:
@@ -2076,6 +2041,10 @@ def fit_symbolic_regularized(
             raise ValueError(f"Non-finite bound on parameter {pname!r}")
         if lo_f > hi_f:
             raise ValueError(f"Lower bound exceeds upper bound for parameter {pname!r}: ({lo_f}, {hi_f})")
+        if pname in frozen_map and (
+            not math.isfinite(frozen_map[pname]) or not lo_f - 1e-9 <= frozen_map[pname] <= hi_f + 1e-9
+        ):
+            return {"ok": False, "reason": "frozen_param_out_of_bounds", "parameter": pname}
         if math.isfinite(lo_f) and math.isfinite(hi_f) and lo_f == hi_f and pname not in frozen_map:
             frozen_map[pname] = lo_f
         else:
@@ -2275,31 +2244,32 @@ def fit_symbolic_regularized(
         rss_val = float("inf")
         rmse_val = float("inf")
 
-    eff_shared = (
-        tuple(str(p) for p in shared_param_names if str(p) in all_declared)
-        if shared_param_names
-        else tuple(p for p in prior_p_order if p in all_declared)
-    )
-    eff_local = tuple(p for p in all_declared if p not in eff_shared)
-
-    # Embed prior precision `L_inv^T L_inv` into free parameter coordinates `[free_shared, free_local]`
-    free_order_id = [*[p for p in eff_shared if p not in frozen_map], *[p for p in eff_local if p not in frozen_map]]
-    p_prior_free: np.ndarray | None = None
-    if prior_l_mat.size > 0 and free_order_id:
-        p_full_prior = prior_l_mat.T @ prior_l_mat
-        prior_idx_map = {p: i for i, p in enumerate(prior_p_order)}
-        p_prior_free = np.zeros((len(free_order_id), len(free_order_id)), dtype=float)
-        for a_i, pa in enumerate(free_order_id):
-            if pa not in prior_idx_map:
-                continue
-            ia = prior_idx_map[pa]
-            for b_i, pb in enumerate(free_order_id):
-                if pb not in prior_idx_map:
-                    continue
-                ib = prior_idx_map[pb]
-                p_prior_free[a_i, b_i] = float(p_full_prior[ia, ib])
-
+    support = None
     if compute_support_summary:
+        eff_shared = (
+            tuple(str(p) for p in shared_param_names if str(p) in all_declared)
+            if shared_param_names
+            else tuple(p for p in prior_p_order if p in all_declared)
+        )
+        eff_local = tuple(p for p in all_declared if p not in eff_shared)
+
+        # Embed prior precision `L_inv^T L_inv` into free parameter coordinates `[free_shared, free_local]`
+        free_order_id = [*[p for p in eff_shared if p not in frozen_map], *[p for p in eff_local if p not in frozen_map]]
+        p_prior_free: np.ndarray | None = None
+        if prior_l_mat.size > 0 and free_order_id:
+            p_full_prior = prior_l_mat.T @ prior_l_mat
+            prior_idx_map = {p: i for i, p in enumerate(prior_p_order)}
+            p_prior_free = np.zeros((len(free_order_id), len(free_order_id)), dtype=float)
+            for a_i, pa in enumerate(free_order_id):
+                if pa not in prior_idx_map:
+                    continue
+                ia = prior_idx_map[pa]
+                for b_i, pb in enumerate(free_order_id):
+                    if pb not in prior_idx_map:
+                        continue
+                    ib = prior_idx_map[pb]
+                    p_prior_free[a_i, b_i] = float(p_full_prior[ia, ib])
+
         support = analyze_parameter_identifiability(
             expr_clean,
             shared_params=eff_shared,
@@ -2317,25 +2287,10 @@ def fit_symbolic_regularized(
             frozen_params=frozen_map,
             prior_precision_matrix=p_prior_free,
         )
+        n_unique = support.unique_support_rows
     else:
-        eff_k_fast = len(free_params)
-        aicc_st_f, aicc_v_f = compute_aicc_safe(rss_val, int(y_arr.size), eff_k_fast, include_variance_param=True) if ok_fit else ("not_applicable", None)
-        support = ParameterSupportSummary(
-            parameter_names=all_declared,
-            identifiability_status={p: ("regularized" if p in prior_reg_set else "identified") for p in all_declared},
-            jacobian_rank=eff_k_fast,
-            condition_number=1.0 if ok_fit else float("inf"),
-            schur_min_eigenvalue=0.0,
-            schur_param_eigenvalues={p: 0.0 for p in eff_shared},
-            gauge_anchor_domain=str(gauge_anchor_domain),
-            gauge_ambiguity_detected=False,
-            unique_support_rows=int(y_arr.size),
-            effective_dof=eff_k_fast + 1,
-            n_observations=int(y_arr.size),
-            aicc_status=aicc_st_f,
-            aicc_value=aicc_v_f,
-        )
-    if not ok_fit:
+        n_unique = len(np.unique(x_arr, axis=0))
+    if not ok_fit and support is not None:
         support = ParameterSupportSummary(
             parameter_names=support.parameter_names,
             identifiability_status={p: "unidentified" for p in support.parameter_names},
@@ -2352,7 +2307,7 @@ def fit_symbolic_regularized(
             aicc_value=None,
         )
 
-    elapsed_cpu_ms = float((time.perf_counter() - t_start) * 1000.0)
+    elapsed_cpu_ms = float((time.process_time() - t_start) * 1000.0)
     return {
         "ok": bool(ok_fit),
         "params": {p: float(best_params[p]) for p in all_declared if p in best_params},
@@ -2363,9 +2318,12 @@ def fit_symbolic_regularized(
         "nfev": int(total_nfev),
         "fit_cpu_ms": elapsed_cpu_ms,
         "support_summary": support,
-        "aicc_status": support.aicc_status,
-        "aicc_value": support.aicc_value,
-        "effective_dof": support.effective_dof,
+        "unique_support_rows": n_unique,
+        "identifiability": support.identifiability_status if support is not None else None,
+        "aicc_status": support.aicc_status if support is not None else "not_computed",
+        "aicc": support.aicc_value if support is not None else None,
+        "aicc_value": support.aicc_value if support is not None else None,
+        "effective_dof": support.effective_dof if support is not None else len(free_params) + 1,
     }
 
 
@@ -2397,7 +2355,7 @@ def fit_joint_shared_mechanism(
     """
     from scipy.optimize import least_squares
 
-    t_start = time.perf_counter()
+    t_start = time.process_time()
     sorted_domains = sorted(str(d) for d in domain_datasets.keys())
     if not sorted_domains:
         raise ValueError("fit_joint_shared_mechanism requires at least one domain dataset")
@@ -2409,7 +2367,8 @@ def fit_joint_shared_mechanism(
 
     # Normalize per-domain observations deterministically (independent of input dict insertion order)
     norm_domains: list[dict[str, Any]] = []
-    total_unique_x = 0
+    support_indices = []
+    row_offset = 0
     for dom in sorted_domains:
         raw_ds = domain_datasets[dom]
         if isinstance(raw_ds, WorldObservation):
@@ -2423,7 +2382,7 @@ def fit_joint_shared_mechanism(
             seen_eids: set[str] = set()
             x_blocks: list[np.ndarray] = []
             y_blocks: list[np.ndarray] = []
-            sigmas: list[float] = []
+            sigmas: list[np.ndarray] = []
             for o_item in obs_list:
                 if o_item.evidence_id in seen_eids or not o_item.x_rows:
                     continue
@@ -2432,10 +2391,10 @@ def fit_joint_shared_mechanism(
                     raise ValueError(f"Mismatched feature_names across observations in domain {dom!r}")
                 x_blocks.append(np.asarray(o_item.x_rows, dtype=float))
                 y_blocks.append(np.asarray(o_item.y_values, dtype=float))
-                sigmas.append(compute_observation_noise_scale(o_item))
+                sigmas.append(np.full(len(o_item.y_values), compute_observation_noise_scale(o_item)))
             x_mat = np.vstack(x_blocks) if x_blocks else np.zeros((0, len(f_names)), dtype=float)
             y_vec = np.concatenate(y_blocks) if y_blocks else np.empty(0, dtype=float)
-            sigma_d = float(np.median(sigmas)) if sigmas else 1.0
+            sigma_d = np.concatenate(sigmas) if sigmas else np.empty(0)
         elif isinstance(raw_ds, Mapping):
             f_names = tuple(str(f) for f in raw_ds["feature_names"])
             x_mat = np.asarray(raw_ds["x_rows"], dtype=float)
@@ -2465,8 +2424,9 @@ def fit_joint_shared_mechanism(
         rmap_d = {str(k): str(v) for k, v in ((feature_role_maps or {}).get(dom) or {}).items()}
         env_d = build_feature_env(f_names, x_mat, rmap_d if rmap_d else None)
         called_d = _transitive_registry_concepts(expr_d, concept_registry)
-        _, u_rows_d = _deduplicate_observation_support(x_mat, y_vec, None)
-        total_unique_x += u_rows_d
+        first, means, scales = _unique_input_support(x_mat, y_vec, sigma_d)
+        support_indices.append(row_offset + first)
+        row_offset += len(y_vec)
         loc_p_d = tuple(dict.fromkeys(str(p) for p in ((local_params_by_domain or {}).get(dom) or ())))
 
         norm_domains.append(
@@ -2477,7 +2437,9 @@ def fit_joint_shared_mechanism(
                 "feature_names": f_names,
                 "x_mat": x_mat,
                 "y_vec": y_vec,
-                "sigma": max(float(sigma_d), 1e-12),
+                "support_indices": first,
+                "support_y": means,
+                "support_sigma": scales,
                 "env": {
                     k_e: (v_e if (type(v_e) is np.ndarray and v_e.dtype == np.float64) else (np.asarray(v_e, dtype=float) if isinstance(v_e, (np.ndarray, list, tuple)) else float(v_e)))
                     for k_e, v_e in env_d.items()
@@ -2521,26 +2483,33 @@ def fit_joint_shared_mechanism(
             raise ValueError(f"Invalid bounds for shared param {sp!r}: ({lo_f}, {hi_f})")
         if math.isfinite(lo_f) and math.isfinite(hi_f) and lo_f == hi_f and sp not in frozen_global:
             frozen_global[sp] = lo_f
-        else:
-            bounds_joint[sp] = (lo_f, hi_f)
+        bounds_joint[sp] = (lo_f, hi_f)
         s_val = raw_init_shared.get(sp, mean_shared.get(sp, 0.5 * (lo_f + hi_f) if (math.isfinite(lo_f) and math.isfinite(hi_f)) else 1.0))
         init_joint[sp] = float(np.clip(s_val, lo_f, hi_f))
 
     for qname in local_qual_names:
         dom, lp = qual_to_dom_lp[qname]
         dom_bmap = (local_param_bounds_by_domain or {}).get(dom) or {}
-        lo_r, hi_r = dom_bmap.get(lp, (param_bounds or {}).get(lp, (None, None)))
+        fallback_bounds = (param_bounds or {}).get(qname, (param_bounds or {}).get(lp, (None, None)))
+        lo_r, hi_r = dom_bmap.get(lp, fallback_bounds)
         lo_f = -np.inf if lo_r is None else float(lo_r)
         hi_f = np.inf if hi_r is None else float(hi_r)
         if lo_f > hi_f:
             raise ValueError(f"Invalid bounds for local param {qname!r}: ({lo_f}, {hi_f})")
         if math.isfinite(lo_f) and math.isfinite(hi_f) and lo_f == hi_f and qname not in frozen_global:
             frozen_global[qname] = lo_f
-        else:
-            bounds_joint[qname] = (lo_f, hi_f)
+        bounds_joint[qname] = (lo_f, hi_f)
         dom_imap = (local_param_init_by_domain or {}).get(dom) or {}
         l_val = float(dom_imap.get(lp, raw_init_shared.get(lp, 0.5 * (lo_f + hi_f) if (math.isfinite(lo_f) and math.isfinite(hi_f)) else 1.0)))
         init_joint[qname] = float(np.clip(l_val, lo_f, hi_f))
+
+    # Check explicit pins as well as the effective anchor, even when their names overlap.
+    for pins in (frozen_params or {}, frozen_global):
+        for pname, value in pins.items():
+            lo, hi = bounds_joint.get(pname, (param_bounds or {}).get(pname, (None, None)))
+            v = float(value)
+            if not math.isfinite(v) or (lo is not None and v < lo - 1e-9) or (hi is not None and v > hi + 1e-9):
+                return {"ok": False, "reason": "frozen_param_out_of_bounds", "parameter": pname}
 
     # If `gauge_anchor_domain` is specified without explicit `anchor_local_values`, detect pure scale gauge
     # collinearity on the anchor domain and pin that anchor scale parameter at its reference init (default 1.0).
@@ -2560,17 +2529,18 @@ def fit_joint_shared_mechanism(
                 )
                 with np.errstate(all="ignore"):
                     out_a = evaluate_basis_term(anchor_rec["expr"], ev_e, strict=False, concept_registry=eff_r, concept_param_bindings=eff_c)
-                return np.asarray(np.broadcast_to(out_a, anchor_rec["y_vec"].shape), dtype=float)
+                predictions = np.broadcast_to(out_a, anchor_rec["y_vec"].shape)
+                return predictions[anchor_rec["support_indices"]] / anchor_rec["support_sigma"]
 
             probe_summary = analyze_parameter_identifiability(
                 _anchor_pred,
                 shared_params=free_sp_probe,
                 local_params=anchor_lps,
                 param_values=probe_p,
-                y_values=anchor_rec["y_vec"],
-                residual_sigma=anchor_rec["sigma"],
+                y_values=anchor_rec["support_y"] / anchor_rec["support_sigma"],
+                residual_sigma=1.0,
                 gauge_anchor_domain="",
-                x_rows=anchor_rec["x_mat"],
+                n_unique_rows=len(anchor_rec["support_indices"]),
             )
             if probe_summary.gauge_ambiguity_detected:
                 # Pin the first collinear local scale parameter on `anchor_dom` to reference gauge `1.0` (clamped to bounds)
@@ -2597,7 +2567,11 @@ def fit_joint_shared_mechanism(
     )
 
     y_concat = np.concatenate([r["y_vec"] for r in norm_domains])
-    sigma_concat = np.concatenate([np.full(r["y_vec"].size, r["sigma"], dtype=float) for r in norm_domains])
+
+    unique_idx = np.concatenate(support_indices)
+    unique_y = np.concatenate([r["support_y"] for r in norm_domains])
+    total_unique_x = len(unique_idx)
+    unique_sigma = np.concatenate([r["support_sigma"] for r in norm_domains])
 
     def _assemble_joint(free_vec: np.ndarray) -> dict[str, float]:
         out = dict(frozen_global)
@@ -2635,15 +2609,15 @@ def fit_joint_shared_mechanism(
             blocks.append(pred_d)
         return np.concatenate(blocks), preds_by_dom
 
-    n_aug = y_concat.size + (prior_l_mat.shape[0] if prior_l_mat.size > 0 else 0)
-    pen_val = min(1e50, max(1.0, float(np.max(np.abs(y_concat / sigma_concat)))) * 1e6)
+    n_aug = total_unique_x + (prior_l_mat.shape[0] if prior_l_mat.size > 0 else 0)
+    pen_val = min(1e50, max(1.0, float(np.max(np.abs(unique_y / unique_sigma)))) * 1e6)
     pen_vec = np.full(n_aug, pen_val, dtype=float)
 
     def _joint_residual(free_vec: np.ndarray) -> np.ndarray:
         try:
             jd = _assemble_joint(free_vec)
             pred_all, _ = _eval_joint_standardized_and_raw(jd)
-            r_data = (pred_all - y_concat) / sigma_concat
+            r_data = (pred_all[unique_idx] - unique_y) / unique_sigma
             if prior_l_mat.size > 0:
                 th_vec = np.asarray([jd[p] for p in prior_p_order], dtype=float)
                 r_prior = prior_l_mat @ (th_vec - prior_mu)
@@ -2692,7 +2666,7 @@ def fit_joint_shared_mechanism(
         best_free = seed_vec.copy()
         any_ok = False
         for s_rank, (_, _, st_init) in enumerate(scored_starts[:3]):
-            if s_rank >= 2 and any_ok and best_reg_obj <= 1.5 * float(y_concat.size):
+            if s_rank >= 2 and any_ok and best_reg_obj <= 1.5 * float(total_unique_x):
                 break
             with np.errstate(all="ignore"):
                 res = least_squares(
@@ -2714,7 +2688,7 @@ def fit_joint_shared_mechanism(
                 any_ok = True
             if any_ok and (
                 (best_reg_obj <= 1e-14 and prior_l_mat.size == 0)
-                or (s_rank >= 1 and math.isfinite(prev_best) and abs(c_obj - prev_best) <= 1e-6 * max(1.0, prev_best) and best_reg_obj <= 2.0 * float(y_concat.size))
+                or (s_rank >= 1 and math.isfinite(prev_best) and abs(c_obj - prev_best) <= 1e-6 * max(1.0, prev_best) and best_reg_obj <= 2.0 * float(total_unique_x))
             ):
                 break
 
@@ -2728,11 +2702,11 @@ def fit_joint_shared_mechanism(
             ok_fit = False
 
     # Standardized joint prediction callable (`y_tilde = y / sigma`, `residual_sigma = 1.0`) for exact weighted Schur Fisher `I_{theta|eta}`
-    y_tilde = y_concat / sigma_concat
+    y_tilde = unique_y / unique_sigma
 
     def _joint_pred_tilde(pd: dict[str, float]) -> np.ndarray:
         raw_cat, _ = _eval_joint_standardized_and_raw(pd)
-        return raw_cat / sigma_concat
+        return raw_cat[unique_idx] / unique_sigma
 
     support = analyze_parameter_identifiability(
         _joint_pred_tilde,
@@ -2756,8 +2730,8 @@ def fit_joint_shared_mechanism(
             for r in norm_domains
         }
         aicc_st, aicc_v = compute_aicc_safe(
-            rss_joint,
-            min(int(y_concat.size), int(total_unique_x)),
+            float(np.sum((unique_y - pred_concat[unique_idx]) ** 2)),
+            total_unique_x,
             max(0, support.effective_dof - 1),
             include_variance_param=True,
         )
@@ -2841,7 +2815,7 @@ def fit_joint_shared_mechanism(
         r["domain"]: {lp: float(best_jdict[f"{r['domain']}::{lp}"]) for lp in r["local_params"]}
         for r in norm_domains
     }
-    elapsed_ms = float((time.perf_counter() - t_start) * 1000.0)
+    elapsed_ms = float((time.process_time() - t_start) * 1000.0)
     return {
         "ok": bool(ok_fit),
         "shared_params": shared_hat,
@@ -3613,6 +3587,7 @@ class GlobalTheoryState:
         ):
             mech_node = self.nodes[wh.source_node_id]
 
+        law = None
         if mech_node.layer_role == "concept":
             raw_cc = mech_node.metadata.get("concept_contract")
             if not isinstance(raw_cc, dict):
@@ -3632,7 +3607,9 @@ class GlobalTheoryState:
                 parsed_ir = _parse_basis_term(c_obj.body_ir)
                 role_norm = {r: f"__r{idx}" for idx, r in enumerate(s_roles)}
                 param_norm = {p: f"__p{idx}" for idx, p in enumerate(p_names)}
-                skel_tok = _ast_structure_token(_rewrite_ast_names(parsed_ir, {**role_norm, **param_norm}).body)
+                normalized = _rewrite_ast_names(parsed_ir, {**role_norm, **param_norm}).body
+                skel_tok = _ast_structure_token(normalized)
+                law = ast.unparse(normalized) if priority_tier >= 4 else None
             except (SyntaxError, ValueError):
                 skel_tok = f"raw:{c_obj.body_ir}"
         else:
@@ -3657,7 +3634,9 @@ class GlobalTheoryState:
                     parsed_sym = _parse_basis_term(mech.expression)
                     role_norm = {r: f"__r{idx}" for idx, r in enumerate(s_roles)}
                     param_norm = {p: f"__p{idx}" for idx, p in enumerate(p_names)}
-                    skel_tok = _ast_structure_token(_rewrite_ast_names(parsed_sym, {**role_norm, **param_norm}).body)
+                    normalized = _rewrite_ast_names(parsed_sym, {**role_norm, **param_norm}).body
+                    skel_tok = _ast_structure_token(normalized)
+                    law = ast.unparse(normalized) if priority_tier >= 4 else None
                 except (SyntaxError, ValueError):
                     skel_tok = f"sym:{mech.expression}"
             elif mech_node.basis_terms:
@@ -3668,7 +3647,7 @@ class GlobalTheoryState:
                 p_vals = {}
                 p_cons = {}
                 try:
-                    s_vars_l, _, skel_dig = canonicalize_basis_skeleton(mech_node.basis_terms)
+                    s_vars_l, law, skel_dig = canonicalize_basis_skeleton(mech_node.basis_terms)
                 except (SyntaxError, ValueError):
                     return None
                 s_roles = list(s_vars_l)
@@ -3708,6 +3687,9 @@ class GlobalTheoryState:
                 {
                     "scope": "wormhole",
                     "skel": skel_tok,
+                    "params": p_vals,
+                    "weights": w_vals,
+                    "guard": node.scope_guard,
                     "target_domain": self.nodes[wh.target_node_id].domain if wh.target_node_id in self.nodes else "",
                     "morphism_kind": wh.morphism_kind,
                     "input_mapping": wh.input_mapping if wh.target_node_id in self.nodes and self.nodes[wh.target_node_id].domain == obs.domain else {},
@@ -3720,13 +3702,15 @@ class GlobalTheoryState:
                 length=32,
             )
         elif priority_tier == 4:
-            guard_ops = [str(g.get("op", "")) for g in node.scope_guard if isinstance(g, dict)]
             struct_key = canonical_json_hash(
                 {
                     "scope": "cross_template",
                     "skel": skel_tok,
                     "layer_role": node.layer_role,
-                    "guard_ops": guard_ops,
+                    "law": law,
+                    "params": [p_vals.get(name) for name in p_names],
+                    "weights": w_vals,
+                    "guard": node.scope_guard,
                 },
                 length=32,
             )
@@ -3736,9 +3720,10 @@ class GlobalTheoryState:
                     "scope": "archived",
                     "domain": node.domain if node.domain == obs.domain else "*",
                     "skel": skel_tok,
-                    "params": {k: round(float(v), 8) for k, v in sorted(p_vals.items())} if node.domain == obs.domain else {},
-                    "weights": [round(float(w), 8) for w in w_vals] if node.domain == obs.domain else [],
-                    "guard": node.scope_guard if node.domain == obs.domain else [],
+                    "law": law,
+                    "params": [p_vals.get(name) for name in p_names],
+                    "weights": w_vals,
+                    "guard": node.scope_guard,
                 },
                 length=32,
             )
@@ -3778,8 +3763,11 @@ class GlobalTheoryState:
         allowed_scope: Sequence[str] | None = None,
         include_archived: bool = True,
         max_candidates: int = 64,
+        include_node_ids: Sequence[str] | frozenset[str] = (),
     ) -> list[dict[str, Any]]:
         """Derived full-tree retrieval view over `H_t` across 5 priority tiers (`U4-B` — zero duplicate store!).
+
+        Eligible requested nodes survive deduplication and may exceed the cap.
 
         Priority tiers:
           1. Current-domain active / `local_verified` laws;
@@ -3789,9 +3777,10 @@ class GlobalTheoryState:
              with `symbolic_mechanism` or `basis_terms` — NEVER dropping valid single-domain symbolic mechanisms!);
           5. Historical archived / `limiting_case` / previously superseded laws (when `include_archived=True`).
         """
-        if int(max_candidates) <= 0:
+        requested = frozenset(include_node_ids)
+        cap = max(0, int(max_candidates))
+        if cap == 0 and not requested:
             return []
-        cap = int(max_candidates)
 
         known_kind_tags = {
             "current_domain",
@@ -3822,193 +3811,151 @@ class GlobalTheoryState:
             if matched_domains:
                 domain_filter = matched_domains | {"*", "global", "abstract", "concept"}
 
-        def _scope_allows(desc: dict[str, Any]) -> bool:
-            if domain_filter is not None and desc["domain"] not in domain_filter:
-                return False
-            if kind_filter is not None:
-                cand_tags = {
-                    desc["source_kind"],
-                    desc["epistemic_tier"],
-                    desc["epistemic_status"],
-                }
-                if desc["priority_tier"] == 1:
-                    cand_tags.add("current_domain")
-                elif desc["priority_tier"] == 2:
-                    cand_tags.add("wormhole")
-                elif desc["priority_tier"] == 3:
-                    cand_tags.add("concept")
-                elif desc["priority_tier"] == 4:
-                    cand_tags.add("cross_domain")
-                elif desc["priority_tier"] == 5:
-                    cand_tags.add("archived")
-                if not (cand_tags & kind_filter):
-                    return False
-            return True
+        def in_domain(node: TheoryNode) -> bool:
+            return domain_filter is None or node.domain in domain_filter
 
-        raw_candidates: list[dict[str, Any]] = []
+        def ranked_nodes():
+            # Tier 1: Current-domain active / `local_verified` laws
+            local_cands = sorted(self._predictive_routing_candidates(obs.domain), key=self._node_routing_key, reverse=True)
+            for nd in local_cands:
+                yield nd, 1, "current_domain_law", None
 
-        # Tier 1: Current-domain active / `local_verified` laws
-        local_cands = sorted(self._predictive_routing_candidates(obs.domain), key=self._node_routing_key, reverse=True)
-        for nd in local_cands:
-            desc = self._node_hypothesis_descriptor(
-                nd, obs, priority_tier=1, source_kind="current_domain_law"
+            # Tier 2: Validated wormholes & existing bindings (`WormholeView(H_t)`)
+            wh_view = self.wormhole_view()
+            sorted_wids = sorted(
+                wh_view.keys(),
+                key=lambda wid: (
+                    0 if (wh_view[wid].target_node_id in self.nodes and self.nodes[wh_view[wid].target_node_id].domain == obs.domain) else 1,
+                    0 if self._effective_wormhole_status(wh_view[wid]) == "validated" else 1,
+                    wid,
+                ),
             )
-            if desc is not None and _scope_allows(desc):
-                raw_candidates.append(desc)
+            for wid in sorted_wids:
+                wh = wh_view[wid]
+                if self._effective_wormhole_status(wh) != "validated":
+                    continue
+                tgt_nd = self.nodes.get(wh.target_node_id)
+                src_nd = self.nodes.get(wh.source_node_id)
+                ref_nd = tgt_nd if (tgt_nd is not None and tgt_nd.domain == obs.domain and tgt_nd.epistemic_status == "active") else src_nd
+                if ref_nd is None or ref_nd.epistemic_status != "active":
+                    continue
+                yield ref_nd, 2, "validated_wormhole", wh
 
-        # Tier 2: Validated wormholes & existing bindings (`WormholeView(H_t)`)
-        wh_view = self.wormhole_view()
-        sorted_wids = sorted(
-            wh_view.keys(),
-            key=lambda wid: (
-                0 if (wh_view[wid].target_node_id in self.nodes and self.nodes[wh_view[wid].target_node_id].domain == obs.domain) else 1,
-                0 if self._effective_wormhole_status(wh_view[wid]) == "validated" else 1,
-                wid,
-            ),
-        )
-        for wid in sorted_wids:
-            wh = wh_view[wid]
-            if self._effective_wormhole_status(wh) != "validated":
-                continue
-            tgt_nd = self.nodes.get(wh.target_node_id)
-            src_nd = self.nodes.get(wh.source_node_id)
-            ref_nd = tgt_nd if (tgt_nd is not None and tgt_nd.domain == obs.domain and tgt_nd.epistemic_status == "active") else src_nd
-            if ref_nd is None or ref_nd.epistemic_status != "active":
-                continue
-            desc = self._node_hypothesis_descriptor(
-                ref_nd,
-                obs,
-                priority_tier=2,
-                source_kind="validated_wormhole",
-                wormhole_override=wh,
+            # Tier 3: Active shared concepts & higher-order concepts (`ConceptView(H_t)`)
+            c_nid_map = self.concept_node_id_map()
+            active_concepts = self.active_concept_index()
+            sorted_cids = sorted(
+                active_concepts.keys(),
+                key=lambda cid: (
+                    0 if len(active_concepts[cid].input_roles) <= max(1, len(obs.feature_names)) else 1,
+                    -len(active_concepts[cid].dependency_concept_versions),
+                    -len(active_concepts[cid].source_evidence_ids),
+                    cid,
+                ),
             )
-            if desc is not None and _scope_allows(desc):
-                raw_candidates.append(desc)
+            for cid in sorted_cids:
+                c_nid = c_nid_map.get(cid)
+                if c_nid is None or c_nid not in self.nodes:
+                    continue
+                yield self.nodes[c_nid], 3, "shared_concept", None
 
-        # Tier 3: Active shared concepts & higher-order concepts (`ConceptView(H_t)`)
-        c_nid_map = self.concept_node_id_map()
-        active_concepts = self.active_concept_index()
-        sorted_cids = sorted(
-            active_concepts.keys(),
-            key=lambda cid: (
-                0 if len(active_concepts[cid].input_roles) <= max(1, len(obs.feature_names)) else 1,
-                -len(active_concepts[cid].dependency_concept_versions),
-                -len(active_concepts[cid].source_evidence_ids),
-                cid,
-            ),
-        )
-        for cid in sorted_cids:
-            c_nid = c_nid_map.get(cid)
-            if c_nid is None or c_nid not in self.nodes:
-                continue
-            desc = self._node_hypothesis_descriptor(
-                self.nodes[c_nid],
-                obs,
-                priority_tier=3,
-                source_kind="shared_concept",
-            )
-            if desc is not None and _scope_allows(desc):
-                raw_candidates.append(desc)
-
-        # Tier 4: Other domains' single-domain valid laws (`mid_mechanism`, `scoped_branch`, `abstract_principle`, `executable_program`)
-        local_cand_ids = {nd.node_id for nd in local_cands}
-        other_active = [
-            self.nodes[nid]
-            for nid in sorted(self.nodes.keys())
-            if self.nodes[nid].epistemic_status == "active"
-            and self.nodes[nid].layer_role != "concept"
-            and self.nodes[nid].node_id not in local_cand_ids
-            and self.nodes[nid].domain != obs.domain
-        ]
-        other_active.sort(
-            key=lambda nd: (
-                -self._LAYER_PRIORITY.get(nd.layer_role, 1),
-                len(nd.scope_guard),
-                nd.domain,
-                nd.node_id,
-            )
-        )
-        for nd in other_active:
-            desc = self._node_hypothesis_descriptor(
-                nd,
-                obs,
-                priority_tier=4,
-                source_kind="cross_domain_single_law",
-            )
-            if desc is not None and _scope_allows(desc):
-                raw_candidates.append(desc)
-
-        # Tier 5: Historical archived / `limiting_case` / previously superseded laws & archived concept snapshots
-        if include_archived:
-            inactive_nodes = [
-                self.nodes[nid]
-                for nid in sorted(self.nodes.keys())
-                if self.nodes[nid].epistemic_status in _INACTIVE_NODE_STATUSES
+            # Tier 4: Other domains' single-domain valid laws (`mid_mechanism`, `scoped_branch`, `abstract_principle`, `executable_program`)
+            local_cand_ids = {nd.node_id for nd in local_cands}
+            other_active = [
+                (-self._LAYER_PRIORITY.get(nd.layer_role, 1), len(nd.scope_guard), nd.domain, nd.node_id)
+                for nd in self.nodes.values()
+                if nd.epistemic_status == "active" and nd.layer_role != "concept"
+                and nd.node_id not in local_cand_ids and nd.domain != obs.domain and in_domain(nd)
             ]
-            inactive_nodes.sort(
-                key=lambda nd: (
-                    0 if nd.domain == obs.domain else 1,
-                    0 if nd.epistemic_status == "limiting_case" else 1,
-                    -int(nd.version),
-                    nd.node_id,
-                )
-            )
-            for nd in inactive_nodes:
-                desc = self._node_hypothesis_descriptor(
-                    nd,
-                    obs,
-                    priority_tier=5,
-                    source_kind="archived_or_limiting_law",
-                )
-                if desc is not None and _scope_allows(desc):
-                    raw_candidates.append(desc)
+            heapq.heapify(other_active)
+            while other_active:
+                nid = heapq.heappop(other_active)[-1]
+                yield self.nodes[nid], 4, "cross_domain_single_law", None
 
-            live_cids = set(active_concepts.keys())
-            for snap_key in sorted(self.archived_concept_snapshots.keys()):
-                raw_snap = self.archived_concept_snapshots[snap_key]
-                if not isinstance(raw_snap, dict):
-                    continue
-                try:
-                    c_arch = ConceptContract.from_dict(raw_snap)
-                except (KeyError, TypeError, ValueError):
-                    continue
-                if c_arch.epistemic_status == "refuted" or (
-                    c_arch.concept_id in live_cids and active_concepts[c_arch.concept_id].version == c_arch.version
-                ):
-                    continue
-                synth_nid = c_nid_map.get(c_arch.concept_id, f"archived_concept:{snap_key}")
-                synth_node = TheoryNode(
-                    node_id=synth_nid,
-                    domain="concept",
-                    layer_role="concept",
-                    claim=f"archived concept {c_arch.concept_id}@v{c_arch.version}",
-                    scope_guard=list(c_arch.applicability_guard),
-                    version=c_arch.version,
-                    epistemic_status="deprecated",
-                    metadata={"concept_contract": c_arch.to_dict(), "epistemic_tier": "local_verified"},
-                )
-                desc = self._node_hypothesis_descriptor(
-                    synth_node,
-                    obs,
-                    priority_tier=5,
-                    source_kind="archived_or_limiting_law",
-                )
-                if desc is not None and _scope_allows(desc):
-                    raw_candidates.append(desc)
+            # Tier 5: Historical archived nodes and concept snapshots
+            if include_archived:
+                inactive_nodes = [
+                    (nd.domain != obs.domain, nd.epistemic_status != "limiting_case", -nd.version, nd.node_id)
+                    for nd in self.nodes.values() if nd.epistemic_status in _INACTIVE_NODE_STATUSES and in_domain(nd)
+                ]
+                heapq.heapify(inactive_nodes)
+                while inactive_nodes:
+                    nid = heapq.heappop(inactive_nodes)[-1]
+                    yield self.nodes[nid], 5, "archived_or_limiting_law", None
 
-        # Deduplicate by canonical structural key while preserving provenance and ensuring every active tier gets fair representation
-        deduped: list[dict[str, Any]] = []
+                live_cids = set(active_concepts.keys())
+                for snap_key in sorted(self.archived_concept_snapshots.keys()):
+                    raw_snap = self.archived_concept_snapshots[snap_key]
+                    if not isinstance(raw_snap, dict):
+                        continue
+                    try:
+                        c_arch = ConceptContract.from_dict(raw_snap)
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    if c_arch.epistemic_status == "refuted" or (
+                        c_arch.concept_id in live_cids and active_concepts[c_arch.concept_id].version == c_arch.version
+                    ):
+                        continue
+                    synth_nid = c_nid_map.get(c_arch.concept_id, f"archived_concept:{snap_key}")
+                    synth_node = TheoryNode(
+                        node_id=synth_nid,
+                        domain="concept",
+                        layer_role="concept",
+                        claim=f"archived concept {c_arch.concept_id}@v{c_arch.version}",
+                        scope_guard=list(c_arch.applicability_guard),
+                        version=c_arch.version,
+                        epistemic_status="deprecated",
+                        metadata={"concept_contract": c_arch.to_dict(), "epistemic_tier": "local_verified"},
+                    )
+                    yield synth_node, 5, "archived_or_limiting_law", None
+
+        # Tiers arrive in priority order. Within a tier compatible arity wins ties.
+        ordinary: dict[str, dict[str, Any]] = {}
+        pinned: dict[str, dict[str, Any]] = {}
         seen_keys: set[str] = set()
-        for item in raw_candidates:
-            skey = item["structural_key"]
-            if skey in seen_keys:
+        tier_tags = ("", "current_domain", "wormhole", "concept", "cross_domain", "archived")
+        current_tier = 0
+        guaranteed = 0
+        for node, tier, kind, wh in ranked_nodes():
+            if tier != current_tier:
+                current_tier = tier
+                guaranteed = len(ordinary) + len(pinned)
+            if guaranteed >= cap and node.node_id not in requested:
+                if requested.issubset(pinned):
+                    break
                 continue
-            seen_keys.add(skey)
-            deduped.append(item)
+            if not in_domain(node):
+                continue
+            if kind_filter and not kind_filter.intersection((kind, tier_tags[tier], node.epistemic_status)):
+                ep_tier = "transfer_supported" if tier == 2 else self._infer_node_epistemic_tier(node)
+                if ep_tier not in kind_filter:
+                    continue
+            item = self._node_hypothesis_descriptor(
+                node, obs, priority_tier=tier, source_kind=kind, wormhole_override=wh
+            )
+            if item is None:
+                continue
+            if node.node_id in requested:
+                if node.node_id in pinned:
+                    continue
+                previous = ordinary.pop(item["structural_key"], None)
+                if previous is not None:
+                    guaranteed -= int(previous["priority_tier"] < tier or previous["arity_compatible"])
+                pinned[node.node_id] = item
+            elif item["structural_key"] not in seen_keys:
+                ordinary[item["structural_key"]] = item
+            else:
+                continue
+            seen_keys.add(item["structural_key"])
+            guaranteed += int(item["arity_compatible"])
+            if guaranteed >= cap and requested.issubset(pinned):
+                break
 
-        # Sort strictly by `(priority_tier, not arity_compatible)` while preserving intra-tier rank order
-        deduped.sort(key=lambda d: (int(d["priority_tier"]), 0 if d["arity_compatible"] else 1))
-        return deduped[:cap]
+        def priority(item: dict[str, Any]) -> tuple[int, bool]:
+            return item["priority_tier"], not item["arity_compatible"]
+
+        regular = sorted(ordinary.values(), key=priority)
+        return sorted([*pinned.values(), *regular[:max(0, cap - len(pinned))]], key=priority)
 
     def active_concept_index_digest(self) -> str:
         """Canonical digest of all concept contracts in `H_t` (`''` when no concept nodes exist -> `0` legacy drift)."""
@@ -5930,6 +5877,10 @@ class GlobalTheoryState:
                 seen[current_id] = None
                 continue
             nd_dict = node.to_dict()
+            # Outbound graph backlinks (`wormhole_peer_ids`, `child_node_ids`) record later downstream
+            # borrowers/children and do not alter this node's executable prediction semantics.
+            nd_dict.pop("wormhole_peer_ids", None)
+            nd_dict.pop("child_node_ids", None)
             wid = node.metadata.get("bound_wormhole_id")
             if wid is not None and str(wid) in self.wormholes:
                 nd_dict = {**nd_dict, "_bound_wormhole": self.wormholes[str(wid)].to_dict()}

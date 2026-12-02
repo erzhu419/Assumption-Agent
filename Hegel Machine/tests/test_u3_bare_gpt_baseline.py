@@ -24,6 +24,7 @@ from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import sys
 import threading
 import time
@@ -557,6 +558,19 @@ def test_per_account_concurrency_semaphore_and_u3_digest_invariance(monkeypatch:
     # 1. Verify Stage U3 core source digest is deterministic & 64-hex (frozen U3.3 anchor preserved at tag `u3_3-frozen-c0492405b`)
     d_now = u3.source_code_digest()
     assert len(d_now) == 64 and d_now == u3.source_code_digest()
+    tag = "u3_3-frozen-c0492405b"
+    root = _REPO_ROOT
+    def git(*args: str) -> bytes:
+        return subprocess.check_output(["git", *args], cwd=root)
+    assert git("rev-parse", tag + "^{}").decode().strip() == "c0492405b3699e27e9607aa91e25955cd5047543"
+    files = git("ls-tree", "-r", "--name-only", tag, "src/hegel_machine/cognition").decode().splitlines()
+    frozen = hashlib.sha256()
+    for rel in [*sorted(f for f in files if f.endswith(".py")), *(f for f in u3.CORE_SOURCE_FILES if f.startswith("scripts/"))]:
+        frozen.update(rel.encode() + b"\0" + hashlib.sha256(git("show", f"{tag}:./{rel}")).digest())
+    assert frozen.hexdigest() == FROZEN_U3_SOURCE_DIGEST
+    evidence = root / "docs/evidence/u3_3_bare_gpt_gpt62_astra_high_n8_20261202"
+    assert hashlib.sha256((evidence / "SHA256SUMS.txt").read_bytes()).hexdigest() == "5f8bd95ae4b2e16fdc35fde61002af941b47791536dc33016d8636a8f82e8fab"
+    assert u3._verify_sealed_sha256_manifest(evidence)
     assert bare.resolve_bare_account_worker_limit(None) == 8
 
     # 2. Verify live mode fails closed without --allow-paid-live

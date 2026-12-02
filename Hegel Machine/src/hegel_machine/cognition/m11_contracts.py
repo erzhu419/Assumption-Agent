@@ -2325,11 +2325,11 @@ class SharedDependencyEvidence:
         if not isinstance(data, dict):
             raise ValueError("SharedDependencyEvidence data must be a dict")
         return cls(
-            dependency_id=str(data["dependency_id"]),
-            source_model_version=int(data["source_model_version"]),
-            target_domain=str(data["target_domain"]),
-            supporting_observation_ids=tuple(str(x) for x in (data.get("supporting_observation_ids") or ())),
-            identified_parameter_directions=tuple(str(x) for x in (data.get("identified_parameter_directions") or ())),
+            dependency_id=data["dependency_id"],
+            source_model_version=data["source_model_version"],
+            target_domain=data["target_domain"],
+            supporting_observation_ids=data.get("supporting_observation_ids", ()),
+            identified_parameter_directions=data.get("identified_parameter_directions", ()),
             validity_scope=tuple(_fast_copy_plain(g) for g in (data.get("validity_scope") or ())),
             remaining_ambiguity=str(data.get("remaining_ambiguity", "none")),
             epistemic_tier=str(data.get("epistemic_tier", "local_verified")),

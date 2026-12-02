@@ -1561,7 +1561,7 @@ def verify_per_candidate_blanket_parity(
 
 
 _SUPPORTED_FAULT_MODES: frozenset[str] = frozenset(
-    {"none", "drop_dependency_edge", "stale_certificate", "skip_cache_invalidation"}
+    {"none", "drop_dependency_edge", "missing_dependency", "stale_certificate", "skip_cache_invalidation", "cache_poison"}
 )
 
 
@@ -1651,6 +1651,12 @@ def compute_selective_propagation_sets(
                 nd.epistemic_status == "active"
                 and dep_ev.epistemic_tier in {"transfer_supported", "active_shared"}
                 and dep_ev.remaining_ambiguity == "none"
+                and dep_ev.source_model_version == theory.nodes[src_nid].version
+                and (nd.domain == "*" or dep_ev.target_domain == nd.domain)
+                and dep_ev.supporting_observation_ids
+                and all(eid in theory.obligations for eid in dep_ev.supporting_observation_ids)
+                and (dep_ev.identified_parameter_directions
+                     or dep_ref in extract_node_called_concepts(nd, include_bindings=False))
             ):
                 actual_children.setdefault(src_nid, set()).add(nd.node_id)
             else:
@@ -1804,9 +1810,9 @@ def audit_blanket_with_fault_injection(
 
     Supported `fault_mode` values:
       - `"none"`: clean audit; reports `v_blanket_over_v_full` ONLY when verdicts & certificates match 100%;
-      - `"drop_dependency_edge"`: omits downstream dependent edge(s) from `b_verify`;
+      - `"drop_dependency_edge"` / `"missing_dependency"`: omits downstream dependent edge(s) from `b_verify`;
       - `"stale_certificate"`: injects stale extension/obligation certificate metadata;
-      - `"skip_cache_invalidation"`: skips invalidating cached obligation predictions on changed guards/versions.
+      - `"skip_cache_invalidation"` / `"cache_poison"`: skips invalidating cached obligation predictions on changed guards/versions.
     """
     mode = str(fault_mode).strip()
     if mode not in _SUPPORTED_FAULT_MODES:
@@ -1829,7 +1835,7 @@ def audit_blanket_with_fault_injection(
         d_separated_stopped_nodes=list(true_blanket.d_separated_stopped_nodes),
     )
 
-    if mode == "drop_dependency_edge":
+    if mode in {"drop_dependency_edge", "missing_dependency"}:
         old_nids = set(prior_clone.nodes.keys())
         new_nids = set(cand_clone.nodes.keys())
         direct_changed = old_nids ^ new_nids
@@ -1873,15 +1879,7 @@ def audit_blanket_with_fault_injection(
             (nd for nd in cand_clone.nodes.values() if nd.epistemic_status == "active"),
             None,
         )
-        if cand_clone.certificates:
-            c0 = cand_clone.certificates[0]
-            cand_clone.certificates[0] = replace(
-                c0,
-                approved=True,
-                candidate_node_version=max(0, int(c0.candidate_node_version) - 1),
-                candidate_semantic_digest="0" * 64,
-            )
-        elif target_active is not None:
+        if target_active is not None:
             stale_cert = ConservativeExtensionCert(
                 certificate_id="fault_injected_stale_cert",
                 action="Generalize",
@@ -1896,7 +1894,7 @@ def audit_blanket_with_fault_injection(
                 relation_types=["GENERALIZES", "PRESERVES_SUCCESS_CASES"],
                 approved=True,
                 reason="injected_stale_certificate",
-                candidate_node_version=max(0, int(target_active.version) - 1),
+                candidate_node_version=target_active.version,
                 candidate_semantic_digest="0" * 64,
                 candidate_guard_digest=target_active.guard_digest(),
             )
@@ -1905,7 +1903,7 @@ def audit_blanket_with_fault_injection(
             if eid in prior_clone.obligations:
                 prior_clone.obligations[eid].certificate_hash = canonical_json_hash({"stale_fault": eid})
 
-    elif mode == "skip_cache_invalidation":
+    elif mode in {"skip_cache_invalidation", "cache_poison"}:
         stale_cached_eids = [
             eid
             for eid in audited_blanket.obligations_to_reverify
@@ -1918,7 +1916,7 @@ def audit_blanket_with_fault_injection(
             audited_blanket.obligations_certificate_reused = sorted(
                 set(audited_blanket.obligations_certificate_reused) | set(stale_cached_eids)
             )
-        elif audited_blanket.obligations_certificate_reused:
+        if audited_blanket.obligations_certificate_reused and (mode == "cache_poison" or not stale_cached_eids):
             eid0 = audited_blanket.obligations_certificate_reused[0]
             prior_clone.obligations[eid0].bound_guard_digest = "uninvalidated_stale_guard_digest"
 
@@ -1931,9 +1929,53 @@ def audit_blanket_with_fault_injection(
     uninvalidated_cache_ids: list[str] = []
     stale_certificate_ids: list[str] = []
 
+    fresh_ledger: dict[str, bool] = {}
+
+    def _obligation_is_fresh(eid: str) -> bool:
+        if eid not in fresh_ledger:
+            saved = cand_clone.obligations.get(eid)
+            if saved is None or not saved.is_currently_validated:
+                fresh_ledger[eid] = False
+            else:
+                current = cand_clone.explain_obligation(saved, update_ledger=False)
+                fresh_ledger[eid] = (
+                    current.is_currently_validated
+                    and saved.certificate_hash == current.certificate_hash
+                    and saved.bound_guard_digest == current.bound_guard_digest
+                    and saved.bound_node_versions == current.bound_node_versions
+                    and saved.bound_concept_versions == current.bound_concept_versions
+                    and _predictions_equal(saved.prediction_result, current.prediction_result)
+                )
+        return fresh_ledger[eid]
+
     for cert in cand_clone.certificates:
-        if cert.approved and not is_certificate_currently_valid(cand_clone, cert):
-            stale_certificate_ids.append(cert.certificate_id)
+        if not cert.approved or is_certificate_currently_valid(cand_clone, cert):
+            continue
+        node = cand_clone.nodes.get(cert.candidate_node_id)
+        if node is None or node.epistemic_status != "active":
+            continue
+        if (
+            0 < cert.candidate_node_version < node.version
+            and cert.verifier_version == "m11_v2"
+            and cert.certificate_hash == cert.compute_certificate_hash()
+        ):
+            # Some earlier certificates lack evidence IDs. Recover their scope
+            # from the recorded execution bindings, never from domain alone.
+            bound_ids = set(cert.bound_evidence_digests)
+            if not bound_ids:
+                bound_ids = {
+                    eid for state in (prior_clone, cand_clone) for eid, obl in state.obligations.items()
+                    if node.node_id in obl.bound_node_versions
+                }
+            if (
+                any(cand_clone.obligations[eid].bound_node_versions.get(node.node_id) == node.version
+                    for eid in bound_ids if eid in cand_clone.obligations)
+                and all(_obligation_is_fresh(eid) for eid in bound_ids)
+                and all(cand_clone.obligations[eid].observation_digest == digest
+                        for eid, digest in cert.bound_evidence_digests.items())
+            ):
+                continue
+        stale_certificate_ids.append(cert.certificate_id)
 
     for eid in reused_only:
         old_obl = prior_clone.obligations.get(eid)
@@ -1969,7 +2011,11 @@ def audit_blanket_with_fault_injection(
 
     defect_detected = bool(defect_reasons)
     verdict_equivalent = bool(parity["equivalent"])
-    full_equivalent = verdict_equivalent and not defect_detected
+    if mode != "none" and not defect_detected:
+        # No demonstrable injected defect (e.g. no eligible nodes). Such a
+        # control cannot validate the blanket or support a verification ratio.
+        defect_reasons.append("injected_fault_not_observed")
+    full_equivalent = verdict_equivalent and not defect_reasons
 
     v_blanket = int(parity["blanket_reverified_count"])
     v_full = int(parity["full_reverify_count"])

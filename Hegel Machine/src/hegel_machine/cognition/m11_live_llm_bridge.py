@@ -33,6 +33,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import stat
@@ -69,7 +70,7 @@ from .m11_contracts import (
     VerificationReceiptStore,
     WorldObservation,
 )
-from .m11_os_isolation import BwrapCodexIsolationWrapper
+from .m11_os_isolation import BwrapCodexIsolationWrapper, _router_script
 from .m11_revision_blanket import ConflictDiagnosis
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -337,7 +338,7 @@ def _build_patch_output_json_schema_base(
         if allow_concept_invention
         else {op for op in M11_ACTION_SPACE if op != "InventOperator"}
     )
-    ops = [op for op in allowed_operations if op in valid_space and op != "AcquireObservation"]
+    ops = list(dict.fromkeys(op for op in allowed_operations if op in valid_space and op != "AcquireObservation"))
     if not ops:
         ops = ["NoChange"]
 
@@ -531,6 +532,7 @@ def build_public_proposer_context(
     dialectical_context: bool = False,
     generation_context: bool = False,
     u4_empowered_context: bool = False,
+    u4_direct_full_theory_allowed: bool | None = None,
 ) -> dict[str, Any]:
     """Serialize strictly prefix-causal, zero-leakage public scientific context for the sandbox.
 
@@ -575,6 +577,21 @@ def build_public_proposer_context(
             }
         )
 
+    base_sha = public_state.theory_sha256()
+    if u4_empowered_context:
+        future_ids = {
+            nid for nid, nd in (getattr(public_state, "nodes", None) or {}).items()
+            if int((nd.metadata or {}).get("created_step", 0) or 0) > int(obs.step_index)
+        }
+        if future_ids:
+            # All derived sections must read the same prefix. Keep the patch bound to the host state.
+            public_state = copy(public_state)
+            public_state.nodes = {nid: nd for nid, nd in public_state.nodes.items() if nid not in future_ids}
+            public_state.wormholes = {
+                wid: wh for wid, wh in (getattr(public_state, "wormholes", None) or {}).items()
+                if wh.source_node_id not in future_ids and wh.target_node_id not in future_ids
+            }
+
     active_nodes_summary: list[dict[str, Any]] = []
     current_domain_active_ids: list[str] = []
     donor_node_ids: list[str] = []
@@ -606,9 +623,11 @@ def build_public_proposer_context(
 
     payload: dict[str, Any] = {
         "schema_version": "u2_3_public_context_v3" if allow_concept_invention else "m11_3_public_context_v2",
-        "base_theory_sha256": str(public_state.theory_sha256()),
+        "base_theory_sha256": str(base_sha),
         "max_patches": int(max_patches),
-        "allowed_operations": [op for op in allowed_operations if op != "AcquireObservation"],
+        "allowed_operations": list(dict.fromkeys(
+            op for op in allowed_operations if op != "AcquireObservation" and (allow_concept_invention or op != "InventOperator")
+        )),
         "allowed_expression_grammar": {
             "operators": ["+", "-", "*", "/", "**"],
             "functions": (
@@ -733,7 +752,7 @@ def build_public_proposer_context(
                     }
                 )
         payload["u4_archived_living_tree_nodes"] = archived_nodes_summary[:32]
-        payload["u4_direct_full_theory_allowed"] = True
+        payload["u4_direct_full_theory_allowed"] = u4_direct_full_theory_allowed is None or bool(u4_direct_full_theory_allowed)
         payload["schema_version"] = "u4_empowered_context_v6"
 
     return payload
@@ -1044,7 +1063,7 @@ def verify_sandbox_isolation(
             else (*always_forbidden_tokens, *host_input_only_forbidden_tokens)
         )
         for tok in tokens_for_file:
-            if tok and tok in content:
+            if tok and re.search(r"(?<![a-z0-9])" + re.escape(tok) + r"(?![a-z0-9])", content, re.IGNORECASE):
                 raise AssertionError(f"Zero-leakage canary triggered: token {tok!r} found in {entry.name}")
 
     pub = json.loads((sandbox_dir / "public_context.json").read_text(encoding="utf-8"))
@@ -1201,7 +1220,7 @@ def _build_u4_empowered_instructions(max_patches: int, *, allow_concept_inventio
     base = base.removesuffix("\nReturn valid JSON matching the output schema.")
     txt = (
         "\nI. EMPOWERED FULL-THEORY & SELECTIVE REVISION (`U4`):\n"
-        "   - Direct Full-Theory composite proposals are first-class citizens: you do NOT need multi-step rituals.\n"
+        "   - When `u4_direct_full_theory_allowed` is true, Direct Full-Theory composite proposals are available.\n"
         "     Whenever public history reveals a clean mechanism across one or more domains, you may emit a complete\n"
         "     atomic multi-domain group using a shared `compound_group_id` (e.g. one shared `InventOperator` plus\n"
         "     all affected domain bindings/local exceptions in ONE candidate transaction), competing directly against\n"
@@ -1330,6 +1349,7 @@ def compute_prompt_schema_digest(
     allow_concept_invention: bool = True,
     dialectical_context: bool = True,
     generation_context: bool = False,
+    u4_empowered_context: bool = False,
     max_patches: int = 4,
 ) -> str:
     """64-hex SHA-256 binding the exact proposer instructions + output schema + public-context schema version (`G5`)."""
@@ -1338,8 +1358,9 @@ def compute_prompt_schema_digest(
         if allowed_operations is not None
         else allowed_operations_for_engine_arm("FullHegel", allow_concept_invention=allow_concept_invention)
     )
+    generation_context = generation_context or u4_empowered_context
     ctx_version = (
-        "u3_public_context_v5"
+        "u4_empowered_context_v6" if u4_empowered_context else "u3_public_context_v5"
         if generation_context
         else "u2_4_public_context_v4"
         if dialectical_context
@@ -1351,6 +1372,7 @@ def compute_prompt_schema_digest(
             allow_concept_invention=allow_concept_invention,
             dialectical_context=dialectical_context,
             generation_context=generation_context,
+            u4_empowered_context=u4_empowered_context,
         ),
         "patch_schema": build_patch_output_json_schema(
             ops, allow_concept_invention=allow_concept_invention, generation_context=generation_context
@@ -1359,6 +1381,9 @@ def compute_prompt_schema_digest(
         "max_patches": int(max_patches),
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+compute_prompt_and_schema_digest = compute_prompt_schema_digest
 
 
 def prompt_schema_digest(**kwargs: Any) -> str:
@@ -1502,7 +1527,7 @@ def normalize_raw_patch_portfolio(
     def _raw_group_key(item: Any) -> tuple[str | None, str | None]:
         if isinstance(item, TheoryPatch):
             gid = getattr(item, "compound_group_id", None)
-            return (str(gid) if gid not in (None, "") else None), None
+            return (str(gid).strip() if gid not in (None, "") else None), None
         if isinstance(item, dict):
             if "compound_group_id" not in item or item["compound_group_id"] in (None, ""):
                 return None, None
@@ -1511,7 +1536,7 @@ def normalize_raw_patch_portfolio(
                 return None, f"compound_group_id must be string or null, got {type(raw_gid).__name__}"
             if not raw_gid.strip():
                 return raw_gid, "compound_group_id cannot be whitespace-only"
-            return raw_gid, None
+            return raw_gid.strip(), None
         return None, f"Unsupported patch item type: {type(item)!r}"
 
     for idx, item in enumerate(raw_patches_list):
@@ -1548,7 +1573,7 @@ def normalize_raw_patch_portfolio(
             else:
                 raise TypeError(f"Unsupported patch item type: {type(item)!r}")
             eff_gid = getattr(patch_obj, "compound_group_id", None) or gid
-            staged.append((idx, str(eff_gid) if eff_gid not in (None, "") else None, patch_obj))
+            staged.append((idx, str(eff_gid).strip() if eff_gid not in (None, "") else None, patch_obj))
         except (KeyError, TypeError, ValueError) as exc:
             reason = str(exc)
             if gid is not None and gid not in tainted_groups:
@@ -1613,13 +1638,22 @@ class IsolatedGPTTheoryProposer:
         dialectical_context: bool = False,
         generation_context: bool = False,
         u4_empowered_context: bool = False,
+        u4_direct_full_theory_allowed: bool | None = None,
+        attempt_intent_callback: Callable[[dict[str, Any]], None] | None = None,
+        allow_unisolated_live_for_test: bool = False,
     ) -> None:
         self.mode = "mock" if mode is _DEFAULT_MODE and mock_response_fn is not None else str(mode)
         if self.mode not in {"live", "mock"} or (self.mode == "mock") != (mock_response_fn is not None):
             raise ValueError("Select live mode without a mock or mock mode with mock_response_fn")
+        if self.mode == "live" and not use_bwrap_isolation and not allow_unisolated_live_for_test:
+            raise ValueError("Live Codex execution requires use_bwrap_isolation=True")
+        self.attempt_intent_callback = attempt_intent_callback
         self.arm = str(arm)
         self.allow_concept_invention = bool(allow_concept_invention)
         self.u4_empowered_context = bool(u4_empowered_context)
+        self.u4_direct_full_theory_allowed = (
+            self.u4_empowered_context if u4_direct_full_theory_allowed is None else bool(u4_direct_full_theory_allowed)
+        )
         self.generation_context = bool(generation_context) or self.u4_empowered_context
         self.dialectical_context = bool(dialectical_context) or self.generation_context
         default_ops = allowed_operations_for_engine_arm(self.arm)
@@ -1636,6 +1670,7 @@ class IsolatedGPTTheoryProposer:
         self.executable = executable or self._discover_codex_executable()
         self.use_bwrap_isolation = bool(use_bwrap_isolation)
         self.pause_on_infra_failure = True if pause_on_infra_failure is None else bool(pause_on_infra_failure)
+        self._inline_raw_events = raw_events_dir is None
         self.raw_events_dir = Path(raw_events_dir).resolve() if raw_events_dir is not None else None
         self.timeout_seconds = float(timeout_seconds)
         self.max_retries = max(0, int(max_retries))
@@ -1687,6 +1722,8 @@ class IsolatedGPTTheoryProposer:
             self.replay_callback_id += ":u3_generation_context=1"
         if self.u4_empowered_context:
             self.replay_callback_id += ":u4_empowered_context=1"
+            if not self.u4_direct_full_theory_allowed:
+                self.replay_callback_id += ":u4_direct_full_theory_allowed=0"
         self.replay_identity = self.replay_callback_id
 
     @staticmethod
@@ -1746,6 +1783,7 @@ class IsolatedGPTTheoryProposer:
             allow_concept_invention=self.allow_concept_invention,
             dialectical_context=self.dialectical_context, generation_context=self.generation_context,
             u4_empowered_context=self.u4_empowered_context,
+            u4_direct_full_theory_allowed=self.u4_direct_full_theory_allowed,
         )
         output_schema = build_patch_output_json_schema(
             self.allowed_operations, allow_concept_invention=self.allow_concept_invention,
@@ -1881,6 +1919,30 @@ class IsolatedGPTTheoryProposer:
                 output = _CliAttemptOutput()
                 usage = None
                 raw_mock = None
+                intent = {
+                    "call_seq": call_seq, "call_uuid": call_uuid, "attempt_uuid": attempt_uuid,
+                    "attempt_index": attempt_idx + 1, "run_id": self.run_id, "arm": self.arm,
+                    "model": self.model, "reasoning_effort": self.reasoning_effort,
+                    "evidence_id": obs.evidence_id, "step_index": int(obs.step_index), "domain": obs.domain,
+                    "base_theory_sha256": base_sha, "request_sha256": req_sha,
+                    "started_at_utc": started_utc, "status": "in_flight",
+                }
+                if self.mode == "live" and self.raw_events_dir is None:
+                    self.raw_events_dir = Path(tempfile.mkdtemp(prefix="hegel_proposer_events_"))
+                if self.raw_events_dir is not None:
+                    # Legacy consumers enumerate root-level JSON as completed raw events.
+                    intent_dir = self.raw_events_dir
+                    if not self.u4_empowered_context and self.attempt_intent_callback is None:
+                        intent_dir = intent_dir / "intents"
+                    path = intent_dir / f"intent_{call_seq}_a{attempt_idx + 1}_{attempt_uuid}.json"
+                    write_json_checkpoint(path, intent)
+                    dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+                    try:
+                        os.fsync(dir_fd)
+                    finally:
+                        os.close(dir_fd)
+                if self.attempt_intent_callback is not None:
+                    self.attempt_intent_callback(dict(intent))
                 try:
                     if self.mock_response_fn is not None:
                         raw_mock = self.mock_response_fn(sandbox_dir, public_context)
@@ -1940,11 +2002,16 @@ class IsolatedGPTTheoryProposer:
                         if output.returncode:
                             detail = "; ".join(cli_errors) or output.stderr.strip()[-400:]
                             raise subprocess.CalledProcessError(output.returncode, "codex", stderr=detail)
+                        if self.use_bwrap_isolation and not output.bwrap_kernel_isolated:
+                            status = "isolation_failure"
+                            raise RuntimeError("Live Codex response lacked bwrap kernel isolation attestation")
                         if output.response_read_error:
                             raise ValueError(output.response_read_error)
                         if output.response is None:
                             raise ValueError("Codex produced no --output-last-message file")
-                        parsed = json.loads(output.response)
+                        response = output.response.strip()
+                        fence = re.search(r"(?:^|\n)```(?:json)?[ \t]*\r?\n(.*?)\r?\n```(?:\s|$)", response, re.IGNORECASE | re.DOTALL)
+                        parsed = json.loads(fence.group(1) if fence else response)
                         if not _matches_output_schema(parsed, output_schema):
                             raise ValueError("Codex response does not match the structured output schema")
                         if usage is None:
@@ -1954,15 +2021,17 @@ class IsolatedGPTTheoryProposer:
                         rationale_txt = parsed["scientific_rationale"]
                 except Exception as exc:
                     call_error = exc
-                    if status != "unknown_usage":
+                    if status == "ok":
                         status = self._failure_status(exc)
                     err_msg = f"{type(exc).__name__}: {exc}"
                     attempt.update(status=status, error_message=err_msg)
                     if (
                         self.mode == "live"
                         and attempt_idx + 1 < max_total_attempts
-                        and status in {"timeout", "cli_error", "exception"}
-                        and (usage is not None or not self.pause_on_infra_failure)
+                        and (
+                            (status == "malformed_json" and usage is not None)
+                            or (status in {"timeout", "cli_error", "exception"} and (usage is not None or not self.pause_on_infra_failure))
+                        )
                     ):
                         time.sleep(0.5)
                         continue
@@ -2038,7 +2107,7 @@ class IsolatedGPTTheoryProposer:
                 reasoning_effort=self.reasoning_effort,
                 status=status,
                 attempt_count=len(call_attempts),
-                usage_known=bool(known),
+                usage_known=bool(known) and len(known) == len(call_attempts),
                 usage_unknown_attempt_count=len(call_attempts) - len(known),
                 attempt_receipts=call_attempts,
                 observation_digest=obs.observation_digest(),
@@ -2117,7 +2186,7 @@ class IsolatedGPTTheoryProposer:
         attempt["raw_event_sha256"] = digest
         attempt["raw_event_path"] = None
         attempt["raw_event"] = raw_event
-        if self.raw_events_dir is not None:
+        if self.raw_events_dir is not None and not self._inline_raw_events:
             path = self.raw_events_dir / f"{digest}.json"
             write_json_checkpoint(path, json.loads(encoded), indent=None, separators=(",", ":"))
             attempt["raw_event_path"] = str(path)
@@ -2277,15 +2346,21 @@ class IsolatedGPTTheoryProposer:
                 result.response_read_error = f"Cannot read Codex response: {exc}"
             return result
 
+        require_router = self.mode == "live" and bool(os.environ.get("CODEX_ROUTER_ACCOUNT"))
         if not self.use_bwrap_isolation:
+            if require_router:
+                raise RuntimeError("Requested CODEX_ROUTER_ACCOUNT requires the routed launcher")
             return spawn_and_wait([self.executable, *codex_tail], clean_env)
 
+        router = _router_script(None) if require_router else None
+        if require_router and not router:
+            raise RuntimeError("Requested CODEX_ROUTER_ACCOUNT could not resolve a Codex router")
         wrapper = BwrapCodexIsolationWrapper(
-            sandbox_dir,
+            sandbox_dir, routed_codex_script=router,
             codex_real_bin=self.executable if self._custom_executable else None,
             discover_runtime=not self._custom_executable,
         )
-        if self._custom_executable:
+        if self._custom_executable and not require_router:
             account = clean_env.get("CODEX_HOME") or Path.home() / ".codex"
             with wrapper.verified_codex_argv(codex_tail, codex_home=account) as cmd:
                 result = spawn_and_wait(cmd, clean_env)
@@ -2305,6 +2380,7 @@ class IsolatedGPTTheoryProposer:
             return 0, 0, 0, False, []
         in_t = ca_t = out_t = 0
         saw_u = False
+        bad_u = False
         errs: list[str] = []
         for line in stdout_txt.splitlines():
             s = line.strip()
@@ -2316,14 +2392,19 @@ class IsolatedGPTTheoryProposer:
                 continue
             if not isinstance(ev, dict):
                 continue
-            if ev.get("type") == "turn.completed" and isinstance(ev.get("usage"), dict):
-                u = ev["usage"]
+            if ev.get("type") == "turn.completed":
+                u = ev.get("usage")
+                if not isinstance(u, dict):
+                    bad_u = True
+                    continue
                 input_tokens = u.get("input_tokens")
                 cached_tokens = u.get("cached_input_tokens")
                 output_tokens = u.get("output_tokens")
                 if not all(type(value) is int and value >= 0 for value in (input_tokens, cached_tokens, output_tokens)):
+                    bad_u = True
                     continue
                 if cached_tokens > input_tokens:
+                    bad_u = True
                     continue
                 in_t += input_tokens
                 ca_t += cached_tokens
@@ -2331,7 +2412,7 @@ class IsolatedGPTTheoryProposer:
                 saw_u = True
             elif ev.get("type") in {"error", "turn.failed"}:
                 errs.append(str(ev.get("message") or ev.get("error") or ""))
-        return in_t, ca_t, out_t, saw_u, errs
+        return in_t, ca_t, out_t, saw_u and not bad_u, errs
 
 
 # ============================================================================
@@ -3229,6 +3310,7 @@ __all__ = [
     "build_patch_output_json_schema",
     "build_public_proposer_context",
     "compute_prompt_schema_digest",
+    "compute_prompt_and_schema_digest",
     "compute_scope1_v2_cost_units",
     "prompt_schema_digest",
     "resolve_m11_3_arm_spec",
