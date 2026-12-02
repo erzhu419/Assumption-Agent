@@ -877,6 +877,12 @@ def test_stage2_imports_only_sealed_passing_stage1_pairs(tmp_path, monkeypatch):
     assert prior["n_lineages"] == 4 and prior["gates"]["stage1_investment_screening_gate"]["passed"]
     with pytest.raises(u4r.U4ProtocolError, match="pilot"):
         u4r.run_u4_benchmark(out_dir=tmp_path / "blocked_dev", stage="stage2_ablations", stage1_dir=dev_seal, **four_dev)
+    four_conf = dict(opts, mode="live", suite="confirmation", lineage_indices="0,1,2,3")
+    conf_seal = tmp_path / "four_conf"
+    conf_prior = u4r.run_u4_benchmark(out_dir=conf_seal, seal=True, **four_conf)
+    assert conf_prior["n_lineages"] == 4 and conf_prior["gates"]["stage1_investment_screening_gate"]["passed"]
+    conf_s2 = u4r.run_u4_benchmark(out_dir=tmp_path / "conf_stage2", stage="stage2_ablations", stage1_dir=conf_seal, **four_conf)
+    assert conf_s2["status"] == "completed" and len(conf_s2["streams"]) == 16
     isolation_failures.add("11_U4_FullHegel")
     unsafe = u4r.run_u4_benchmark(out_dir=tmp_path / "live_isolation_failure", **live_opts)
     assert unsafe["status"] == "paused_isolation_failure"

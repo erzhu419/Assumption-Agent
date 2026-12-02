@@ -788,7 +788,7 @@ def _run_locked(*, out_dir: Path, stage1_dir: Path | None = None, suite: str = "
         verify_u4_sha256sums(stage1_dir)
         prior = read_json_checkpoint(Path(stage1_dir) / "u4_summary.json")
         match = ("transport", "timeout_seconds", "model", "reasoning_effort", "lineage_ids", "source_code_digest", "world_prefix_digest", "scoring_truth_digest", "budget", "use_bwrap_isolation")
-        if mode == "live" and (prior["protocol"].get("suite") != "pilot" or prior.get("n_lineages", 0) < 4 or len(set(prior["protocol"]["lineage_ids"])) < 4): raise U4ProtocolError("Live Stage 2 requires at least four screened Stage 1 pilot lineages")
+        if mode == "live" and (prior["protocol"].get("suite") not in {"pilot", "confirmation"} or prior.get("n_lineages", 0) < 4 or len(set(prior["protocol"]["lineage_ids"])) < 4): raise U4ProtocolError("Live Stage 2 requires at least four screened Stage 1 pilot or confirmation lineages")
         if prior.get("status") != "completed" or prior["gates"]["contract_integrity_gate"]["passed"] is not True or prior["protocol"]["stage"] != "stage1_external" or prior["gates"]["stage1_investment_screening_gate"]["passed"] is not True or any(prior["protocol"].get(k) != manifest[k] for k in match):
             raise U4ProtocolError("Stage 1 gate or protocol mismatch")
         inherited = {r["lineage_id"]: r["online_utility_mean_exact"] for r in prior["streams"] if r["arm"] == "11_U4_FullHegel" and r["status"] == "completed"}
