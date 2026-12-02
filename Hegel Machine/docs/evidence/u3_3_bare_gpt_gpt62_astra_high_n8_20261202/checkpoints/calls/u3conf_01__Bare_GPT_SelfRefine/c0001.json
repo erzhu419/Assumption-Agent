@@ -1,0 +1,252 @@
+{
+  "receipt": {
+    "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+    "call_count": 1,
+    "call_seq": 1,
+    "call_uuid": "1de2212d08ab47f2a493a401918660af",
+    "run_id": "d30b78b2cc62c2b3",
+    "arm": "Bare_GPT_SelfRefine",
+    "evidence_id": "u3conf_01__sr__g0__r0",
+    "step_index": 1,
+    "domain": "gen_0",
+    "base_theory_sha256": "84ef5ab8076aa5fb5614d2fae5152b57b6a677d139729af3d563277df382dbab",
+    "sandbox_dir": "/tmp/hegel_u3_bare_sandbox_d30b78b2cc62c2b3_c0001_nnhxtt5g",
+    "model": "gpt-6.2-astra",
+    "reasoning_effort": "high",
+    "status": "ok",
+    "attempt_count": 1,
+    "usage_unknown_attempt_count": 0,
+    "usage_known": true,
+    "attempt_receipts": [
+      {
+        "call_seq": 1,
+        "call_uuid": "1de2212d08ab47f2a493a401918660af",
+        "attempt_uuid": "eb7cd7dc79734b44928f305938b30025",
+        "attempt_index": 1,
+        "evidence_id": "u3conf_01__sr__g0__r0",
+        "step_index": 1,
+        "domain": "gen_0",
+        "base_theory_sha256": "84ef5ab8076aa5fb5614d2fae5152b57b6a677d139729af3d563277df382dbab",
+        "request_sha256": "abd4c2dfdc305d40e9279a9050c0e5caec26c076e303a8a5eb5f5c8474cc2362",
+        "known_usage": {
+          "input_tokens": 32618,
+          "cached_input_tokens": 21760,
+          "output_tokens": 2668,
+          "scope1_v2_cost_units": 23706.0
+        },
+        "usage_known": true,
+        "scope1_v2_cost_units": 23706.0,
+        "returncode": 0,
+        "timed_out": false,
+        "bwrap_kernel_isolated": true,
+        "raw_event_sha256": "449d41215bea660d7896111b9138b7ea2ae527081e63bba8c5e0b1dba20ff170",
+        "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bare_gpt_gpt62_astra_high_n8_20261202/raw_events/u3conf_01__Bare_GPT_SelfRefine/449d41215bea660d7896111b9138b7ea2ae527081e63bba8c5e0b1dba20ff170.json",
+        "status": "ok",
+        "error_message": ""
+      }
+    ],
+    "observation_digest": "84ef5ab8076aa5fb5614d2fae5152b57b6a677d139729af3d563277df382dbab",
+    "mode": "live",
+    "prompt_tokens": 32618,
+    "uncached_prompt_tokens": 10858,
+    "cached_tokens": 21760,
+    "completion_tokens": 2668,
+    "total_tokens": 35286,
+    "proxy_v1_u_025c_1o": 18966,
+    "proxy_v2_u_010c_4o": 23706,
+    "scope1_v2_cost_units": 23706.0,
+    "wall_ms": 76960.43,
+    "raw_patches_returned": 2,
+    "valid_patches_parsed": 2,
+    "rejected_patches_count": 0,
+    "scientific_rationale": "The response rises smoothly with n_p in dom_0 and q_n in dom_1 despite variation in the other input. In each domain the slope decreases rapidly at first and more slowly later. An exponential rise captures that curvature, while a negative linear term allows the slope to cross zero, as observed near q_n = 1. The transfer candidates allow for a change in input position or, alternatively, a peak followed by exponential rather than linear decline.",
+    "proposed_patches": [],
+    "bwrap_kernel_isolated": true,
+    "error_message": "",
+    "request_sha256": "abd4c2dfdc305d40e9279a9050c0e5caec26c076e303a8a5eb5f5c8474cc2362",
+    "started_at_utc": "2026-12-02T01:16:52.686191+00:00",
+    "ended_at_utc": "2026-12-02T01:18:05.997216+00:00"
+  },
+  "parsed_response": {
+    "domain_expressions": [
+      {
+        "domain": "dom_0",
+        "expression": "p0*(1-exp(-p1*n_p))+p2*n_p+p3",
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 3
+          },
+          {
+            "param": "p1",
+            "value": 1.85
+          },
+          {
+            "param": "p2",
+            "value": -0.6
+          },
+          {
+            "param": "p3",
+            "value": 0
+          }
+        ]
+      },
+      {
+        "domain": "dom_1",
+        "expression": "p0*(1-exp(-p1*q_n))+p2*q_n+p3",
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 3.7
+          },
+          {
+            "param": "p1",
+            "value": 2.3
+          },
+          {
+            "param": "p2",
+            "value": -0.9
+          },
+          {
+            "param": "p3",
+            "value": -0.3
+          }
+        ]
+      }
+    ],
+    "scientific_rationale": "The response rises smoothly with n_p in dom_0 and q_n in dom_1 despite variation in the other input. In each domain the slope decreases rapidly at first and more slowly later. An exponential rise captures that curvature, while a negative linear term allows the slope to cross zero, as observed near q_n = 1. The transfer candidates allow for a change in input position or, alternatively, a peak followed by exponential rather than linear decline.",
+    "transfer_expressions": [
+      {
+        "expression": "p0*(1-exp(-p1*v0))+p2*v0+p3",
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 3.3
+          },
+          {
+            "param": "p1",
+            "value": 2
+          },
+          {
+            "param": "p2",
+            "value": -0.7
+          },
+          {
+            "param": "p3",
+            "value": 0
+          }
+        ]
+      },
+      {
+        "expression": "p0*(1-exp(-p1*v1))+p2*v1+p3",
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 3.3
+          },
+          {
+            "param": "p1",
+            "value": 2
+          },
+          {
+            "param": "p2",
+            "value": -0.7
+          },
+          {
+            "param": "p3",
+            "value": 0
+          }
+        ]
+      },
+      {
+        "expression": "p0*(1-exp(-p1*v2))+p2*v2+p3",
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 3.3
+          },
+          {
+            "param": "p1",
+            "value": 2
+          },
+          {
+            "param": "p2",
+            "value": -0.7
+          },
+          {
+            "param": "p3",
+            "value": 0
+          }
+        ]
+      },
+      {
+        "expression": "p0*(1-exp(-p1*v0))*exp(-p2*v0)+p3",
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p2"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 3.5
+          },
+          {
+            "param": "p1",
+            "value": 1.8
+          },
+          {
+            "param": "p2",
+            "value": 0.3
+          },
+          {
+            "param": "p3",
+            "value": 0
+          }
+        ]
+      }
+    ]
+  }
+}

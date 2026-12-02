@@ -1,0 +1,170 @@
+{
+  "round_record": {
+    "generation_index": 1,
+    "refine_round": 0,
+    "n_batches": 4,
+    "n_passed": 4,
+    "pass_rate": 1.0,
+    "forgetting_events_delta": 0,
+    "state_digest": "ca495911c1582c7a5f7d1790378ecd1f88149f6553a8b4fb9ac767a60221ae02"
+  },
+  "state": {
+    "domain_models": {
+      "dom_0": {
+        "domain": "dom_0",
+        "feature_names": [
+          "r_u",
+          "r_w"
+        ],
+        "expression": "p0 + p1*(1-exp(-p2*r_u)) + p3*r_u",
+        "params": {
+          "p0": -0.00289708,
+          "p1": 2.812726,
+          "p2": 1.49172714,
+          "p3": -0.50791678
+        },
+        "param_bounds": [
+          {
+            "high": 12,
+            "low": 0.05,
+            "param": "p2"
+          }
+        ]
+      },
+      "dom_1": {
+        "domain": "dom_1",
+        "feature_names": [
+          "w_p",
+          "w_q"
+        ],
+        "expression": "p0 + p1*(1-exp(-p2*w_q)) + p3*w_q",
+        "params": {
+          "p0": -0.2979806,
+          "p1": 4.09149996,
+          "p2": 1.42524474,
+          "p3": -0.80586511
+        },
+        "param_bounds": [
+          {
+            "high": 12,
+            "low": 0.05,
+            "param": "p2"
+          }
+        ]
+      },
+      "dom_2": {
+        "domain": "dom_2",
+        "feature_names": [
+          "n_p",
+          "n_q"
+        ],
+        "expression": "p0 + p1*(1-exp(-p2*n_p)) + p3*n_p",
+        "params": {
+          "p0": -0.30209275,
+          "p1": 3.51553391,
+          "p2": 1.6954909,
+          "p3": -0.77062531
+        },
+        "param_bounds": [
+          {
+            "high": 12,
+            "low": 0.05,
+            "param": "p2"
+          }
+        ]
+      },
+      "dom_3": {
+        "domain": "dom_3",
+        "feature_names": [
+          "q_m",
+          "q_n"
+        ],
+        "expression": "p0 + p1*(1-exp(-p2*q_n)) + p3*q_n",
+        "params": {
+          "p0": 0.00232628,
+          "p1": -4.58361985,
+          "p2": 1.84566233,
+          "p3": 1.1256562
+        },
+        "param_bounds": [
+          {
+            "high": 12,
+            "low": 0.05,
+            "param": "p2"
+          }
+        ]
+      }
+    },
+    "transfer_templates": [
+      {
+        "expression": "p0 + p1*(1-exp(-p2*v0)) + p3*v0",
+        "param_init": {
+          "p0": -0.15,
+          "p1": 3.1,
+          "p2": 1.6,
+          "p3": -0.6
+        },
+        "param_bounds": [
+          {
+            "high": 12,
+            "low": 0.05,
+            "param": "p2"
+          }
+        ],
+        "source": "explicit"
+      },
+      {
+        "expression": "p0 + p1*(1-exp(-p2*v1)) + p3*v1",
+        "param_init": {
+          "p0": 0.0,
+          "p1": 0.0,
+          "p2": 1.6,
+          "p3": 0.0
+        },
+        "param_bounds": [
+          {
+            "high": 12,
+            "low": 0.05,
+            "param": "p2"
+          }
+        ],
+        "source": "explicit"
+      },
+      {
+        "expression": "p0 + p1*(1-exp(-p2*v2)) + p3*v2",
+        "param_init": {
+          "p0": 0.0,
+          "p1": 0.0,
+          "p2": 1.6,
+          "p3": 0.0
+        },
+        "param_bounds": [
+          {
+            "high": 12,
+            "low": 0.05,
+            "param": "p2"
+          }
+        ],
+        "source": "explicit"
+      },
+      {
+        "expression": "p0 + p1 * (1 - exp(-p2 * v0)) + p3 * v0",
+        "param_init": {
+          "p0": -0.00289708,
+          "p1": 2.812726,
+          "p2": 1.49172714,
+          "p3": -0.50791678
+        },
+        "param_bounds": [
+          {
+            "high": 12,
+            "low": 0.05,
+            "param": "p2"
+          }
+        ],
+        "source": "canonicalized:dom_0"
+      }
+    ],
+    "state_digest": "ca495911c1582c7a5f7d1790378ecd1f88149f6553a8b4fb9ac767a60221ae02"
+  }
+}

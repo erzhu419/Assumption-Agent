@@ -1,0 +1,196 @@
+{
+  "round_record": {
+    "generation_index": 0,
+    "refine_round": 0,
+    "n_batches": 2,
+    "n_passed": 2,
+    "pass_rate": 1.0,
+    "forgetting_events_delta": 0,
+    "state_digest": "876cf2cf9e97bf0e35f19c070f389d67a6fe8e22ff8cc1a8ba37769a4af88aa3"
+  },
+  "state": {
+    "domain_models": {
+      "dom_0": {
+        "domain": "dom_0",
+        "feature_names": [
+          "m_0",
+          "m_1"
+        ],
+        "expression": "p0*(1-exp(-p1*m_0))",
+        "params": {
+          "p0": 2.9447419,
+          "p1": 1.57134048
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          }
+        ]
+      },
+      "dom_1": {
+        "domain": "dom_1",
+        "feature_names": [
+          "p_0",
+          "p_1"
+        ],
+        "expression": "p2+p0*(1-exp(-p1*p_1))",
+        "params": {
+          "p0": 4.02637922,
+          "p1": 1.91962719,
+          "p2": -0.3120389
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": null,
+            "low": null,
+            "param": "p2"
+          }
+        ]
+      }
+    },
+    "transfer_templates": [
+      {
+        "expression": "p2+p0*(1-exp(-p1*v0))",
+        "param_init": {
+          "p0": 3.0,
+          "p1": 1.8,
+          "p2": 0.0
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": null,
+            "low": null,
+            "param": "p2"
+          }
+        ],
+        "source": "explicit"
+      },
+      {
+        "expression": "p2+p0*(1-exp(-p1*v1))",
+        "param_init": {
+          "p0": 3.0,
+          "p1": 1.8,
+          "p2": 0.0
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": null,
+            "low": null,
+            "param": "p2"
+          }
+        ],
+        "source": "explicit"
+      },
+      {
+        "expression": "p0*(1-exp(-p1*(v0-p2+abs(v0-p2))/2))",
+        "param_init": {
+          "p0": 3.0,
+          "p1": 1.8,
+          "p2": 0.0
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": null,
+            "low": null,
+            "param": "p2"
+          }
+        ],
+        "source": "explicit"
+      },
+      {
+        "expression": "p0 * (1 - exp(-p1 * v0))",
+        "param_init": {
+          "p0": 2.9447419,
+          "p1": 1.57134048
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          }
+        ],
+        "source": "canonicalized:dom_0"
+      },
+      {
+        "expression": "p2 + p0 * (1 - exp(-p1 * v0))",
+        "param_init": {
+          "p0": 4.02637922,
+          "p1": 1.91962719,
+          "p2": -0.3120389
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": null,
+            "low": null,
+            "param": "p2"
+          }
+        ],
+        "source": "canonicalized:dom_1"
+      }
+    ],
+    "state_digest": "876cf2cf9e97bf0e35f19c070f389d67a6fe8e22ff8cc1a8ba37769a4af88aa3"
+  }
+}

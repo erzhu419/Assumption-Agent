@@ -1,0 +1,219 @@
+{
+  "receipt": {
+    "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+    "call_count": 1,
+    "call_seq": 1,
+    "call_uuid": "fd4272b6028a497f8a490d1a333dba2b",
+    "run_id": "022c50fb852ef6a1",
+    "arm": "Bare_GPT_SelfRefine",
+    "evidence_id": "u3conf_07__sr__g0__r0",
+    "step_index": 1,
+    "domain": "gen_0",
+    "base_theory_sha256": "3ca0084fdf1063f2bb28ed7e5b107a24056fd9287a6b86236366176d83eab529",
+    "sandbox_dir": "/tmp/hegel_u3_bare_sandbox_022c50fb852ef6a1_c0001_xorn5oo2",
+    "model": "gpt-6.2-astra",
+    "reasoning_effort": "high",
+    "status": "ok",
+    "attempt_count": 1,
+    "usage_unknown_attempt_count": 0,
+    "usage_known": true,
+    "attempt_receipts": [
+      {
+        "call_seq": 1,
+        "call_uuid": "fd4272b6028a497f8a490d1a333dba2b",
+        "attempt_uuid": "947c713a040446e7ab87ab59c5f66a0a",
+        "attempt_index": 1,
+        "evidence_id": "u3conf_07__sr__g0__r0",
+        "step_index": 1,
+        "domain": "gen_0",
+        "base_theory_sha256": "3ca0084fdf1063f2bb28ed7e5b107a24056fd9287a6b86236366176d83eab529",
+        "request_sha256": "f8fb3474e657a3049b46b5d1be23989f2b17e80c456a2cc6f3d5902eaca59f1a",
+        "known_usage": {
+          "input_tokens": 32993,
+          "cached_input_tokens": 22144,
+          "output_tokens": 2738,
+          "scope1_v2_cost_units": 24015.4
+        },
+        "usage_known": true,
+        "scope1_v2_cost_units": 24015.4,
+        "returncode": 0,
+        "timed_out": false,
+        "bwrap_kernel_isolated": true,
+        "raw_event_sha256": "793b1f260b6bef983e1303b83d6d87e0b66d4cc6ebfc7400c91c7d538067139e",
+        "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bare_gpt_gpt62_astra_high_n8_20261202/raw_events/u3conf_07__Bare_GPT_SelfRefine/793b1f260b6bef983e1303b83d6d87e0b66d4cc6ebfc7400c91c7d538067139e.json",
+        "status": "ok",
+        "error_message": ""
+      }
+    ],
+    "observation_digest": "3ca0084fdf1063f2bb28ed7e5b107a24056fd9287a6b86236366176d83eab529",
+    "mode": "live",
+    "prompt_tokens": 32993,
+    "uncached_prompt_tokens": 10849,
+    "cached_tokens": 22144,
+    "completion_tokens": 2738,
+    "total_tokens": 35731,
+    "proxy_v1_u_025c_1o": 19123,
+    "proxy_v2_u_010c_4o": 24015,
+    "scope1_v2_cost_units": 24015.4,
+    "wall_ms": 85201.29,
+    "raw_patches_returned": 2,
+    "valid_patches_parsed": 2,
+    "rejected_patches_count": 0,
+    "scientific_rationale": "Both responses rise at a diminishing rate with one feature: r_u in dom_0 and w_q in dom_1. Over successive intervals of width 0.3, the dom_0 response gains roughly 0.72, 0.41 and 0.21; the corresponding dom_1 gains are about 0.99, 0.56 and 0.29. In both cases the differences between successive gains shrink by a factor near 0.64. An exponential plus a linear term predicts this pattern with a decay rate near -log(0.64)/0.3, or 1.5. The linear term lets the late slope be fitted rather than imposing a plateau outside the observed range.",
+    "proposed_patches": [],
+    "bwrap_kernel_isolated": true,
+    "error_message": "",
+    "request_sha256": "f8fb3474e657a3049b46b5d1be23989f2b17e80c456a2cc6f3d5902eaca59f1a",
+    "started_at_utc": "2026-12-02T01:23:58.150889+00:00",
+    "ended_at_utc": "2026-12-02T01:25:19.764367+00:00"
+  },
+  "parsed_response": {
+    "domain_expressions": [
+      {
+        "domain": "dom_0",
+        "expression": "p0 + p1*(1-exp(-p2*r_u)) + p3*r_u",
+        "param_bounds": [
+          {
+            "high": null,
+            "low": null,
+            "param": "p2"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 0
+          },
+          {
+            "param": "p1",
+            "value": 2.77
+          },
+          {
+            "param": "p2",
+            "value": 1.51
+          },
+          {
+            "param": "p3",
+            "value": -0.49
+          }
+        ]
+      },
+      {
+        "domain": "dom_1",
+        "expression": "p0 + p1*(1-exp(-p2*w_q)) + p3*w_q",
+        "param_bounds": [
+          {
+            "high": 12,
+            "low": 0.05,
+            "param": "p2"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": -0.3
+          },
+          {
+            "param": "p1",
+            "value": 3.98
+          },
+          {
+            "param": "p2",
+            "value": 1.45
+          },
+          {
+            "param": "p3",
+            "value": -0.75
+          }
+        ]
+      }
+    ],
+    "scientific_rationale": "Both responses rise at a diminishing rate with one feature: r_u in dom_0 and w_q in dom_1. Over successive intervals of width 0.3, the dom_0 response gains roughly 0.72, 0.41 and 0.21; the corresponding dom_1 gains are about 0.99, 0.56 and 0.29. In both cases the differences between successive gains shrink by a factor near 0.64. An exponential plus a linear term predicts this pattern with a decay rate near -log(0.64)/0.3, or 1.5. The linear term lets the late slope be fitted rather than imposing a plateau outside the observed range.",
+    "transfer_expressions": [
+      {
+        "expression": "p0 + p1*(1-exp(-p2*v0)) + p3*v0",
+        "param_bounds": [
+          {
+            "high": 12,
+            "low": 0.05,
+            "param": "p2"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 0
+          },
+          {
+            "param": "p1",
+            "value": 3
+          },
+          {
+            "param": "p2",
+            "value": 1.5
+          },
+          {
+            "param": "p3",
+            "value": -0.5
+          }
+        ]
+      },
+      {
+        "expression": "p0 + p1*(1-exp(-p2*v1)) + p3*v1",
+        "param_bounds": [
+          {
+            "high": 12,
+            "low": 0.05,
+            "param": "p2"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 0
+          },
+          {
+            "param": "p1",
+            "value": 3
+          },
+          {
+            "param": "p2",
+            "value": 1.5
+          },
+          {
+            "param": "p3",
+            "value": -0.5
+          }
+        ]
+      },
+      {
+        "expression": "p0 + p1*(1-exp(-p2*v2)) + p3*v2",
+        "param_bounds": [
+          {
+            "high": 12,
+            "low": 0.05,
+            "param": "p2"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 0
+          },
+          {
+            "param": "p1",
+            "value": 3
+          },
+          {
+            "param": "p2",
+            "value": 1.5
+          },
+          {
+            "param": "p3",
+            "value": -0.5
+          }
+        ]
+      }
+    ]
+  }
+}
