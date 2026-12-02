@@ -120,6 +120,21 @@ CONCEPT_LIFECYCLE_STATES: frozenset[str] = frozenset({"active", "deprecated", "a
 CONCEPT_SCOPE_TIERS: frozenset[str] = frozenset({"global", "domain", "instance"})
 PARAMETER_GAUGE_VERSION: str = "u3_ref_gauge_v1"
 
+U4_EPISTEMIC_TIERS: tuple[str, ...] = (
+    "local_verified",
+    "transfer_supported",
+    "active_shared",
+)
+SHARED_DEPENDENCY_AMBIGUITY_STATES: tuple[str, ...] = (
+    "none",
+    "underdetermined",
+    "partial_regime",
+    "contested",
+)
+PARAMETER_IDENTIFIABILITY_STATUSES: frozenset[str] = frozenset(
+    {"identified", "regularized", "unidentified"}
+)
+
 CONCEPT_PROPOSAL_MODES: frozenset[str] = frozenset(
     {"deterministic_grammar", "open_dialectical", "auto"}
 )
@@ -2231,3 +2246,236 @@ class RevisionDecisionView:
     diagnosis: ConflictDiagnosis
     blanket: RevisionBlanketResult
     is_contradiction: bool
+
+
+@dataclass(frozen=True)
+class SharedDependencyEvidence:
+    """Publicly auditable cross-domain dependency contract binding shared revisions to observable evidence (`U4-A`)."""
+
+    dependency_id: str
+    source_model_version: int
+    target_domain: str
+    supporting_observation_ids: tuple[str, ...] = ()
+    identified_parameter_directions: tuple[str, ...] = ()
+    validity_scope: tuple[dict[str, Any], ...] = ()
+    remaining_ambiguity: str = "none"
+    epistemic_tier: str = "local_verified"
+
+    def __post_init__(self) -> None:
+        dep_id = str(self.dependency_id).strip() if isinstance(self.dependency_id, str) else ""
+        if not dep_id:
+            raise ValueError("SharedDependencyEvidence dependency_id must be a non-empty string")
+        if isinstance(self.source_model_version, bool) or not isinstance(self.source_model_version, int) or self.source_model_version < 0:
+            raise ValueError(
+                f"SharedDependencyEvidence source_model_version must be int >= 0, got {self.source_model_version!r}"
+            )
+        tgt_dom = str(self.target_domain).strip() if isinstance(self.target_domain, str) else ""
+        if not tgt_dom:
+            raise ValueError("SharedDependencyEvidence target_domain must be a non-empty string")
+
+        obs_ids = (
+            _string_tuple(self.supporting_observation_ids, "supporting_observation_ids")
+            if self.supporting_observation_ids
+            else ()
+        )
+        param_dirs = (
+            _string_tuple(self.identified_parameter_directions, "identified_parameter_directions")
+            if self.identified_parameter_directions
+            else ()
+        )
+        scope = _dict_records(self.validity_scope, "validity_scope") if self.validity_scope else ()
+
+        amb = str(self.remaining_ambiguity).strip() if isinstance(self.remaining_ambiguity, str) else ""
+        if amb not in SHARED_DEPENDENCY_AMBIGUITY_STATES:
+            raise ValueError(
+                f"Invalid remaining_ambiguity {self.remaining_ambiguity!r}; expected one of {SHARED_DEPENDENCY_AMBIGUITY_STATES}"
+            )
+        tier = str(self.epistemic_tier).strip() if isinstance(self.epistemic_tier, str) else ""
+        if tier not in U4_EPISTEMIC_TIERS:
+            raise ValueError(
+                f"Invalid epistemic_tier {self.epistemic_tier!r}; expected one of {U4_EPISTEMIC_TIERS}"
+            )
+
+        object.__setattr__(self, "dependency_id", dep_id)
+        object.__setattr__(self, "source_model_version", int(self.source_model_version))
+        object.__setattr__(self, "target_domain", tgt_dom)
+        object.__setattr__(self, "supporting_observation_ids", tuple(dict.fromkeys(obs_ids)))
+        object.__setattr__(self, "identified_parameter_directions", tuple(dict.fromkeys(param_dirs)))
+        object.__setattr__(self, "validity_scope", scope)
+        object.__setattr__(self, "remaining_ambiguity", amb)
+        object.__setattr__(self, "epistemic_tier", tier)
+
+    def semantic_digest(self) -> str:
+        return canonical_json_hash(self.to_dict(), length=64)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "dependency_id": self.dependency_id,
+            "source_model_version": int(self.source_model_version),
+            "target_domain": self.target_domain,
+            "supporting_observation_ids": list(self.supporting_observation_ids),
+            "identified_parameter_directions": list(self.identified_parameter_directions),
+            "validity_scope": _fast_copy_plain(list(self.validity_scope)),
+            "remaining_ambiguity": self.remaining_ambiguity,
+            "epistemic_tier": self.epistemic_tier,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "SharedDependencyEvidence":
+        if not isinstance(data, dict):
+            raise ValueError("SharedDependencyEvidence data must be a dict")
+        return cls(
+            dependency_id=str(data["dependency_id"]),
+            source_model_version=int(data["source_model_version"]),
+            target_domain=str(data["target_domain"]),
+            supporting_observation_ids=tuple(str(x) for x in (data.get("supporting_observation_ids") or ())),
+            identified_parameter_directions=tuple(str(x) for x in (data.get("identified_parameter_directions") or ())),
+            validity_scope=tuple(_fast_copy_plain(g) for g in (data.get("validity_scope") or ())),
+            remaining_ambiguity=str(data.get("remaining_ambiguity", "none")),
+            epistemic_tier=str(data.get("epistemic_tier", "local_verified")),
+        )
+
+
+@dataclass(frozen=True)
+class ParameterSupportSummary:
+    """Schur-complement parameter-level identifiability, gauge, and finite-sample AICc summary (`U4-D` / `Z06`)."""
+
+    parameter_names: tuple[str, ...] = ()
+    identifiability_status: dict[str, str] = field(default_factory=dict)
+    jacobian_rank: int = 0
+    condition_number: float = float("inf")
+    schur_min_eigenvalue: float = 0.0
+    schur_param_eigenvalues: dict[str, float] = field(default_factory=dict)
+    gauge_anchor_domain: str = ""
+    gauge_ambiguity_detected: bool = False
+    unique_support_rows: int = 0
+    effective_dof: int = 0
+    n_observations: int = 0
+    aicc_status: str = "not_applicable"
+    aicc_value: float | None = None
+
+    def __post_init__(self) -> None:
+        p_names = _string_tuple(self.parameter_names, "parameter_names", unique=True) if self.parameter_names else ()
+        if not isinstance(self.identifiability_status, dict):
+            raise ValueError("identifiability_status must be a dict[str, str]")
+        norm_status: dict[str, str] = {}
+        for k, v in sorted(self.identifiability_status.items(), key=lambda kv: str(kv[0])):
+            ks = str(k).strip()
+            vs = str(v).strip()
+            if not ks or vs not in PARAMETER_IDENTIFIABILITY_STATUSES:
+                raise ValueError(
+                    f"Invalid identifiability_status[{k!r}]={v!r}; expected one of {sorted(PARAMETER_IDENTIFIABILITY_STATUSES)}"
+                )
+            if p_names and ks not in p_names:
+                raise ValueError(f"identifiability_status key {ks!r} is not in parameter_names {p_names!r}")
+            norm_status[ks] = vs
+
+        if isinstance(self.jacobian_rank, bool) or not isinstance(self.jacobian_rank, (int, np.integer)) or int(self.jacobian_rank) < 0:
+            raise ValueError(f"jacobian_rank must be int >= 0, got {self.jacobian_rank!r}")
+
+        if isinstance(self.condition_number, bool) or not isinstance(self.condition_number, (int, float, np.integer, np.floating)):
+            raise ValueError(f"condition_number must be numeric, got {self.condition_number!r}")
+        cond_f = float(self.condition_number)
+        if math.isnan(cond_f):
+            cond_f = float("inf")
+        elif cond_f < 0.0:
+            raise ValueError(f"condition_number must be >= 0, got {cond_f}")
+
+        if not _is_finite_number(self.schur_min_eigenvalue):
+            raise ValueError(f"schur_min_eigenvalue must be finite, got {self.schur_min_eigenvalue!r}")
+        schur_min_f = float(self.schur_min_eigenvalue)
+
+        if not isinstance(self.schur_param_eigenvalues, dict):
+            raise ValueError("schur_param_eigenvalues must be a dict[str, float]")
+        norm_eigs: dict[str, float] = {}
+        for k, v in sorted(self.schur_param_eigenvalues.items(), key=lambda kv: str(kv[0])):
+            ks = str(k).strip()
+            if not ks or not _is_finite_number(v):
+                raise ValueError(f"Invalid schur_param_eigenvalues[{k!r}]={v!r}")
+            if p_names and ks not in p_names:
+                raise ValueError(f"schur_param_eigenvalues key {ks!r} is not in parameter_names {p_names!r}")
+            norm_eigs[ks] = float(v)
+
+        if not isinstance(self.gauge_anchor_domain, str):
+            raise ValueError("gauge_anchor_domain must be a string")
+        for field_name, int_val in (
+            ("unique_support_rows", self.unique_support_rows),
+            ("effective_dof", self.effective_dof),
+            ("n_observations", self.n_observations),
+        ):
+            if isinstance(int_val, bool) or not isinstance(int_val, (int, np.integer)) or int(int_val) < 0:
+                raise ValueError(f"{field_name} must be int >= 0, got {int_val!r}")
+
+        u_rows = int(self.unique_support_rows)
+        eff_dof = int(self.effective_dof)
+        n_obs = int(self.n_observations)
+
+        aicc_st = str(self.aicc_status).strip() if isinstance(self.aicc_status, str) else ""
+        if aicc_st not in {"applicable", "not_applicable"}:
+            raise ValueError(f"Invalid aicc_status {self.aicc_status!r}; expected 'applicable' or 'not_applicable'")
+        if aicc_st == "applicable":
+            if n_obs <= eff_dof + 1:
+                raise ValueError(
+                    f"aicc_status cannot be 'applicable' when n_observations ({n_obs}) <= effective_dof + 1 ({eff_dof + 1})"
+                )
+            if self.aicc_value is None or not _is_finite_number(self.aicc_value):
+                raise ValueError("aicc_value must be a finite float when aicc_status == 'applicable'")
+            aicc_val: float | None = float(self.aicc_value)
+        else:
+            if self.aicc_value is not None:
+                raise ValueError("aicc_value must be None when aicc_status == 'not_applicable'")
+            aicc_val = None
+
+        object.__setattr__(self, "parameter_names", p_names)
+        object.__setattr__(self, "identifiability_status", norm_status)
+        object.__setattr__(self, "jacobian_rank", int(self.jacobian_rank))
+        object.__setattr__(self, "condition_number", cond_f)
+        object.__setattr__(self, "schur_min_eigenvalue", schur_min_f)
+        object.__setattr__(self, "schur_param_eigenvalues", norm_eigs)
+        object.__setattr__(self, "gauge_anchor_domain", self.gauge_anchor_domain.strip())
+        object.__setattr__(self, "gauge_ambiguity_detected", bool(self.gauge_ambiguity_detected))
+        object.__setattr__(self, "unique_support_rows", u_rows)
+        object.__setattr__(self, "effective_dof", eff_dof)
+        object.__setattr__(self, "n_observations", n_obs)
+        object.__setattr__(self, "aicc_status", aicc_st)
+        object.__setattr__(self, "aicc_value", aicc_val)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "parameter_names": list(self.parameter_names),
+            "identifiability_status": dict(self.identifiability_status),
+            "jacobian_rank": int(self.jacobian_rank),
+            "condition_number": float(self.condition_number) if math.isfinite(self.condition_number) else None,
+            "schur_min_eigenvalue": float(self.schur_min_eigenvalue),
+            "schur_param_eigenvalues": dict(self.schur_param_eigenvalues),
+            "gauge_anchor_domain": self.gauge_anchor_domain,
+            "gauge_ambiguity_detected": bool(self.gauge_ambiguity_detected),
+            "unique_support_rows": int(self.unique_support_rows),
+            "effective_dof": int(self.effective_dof),
+            "n_observations": int(self.n_observations),
+            "aicc_status": self.aicc_status,
+            "aicc_value": float(self.aicc_value) if self.aicc_value is not None else None,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ParameterSupportSummary":
+        if not isinstance(data, dict):
+            raise ValueError("ParameterSupportSummary data must be a dict")
+        raw_cond = data.get("condition_number")
+        cond = float("inf") if raw_cond is None else float(raw_cond)
+        raw_aicc = data.get("aicc_value")
+        return cls(
+            parameter_names=tuple(str(x) for x in (data.get("parameter_names") or ())),
+            identifiability_status={str(k): str(v) for k, v in (data.get("identifiability_status") or {}).items()},
+            jacobian_rank=int(data.get("jacobian_rank", 0)),
+            condition_number=cond,
+            schur_min_eigenvalue=float(data.get("schur_min_eigenvalue", 0.0)),
+            schur_param_eigenvalues={str(k): float(v) for k, v in (data.get("schur_param_eigenvalues") or {}).items()},
+            gauge_anchor_domain=str(data.get("gauge_anchor_domain", "")),
+            gauge_ambiguity_detected=bool(data.get("gauge_ambiguity_detected", False)),
+            unique_support_rows=int(data.get("unique_support_rows", 0)),
+            effective_dof=int(data.get("effective_dof", 0)),
+            n_observations=int(data.get("n_observations", 0)),
+            aicc_status=str(data.get("aicc_status", "not_applicable")),
+            aicc_value=(float(raw_aicc) if raw_aicc is not None else None),
+        )

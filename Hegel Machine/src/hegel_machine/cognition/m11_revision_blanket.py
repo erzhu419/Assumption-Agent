@@ -25,13 +25,17 @@ from scipy.spatial import cKDTree
 
 from .m6_causal_wormhole_sandbox import is_d_separated_dag, partial_corr_xy_given_z
 from .m11_contracts import (
+    ConservativeExtensionCert,
     ExplanationObligation,
     PredictionResult,
     RevisionBlanketResult,
+    SharedDependencyEvidence,
     SymbolicMechanism,
     TheoryNode,
     VALID_IN_SCOPE,
     WorldObservation,
+    canonical_json_hash,
+    is_certificate_currently_valid,
 )
 from .m11_theory_state import (
     GlobalTheoryState,
@@ -1553,4 +1557,443 @@ def verify_per_candidate_blanket_parity(
         "matched_candidate_count": matched,
         "per_candidate_match_rate": matched / checked if checked else 1.0,
         "candidates": candidates,
+    }
+
+
+_SUPPORTED_FAULT_MODES: frozenset[str] = frozenset(
+    {"none", "drop_dependency_edge", "stale_certificate", "skip_cache_invalidation"}
+)
+
+
+def _iter_node_shared_dependency_records(node: TheoryNode) -> list[SharedDependencyEvidence]:
+    raw = node.metadata.get("shared_dependency_evidence")
+    if raw is None:
+        return []
+    items = [raw] if isinstance(raw, (dict, SharedDependencyEvidence)) else (list(raw) if isinstance(raw, (list, tuple)) else [])
+    out: list[SharedDependencyEvidence] = []
+    for item in items:
+        if isinstance(item, SharedDependencyEvidence):
+            out.append(item)
+        elif isinstance(item, dict):
+            try:
+                out.append(SharedDependencyEvidence.from_dict(item))
+            except (KeyError, TypeError, ValueError):
+                continue
+    return out
+
+
+def compute_selective_propagation_sets(
+    theory: GlobalTheoryState,
+    target_concept_or_node_id: str,
+    *,
+    include_unlinked_candidates: bool = True,
+) -> dict[str, Any]:
+    """Separate `b_inspect_node_ids` (`RelatedHypotheses`) from `b_verify_node_ids` (`ActualDependencyClosure`) (`U4-A` / `G3`).
+
+    Explicitly identifies `unrelated_protected_domains` outside `b_verify` that MUST remain untouched
+    during selective shared-premise revision unless independently justified by public evidence.
+    """
+    target_key = str(target_concept_or_node_id).strip()
+    if not target_key:
+        raise ValueError("target_concept_or_node_id must be a non-empty string")
+
+    c_nid_map = theory.concept_node_id_map()
+    if target_key in theory.nodes:
+        root_nid = target_key
+    elif target_key in c_nid_map:
+        root_nid = c_nid_map[target_key]
+    elif f"concept:{target_key}" in theory.nodes:
+        root_nid = f"concept:{target_key}"
+    else:
+        raise KeyError(f"Unknown target concept or node ID: {target_concept_or_node_id!r}")
+
+    # Build directed actual-dependency adjacency across child links, concept callers, bound wormholes, & active shared deps
+    actual_children: dict[str, set[str]] = {}
+    bound_wids_by_src: dict[str, set[str]] = {}
+    cand_wids_by_node: dict[str, set[str]] = {}
+    ambiguous_dep_targets: dict[str, set[str]] = {}
+
+    for nd in theory.nodes.values():
+        for cid in nd.child_node_ids:
+            if cid in theory.nodes:
+                actual_children.setdefault(nd.node_id, set()).add(cid)
+        for pid in (
+            *nd.parent_node_ids,
+            *nd.metadata.get("dependency_node_ids", ()),
+            *nd.metadata.get("requested_dependencies", ()),
+            *theory._executable_parent_ids(nd),
+        ):
+            if pid in theory.nodes and (nd.epistemic_status == "active" or pid in nd.parent_node_ids):
+                actual_children.setdefault(str(pid), set()).add(nd.node_id)
+
+        if nd.layer_role == "concept":
+            raw_c = nd.metadata.get("concept_contract") or {}
+            dep_cids = (
+                *(str(k) for k in (raw_c.get("dependency_concept_versions") or {}).keys()),
+                *extract_called_concepts([str(raw_c.get("body_ir", ""))]),
+            )
+            for d_cid in dep_cids:
+                if d_cid in c_nid_map and nd.epistemic_status == "active":
+                    actual_children.setdefault(c_nid_map[d_cid], set()).add(nd.node_id)
+        elif nd.epistemic_status == "active":
+            called_cids = list(extract_node_called_concepts(nd))
+            called_cids.extend(str(k) for k in (nd.metadata.get("bound_concept_versions") or {}).keys())
+            for cid_ref in theory._transitive_called_concepts(called_cids):
+                if cid_ref in c_nid_map:
+                    actual_children.setdefault(c_nid_map[cid_ref], set()).add(nd.node_id)
+
+        for dep_ev in _iter_node_shared_dependency_records(nd):
+            dep_ref = dep_ev.dependency_id
+            src_nid = dep_ref if dep_ref in theory.nodes else c_nid_map.get(dep_ref, "")
+            if not src_nid:
+                continue
+            if (
+                nd.epistemic_status == "active"
+                and dep_ev.epistemic_tier in {"transfer_supported", "active_shared"}
+                and dep_ev.remaining_ambiguity == "none"
+            ):
+                actual_children.setdefault(src_nid, set()).add(nd.node_id)
+            else:
+                ambiguous_dep_targets.setdefault(src_nid, set()).add(nd.node_id)
+
+    for wid, wh in theory.wormholes.items():
+        eff_st = theory._effective_wormhole_status(wh)
+        if eff_st == "revoked":
+            continue
+        src_nd = theory.nodes.get(wh.source_node_id)
+        tgt_nd = theory.nodes.get(wh.target_node_id)
+        if src_nd is None or tgt_nd is None:
+            continue
+        is_bound = eff_st == "validated" or tgt_nd.metadata.get("bound_wormhole_id") == wid
+        if is_bound and tgt_nd.epistemic_status == "active":
+            if not DynamicRevisionBlanket._is_stopped_by_d_separation(theory, src_nd, tgt_nd):
+                actual_children.setdefault(wh.source_node_id, set()).add(wh.target_node_id)
+                bound_wids_by_src.setdefault(wh.source_node_id, set()).add(wid)
+            else:
+                cand_wids_by_node.setdefault(wh.source_node_id, set()).add(wid)
+        else:
+            cand_wids_by_node.setdefault(wh.source_node_id, set()).add(wid)
+            cand_wids_by_node.setdefault(wh.target_node_id, set()).add(wid)
+
+    # BFS for `b_verify` (`ActualDependencyClosure`)
+    b_verify: set[str] = {root_nid}
+    bound_wids: set[str] = set()
+    bfs_q: deque[str] = deque([root_nid])
+    while bfs_q:
+        cur_id = bfs_q.popleft()
+        bound_wids.update(bound_wids_by_src.get(cur_id, ()))
+        for nxt_id in sorted(actual_children.get(cur_id, ())):
+            if nxt_id not in b_verify:
+                b_verify.add(nxt_id)
+                bfs_q.append(nxt_id)
+
+    verified_concept_ids: set[str] = set()
+    for nid in b_verify:
+        nd = theory.nodes.get(nid)
+        if nd is not None and nd.layer_role == "concept":
+            raw_cc = nd.metadata.get("concept_contract") or {}
+            if raw_cc.get("concept_id"):
+                verified_concept_ids.add(str(raw_cc["concept_id"]))
+
+    # Construct `b_inspect` (`RelatedHypotheses >= ActualDependencyClosure`)
+    b_inspect: set[str] = set(b_verify)
+    cand_wids: set[str] = set()
+    for nid in sorted(b_verify):
+        nd = theory.nodes.get(nid)
+        if nd is None:
+            continue
+        b_inspect.update(pid for pid in nd.parent_node_ids if pid in theory.nodes)
+        b_inspect.update(cid for cid in nd.child_node_ids if cid in theory.nodes)
+        b_inspect.update(wid_p for wid_p in nd.wormhole_peer_ids if wid_p in theory.nodes)
+        b_inspect.update(ambiguous_dep_targets.get(nid, ()))
+        cand_wids.update(cand_wids_by_node.get(nid, ()))
+        if nd.layer_role == "concept":
+            raw_c = nd.metadata.get("concept_contract") or {}
+            for up_cid in (*(raw_c.get("dependency_concept_versions") or {}).keys(), *extract_called_concepts([str(raw_c.get("body_ir", ""))])):
+                if str(up_cid) in c_nid_map:
+                    b_inspect.add(c_nid_map[str(up_cid)])
+        else:
+            for up_cid in extract_node_called_concepts(nd):
+                if up_cid in c_nid_map:
+                    b_inspect.add(c_nid_map[up_cid])
+        for wid, wh in theory.wormholes.items():
+            if theory._effective_wormhole_status(wh) == "revoked":
+                continue
+            if wh.source_node_id == nid and wh.target_node_id in theory.nodes:
+                b_inspect.add(wh.target_node_id)
+                if wid not in bound_wids:
+                    cand_wids.add(wid)
+            elif wh.target_node_id == nid and wh.source_node_id in theory.nodes:
+                b_inspect.add(wh.source_node_id)
+                if wid not in bound_wids:
+                    cand_wids.add(wid)
+
+    unlinked_candidates: set[str] = set()
+    if include_unlinked_candidates:
+        root_nd = theory.nodes[root_nid]
+        root_svars, _ = canonical_node_source_roles(root_nd)
+        ref_arity = len(root_svars)
+        for cand_nid in sorted(theory.nodes.keys()):
+            if cand_nid in b_verify:
+                continue
+            cand_nd = theory.nodes[cand_nid]
+            if cand_nd.epistemic_status != "active" or cand_nd.layer_role == "concept":
+                continue
+            if not (cand_nd.basis_terms or cand_nd.metadata.get("symbolic_mechanism")):
+                continue
+            c_svars, _ = canonical_node_source_roles(cand_nd)
+            k_c = len(c_svars)
+            if 1 <= k_c <= 4 and (ref_arity == 0 or k_c >= ref_arity):
+                unlinked_candidates.add(cand_nid)
+                b_inspect.add(cand_nid)
+
+    global_tags = {"*", "global", "abstract", "concept"}
+    affected_domains: set[str] = set()
+    for nid in b_verify:
+        nd = theory.nodes.get(nid)
+        if nd is None:
+            continue
+        if nd.domain in {"*", "global", "abstract"}:
+            affected_domains.update(str(d) for d in (nd.metadata.get("domain_role_maps") or {}).keys())
+        elif nd.domain not in global_tags:
+            affected_domains.add(nd.domain)
+
+    affected_obligation_ids: list[str] = []
+    for eid in sorted(theory.obligations.keys()):
+        obl = theory.obligations[eid]
+        if (
+            obl.domain in affected_domains
+            or bool(set(obl.bound_node_versions.keys()) & b_verify)
+            or bool(set(obl.bound_concept_versions.keys()) & verified_concept_ids)
+        ):
+            affected_obligation_ids.append(eid)
+            if obl.domain not in global_tags:
+                affected_domains.add(obl.domain)
+
+    all_concrete_domains: set[str] = {
+        nd.domain for nd in theory.nodes.values() if nd.domain not in global_tags
+    } | {
+        obl.domain for obl in theory.obligations.values() if obl.domain not in global_tags
+    }
+    unrelated_protected_domains = sorted(all_concrete_domains - affected_domains)
+
+    return {
+        "target_id": target_key,
+        "resolved_root_node_id": root_nid,
+        "b_verify_node_ids": sorted(b_verify),
+        "b_inspect_node_ids": sorted(b_inspect),
+        "actual_dependency_closure": sorted(b_verify),
+        "related_hypotheses": sorted(b_inspect - b_verify),
+        "unlinked_relift_candidate_ids": sorted(unlinked_candidates),
+        "bound_wormhole_ids": sorted(bound_wids),
+        "candidate_wormhole_ids": sorted(cand_wids),
+        "affected_obligation_ids": affected_obligation_ids,
+        "protected_obligation_ids": sorted(set(theory.obligations.keys()) - set(affected_obligation_ids)),
+        "affected_domains": sorted(affected_domains),
+        "unrelated_protected_domains": unrelated_protected_domains,
+    }
+
+
+def audit_blanket_with_fault_injection(
+    theory: GlobalTheoryState,
+    candidate_theory: GlobalTheoryState,
+    *,
+    fault_mode: str = "none",
+) -> dict[str, Any]:
+    """Audit `DynamicRevisionBlanket` against full re-verification with controlled fault injection (`Z05`).
+
+    Supported `fault_mode` values:
+      - `"none"`: clean audit; reports `v_blanket_over_v_full` ONLY when verdicts & certificates match 100%;
+      - `"drop_dependency_edge"`: omits downstream dependent edge(s) from `b_verify`;
+      - `"stale_certificate"`: injects stale extension/obligation certificate metadata;
+      - `"skip_cache_invalidation"`: skips invalidating cached obligation predictions on changed guards/versions.
+    """
+    mode = str(fault_mode).strip()
+    if mode not in _SUPPORTED_FAULT_MODES:
+        raise ValueError(f"Unsupported fault_mode {fault_mode!r}; expected one of {sorted(_SUPPORTED_FAULT_MODES)}")
+
+    prior_clone = theory.clone(purpose="isolated_evaluation")
+    cand_clone = candidate_theory.clone(purpose="isolated_evaluation")
+
+    true_blanket = DynamicRevisionBlanket.compute_candidate_blanket(prior_clone, cand_clone)
+    audited_blanket = RevisionBlanketResult(
+        conflict_evidence_id=true_blanket.conflict_evidence_id,
+        b_edit_nodes=list(true_blanket.b_edit_nodes),
+        b_verify_nodes=list(true_blanket.b_verify_nodes),
+        b_inspect_nodes=list(true_blanket.b_inspect_nodes),
+        b_boundary_nodes=list(true_blanket.b_boundary_nodes),
+        obligations_to_reverify=list(true_blanket.obligations_to_reverify),
+        obligations_certificate_reused=list(true_blanket.obligations_certificate_reused),
+        expanded_to_global=true_blanket.expanded_to_global,
+        boundary_certificates=dict(true_blanket.boundary_certificates),
+        d_separated_stopped_nodes=list(true_blanket.d_separated_stopped_nodes),
+    )
+
+    if mode == "drop_dependency_edge":
+        old_nids = set(prior_clone.nodes.keys())
+        new_nids = set(cand_clone.nodes.keys())
+        direct_changed = old_nids ^ new_nids
+        for nid in old_nids & new_nids:
+            if prior_clone.nodes[nid].to_dict() != cand_clone.nodes[nid].to_dict():
+                direct_changed.add(nid)
+        transitive_deps = set(true_blanket.b_verify_nodes) - direct_changed
+        if transitive_deps:
+            reduced_b_verify = sorted(set(true_blanket.b_verify_nodes) - transitive_deps)
+            audited_blanket.b_verify_nodes = reduced_b_verify
+            moved_eids = [
+                eid
+                for eid in audited_blanket.obligations_to_reverify
+                if eid in prior_clone.obligations
+                and _has_reusable_prediction(prior_clone.obligations[eid])
+                and not (set(prior_clone.obligations[eid].bound_node_versions.keys()) & set(reduced_b_verify))
+            ]
+            if not moved_eids:
+                moved_eids = [
+                    eid
+                    for eid in audited_blanket.obligations_to_reverify
+                    if eid in prior_clone.obligations and _has_reusable_prediction(prior_clone.obligations[eid])
+                ][:1]
+        else:
+            audited_blanket.b_verify_nodes = []
+            moved_eids = [
+                eid
+                for eid in audited_blanket.obligations_to_reverify
+                if eid in prior_clone.obligations and _has_reusable_prediction(prior_clone.obligations[eid])
+            ]
+        if moved_eids:
+            audited_blanket.obligations_to_reverify = [
+                eid for eid in audited_blanket.obligations_to_reverify if eid not in set(moved_eids)
+            ]
+            audited_blanket.obligations_certificate_reused = sorted(
+                set(audited_blanket.obligations_certificate_reused) | set(moved_eids)
+            )
+
+    elif mode == "stale_certificate":
+        target_active = next(
+            (nd for nd in cand_clone.nodes.values() if nd.epistemic_status == "active"),
+            None,
+        )
+        if cand_clone.certificates:
+            c0 = cand_clone.certificates[0]
+            cand_clone.certificates[0] = replace(
+                c0,
+                approved=True,
+                candidate_node_version=max(0, int(c0.candidate_node_version) - 1),
+                candidate_semantic_digest="0" * 64,
+            )
+        elif target_active is not None:
+            stale_cert = ConservativeExtensionCert(
+                certificate_id="fault_injected_stale_cert",
+                action="Generalize",
+                candidate_node_id=target_active.node_id,
+                parent_node_ids=list(target_active.parent_node_ids),
+                old_success_preservation=1.0,
+                residual_explanation_gain=0.1,
+                limiting_case_reduction_fidelity=1.0,
+                mdl_compression_delta=-1.0,
+                novel_prediction_readiness=1.0,
+                max_historical_regression=0.0,
+                relation_types=["GENERALIZES", "PRESERVES_SUCCESS_CASES"],
+                approved=True,
+                reason="injected_stale_certificate",
+                candidate_node_version=max(0, int(target_active.version) - 1),
+                candidate_semantic_digest="0" * 64,
+                candidate_guard_digest=target_active.guard_digest(),
+            )
+            cand_clone.certificates.append(stale_cert)
+        for eid in audited_blanket.obligations_certificate_reused[:1]:
+            if eid in prior_clone.obligations:
+                prior_clone.obligations[eid].certificate_hash = canonical_json_hash({"stale_fault": eid})
+
+    elif mode == "skip_cache_invalidation":
+        stale_cached_eids = [
+            eid
+            for eid in audited_blanket.obligations_to_reverify
+            if eid in prior_clone.obligations and _has_reusable_prediction(prior_clone.obligations[eid])
+        ]
+        if stale_cached_eids:
+            audited_blanket.obligations_to_reverify = [
+                eid for eid in audited_blanket.obligations_to_reverify if eid not in set(stale_cached_eids)
+            ]
+            audited_blanket.obligations_certificate_reused = sorted(
+                set(audited_blanket.obligations_certificate_reused) | set(stale_cached_eids)
+            )
+        elif audited_blanket.obligations_certificate_reused:
+            eid0 = audited_blanket.obligations_certificate_reused[0]
+            prior_clone.obligations[eid0].bound_guard_digest = "uninvalidated_stale_guard_digest"
+
+    parity = verify_blanket_equivalence_with_full_reverify(prior_clone, cand_clone, blanket=audited_blanket)
+
+    reverify_set = set(audited_blanket.obligations_to_reverify)
+    reused_only = [eid for eid in audited_blanket.obligations_certificate_reused if eid not in reverify_set]
+
+    mismatched_prediction_ids: list[str] = []
+    uninvalidated_cache_ids: list[str] = []
+    stale_certificate_ids: list[str] = []
+
+    for cert in cand_clone.certificates:
+        if cert.approved and not is_certificate_currently_valid(cand_clone, cert):
+            stale_certificate_ids.append(cert.certificate_id)
+
+    for eid in reused_only:
+        old_obl = prior_clone.obligations.get(eid)
+        if old_obl is None:
+            uninvalidated_cache_ids.append(eid)
+            continue
+        full_obl = cand_clone.explain_obligation(old_obl, update_ledger=False)
+        if not _predictions_equal(old_obl.prediction_result, full_obl.prediction_result):
+            mismatched_prediction_ids.append(eid)
+        expected_guard_dig = cand_clone.domain_guard_digest(old_obl.domain)
+        if (
+            old_obl.bound_guard_digest != expected_guard_dig
+            or old_obl.bound_node_versions != full_obl.bound_node_versions
+            or old_obl.bound_concept_versions != full_obl.bound_concept_versions
+        ):
+            uninvalidated_cache_ids.append(eid)
+        if not old_obl.certificate_hash or old_obl.certificate_hash != full_obl.certificate_hash:
+            stale_certificate_ids.append(f"obl_cert:{eid}")
+
+    dropped_b_verify_ids = sorted(set(true_blanket.b_verify_nodes) - set(audited_blanket.b_verify_nodes))
+
+    defect_reasons: list[str] = []
+    if not parity["equivalent"]:
+        defect_reasons.append(f"verdict_mismatch:{parity['mismatched_obligation_ids']}")
+    if dropped_b_verify_ids:
+        defect_reasons.append(f"dropped_dependency_nodes:{dropped_b_verify_ids}")
+    if mismatched_prediction_ids:
+        defect_reasons.append(f"reused_prediction_drift:{sorted(mismatched_prediction_ids)}")
+    if stale_certificate_ids:
+        defect_reasons.append(f"stale_certificates:{sorted(stale_certificate_ids)}")
+    if uninvalidated_cache_ids:
+        defect_reasons.append(f"uninvalidated_cache:{sorted(uninvalidated_cache_ids)}")
+
+    defect_detected = bool(defect_reasons)
+    verdict_equivalent = bool(parity["equivalent"])
+    full_equivalent = verdict_equivalent and not defect_detected
+
+    v_blanket = int(parity["blanket_reverified_count"])
+    v_full = int(parity["full_reverify_count"])
+    v_ratio: float | None = (
+        (0.0 if v_full == 0 else round(float(v_blanket) / float(v_full), 6))
+        if full_equivalent
+        else None
+    )
+
+    return {
+        "fault_mode": mode,
+        "audit_passed": full_equivalent,
+        "equivalent": full_equivalent,
+        "verdict_equivalent": verdict_equivalent,
+        "defect_detected": defect_detected,
+        "defect_reasons": defect_reasons,
+        "blanket_passed": bool(parity["blanket_passed"]),
+        "full_reverify_passed": bool(parity["full_reverify_passed"]),
+        "mismatched_obligation_ids": list(parity["mismatched_obligation_ids"]),
+        "mismatched_prediction_ids": sorted(mismatched_prediction_ids),
+        "stale_certificate_ids": sorted(stale_certificate_ids),
+        "uninvalidated_cache_obligation_ids": sorted(uninvalidated_cache_ids),
+        "dropped_b_verify_node_ids": dropped_b_verify_ids,
+        "v_blanket": v_blanket,
+        "v_full": v_full,
+        "v_blanket_over_v_full": v_ratio,
     }

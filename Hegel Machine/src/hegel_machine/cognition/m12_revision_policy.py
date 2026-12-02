@@ -60,6 +60,7 @@ from .m11_contracts import (
 from .m11_dialectical_engine import (
     CandidateProposal,
     DialecticalRevisionEngine,
+    _U4_STEP_PROPOSAL_CACHE,
     eligible_revision_families,
     has_structural_competition_signal,
 )
@@ -3072,184 +3073,112 @@ class PolicyGuidedRevisionEngine:
             hard_eval_cap_hit = False
             selective_stop_triggered = False
             had_prior_domain_nodes = len(theory.active_nodes(obs.domain)) >= 1
-
-            for fam_idx, fam in enumerate(ranked_families):
-                if step_cand_evals >= self.max_candidate_evals_per_step:
-                    hard_eval_cap_hit = True
-                    break
-
-                unsearched_structural.discard(fam)
-                t_gen0 = time.process_time()
-                fam_props = generate_proposals_for_family(
-                    self.engine,
-                    fam,
-                    theory,
-                    obs,
-                    diagnosis,
-                    initial_rmse,
-                    pre_blanket=pre_blanket,
-                    include_concept_subfamilies=not u3_subfamilies_active,
-                )
-                self.fit_eval_cpu_ms_total += (time.process_time() - t_gen0) * 1000.0
-                if not fam_props:
-                    continue
-
-                visited_families.append(fam)
-                non_empty_evaluated += 1
-                fam_best_passed: CandidateProposal | None = None
-                pending_aq_id = f"{obs.evidence_id}_active_query"
-                has_pending_aq = pending_aq_id in theory.obligations
-                aq_used_now = (
-                    self.engine.effective_active_queries_used(theory)
-                    if hasattr(self.engine, "effective_active_queries_used")
-                    else int(getattr(self.engine, "active_queries_used", 0))
-                )
-                rem_q_loop = (
-                    self.engine.remaining_active_query_budget(theory, obs)
-                    if hasattr(self.engine, "remaining_active_query_budget")
-                    else max(0, int(getattr(self.engine, "max_active_queries", 0)) - aq_used_now)
-                )
-                can_check_underdetermination = (
-                    not has_pending_aq
-                    and (
-                        getattr(self.engine, "active_disambiguation_mode", "score_tie") == "predictive_underdetermination"
-                        or (u3_subfamilies_active and selected_meta_action == "AcquireObservation")
-                    )
-                    and getattr(self.engine, "active_query_oracle", None) is not None
-                    and rem_q_loop > 0
-                    and not had_prior_domain_nodes
-                )
-
-                for p in fam_props:
+            u4_emp_step = bool(getattr(self.engine, "u4_empowered_mode", False))
+            if u4_emp_step:
+                _U4_STEP_PROPOSAL_CACHE[id(self.engine)] = {}
+            try:
+                for fam_idx, fam in enumerate(ranked_families):
                     if step_cand_evals >= self.max_candidate_evals_per_step:
                         hard_eval_cap_hit = True
                         break
-                    t_ev0 = time.process_time()
-                    ev_p = orig_eval(theory, obs, p, diagnosis=diagnosis)
-                    self.fit_eval_cpu_ms_total += (time.process_time() - t_ev0) * 1000.0
-                    step_cand_evals += 1
-                    memo_evaluated[id(ev_p)] = ev_p
-                    proposals.append(ev_p)
-                    really_passed = bool(ev_p.gate_passed) and (
-                        not has_pending_aq
-                        or pending_aq_id not in ev_p.verification_results
-                        or ev_p.verification_results[pending_aq_id].is_currently_validated
+
+                    unsearched_structural.discard(fam)
+                    t_gen0 = time.process_time()
+                    fam_props = generate_proposals_for_family(
+                        self.engine,
+                        fam,
+                        theory,
+                        obs,
+                        diagnosis,
+                        initial_rmse,
+                        pre_blanket=pre_blanket,
+                        include_concept_subfamilies=not u3_subfamilies_active,
                     )
-                    if really_passed:
-                        any_gate_passed = True
-                        if fam_best_passed is None or ev_p.objective_score < fam_best_passed.objective_score:
-                            fam_best_passed = ev_p
-                        if best_overall_passed is None or ev_p.objective_score < best_overall_passed.objective_score:
-                            best_overall_passed = ev_p
-                        eff_new_loss = float(ev_p.new_loss) + float(getattr(ev_p, "overfit_penalty", 0.0))
-                        # In `predictive_underdetermination` on initial domain discovery, keep alternative
-                        # collinear linear coordinates inside `LocalRefit` so active falsification can compare them.
-                        if can_check_underdetermination and fam == "LocalRefit" and len(fam_props) <= 3:
+                    self.fit_eval_cpu_ms_total += (time.process_time() - t_gen0) * 1000.0
+                    if not fam_props:
+                        continue
+
+                    visited_families.append(fam)
+                    non_empty_evaluated += 1
+                    fam_best_passed: CandidateProposal | None = None
+                    pending_aq_id = f"{obs.evidence_id}_active_query"
+                    has_pending_aq = pending_aq_id in theory.obligations
+                    aq_used_now = (
+                        self.engine.effective_active_queries_used(theory)
+                        if hasattr(self.engine, "effective_active_queries_used")
+                        else int(getattr(self.engine, "active_queries_used", 0))
+                    )
+                    rem_q_loop = (
+                        self.engine.remaining_active_query_budget(theory, obs)
+                        if hasattr(self.engine, "remaining_active_query_budget")
+                        else max(0, int(getattr(self.engine, "max_active_queries", 0)) - aq_used_now)
+                    )
+                    can_check_underdetermination = (
+                        not has_pending_aq
+                        and (
+                            getattr(self.engine, "active_disambiguation_mode", "score_tie") == "predictive_underdetermination"
+                            or (u3_subfamilies_active and selected_meta_action == "AcquireObservation")
+                        )
+                        and getattr(self.engine, "active_query_oracle", None) is not None
+                        and rem_q_loop > 0
+                        and not had_prior_domain_nodes
+                    )
+
+                    for p in fam_props:
+                        if u4_emp_step and id(p) in memo_evaluated:
                             continue
-                        if self.selective_stop_loss:
-                            if (
+                        if step_cand_evals >= self.max_candidate_evals_per_step:
+                            hard_eval_cap_hit = True
+                            break
+                        t_ev0 = time.process_time()
+                        ev_p = orig_eval(theory, obs, p, diagnosis=diagnosis)
+                        self.fit_eval_cpu_ms_total += (time.process_time() - t_ev0) * 1000.0
+                        step_cand_evals += 1
+                        memo_evaluated[id(ev_p)] = ev_p
+                        proposals.append(ev_p)
+                        really_passed = bool(ev_p.gate_passed) and (
+                            not has_pending_aq
+                            or pending_aq_id not in ev_p.verification_results
+                            or ev_p.verification_results[pending_aq_id].is_currently_validated
+                        )
+                        if really_passed:
+                            any_gate_passed = True
+                            if fam_best_passed is None or ev_p.objective_score < fam_best_passed.objective_score:
+                                fam_best_passed = ev_p
+                            if best_overall_passed is None or ev_p.objective_score < best_overall_passed.objective_score:
+                                best_overall_passed = ev_p
+                            eff_new_loss = float(ev_p.new_loss) + float(getattr(ev_p, "overfit_penalty", 0.0))
+                            # In `predictive_underdetermination` on initial domain discovery, keep alternative
+                            # collinear linear coordinates inside `LocalRefit` so active falsification can compare them.
+                            if can_check_underdetermination and fam == "LocalRefit" and len(fam_props) <= 3:
+                                continue
+                            # Stage U4 (`U4-B`): inside `Unify` cross-domain retrieval, NEVER early-break on the first
+                            # passing donor — evaluate all competing donors so simpler/exact mechanisms beat spurious ones!
+                            if u4_emp_step and fam in {"Unify", "ConceptInstantiate"}:
+                                continue
+                            if self.selective_stop_loss:
+                                if (
+                                    eff_new_loss <= self.early_accept_new_loss
+                                    and ev_p.history_loss <= self.early_accept_new_loss
+                                ):
+                                    break
+                            elif (
                                 eff_new_loss <= self.early_accept_new_loss
-                                and ev_p.history_loss <= self.early_accept_new_loss
+                                and non_empty_evaluated <= self.guided_family_budget
                             ):
                                 break
-                        elif (
-                            eff_new_loss <= self.early_accept_new_loss
-                            and non_empty_evaluated <= self.guided_family_budget
-                        ):
-                            break
 
-                best_eff_loss = (
-                    float(best_overall_passed.new_loss) + float(getattr(best_overall_passed, "overfit_penalty", 0.0))
-                    if best_overall_passed is not None
-                    else float("inf")
-                )
-                fam_eff_loss = (
-                    float(fam_best_passed.new_loss) + float(getattr(fam_best_passed, "overfit_penalty", 0.0))
-                    if fam_best_passed is not None
-                    else float("inf")
-                )
-                struct_comp_pending = u24_guard_active and has_structural_competition_signal(
-                    self.engine,
-                    theory,
-                    obs,
-                    diagnosis,
-                    blanket=pre_blanket,
-                    evaluated_proposals=proposals,
-                    visited_families=visited_families,
-                )
-                allow_cross_family_stop = (
-                    not struct_comp_pending
-                    and not (
-                        can_check_underdetermination
-                        and len(proposals) < 2
-                        and non_empty_evaluated < min(2, self.guided_family_budget)
+                    best_eff_loss = (
+                        float(best_overall_passed.new_loss) + float(getattr(best_overall_passed, "overfit_penalty", 0.0))
+                        if best_overall_passed is not None
+                        else float("inf")
                     )
-                )
-
-                if self.selective_stop_loss:
-                    if (
-                        allow_cross_family_stop
-                        and best_overall_passed is not None
-                        and best_eff_loss <= self.early_accept_new_loss
-                        and best_overall_passed.history_loss <= self.early_accept_new_loss
-                        and non_empty_evaluated <= self.guided_family_budget
-                    ):
-                        remaining = ranked_families[fam_idx + 1 :]
-                        if not remaining or not fam_components or self.learned_policy is None:
-                            selective_stop_triggered = True
-                            break
-                        next_fam = remaining[0]
-                        comp_next = fam_components.get(next_fam)
-                        if comp_next is None:
-                            selective_stop_triggered = True
-                            break
-                        pre_mdl = (
-                            theory.effective_graph_mdl_bits()
-                            if getattr(self.engine, "epistemic_scoring_mode", "legacy_mdl") == "corroboration_aware"
-                            and hasattr(theory, "effective_graph_mdl_bits")
-                            else theory.total_mdl_bits()
-                        )
-                        cand_eff_mdl = float(getattr(best_overall_passed, "effective_mdl_bits", best_overall_passed.mdl_bits))
-                        post_mdl = cand_eff_mdl if math.isfinite(cand_eff_mdl) else float(best_overall_passed.mdl_bits)
-                        mdl_excess_j = float(self.engine.lambda_mdl) * max(0.0, post_mdl - pre_mdl)
-                        added_nodes_existing_dom = had_prior_domain_nodes and (
-                            len(best_overall_passed.candidate_theory.nodes) > len(theory.nodes)
-                        )
-                        fit_curr = max(0.20, 1.0 - 0.25 * min(1.0, best_eff_loss))
-                        u_curr = fit_curr * math.exp(-3.2 * mdl_excess_j)
-                        if added_nodes_existing_dom:
-                            u_curr *= 0.30
-                        marginal_roi_next = max(0.0, comp_next["p_pass"] * comp_next["delta_u"] - u_curr) / (
-                            comp_next["expected_v"] + float(self.learned_policy.cost_eps)
-                        )
-                        if marginal_roi_next <= float(self.learned_policy.selective_stop_margin):
-                            selective_stop_triggered = True
-                            break
-                elif (
-                    allow_cross_family_stop
-                    and fam_best_passed is not None
-                    and fam_eff_loss <= self.early_accept_new_loss
-                    and non_empty_evaluated <= self.guided_family_budget
-                ):
-                    break
-
-                if non_empty_evaluated >= self.guided_family_budget and not struct_comp_pending:
-                    if any_gate_passed:
-                        break
-                    fallback_triggered = True
-
-            skip_external_for_verify = bool(
-                u3_subfamilies_active
-                and selected_meta_action == "VerifyOrReuse"
-                and best_overall_passed is not None
-                and (
-                    float(best_overall_passed.new_loss) + float(getattr(best_overall_passed, "overfit_penalty", 0.0))
-                    <= self.early_accept_new_loss
-                )
-                and best_overall_passed.history_loss <= self.early_accept_new_loss
-                and not (
-                    u24_guard_active
-                    and has_structural_competition_signal(
+                    fam_eff_loss = (
+                        float(fam_best_passed.new_loss) + float(getattr(fam_best_passed, "overfit_penalty", 0.0))
+                        if fam_best_passed is not None
+                        else float("inf")
+                    )
+                    struct_comp_pending = u24_guard_active and has_structural_competition_signal(
                         self.engine,
                         theory,
                         obs,
@@ -3258,12 +3187,165 @@ class PolicyGuidedRevisionEngine:
                         evaluated_proposals=proposals,
                         visited_families=visited_families,
                     )
+                    allow_cross_family_stop = (
+                        not struct_comp_pending
+                        and not (
+                            can_check_underdetermination
+                            and len(proposals) < 2
+                            and non_empty_evaluated < min(2, self.guided_family_budget)
+                        )
+                    )
+
+                    if self.selective_stop_loss:
+                        if (
+                            allow_cross_family_stop
+                            and best_overall_passed is not None
+                            and best_eff_loss <= self.early_accept_new_loss
+                            and best_overall_passed.history_loss <= self.early_accept_new_loss
+                            and non_empty_evaluated <= self.guided_family_budget
+                        ):
+                            remaining = ranked_families[fam_idx + 1 :]
+                            if not remaining or not fam_components or self.learned_policy is None:
+                                selective_stop_triggered = True
+                                break
+                            next_fam = remaining[0]
+                            comp_next = fam_components.get(next_fam)
+                            if comp_next is None:
+                                selective_stop_triggered = True
+                                break
+                            pre_mdl = (
+                                theory.effective_graph_mdl_bits()
+                                if getattr(self.engine, "epistemic_scoring_mode", "legacy_mdl") == "corroboration_aware"
+                                and hasattr(theory, "effective_graph_mdl_bits")
+                                else theory.total_mdl_bits()
+                            )
+                            cand_eff_mdl = float(getattr(best_overall_passed, "effective_mdl_bits", best_overall_passed.mdl_bits))
+                            post_mdl = cand_eff_mdl if math.isfinite(cand_eff_mdl) else float(best_overall_passed.mdl_bits)
+                            mdl_excess_j = float(self.engine.lambda_mdl) * max(0.0, post_mdl - pre_mdl)
+                            added_nodes_existing_dom = had_prior_domain_nodes and (
+                                len(best_overall_passed.candidate_theory.nodes) > len(theory.nodes)
+                            )
+                            fit_curr = max(0.20, 1.0 - 0.25 * min(1.0, best_eff_loss))
+                            u_curr = fit_curr * math.exp(-3.2 * mdl_excess_j)
+                            if added_nodes_existing_dom:
+                                u_curr *= 0.30
+                            marginal_roi_next = max(0.0, comp_next["p_pass"] * comp_next["delta_u"] - u_curr) / (
+                                comp_next["expected_v"] + float(self.learned_policy.cost_eps)
+                            )
+                            if marginal_roi_next <= float(self.learned_policy.selective_stop_margin):
+                                selective_stop_triggered = True
+                                break
+                    elif (
+                        allow_cross_family_stop
+                        and fam_best_passed is not None
+                        and fam_eff_loss <= self.early_accept_new_loss
+                        and non_empty_evaluated <= self.guided_family_budget
+                    ):
+                        break
+
+                    if non_empty_evaluated >= self.guided_family_budget and not struct_comp_pending:
+                        if any_gate_passed:
+                            break
+                        fallback_triggered = True
+            finally:
+                if u4_emp_step:
+                    _U4_STEP_PROPOSAL_CACHE.pop(id(self.engine), None)
+
+            u4_zero_enabled = bool(getattr(self.engine, "u4_zero_call_closure_enabled", False))
+            u4_zero_gate: dict[str, Any] | None = None
+            u4_policy_selected_action = (
+                "Reuse"
+                if selected_meta_action == "VerifyOrReuse"
+                else str(selected_meta_action or "ExploreStructure")
+            )
+            u4_authorized_action = u4_policy_selected_action
+            u4_override_reason = ""
+            skip_external_u4 = False
+
+            if u4_zero_enabled and hasattr(self.engine, "evaluate_zero_call_closure_gate"):
+                u4_zero_gate = self.engine.evaluate_zero_call_closure_gate(proposals, theory, obs)
+                has_ext_proposer = getattr(self.engine, "external_proposer", None) is not None
+                distinct_passing = int(u4_zero_gate.get("distinct_passing_count", 0) or 0)
+                if u4_zero_gate["unambiguous_fast_path"] and (
+                    u4_policy_selected_action != "AcquireObservation" or distinct_passing < 2
+                ):
+                    # Shared fast-path (`U4-C`): unambiguous corroborated reuse closes at 0 LLM calls across all arms.
+                    skip_external_u4 = True
+                    u4_authorized_action = "Reuse"
+                    if u4_policy_selected_action != "Reuse":
+                        u4_override_reason = "u4_unambiguous_zero_call_fast_path"
+                elif u4_zero_gate["passed"] and u4_policy_selected_action == "Reuse":
+                    skip_external_u4 = True
+                    u4_authorized_action = "Reuse"
+                elif (
+                    not u4_zero_gate["g_uncertainty"]
+                    and distinct_passing >= 2
+                    and has_oracle_now
+                    and rem_q_now > 0
+                ):
+                    skip_external_u4 = True
+                    u4_authorized_action = "AcquireObservation"
+                    if u4_policy_selected_action != "AcquireObservation":
+                        u4_override_reason = "u4_underdetermined_active_disambiguation"
+                elif u4_policy_selected_action == "Reuse":
+                    if best_overall_passed is not None and not has_ext_proposer:
+                        skip_external_u4 = True
+                        u4_authorized_action = "Reuse"
+                    else:
+                        u4_authorized_action = "ExploreStructure"
+                        u4_override_reason = (
+                            f"zero_call_gate_rejected:{u4_zero_gate['reason']}"
+                            if best_overall_passed is not None
+                            else "no_valid_reuse_candidate"
+                        )
+                elif u4_policy_selected_action == "AcquireObservation":
+                    if has_oracle_now and rem_q_now > 0 and (distinct_passing >= 2 or not has_ext_proposer):
+                        skip_external_u4 = True
+                        u4_authorized_action = "AcquireObservation"
+                    elif not (has_oracle_now and rem_q_now > 0):
+                        u4_authorized_action = "ExploreStructure"
+                        u4_override_reason = "active_query_unavailable_or_exhausted"
+                    else:
+                        u4_authorized_action = "ExploreStructure"
+                        u4_override_reason = "acquire_requires_competing_hypotheses"
+                else:
+                    u4_authorized_action = "ExploreStructure"
+
+            skip_external_for_verify = bool(
+                skip_external_u4
+                if u4_zero_enabled
+                else (
+                    u3_subfamilies_active
+                    and selected_meta_action == "VerifyOrReuse"
+                    and best_overall_passed is not None
+                    and (
+                        float(best_overall_passed.new_loss) + float(getattr(best_overall_passed, "overfit_penalty", 0.0))
+                        <= self.early_accept_new_loss
+                    )
+                    and best_overall_passed.history_loss <= self.early_accept_new_loss
+                    and not (
+                        u24_guard_active
+                        and has_structural_competition_signal(
+                            self.engine,
+                            theory,
+                            obs,
+                            diagnosis,
+                            blanket=pre_blanket,
+                            evaluated_proposals=proposals,
+                            visited_families=visited_families,
+                        )
+                    )
                 )
             )
             ext_raw = (
                 []
                 if skip_external_for_verify
                 else self.engine._propose_from_external_hook(theory, obs, diagnosis, pre_blanket, initial_rmse)
+            )
+            u4_executed_action = (
+                "ExploreStructure"
+                if (not skip_external_for_verify and getattr(self.engine, "external_proposer", None) is not None)
+                else u4_authorized_action
             )
             if u24_guard_active:
                 if (
@@ -3291,6 +3373,16 @@ class PolicyGuidedRevisionEngine:
 
             if emit_u3_decision:
                 self._pending_step_decisions[-1]["unsearched_structural_families"] = sorted(unsearched_structural)
+                if u4_zero_enabled:
+                    self._pending_step_decisions[-1].update(
+                        {
+                            "policy_selected_action": u4_policy_selected_action,
+                            "authorized_action": u4_authorized_action,
+                            "executed_action": u4_executed_action,
+                            "override_reason": u4_override_reason,
+                            "zero_call_gate": u4_zero_gate,
+                        }
+                    )
             unvisited_struct = (
                 sorted(({"Generalize", "Unify"} & eligible_set) - set(visited_families))
                 if (u24_guard_active and hard_eval_cap_hit)
@@ -3314,6 +3406,18 @@ class PolicyGuidedRevisionEngine:
                     "unvisited_structural_families": unvisited_struct,
                     "decision_state_features_u1": online_u1_features,
                     **({"decision_state_features_u3": online_u3_features} if online_u3_features else {}),
+                    **(
+                        {
+                            "eligible_actions": sorted(eligible_set | {"Reuse"}),
+                            "policy_selected_action": u4_policy_selected_action,
+                            "authorized_action": u4_authorized_action,
+                            "executed_action": u4_executed_action,
+                            "override_reason": u4_override_reason,
+                            "zero_call_gate": u4_zero_gate,
+                        }
+                        if u4_zero_enabled
+                        else {}
+                    ),
                 }
             )
             return proposals

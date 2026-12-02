@@ -530,6 +530,7 @@ def build_public_proposer_context(
     allow_concept_invention: bool = False,
     dialectical_context: bool = False,
     generation_context: bool = False,
+    u4_empowered_context: bool = False,
 ) -> dict[str, Any]:
     """Serialize strictly prefix-causal, zero-leakage public scientific context for the sandbox.
 
@@ -555,7 +556,7 @@ def build_public_proposer_context(
             )
         if h_obs.evidence_id == obs.evidence_id:
             continue
-        max_preview = min(len(h_obs.x_rows), 16)
+        max_preview = min(len(h_obs.x_rows), 64 if u4_empowered_context else 16)
         prefix_history.append(
             {
                 "evidence_id": h_obs.evidence_id,
@@ -610,7 +611,11 @@ def build_public_proposer_context(
         "allowed_operations": [op for op in allowed_operations if op != "AcquireObservation"],
         "allowed_expression_grammar": {
             "operators": ["+", "-", "*", "/", "**"],
-            "functions": ["sin", "cos", "tanh", "exp", "log1p", "sqrt", "abs"],
+            "functions": (
+                ["sin", "cos", "tanh", "exp", "log1p", "sqrt", "abs", "maximum", "minimum"]
+                if u4_empowered_context
+                else ["sin", "cos", "tanh", "exp", "log1p", "sqrt", "abs"]
+            ),
             "note": (
                 "Provide symbolic structure ONLY (`proposed_expression` with named `linear_parameters` "
                 "and `nonlinear_parameters`, OR `basis_terms`, never both). Do NOT hardcode fitted "
@@ -693,7 +698,7 @@ def build_public_proposer_context(
             f"{c['concept_id']}({', '.join(c['input_roles'])})" for c in active_concepts_list
         ]
 
-    if dialectical_context or generation_context:
+    if dialectical_context or generation_context or u4_empowered_context:
         payload.update(
             _build_u2_4_dialectical_sections(
                 public_state=public_state,
@@ -707,9 +712,29 @@ def build_public_proposer_context(
         payload["conflict_diagnosis"] = _scrub_oracle_keys(payload["conflict_diagnosis"])
         payload["revision_blanket"] = _scrub_oracle_keys(payload["revision_blanket"])
         payload["schema_version"] = "u2_4_public_context_v4"
-    if generation_context:
+    if generation_context or u4_empowered_context:
         payload.update(_build_u3_generation_sections(public_state=public_state, obs=obs))
         payload["schema_version"] = "u3_public_context_v5"
+    if u4_empowered_context:
+        archived_nodes_summary: list[dict[str, Any]] = []
+        for nd in (getattr(public_state, "nodes", None) or {}).values():
+            if getattr(nd, "epistemic_status", "active") in {"limiting_case", "deprecated", "archived"}:
+                archived_nodes_summary.append(
+                    {
+                        "node_id": nd.node_id,
+                        "domain": nd.domain,
+                        "layer_role": nd.layer_role,
+                        "epistemic_status": nd.epistemic_status,
+                        "epistemic_tier": str((nd.metadata or {}).get("epistemic_tier", "local_verified")),
+                        "basis_terms": list(nd.basis_terms),
+                        "scope_guard": list(nd.scope_guard),
+                        "symbolic_mechanism": (nd.metadata or {}).get("symbolic_mechanism"),
+                        "version": int(nd.version),
+                    }
+                )
+        payload["u4_archived_living_tree_nodes"] = archived_nodes_summary[:32]
+        payload["u4_direct_full_theory_allowed"] = True
+        payload["schema_version"] = "u4_empowered_context_v6"
 
     return payload
 
@@ -1042,6 +1067,8 @@ def verify_sandbox_isolation(
         "concept_lineage",
         "persistent_epistemic_debt",
         "revisable_historical_domains",
+        # U4 (`u4_empowered_context=True`) archived living-tree nodes echo proposer-authored expressions/IDs.
+        "u4_archived_living_tree_nodes",
     }
     host_pub_slice: dict[str, Any] = {}
     for k, v in pub.items():
@@ -1168,13 +1195,37 @@ def _build_u3_generation_instructions(max_patches: int, *, allow_concept_inventi
     return base + txt + "\nReturn valid JSON matching the output schema."
 
 
+def _build_u4_empowered_instructions(max_patches: int, *, allow_concept_invention: bool) -> str:
+    """Stage U4 empowered proposer prompt: full living-tree reuse + Direct Full-Theory composite fallback (no hints)."""
+    base = _build_u3_generation_instructions(max_patches, allow_concept_invention=allow_concept_invention)
+    base = base.removesuffix("\nReturn valid JSON matching the output schema.")
+    txt = (
+        "\nI. EMPOWERED FULL-THEORY & SELECTIVE REVISION (`U4`):\n"
+        "   - Direct Full-Theory composite proposals are first-class citizens: you do NOT need multi-step rituals.\n"
+        "     Whenever public history reveals a clean mechanism across one or more domains, you may emit a complete\n"
+        "     atomic multi-domain group using a shared `compound_group_id` (e.g. one shared `InventOperator` plus\n"
+        "     all affected domain bindings/local exceptions in ONE candidate transaction), competing directly against\n"
+        "     simpler single-domain patches.\n"
+        "   - Selective shared revision: before updating a shared concept, verify from public observables which domains\n"
+        "     genuinely share that mechanism, which domains require a local exception fork (`Specialize`), and which\n"
+        "     unrelated domains must remain untouched. Never merge domains whose public evidence disagrees.\n"
+        "   - Historical re-emergence & drift: inspect `u4_archived_living_tree_nodes` for previously superseded laws that\n"
+        "     may re-emerge. Both piecewise threshold/hinge terms via `maximum(...)`/`minimum(...)` and explicit dependence\n"
+        "     on observed context/time variables (or `proposed_guard` windows) are allowed whenever supported by public data.\n"
+    )
+    return base + txt + "\nReturn valid JSON matching the output schema."
+
+
 def _build_proposer_system_instructions(
     max_patches: int,
     *,
     allow_concept_invention: bool = False,
     dialectical_context: bool = False,
     generation_context: bool = False,
+    u4_empowered_context: bool = False,
 ) -> str:
+    if u4_empowered_context:
+        return _build_u4_empowered_instructions(max_patches, allow_concept_invention=allow_concept_invention)
     if generation_context:
         return _build_u3_generation_instructions(max_patches, allow_concept_invention=allow_concept_invention)
     if dialectical_context:
@@ -1561,13 +1612,15 @@ class IsolatedGPTTheoryProposer:
         allow_concept_invention: bool = False,
         dialectical_context: bool = False,
         generation_context: bool = False,
+        u4_empowered_context: bool = False,
     ) -> None:
         self.mode = "mock" if mode is _DEFAULT_MODE and mock_response_fn is not None else str(mode)
         if self.mode not in {"live", "mock"} or (self.mode == "mock") != (mock_response_fn is not None):
             raise ValueError("Select live mode without a mock or mock mode with mock_response_fn")
         self.arm = str(arm)
         self.allow_concept_invention = bool(allow_concept_invention)
-        self.generation_context = bool(generation_context)
+        self.u4_empowered_context = bool(u4_empowered_context)
+        self.generation_context = bool(generation_context) or self.u4_empowered_context
         self.dialectical_context = bool(dialectical_context) or self.generation_context
         default_ops = allowed_operations_for_engine_arm(self.arm)
         if self.allow_concept_invention and self.arm == "FullHegel" and "InventOperator" not in default_ops:
@@ -1632,6 +1685,8 @@ class IsolatedGPTTheoryProposer:
             self.replay_callback_id += ":u24_dialectical_context=1"
         if self.generation_context:
             self.replay_callback_id += ":u3_generation_context=1"
+        if self.u4_empowered_context:
+            self.replay_callback_id += ":u4_empowered_context=1"
         self.replay_identity = self.replay_callback_id
 
     @staticmethod
@@ -1690,6 +1745,7 @@ class IsolatedGPTTheoryProposer:
             allowed_operations=self.allowed_operations, max_patches=self.max_patches,
             allow_concept_invention=self.allow_concept_invention,
             dialectical_context=self.dialectical_context, generation_context=self.generation_context,
+            u4_empowered_context=self.u4_empowered_context,
         )
         output_schema = build_patch_output_json_schema(
             self.allowed_operations, allow_concept_invention=self.allow_concept_invention,
@@ -1698,6 +1754,7 @@ class IsolatedGPTTheoryProposer:
         instructions_txt = _build_proposer_system_instructions(
             self.max_patches, allow_concept_invention=self.allow_concept_invention,
             dialectical_context=self.dialectical_context, generation_context=self.generation_context,
+            u4_empowered_context=self.u4_empowered_context,
         )
         ctx_json = json.dumps(public_context, indent=2, sort_keys=True, ensure_ascii=False)
         schema_json = json.dumps(output_schema, indent=2, sort_keys=True, ensure_ascii=False)

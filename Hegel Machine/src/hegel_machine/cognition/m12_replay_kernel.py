@@ -119,6 +119,15 @@ U3_V4_OPTIONAL_KEYS: frozenset[str] = frozenset(
     }
 )
 
+U4_V4_OPTIONAL_KEYS: frozenset[str] = frozenset(
+    {
+        "u4_empowered_mode",
+        "u4_zero_call_closure_enabled",
+        "u4_direct_full_theory_enabled",
+        "u4_partial_pooling_enabled",
+    }
+)
+
 # Module-private host capability registry (`P1-04`): maps exact function object -> `(weakref(engine), owner_kind)`.
 # Arbitrary/copied `_m12_registered_override_id` attributes on user callables are NEVER trusted!
 _HOST_REGISTERED_OVERRIDES: "weakref.WeakKeyDictionary[Any, tuple[weakref.ReferenceType[Any], str]]" = (
@@ -201,6 +210,7 @@ ALLOWED_INPUT_CONFIG_KEYS: frozenset[str] = (
     REQUIRED_V4_CONFIG_KEYS
     | U2_4_V4_OPTIONAL_KEYS
     | U3_V4_OPTIONAL_KEYS
+    | U4_V4_OPTIONAL_KEYS
     | frozenset(
         {
             "unsupported_config_reason",
@@ -1061,6 +1071,9 @@ def is_complete_v4_replay_config(cfg: Any) -> bool:
         ns = cfg.get("public_noise_scale_ratio")
         if not isinstance(ns, (int, float)) or isinstance(ns, bool) or not math.isfinite(float(ns)) or float(ns) <= 0.0:
             return False
+    for u4_k in U4_V4_OPTIONAL_KEYS:
+        if u4_k in cfg and not isinstance(cfg.get(u4_k), bool):
+            return False
     pg_ok, _, _, _ = _canonicalize_policy_guided_config(
         cfg.get("policy_guided_enabled"),
         cfg.get("policy_guided_config"),
@@ -1471,6 +1484,10 @@ def extract_engine_replay_config(
         "concept_proposal_mode",
         "retrospective_relifting_enabled",
         "public_noise_scale_ratio",
+        "u4_empowered_mode",
+        "u4_zero_call_closure_enabled",
+        "u4_direct_full_theory_enabled",
+        "u4_partial_pooling_enabled",
         "_propose_invent_operator",
         "_propose_concept_lift",
         "_propose_concept_instantiate",
@@ -1582,7 +1599,16 @@ def extract_engine_replay_config(
         or retro_val != DEFAULT_RETROSPECTIVE_RELIFTING_ENABLED
         or abs(float(ns_val) - DEFAULT_PUBLIC_NOISE_SCALE_RATIO) > 1e-12
     )
-    use_v4 = u1_invalid or has_u3_nondefault or _has_nondefault_u1_values(
+    u4_bools: dict[str, bool] = {}
+    for u4_k in sorted(U4_V4_OPTIONAL_KEYS):
+        raw_u4 = eng_exported.get(u4_k, getattr(engine, u4_k, False))
+        if not isinstance(raw_u4, bool):
+            reasons.append(f"invalid_{u4_k}")
+            u1_invalid = True
+        elif raw_u4:
+            u4_bools[u4_k] = True
+    has_u4_nondefault = bool(u4_bools)
+    use_v4 = u1_invalid or has_u3_nondefault or has_u4_nondefault or _has_nondefault_u1_values(
         epistemic_scoring_mode=scoring_val,
         dof_penalty_gamma=gamma_val,
         active_disambiguation_mode=disamb_val,
@@ -1660,6 +1686,8 @@ def extract_engine_replay_config(
                     **u3_hier_caps,
                 }
             )
+        if has_u4_nondefault:
+            base_cfg.update(u4_bools)
     return base_cfg
 
 
@@ -1851,7 +1879,7 @@ def normalize_replay_execution_config(
 
     explicit_schema = raw_config.get("config_schema_version", raw_config.get("schema_version"))
     has_any_u1_keys = bool(
-        set(raw_config.keys()) & (U1_V4_EXTENSION_KEYS | U2_4_V4_OPTIONAL_KEYS | U3_V4_OPTIONAL_KEYS)
+        set(raw_config.keys()) & (U1_V4_EXTENSION_KEYS | U2_4_V4_OPTIONAL_KEYS | U3_V4_OPTIONAL_KEYS | U4_V4_OPTIONAL_KEYS)
     )
     target_v4 = (explicit_schema == REPLAY_CONFIG_SCHEMA_VERSION_V4) or (
         explicit_schema is None and has_any_u1_keys
@@ -2103,11 +2131,22 @@ def normalize_replay_execution_config(
         if u3_nondefault and not u3_str_fields["parameter_gauge_version"]:
             u3_str_fields["parameter_gauge_version"] = PARAMETER_GAUGE_VERSION
 
-        # If caller supplied unversioned dict whose U1/U2/U3 keys are ALL default, canonicalize cleanly to v3 unless v4 was explicit!
+        u4_norm_bools: dict[str, bool] = {}
+        for u4_k in sorted(U4_V4_OPTIONAL_KEYS):
+            if u4_k in raw_config:
+                raw_u4v = raw_config.get(u4_k)
+                if not isinstance(raw_u4v, bool):
+                    reasons.append(f"invalid_{u4_k}")
+                elif raw_u4v:
+                    u4_norm_bools[u4_k] = True
+        u4_nondefault = bool(u4_norm_bools)
+
+        # If caller supplied unversioned dict whose U1/U2/U3/U4 keys are ALL default, canonicalize cleanly to v3 unless v4 was explicit!
         if (
             explicit_schema is None
             and len(reasons) == 0
             and not u3_nondefault
+            and not u4_nondefault
             and not _has_nondefault_u1_values(
                 epistemic_scoring_mode=sc,
                 dof_penalty_gamma=gm_val,
@@ -2160,6 +2199,8 @@ def normalize_replay_execution_config(
                         **u3_hier_norm,
                     }
                 )
+            if u4_nondefault:
+                u1_dict.update(u4_norm_bools)
 
     dedup_reasons = list(dict.fromkeys(r for r in reasons if r))
     supported = len(dedup_reasons) == 0
@@ -2302,7 +2343,7 @@ def compute_replay_config_digest(
         for k in sorted(key_set)
     }
     if norm.get("config_schema_version") == REPLAY_CONFIG_SCHEMA_VERSION_V4:
-        for opt_k in sorted(U2_4_V4_OPTIONAL_KEYS | U3_V4_OPTIONAL_KEYS):
+        for opt_k in sorted(U2_4_V4_OPTIONAL_KEYS | U3_V4_OPTIONAL_KEYS | U4_V4_OPTIONAL_KEYS):
             if opt_k in norm:
                 hash_payload[opt_k] = norm[opt_k]
     if not norm["config_supported_for_exact_replay"]:
