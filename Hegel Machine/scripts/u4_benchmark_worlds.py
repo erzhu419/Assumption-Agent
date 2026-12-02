@@ -8,10 +8,10 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 import hashlib
 import json
+from fractions import Fraction
 import math
 from pathlib import Path
-import re
-import sys
+import re, sys
 from typing import Any
 
 import numpy as np
@@ -21,12 +21,7 @@ _SRC_DIR = _REPO_ROOT / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from hegel_machine.cognition.m11_contracts import (  # noqa: E402
-    FORBIDDEN_OBSERVATION_KEYS,
-    EvaluationProbe,
-    WorldObservation,
-    canonical_json_hash,
-)
+from hegel_machine.cognition.m11_contracts import FORBIDDEN_OBSERVATION_KEYS, EvaluationProbe, WorldObservation, canonical_json_hash  # noqa: E402
 # --- 0. Constants, Scale Presets, & Disjoint Seed Namespaces ---
 
 U4_NESTED_CAL_SIZES: tuple[int, ...] = (2, 3, 4, 8, 16)
@@ -62,7 +57,6 @@ U4_CANARY_FORBIDDEN_STRINGS: tuple[str, ...] = (
 )
 _CALIBRATION_STEP_BASE: int = 90_000
 _BPE_TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|\d{1,3}|[^\sA-Za-z0-9_]")
-
 # --- 1. Deterministic Noise & Private Latent Physics Engine ---
 
 def _box_muller_noise(
@@ -70,8 +64,7 @@ def _box_muller_noise(
     is_interventional: bool, intervened_var: str | None, noise_std: float,
 ) -> float:
     """Stateless Gaussian noise keyed on `slot_noise_key` (invariant under domain-ID permutation `Z03`)."""
-    if noise_std <= 0.0:
-        return 0.0
+    if noise_std <= 0.0: return 0.0
     payload = json.dumps(
         {"seed": int(seed), "slot": str(slot_noise_key), "idx": int(row_idx), "row": [round(float(v), 8) for v in row], "int": bool(is_interventional), "ivar": intervened_var},
         sort_keys=True, separators=(",", ":"),
@@ -93,14 +86,11 @@ def _symmetric_diag_grid(rng: np.random.Generator, n: int, bound: float = 0.92) 
 @dataclass(frozen=True)
 class U4LatentMechanism:
     """Picklable latent physics evaluator (strictly private; NEVER exposed in public observations)."""
-
     variant: int  # 0: rational saturation core; 1: tanh saturation core
     base_params: dict[str, float]
-
     def base_curve(self, u: np.ndarray) -> np.ndarray:
         a, b = float(self.base_params["a"]), float(self.base_params["b"])
         return (a * u) / (1.0 + b * u) if self.variant == 0 else a * np.tanh(b * u)
-
     def evaluate_domain(self, dom_spec: dict[str, Any], x_arr: np.ndarray) -> np.ndarray:
         x = np.asarray(x_arr, dtype=float)
         kind = str(dom_spec["kind"])
@@ -130,12 +120,10 @@ class U4LatentMechanism:
             drifted = ((float(self.base_params["a"]) + float(dom_spec["alpha_drift"]) * ctx_t) * u) / (1.0 + float(self.base_params["b"]) * u)
             return amp * (drifted + (float(dom_spec.get("m0", 0.55)) + float(dom_spec["beta_drift"]) * ctx_t) * z) + offset
         raise ValueError(f"Unknown latent domain mechanism kind: {kind!r}")
-
 # --- 2. Budget-Clean Public Measurement Oracle (`U4ActiveQueryOracle`) ---
 
 class U4ActiveQueryOracle:
     """Budget-clean public measurement oracle strictly inside allowed public coordinate bounds."""
-
     def __init__(
         self, *, lineage_id: str, seed: int, mechanism: U4LatentMechanism, domain_entries: dict[str, dict[str, Any]],
         scope_tag: str = "explore", enforce_causal_reveal: bool = False, max_calls: int | None = None, max_total_rows: int | None = None, max_points_per_call: int | None = None,
@@ -152,28 +140,23 @@ class U4ActiveQueryOracle:
         self._receipts: list[dict[str, Any]] = []
         self.replay_callback_id = f"u4_active_query_oracle:{self.scope_tag}:{self.lineage_id}:{self.seed}"
         self.replay_identity = self.replay_callback_id
-
     def reveal_domain(self, domain: str, max_ctx_t: float | None = None) -> None:
         if "ctx_t" in self._domains[domain]["feature_names"]:
             if max_ctx_t is None or not math.isfinite(max_ctx_t):
                 raise ValueError("A temporal domain requires a finite observed ctx_t")
             max_ctx_t = max(max_ctx_t, self.revealed_domains.get(domain, -math.inf))
         self.revealed_domains[domain] = max_ctx_t
-
     def reveal_observation(self, obs: WorldObservation) -> None:
         idx = obs.feature_names.index("ctx_t") if "ctx_t" in obs.feature_names else None
         self.reveal_domain(obs.domain, max(row[idx] for row in obs.x_rows) if idx is not None else None)
-
     def allowed_domains(self) -> tuple[str, ...]:
         return tuple(sorted(self.revealed_domains if self.enforce_causal_reveal else self._domains))
-
     def allowed_bounds(self, domain: str) -> tuple[tuple[float, float], ...]:
         if domain not in self.allowed_domains():
             raise KeyError(f"Domain {domain!r} is not registered in {self.scope_tag} oracle")
         entry = self._domains[domain]
         return tuple((lo, min(hi, self.revealed_domains[domain]) if self.enforce_causal_reveal and f == "ctx_t" else hi)
                      for f, (lo, hi) in zip(entry["feature_names"], entry["bounds"]))
-
     def public_spec(self) -> dict[str, Any]:
         return {
             "lineage_id": self.lineage_id, "scope_tag": self.scope_tag, "allowed_domains": list(self.allowed_domains()),
@@ -181,10 +164,8 @@ class U4ActiveQueryOracle:
             "allowed_bounds_by_domain": {d: [[float(lo), float(hi)] for lo, hi in self.allowed_bounds(d)] for d in self.allowed_domains()},
             "max_calls": self.max_calls, "max_total_rows": self.max_total_rows, "max_points_per_call": self.max_points_per_call,
         }
-
     def usage_summary(self) -> dict[str, Any]:
         return {"calls_used": int(self.calls_used), "rows_used": int(self.rows_used), "max_calls": self.max_calls, "max_total_rows": self.max_total_rows, "receipts": deepcopy(self._receipts)}
-
     def clone_budget_clean(self, *, causal_reveal: bool = False, max_calls: int | None = None, max_total_rows: int | None = None, max_points_per_call: int | None = None) -> "U4ActiveQueryOracle":
         return U4ActiveQueryOracle(
             lineage_id=self.lineage_id, seed=self.seed, mechanism=self._mechanism, domain_entries=self._domains, scope_tag=self.scope_tag, enforce_causal_reveal=causal_reveal or self.enforce_causal_reveal,
@@ -192,7 +173,6 @@ class U4ActiveQueryOracle:
             max_total_rows=self.max_total_rows if max_total_rows is None else max_total_rows,
             max_points_per_call=self.max_points_per_call if max_points_per_call is None else max_points_per_call,
         )
-
     def __call__(
         self, domain: str, feature_names: tuple[str, ...], rows: list[tuple[float, ...]],
         is_interventional: bool = False, intervened_var: str | None = None,
@@ -214,7 +194,6 @@ class U4ActiveQueryOracle:
             raise RuntimeError(f"Active query row budget exhausted ({self.rows_used + n_rows}/{self.max_total_rows})")
         if is_interventional and intervened_var is not None and intervened_var not in expected_features:
             raise ValueError(f"Invalid intervened_var {intervened_var!r} for {domain!r}")
-
         bounds = self.allowed_bounds(domain)
         clean_rows: list[tuple[float, ...]] = []
         for r_idx, raw_row in enumerate(rows):
@@ -227,7 +206,6 @@ class U4ActiveQueryOracle:
                 if val < float(lo) - 1e-9 or val > float(hi) + 1e-9:
                     raise ValueError(f"Coordinate {expected_features[c_idx]}={val} outside bounds [{lo}, {hi}] on {domain!r}")
             clean_rows.append(vals)
-
         x_arr = np.asarray(clean_rows, dtype=float).reshape(n_rows, len(expected_features))
         y_clean = self._mechanism.evaluate_domain(entry["dom_spec"], x_arr)
         sigma, slot_key = float(entry["noise_std"]), str(entry["slot_noise_key"])
@@ -239,7 +217,6 @@ class U4ActiveQueryOracle:
         self.rows_used += n_rows
         self._receipts.append({"call_index": self.calls_used - 1, "domain": domain, "n_rows": n_rows, "is_interventional": bool(is_interventional)})
         return noisy
-
 # --- 3. Public & Private Lineage Contracts ---
 
 @dataclass(frozen=True)
@@ -285,27 +262,25 @@ class U4LineageSpec:
     oracle: U4ActiveQueryOracle
     calibration_oracle: U4ActiveQueryOracle
     private_truth: U4PrivateTruth = field(repr=False)
-
     def public_observations(self, upto_episode: int | None = None) -> tuple[WorldObservation, ...]:
         eps = self.episodes if upto_episode is None else self.episodes[: int(upto_episode) + 1]
         return tuple(obs for ep in eps for obs in ep.observations)
-
     def online_oracle(self, max_calls: int, points: int, upto_episode: int = -1) -> U4ActiveQueryOracle:
         oracle = self.oracle.clone_budget_clean(causal_reveal=True, max_calls=max_calls, max_total_rows=max_calls * points, max_points_per_call=points)
         for obs in self.public_observations(upto_episode):
             oracle.reveal_observation(obs)
         return oracle
-
     def generation_episodes(self, generation_index: int) -> tuple[U4EpisodeSpec, ...]:
         return tuple(ep for ep in self.episodes if ep.generation_index == int(generation_index))
-
     def public_prefix_digest(self, upto_episode: int | None = None) -> str:
         return public_prefix_digest(self, upto_episode=upto_episode)
-
+    def scoring_truth_digest(self) -> str:
+        groups = [probes for ep in self.episodes for probes in (ep.eval_probes, ep.retention_probes)]
+        groups.extend([self.terminal_probes, *(t.probes for t in self.nested_calibration_tasks)])
+        return canonical_json_hash([[vars(p) for p in group] for group in groups], length=64)
     def public_metadata(self) -> dict[str, Any]:
         obs = self.public_observations()
         return {"lineage_id": self.lineage_id, "suite": self.suite, "scale": self.scale, "generations": int(self.generations), "n_episodes": len(self.episodes), "public_domains": sorted({o.domain for o in obs}), "public_prefix_digest": public_prefix_digest(obs), "serialized_tokens": estimate_serialized_prefix_tokens(obs)}
-
 # --- 4. Token Estimation, Prefix Digest, & Zero-Leakage Auditing ---
 
 def _extract_observations(spec_or_obs: U4LineageSpec | Iterable[WorldObservation], *, upto_episode: int | None = None) -> tuple[WorldObservation, ...]:
@@ -383,7 +358,6 @@ def assert_u4_zero_leakage(spec: U4LineageSpec) -> None:
         for fk in (*FORBIDDEN_OBSERVATION_KEYS, *U4_CANARY_FORBIDDEN_STRINGS):
             if fk.lower() in low:
                 raise AssertionError(f"Zero-leakage violation in {name}: leaked {fk!r}")
-
 # --- 5. Lineage Builder (4 Regimes, Archetypes P1-P4, Multi-Scale Presets) ---
 
 def _make_obs(evidence_id: str, step_index: int, domain: str, feature_names: tuple[str, ...], x_arr: np.ndarray, y_arr: np.ndarray, tolerance: float) -> WorldObservation:
@@ -411,7 +385,6 @@ def _make_domain_spec(
     a_val = 1.0 if ref_gauge else round(float(rng.choice([-1.0, 1.0]) * rng.uniform(0.92, 1.38)), 4)
     c_val = 0.0 if ref_gauge else round(float(rng.choice([-0.25, 0.0, 0.25])), 4)
     bounds_2d = ((-1.25, 1.25), (0.02, 6.20)) if permuted_roles else ((0.02, 6.20), (-1.25, 1.25))
-
     if role in {"family_a_relift", "family_a_sentinel", "family_a_shared", "sparse_good_prior", "wormhole_scaled_permuted"}:
         return ("x0", "x1"), {"kind": "fam_a", "drv": drv, "diag": diag, "s": s_val, "A": a_val, "c": c_val}, bounds_2d
     if role == "family_b_control":
@@ -458,7 +431,6 @@ def _build_episode_plan(rng: np.random.Generator, scale: str, archetype: str) ->
         ]
         sent_ep = next(i for i, item in enumerate(plan) if item[1] == "shared_counterexample")
         return plan, sent_ep // 4, sent_ep
-
     sentinel_gen = int(rng.choice([2, 3]))
     other_mid = 3 if sentinel_gen == 2 else 2
     shuf = lambda items: [items[int(i)] for i in rng.permutation(len(items))]
@@ -475,13 +447,11 @@ def _build_episode_plan(rng: np.random.Generator, scale: str, archetype: str) ->
         "P3": [("d_extra_1", "sparse_bad_prior", {"n_cal": 3}), ("d_sp_good", "exact_revisit", {}), ("d_worm", "exact_revisit", {}), ("d_novel", "exact_revisit", {})],
         "P4": [("d_extra_0", "scaled_permuted_wormhole", {}), ("d_extra_1", "superseded_reemergence", {}), ("d_sent", "exact_revisit", {}), ("d_reemerge", "exact_revisit", {})],
     }[archetype])
-
     plan_24 = [ep for block in gen_blocks for ep in block]
     sentinel_ep_idx = next(i for i, item in enumerate(plan_24) if item[1] == "shared_counterexample")
     target_eps = U4_SCALE_PRESETS[scale]["n_episodes"]
     if target_eps == 24:
         return plan_24, sentinel_gen, sentinel_ep_idx
-
     n_scale_doms = U4_SCALE_PRESETS[scale]["n_domains"]
     cycle_modes = ("exact_revisit", "scaled_permuted_wormhole", "sparse_good_prior", "sparse_bad_prior", "local_exception", "superseded_reemergence", "temporal_drift_step", "revealed_regime_refinement")
     extended = list(plan_24)
@@ -535,7 +505,6 @@ def build_u4_lineage(
     suite_cfg = U4_SUITE_CONFIGS[suite]
     if index < 0 or index >= int(suite_cfg["max_n"]):
         raise ValueError(f"Index {index} out of range [0, {int(suite_cfg['max_n']) - 1}] for suite {suite!r}")
-
     preset = U4_SCALE_PRESETS[scale]
     n_episodes, generations, n_stream_domains = int(preset["n_episodes"]), int(preset["generations"]), int(preset["n_domains"])
     eps_per_gen = n_episodes // generations
@@ -546,12 +515,10 @@ def build_u4_lineage(
     chosen_archetype = archetype if archetype is not None else U4_PILOT_ARCHETYPES[index % 4]
     if chosen_archetype not in U4_PILOT_ARCHETYPES:
         raise ValueError(f"Unknown archetype {chosen_archetype!r}")
-
     rng = np.random.default_rng(seed)
     mechanism = _sample_base_mechanism(rng, chosen_archetype)
     shuffled_ids = [f"d_{int(i):02d}" for i in rng.permutation(n_stream_domains + 4)]
     stream_dom_ids, cal_dom_ids = shuffled_ids[:n_stream_domains], shuffled_ids[n_stream_domains:]
-
     core_slots = [
         ("d_relift", "family_a_relift", False, False), ("d_sent", "family_a_sentinel", True, False),
         ("d_b0", "family_b_control", False, False), ("d_drift", "temporal_drift", False, False),
@@ -572,7 +539,6 @@ def build_u4_lineage(
     for ext_i in range(max(0, n_stream_domains - len(all_slot_defs))):
         r_name = scale_cycle[ext_i % len(scale_cycle)]
         all_slot_defs.append((f"d_scale_{ext_i:02d}", r_name, False, r_name == "wormhole_scaled_permuted"))
-
     slot_to_dom, domain_roles, domain_specs, oracle_entries = {}, {}, {}, {}
     base_sigma, sparse_sigma = (0.015, 0.022) if chosen_archetype == "P4" else (0.020, 0.030)
     for idx_s, (slot_key, role_name, is_ref, is_perm) in enumerate(all_slot_defs):
@@ -582,20 +548,17 @@ def build_u4_lineage(
         slot_to_dom[slot_key], domain_roles[dom_id] = dom_id, role_name
         domain_specs[dom_id] = {"feature_names": fnames, "dom_spec": d_spec, "bounds": bounds, "noise_std": sig}
         oracle_entries[dom_id] = {"feature_names": fnames, "dom_spec": d_spec, "bounds": bounds, "noise_std": sig, "slot_noise_key": f"stream_slot_{idx_s:02d}"}
-
     plan, sentinel_gen, sentinel_ep_idx = _build_episode_plan(rng, scale, chosen_archetype)
     episodes: list[U4EpisodeSpec] = []
     episode_regimes: list[str] = []
     visited_domains: list[tuple[str, tuple[float, float] | None]] = []
     probe_rng = np.random.default_rng(seed + 300_007)
-
     for ep_idx, (slot_key, ep_mode, ep_cfg) in enumerate(plan):
         gen_idx = min(ep_idx // eps_per_gen, generations - 1)
         dom_id = slot_to_dom[slot_key]
         info = domain_specs[dom_id]
         fnames, d_spec, sig = info["feature_names"], info["dom_spec"], float(info["noise_std"])
         slot_noise_key = oracle_entries[dom_id]["slot_noise_key"]
-
         ctx_win, zero_diag = None, False
         if ep_mode in {"low_identifiable", "family_b_low", "scaled_permuted_wormhole"}:
             n_rows, u_lo, u_hi = 18, 0.10, 1.15
@@ -619,13 +582,11 @@ def build_u4_lineage(
         else:
             seen_high = ep_idx >= sentinel_ep_idx and domain_roles[dom_id] in {"family_a_sentinel", "superseded_reemergence", "sparse_good_prior"}
             n_rows, u_lo, u_hi = 12, 0.14, (4.10 if seen_high else 1.28)
-
         x_obs = _sample_x_matrix(rng, d_spec, n_rows=n_rows, u_lo=u_lo, u_hi=u_hi, zero_diag=zero_diag, ctx_bounds=ctx_win)
         y_clean = mechanism.evaluate_domain(d_spec, x_obs)
         y_obs = np.array([y_clean[r] + _box_muller_noise(seed, f"{slot_noise_key}_ep{ep_idx:03d}", r, tuple(x_obs[r]), False, None, sig) for r in range(n_rows)], dtype=float)
         tol = round(max(3.75 * sig, 0.075), 4)
         obs = _make_obs(f"{lineage_id}_ep_{ep_idx:03d}_obs_00", ep_idx, dom_id, fnames, x_obs, y_obs, tol)
-
         pr_u_hi = 4.45 if (ep_idx >= sentinel_ep_idx and domain_roles[dom_id].startswith("family_a")) or u_hi > 2.0 else 1.35
         x_pr = _sample_x_matrix(probe_rng, d_spec, n_rows=12, u_lo=0.20, u_hi=pr_u_hi, ctx_bounds=ctx_win)
         eval_probes = [_make_eval_probe(f"{lineage_id}_ep_{ep_idx:03d}_pr_00", "transition_ood" if pr_u_hi > 2.0 else "limiting_case", dom_id, fnames, x_pr, mechanism.evaluate_domain(d_spec, x_pr), round(tol + 0.020, 4), ep_idx)]
@@ -637,19 +598,16 @@ def build_u4_lineage(
                     x_sib = _sample_x_matrix(probe_rng, sib_info["dom_spec"], n_rows=12, u_lo=2.20, u_hi=4.50)
                     eval_probes.append(_make_eval_probe(f"{lineage_id}_ep_{ep_idx:03d}_pr_{sib_idx:02d}", "transition_ood", prev_dom, sib_info["feature_names"], x_sib, mechanism.evaluate_domain(sib_info["dom_spec"], x_sib), round(tol + 0.025, 4), ep_idx))
                     sib_idx += 1
-
         retention_probes: list[EvaluationProbe] = []
         if visited_domains and ((ep_idx + 1) % 2 == 0 or (ep_idx + 1) % eps_per_gen == 0):
             for h_i, (h_dom, h_ctx) in enumerate(visited_domains[-min(len(visited_domains), 4) :]):
                 h_info = domain_specs[h_dom]
                 x_ret = _sample_x_matrix(probe_rng, h_info["dom_spec"], n_rows=10, u_lo=0.15, u_hi=1.25, ctx_bounds=h_ctx)
                 retention_probes.append(_make_eval_probe(f"{lineage_id}_ep_{ep_idx:03d}_ret_{h_i:02d}", "limiting_case", h_dom, h_info["feature_names"], x_ret, mechanism.evaluate_domain(h_info["dom_spec"], x_ret), round(max(3.75 * float(h_info["noise_std"]), 0.075) + 0.020, 4), ep_idx))
-
         if not any(d == dom_id and c == ctx_win for d, c in visited_domains):
             visited_domains.append((dom_id, ctx_win))
         episodes.append(U4EpisodeSpec(ep_idx, gen_idx, (obs,), tuple(eval_probes), tuple(retention_probes)))
         episode_regimes.append(ep_mode)
-
     terminal_probes: list[EvaluationProbe] = []
     revealed_b = {ep.observations[-1].domain for ep, regime in zip(episodes, episode_regimes) if regime == "revealed_regime_family_b"}
     high_term_roles = {"family_a_shared", "family_a_relift", "family_a_sentinel"}
@@ -664,14 +622,12 @@ def build_u4_lineage(
             u_lo_t, u_hi_t = 0.20, 3.80
         x_term = _sample_x_matrix(probe_rng, t_info["dom_spec"], n_rows=16, u_lo=u_lo_t, u_hi=u_hi_t, ctx_bounds=ctx_b)
         terminal_probes.append(_make_eval_probe(f"{lineage_id}_term_pr_{t_idx:02d}", "transition_ood" if u_lo_t > 1.5 else ("limiting_case" if role == "family_b_control" else "cross_domain_transfer"), dom_id, t_info["feature_names"], x_term, mechanism.evaluate_domain(t_info["dom_spec"], x_term), round(max(3.75 * float(t_info["noise_std"]), 0.075) + 0.025, 4), n_episodes - 1))
-
     nested_tasks, cal_oracle, nested_roles = _build_nested_calibration_tasks(lineage_id, seed, mechanism, cal_dom_ids, sparse_sigma)
     stream_oracle = U4ActiveQueryOracle(lineage_id=lineage_id, seed=seed, mechanism=mechanism, domain_entries=oracle_entries, scope_tag="explore")
     priv = U4PrivateTruth(chosen_archetype, mechanism.variant, deepcopy(mechanism.base_params), sentinel_gen, sentinel_ep_idx, domain_roles, deepcopy(domain_specs), tuple(episode_regimes), nested_roles)
     spec = U4LineageSpec(lineage_id, suite, scale, seed, generations, tuple(episodes), nested_tasks, tuple(terminal_probes), stream_oracle, cal_oracle, priv)
     assert_u4_zero_leakage(spec)
     return spec
-
 # --- 6. Pre-Registered Suites & Invariance Helpers (`Z02`, `Z03`, `Z09`) ---
 
 def build_u4_pilot_suite(scale: str = "medium") -> list[U4LineageSpec]:
@@ -711,7 +667,6 @@ def build_identical_prefix_twin_worlds(seed: int = 20400100) -> tuple[U4LineageS
     lid = f"u4twin_{int(seed)}"
     base = build_u4_lineage("twin", 0, scale="small", archetype="P2", seed_override=int(seed), lineage_id_override=lid)
     target_dom = next(d for d, r in base.private_truth.domain_roles.items() if r == "underdetermined")
-
     def _branch_copy(branch_tag: str, kind_name: str) -> U4LineageSpec:
         mech = U4LatentMechanism(base.private_truth.variant, deepcopy(base.private_truth.base_params))
         dom_specs = deepcopy(base.private_truth.domain_specs)
@@ -719,32 +674,27 @@ def build_identical_prefix_twin_worlds(seed: int = 20400100) -> tuple[U4LineageS
         oracle_entries = deepcopy(base.oracle._domains)
         oracle_entries[target_dom]["dom_spec"]["kind"] = kind_name
         new_oracle = U4ActiveQueryOracle(lineage_id=base.lineage_id, seed=base.seed, mechanism=mech, domain_entries=oracle_entries, scope_tag="explore")
-
         def _retarget_pr(p: EvaluationProbe) -> EvaluationProbe:
             if p.domain != target_dom:
                 return p
             vals = mech.evaluate_domain(dom_specs[target_dom]["dom_spec"], np.asarray(p.x_rows, dtype=float))
             return replace(p, y_values=tuple(round(float(v), 8) for v in vals))
-
         updated_eps = tuple(replace(ep, eval_probes=tuple(_retarget_pr(p) for p in ep.eval_probes), retention_probes=tuple(_retarget_pr(p) for p in ep.retention_probes)) for ep in base.episodes)
         x_hi = _sample_x_matrix(np.random.default_rng(int(seed) + 999_111), dom_specs[target_dom]["dom_spec"], n_rows=16, u_lo=2.40, u_hi=4.80)
         twin_pr = _make_eval_probe(f"{base.lineage_id}_twin_hi_pr", "transition_ood", target_dom, dom_specs[target_dom]["feature_names"], x_hi, mech.evaluate_domain(dom_specs[target_dom]["dom_spec"], x_hi), 0.095, len(base.episodes) - 1)
         new_terms = tuple(p for p in base.terminal_probes if p.domain != target_dom) + (twin_pr,)
         new_priv = replace(deepcopy(base.private_truth), domain_specs=dom_specs, twin_branch=branch_tag)
         return replace(base, episodes=updated_eps, terminal_probes=new_terms, oracle=new_oracle, calibration_oracle=base.calibration_oracle.clone_budget_clean(), private_truth=new_priv)
-
     return _branch_copy("A", "fam_a"), _branch_copy("B", "fam_b")
 
 def permute_lineage_domain_ids(spec: U4LineageSpec, perm_seed: int) -> U4LineageSpec:
     """`Z03`: Deterministic non-identity domain-ID permutation preserving 100% numeric isomorphism."""
     rng = np.random.default_rng(int(perm_seed))
-
     def _perm_map(items: list[str]) -> dict[str, str]:
         if len(items) < 2:
             return {x: x for x in items}
         perm = [items[int(i)] for i in rng.permutation(len(items))]
         return dict(zip(items, items[1:] + items[:1] if perm == items else perm))
-
     dom_map = {**_perm_map(sorted(spec.oracle.allowed_domains())), **_perm_map(sorted(spec.calibration_oracle.allowed_domains()))}
     ro = lambda o: replace(o, domain=dom_map[o.domain])
     rp = lambda p: replace(p, domain=dom_map[p.domain])
@@ -779,12 +729,11 @@ def mutate_u4_private_truth(spec: U4LineageSpec, scale: float = 3.0, *, cutoff_e
     new_oracle = U4ActiveQueryOracle(lineage_id=spec.lineage_id, seed=spec.oracle.seed, mechanism=spec.oracle._mechanism, domain_entries=oracle_entries, scope_tag=spec.oracle.scope_tag, max_calls=spec.oracle.max_calls, max_total_rows=spec.oracle.max_total_rows, max_points_per_call=spec.oracle.max_points_per_call)
     new_priv = replace(deepcopy(spec.private_truth), mutated_scale=sc, base_params={k: round(float(v) * sc, 6) for k, v in spec.private_truth.base_params.items()})
     return replace(spec, episodes=tuple(new_eps), nested_calibration_tasks=new_nested, terminal_probes=tuple(mp(p) for p in spec.terminal_probes), oracle=new_oracle, calibration_oracle=spec.calibration_oracle.clone_budget_clean(), private_truth=new_priv)
-
 # --- 7. Deterministic Zero-Token Public Identifiability Proof (`Regime 1`) ---
 
-def _best_affine_family_rmse(mechanism: U4LatentMechanism, family_kind: str, x_arr: np.ndarray, y_arr: np.ndarray, *, drv: int, diag: int, low_regime_only: bool = False) -> tuple[float, dict[str, float]]:
+def _best_affine_family_rmse(mechanism: U4LatentMechanism, family_kind: str, x_arr: np.ndarray, y_arr: np.ndarray, *, drv: int, diag: int, low_regime_only: bool = False, scale_points: int = 58) -> tuple[float, dict[str, float]]:
     best_rmse, best_fit = float("inf"), {"s": 1.0, "A": 1.0, "c": 0.0}
-    for s_val in np.linspace(0.75, 1.32, 58):
+    for s_val in np.linspace(0.75, 1.32, scale_points):
         cand: dict[str, Any] = {"kind": family_kind, "drv": drv, "diag": diag, "s": float(s_val), "A": 1.0, "c": 0.0}
         if low_regime_only:
             cand["gamma_override"] = 0.0
@@ -800,37 +749,25 @@ def verify_public_identifiability(spec: U4LineageSpec) -> dict[str, Any]:
     mech = U4LatentMechanism(spec.private_truth.variant, spec.private_truth.base_params)
     roles, d_specs = spec.private_truth.domain_roles, spec.private_truth.domain_specs
     obs_by_dom: dict[str, list[WorldObservation]] = {}
-    for ep in spec.episodes:
-        for o in ep.observations:
-            obs_by_dom.setdefault(o.domain, []).append(o)
-
+    for o in spec.public_observations(): obs_by_dom.setdefault(o.domain, []).append(o)
     fam_a_checks, fam_b_checks, sentinel_checks, exception_checks, undet_checks = {}, {}, {}, {}, {}
+    drift_checks, reemergence_checks = {}, {}
     failures: list[str] = []
     ref_sib = next((d for d, r in sorted(roles.items()) if r in {"family_a_relift", "family_a_shared"} and d in obs_by_dom), None)
-
     for dom_id, role in sorted(roles.items()):
-        if dom_id not in obs_by_dom:
-            continue
+        if dom_id not in obs_by_dom: continue
         dom_obs = obs_by_dom[dom_id]
         x_all = np.vstack([np.asarray(o.x_rows, dtype=float) for o in dom_obs])
         y_all = np.concatenate([np.asarray(o.y_values, dtype=float) for o in dom_obs])
         tol = float(min(o.tolerance for o in dom_obs))
         drv, diag = int(d_specs[dom_id]["dom_spec"].get("drv", 0)), int(d_specs[dom_id]["dom_spec"].get("diag", 1))
-
-        if role in {"family_a_shared", "family_a_relift", "wormhole_scaled_permuted"}:
-            x0, y0 = np.asarray(dom_obs[0].x_rows, dtype=float), np.asarray(dom_obs[0].y_values, dtype=float)
-            rmse_a, _ = _best_affine_family_rmse(mech, "fam_a", x0, y0, drv=drv, diag=diag)
-            rmse_b, _ = _best_affine_family_rmse(mech, "fam_b",x0, y0, drv=drv, diag=diag)
-            fam_a_checks[dom_id] = {"rmse_a": rmse_a, "rmse_b": rmse_b, "tol": tol}
-            if not (rmse_a < tol and rmse_b > 1.75 * tol):
-                failures.append(f"fam_a_not_identifiable:{dom_id}")
-        elif role == "family_b_control":
-            x0, y0 = np.asarray(dom_obs[0].x_rows, dtype=float), np.asarray(dom_obs[0].y_values, dtype=float)
-            rmse_a, _ = _best_affine_family_rmse(mech, "fam_a", x0, y0, drv=drv, diag=diag)
-            rmse_b, _ = _best_affine_family_rmse(mech, "fam_b",x0, y0, drv=drv, diag=diag)
-            fam_b_checks[dom_id] = {"rmse_a": rmse_a, "rmse_b": rmse_b, "tol": tol}
-            if not (rmse_b < tol and rmse_a > 1.75 * tol):
-                failures.append(f"fam_b_not_identifiable:{dom_id}")
+        if role in {"family_a_shared", "family_a_relift", "wormhole_scaled_permuted", "family_b_control"}:
+            x0, y0 = np.asarray(dom_obs[0].x_rows), np.asarray(dom_obs[0].y_values)
+            a, b = (_best_affine_family_rmse(mech, kind, x0, y0, drv=drv, diag=diag)[0] for kind in ("fam_a", "fam_b"))
+            is_b = role == "family_b_control"
+            (fam_b_checks if is_b else fam_a_checks)[dom_id] = {"rmse_a": a, "rmse_b": b, "tol": tol}
+            correct, wrong = (b, a) if is_b else (a, b)
+            if not correct < tol < wrong / 1.75: failures.append(f"{role}_not_identifiable:{dom_id}")
         elif role == "family_a_sentinel":
             rmse_unrev, _ = _best_affine_family_rmse(mech, "fam_a", x_all, y_all, drv=drv, diag=diag, low_regime_only=True)
             rmse_rev_a, _ = _best_affine_family_rmse(mech, "fam_a", x_all, y_all, drv=drv, diag=diag, low_regime_only=False)
@@ -849,6 +786,35 @@ def verify_public_identifiability(spec: U4LineageSpec) -> dict[str, Any]:
             exception_checks[dom_id] = {"rmse_pure_a": rmse_pure_a, "rmse_forked": rmse_forked, "rmse_sibling_corrupted": sib_corrupt_rmse, "tol": tol}
             if not (rmse_forked < tol and rmse_pure_a > 1.8 * tol and sib_corrupt_rmse > 1.8 * tol):
                 failures.append(f"local_exception_weak:{dom_id}")
+        elif role == "temporal_drift":
+            t = x_all[:, dom_obs[0].feature_names.index("ctx_t")]
+            u, z = np.maximum(x_all[:, drv], 0), x_all[:, diag]
+            # For a static law, multiplying by (1+k*u) puts its numerator in span(B).
+            # Normalizing by (1+k*max(u)) gives a convex segment for every k >= 0.
+            base = np.column_stack((np.ones_like(u), u, z, u*z))
+            endpoints = np.column_stack((y_all, y_all*u/max(u.max(), 1e-15)))
+            left, right = (endpoints - base @ np.linalg.lstsq(base, endpoints, rcond=None)[0]).T
+            delta = right - left
+            weight = np.clip(-(left @ delta) / (delta @ delta), 0, 1) if delta.any() else 0
+            static = np.linalg.norm(left + weight * delta) / math.sqrt(len(t))
+            dynamic = math.inf
+            for k in np.linspace(0.5, 2.0, 81):
+                h = u / (1 + k*u)
+                design = np.column_stack((np.ones_like(t), h, z, h*t, z*t))
+                if np.linalg.matrix_rank(design) == 5:
+                    dynamic = min(dynamic, np.linalg.norm(y_all - design @ np.linalg.lstsq(design, y_all, rcond=None)[0]) / math.sqrt(len(t)))
+            drift_checks[dom_id] = {"rmse_static_lower_bound": static, "rmse_drift": dynamic, "tol": tol}
+            if not dynamic < tol < static: failures.append(f"drift_unidentified:{dom_id}")
+        elif role == "superseded_reemergence":
+            scheduled = any(ep.observations[-1].domain == dom_id and regime == role for ep, regime in zip(spec.episodes, spec.private_truth.episode_regimes))
+            archived, _ = _best_affine_family_rmse(mech, "fam_a", x_all, y_all, drv=drv, diag=diag, low_regime_only=True)
+            revised, _ = _best_affine_family_rmse(mech, "fam_a", x_all, y_all, drv=drv, diag=diag, scale_points=257)
+            # Uniform derivative bound over the generated |A| <= 1.38 and all scales in [0.75, 1.32].
+            u, z, p = np.maximum(x_all[:, drv], 0), np.abs(x_all[:, diag]), mech.base_params
+            slope = p["a"] * max(1., p["b"]) + 2*p["gamma_a"]*np.maximum(1.32*u - p["u_c"], 0) + abs(p["m_a"])*z
+            revised -= 1.38 * np.linalg.norm(u*slope) / math.sqrt(len(u)) * (1.32-.75) / 512
+            reemergence_checks[dom_id] = {"scheduled_reemergence": scheduled, "identified": bool(archived < tol < revised), "rmse_archived": archived, "rmse_revised_lower_bound": revised, "tol": tol}
+            if scheduled and not archived < tol < revised: failures.append(f"reemergence_unidentified:{dom_id}")
         elif role == "underdetermined":
             rmse_a, fit_a = _best_affine_family_rmse(mech, "fam_a", x_all, y_all, drv=drv, diag=diag)
             rmse_b, fit_b = _best_affine_family_rmse(mech, "fam_b",x_all, y_all, drv=drv, diag=diag)
@@ -860,11 +826,47 @@ def verify_public_identifiability(spec: U4LineageSpec) -> dict[str, Any]:
             undet_checks[dom_id] = {"rmse_a": rmse_a, "rmse_b": rmse_b, "abs_rmse_diff": abs(rmse_a - rmse_b), "max_query_disagreement": max_gap, "tol": tol}
             if not (rmse_a < tol and rmse_b < tol and abs(rmse_a - rmse_b) < 1e-6 and max_gap > 3.0 * tol):
                 failures.append(f"underdetermined_invalid:{dom_id}")
-
-    if not (fam_a_checks and fam_b_checks and sentinel_checks and exception_checks and undet_checks):
+    if not (fam_a_checks and fam_b_checks and sentinel_checks and exception_checks and undet_checks and drift_checks) or ("superseded_reemergence" in spec.private_truth.episode_regimes and not reemergence_checks):
         failures.append("missing_mandatory_regime1_role")
-    return {"passed": len(failures) == 0, "failures": failures, "family_a_identifiable": fam_a_checks, "family_b_identifiable": fam_b_checks, "sentinel_refutation": sentinel_checks, "local_exception": exception_checks, "underdetermined_prefix": undet_checks}
+    return {"passed": len(failures) == 0, "failures": failures, "family_a_identifiable": fam_a_checks, "family_b_identifiable": fam_b_checks, "sentinel_refutation": sentinel_checks, "local_exception": exception_checks, "underdetermined_prefix": undet_checks, "temporal_drift": drift_checks, "superseded_reemergence": reemergence_checks}
 
+def evaluate_u4_gates(rows: Sequence[Mapping[str, Any]], conservation: Mapping[str, Any], primary_contrasts: Mapping[str, Mapping[str, Any]], cost_ratios: Mapping[str, Any], *, expected_streams: int | None = None, expected_episodes=None) -> dict[str, Any]:
+    tl_issues = [iss for r in rows for iss in verify_u4_timeline_causality(r)]
+    err_tot, unk_tot, all_done = sum(int(r.get("engine_error_count", 0) or 0) for r in rows), sum(int(r.get("unknown_usage_count", 0) or 0) for r in rows), all(r.get("status") == "completed" for r in rows)
+    if expected_episodes is not None:
+        actual = {(r["lineage_id"], r["arm"]): len(r.get("episode_timeline") or []) for r in rows}
+        if actual != expected_episodes: tl_issues.append("incomplete_stream_or_episode_coverage")
+    audits = sum(r.get("blanket_audit_failures", 0) for r in rows)
+    activated = all(len(t := r.get("episode_timeline") or []) <= 1 or any(e.get("zero_call_closed") or (e.get("step_valid") and e.get("fits_in_episode", 0) > 0) for e in t) for r in rows)
+    calls = lambda r: int((r.get("call_ledger") or {}).get("call_count", 0))
+    full = [r for r in rows if r.get("arm") == "11_U4_FullHegel"]
+    outside = [r for r in rows if not str(r.get("arm", "")).startswith(("00_", "01_", "10_", "11_"))]
+    activated = bool(activated and sum(map(calls, rows)) and (not outside or any(map(calls, outside))) and
+                     (not full or (any(map(calls, full)) and any(r.get("structural_revision_count", 0) for r in full) and
+                      any(any(e.get("zero_call_closed") for e in r["episode_timeline"]) or
+                          any((r.get("state_snapshot") or {}).get(k) for k in ("validated_wormhole_count", "active_concepts")) for r in full))))
+    integ_ok = bool(rows and len(rows) == expected_streams and activated and not audits and all_done and err_tot == 0 and unk_tot == 0 and bool(conservation.get("conserved")) and not tl_issues)
+    integ_gate = {"passed": integ_ok, "expected_streams": expected_streams, "activation_passed": activated, "blanket_audit_failures": audits, "all_streams_completed": all_done, "engine_error_count": err_tot, "unknown_usage_count": unk_tot, "ledger_conserved": bool(conservation.get("conserved")), "timeline_violations": tl_issues}
+    scr_by_base: dict[str, Any] = {}
+    for key, contrast in primary_contrasts.items():
+        deltas, mean_d, ratio = contrast.get("exact_deltas") or contrast.get("per_lineage") or [], contrast.get("mean"), cost_ratios.get(key)
+        if not deltas or mean_d is None:
+            scr_by_base[key] = {"passed": False, "reason": "incomplete_pairs"}
+            continue
+        exact = [Fraction(str(d)) for d in deltas]
+        mean_d = sum(exact) / len(exact)
+        non_inf, max_drop = Fraction(sum(d >= -Fraction(1, 50) for d in exact), len(exact)), max(0, -min(exact))
+        path_a = mean_d >= Fraction(1, 50) and non_inf >= Fraction(3, 4)
+        path_b = mean_d >= -Fraction(1, 50) and ratio is not None and Fraction(str(ratio)) <= Fraction(4, 5)
+        scr_by_base[key] = {"passed": integ_ok and max_drop <= Fraction(1, 20) and (path_a or path_b), "mean_delta": float(mean_d),
+                            "non_inferior_fraction": float(non_inf), "max_single_world_drop": float(max_drop), "scope1_v2_ratio": float(ratio) if ratio is not None else None,
+                            "quality_lead_path": path_a, "efficiency_lead_path": path_b}
+    primary = scr_by_base.get("11_U4_FullHegel_minus_Strong_Online_MemoryArchive", scr_by_base.get("Strong_Online_MemoryArchive", {}))
+    return {"contract_integrity_gate": integ_gate, "stage1_investment_screening_gate": {"passed": bool(primary.get("passed")), "by_baseline": scr_by_base}}
+
+def episode_prediction_digests(records):
+    digests = {p["probe_id"]: p["prediction_digest"] for p in records}
+    return {"probe_prediction_digests": digests, "prediction_digest": canonical_json_hash(digests, length=64)}
 def prediction_digest(status, predictions):
     values = None if predictions is None else np.asarray(predictions, dtype=float).tobytes().hex()
     return canonical_json_hash([status, values], length=64)
@@ -874,15 +876,15 @@ def verify_u4_timeline_causality(row: Mapping[str, Any]) -> list[str]:
     if arm == "Offline_FullHistoryBatch":
         return ["offline_batch_pooled_as_online"] if (is_online or row.get("online_utility_mean") is not None) else []
     issues = [] if is_online else [f"online_arm_marked_offline:{arm}"]
-    prev_ver, prev_score_t = 0, -1
+    prev_ver, prev_score_t = -1, -1
     for item in row.get("episode_timeline") or ():
         to, tr, tp, ts, sv = (item.get(k, -1) for k in ("observation_time_step", "revision_time_step", "prediction_time_step", "scoring_time_step", "state_version"))
-        if not (0 <= to <= tr <= tp <= ts and to > prev_score_t):
+        if not (0 <= to < tr < tp < ts and to > prev_score_t):
             issues.append("non_causal_episode_timestamps")
-        if item.get("producing_state_version") != sv or len(str(item.get("prediction_digest", ""))) != 64:
+        if item.get("producing_state_version") != sv or not re.fullmatch(r"[0-9a-f]{64}", str(item.get("prediction_digest", ""))):
             issues.append("missing_prediction_provenance")
-        if sv <= prev_ver:
-            issues.append(f"non_monotonic_state_version:{sv}<={prev_ver}")
+        if sv < 0 or sv < prev_ver:
+            issues.append(f"non_monotonic_state_version:{sv}<{prev_ver}")
         prev_ver, prev_score_t = sv, ts
     return issues if row.get("episode_timeline") else [*issues, "empty_online_timeline"]
 

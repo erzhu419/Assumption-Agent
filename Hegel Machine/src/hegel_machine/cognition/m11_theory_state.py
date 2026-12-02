@@ -5863,8 +5863,8 @@ class GlobalTheoryState:
             _collect(c)
         return canonical_json_hash(tokens)
 
-    def node_semantic_digest(self, node_id: str) -> str:
-        """Bind a certificate to the node and its linked semantic inputs (including referenced ConceptContracts)."""
+    def node_semantic_digest(self, node_id: str, *, ignore_backlinks: bool = False) -> str:
+        """Hash the node and its semantic inputs, retaining outbound adjacency for legacy certificates."""
         seen: dict[str, dict[str, Any] | None] = {}
         c_nid_map = self.concept_node_id_map()
         pending = [node_id]
@@ -5877,13 +5877,14 @@ class GlobalTheoryState:
                 seen[current_id] = None
                 continue
             nd_dict = node.to_dict()
-            # Outbound graph backlinks (`wormhole_peer_ids`, `child_node_ids`) record later downstream
-            # borrowers/children and do not alter this node's executable prediction semantics.
-            nd_dict.pop("wormhole_peer_ids", None)
-            nd_dict.pop("child_node_ids", None)
+            if ignore_backlinks:
+                nd_dict.pop("wormhole_peer_ids", None)
+                nd_dict.pop("child_node_ids", None)
             wid = node.metadata.get("bound_wormhole_id")
             if wid is not None and str(wid) in self.wormholes:
-                nd_dict = {**nd_dict, "_bound_wormhole": self.wormholes[str(wid)].to_dict()}
+                wormhole = self.wormholes[str(wid)]
+                nd_dict["_bound_wormhole"] = wormhole.to_dict()
+                pending.append(wormhole.source_node_id)
             seen[current_id] = nd_dict
             pending.extend(node.parent_node_ids)
             pending.extend(node.metadata.get("dependency_node_ids", ()))

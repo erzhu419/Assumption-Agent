@@ -111,6 +111,7 @@ def test_z02_identical_prefix_twin_worlds() -> None:
 
     pr_a = next(p for p in world_a.terminal_probes if p.probe_id.endswith("_twin_hi_pr"))
     pr_b = next(p for p in world_b.terminal_probes if p.probe_id.endswith("_twin_hi_pr"))
+    assert world_a.scoring_truth_digest() != world_b.scoring_truth_digest()
     assert pr_a.x_rows == pr_b.x_rows
     assert float(np.max(np.abs(np.asarray(pr_a.y_values) - np.asarray(pr_b.y_values)))) > 2.0
 
@@ -374,3 +375,38 @@ def test_b_terminal_range_tracks_each_domains_reveal():
                 lo, hi = (2.1, 4.6) if high else (.15, 1.35)
                 assert np.all((lo <= u) & (u <= hi))
     assert not any(s in "saturating oscillator extrapolation" for s in u4w.U4_CANARY_FORBIDDEN_STRINGS)
+
+
+def test_timeline_requires_distinct_steps_and_lowercase_sha256():
+    base = dict(observation_time_step=0, revision_time_step=1, prediction_time_step=2, scoring_time_step=3,
+                state_version=0, producing_state_version=0, prediction_digest="f"*64)
+    check = lambda item: u4w.verify_u4_timeline_causality({"episode_timeline": [item]})
+    assert not check(base)
+    for key, value in (("revision_time_step", 0), ("prediction_time_step", 1), ("scoring_time_step", 2)):
+        assert "non_causal_episode_timestamps" in check(base | {key: value})
+    for digest in ("?"*64, "F"*64, "a"*63):
+        assert "missing_prediction_provenance" in check(base | {"prediction_digest": digest})
+
+
+def test_drift_and_reemergence_certificates_reject_counterexamples():
+    from dataclasses import replace
+    spec = u4w.build_u4_lineage("pilot", 0)
+    valid = u4w.verify_public_identifiability(spec)
+    assert valid["temporal_drift"] and valid["superseded_reemergence"]
+    mech = u4w.U4LatentMechanism(spec.private_truth.variant, spec.private_truth.base_params)
+    episodes = []
+    for ep in spec.episodes:
+        obs, = ep.observations
+        role = spec.private_truth.domain_roles[obs.domain]
+        law = spec.private_truth.domain_specs[obs.domain]["dom_spec"].copy()
+        if role in {"temporal_drift", "superseded_reemergence"}:
+            if role == "temporal_drift":
+                law.update(alpha_drift=0, beta_drift=0)
+            else:
+                law["kind"] = "fam_a"
+            obs = replace(obs, y_values=tuple(mech.evaluate_domain(law, np.asarray(obs.x_rows))))
+        episodes.append(replace(ep, observations=(obs,)))
+    invalid = u4w.verify_public_identifiability(replace(spec, episodes=tuple(episodes)))
+    assert not invalid["passed"]
+    assert any(reason.startswith("drift_unidentified") for reason in invalid["failures"])
+    assert any(reason.startswith("reemergence_unidentified") for reason in invalid["failures"])

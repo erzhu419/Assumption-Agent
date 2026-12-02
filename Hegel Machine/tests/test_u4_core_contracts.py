@@ -32,6 +32,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from hegel_machine.cognition import m11_os_isolation
 from hegel_machine.cognition.m11_contracts import (
     ConceptContract,
     ConservativeExtensionCert,
@@ -43,6 +44,7 @@ from hegel_machine.cognition.m11_contracts import (
     U4_EPISTEMIC_TIERS,
     VALID_IN_SCOPE,
     WorldObservation,
+    is_certificate_currently_valid,
 )
 from hegel_machine.cognition.m11_dialectical_engine import (
     CandidateProposal,
@@ -1039,24 +1041,136 @@ def test_frozen_bounds_apply_to_shared_local_and_anchor_values(value, accepted) 
     ({"target_domain": "other"}, False),
     ({"supporting_observation_ids": []}, False),
     ({"supporting_observation_ids": ["ev", "absent"]}, False),
+    ({"supporting_observation_ids": ["ev_src"]}, True),
+    ({"supporting_observation_ids": ["ev_other"]}, False),
+    ({"supporting_observation_ids": ["ev", "ev_other"]}, False),
     ({"identified_parameter_directions": []}, False),
     ({"identified_parameter_directions": "theta"}, False),
+    ({"identified_parameter_directions": ["x"]}, True),
+    ({"identified_parameter_directions": ["made_up"]}, False),
+    ({"identified_parameter_directions": ["w0", "made_up"]}, False),
 ])
 def test_selective_propagation_requires_live_witnesses(overrides, witnessed) -> None:
     theory = GlobalTheoryState()
     root = TheoryNode("source", "src", "mid_mechanism", "source law", basis_terms=["x"], weights=[2])
     theory.upsert_node(root)
     record = dict(dependency_id="source", source_model_version=root.version, target_domain="dst",
-                  supporting_observation_ids=["ev"], identified_parameter_directions=["slope"],
+                  supporting_observation_ids=["ev"], identified_parameter_directions=["w0"],
                   epistemic_tier="active_shared")
     theory.upsert_node(TheoryNode("target", "dst", "mid_mechanism", "target law", basis_terms=["x"], weights=[3],
                                   metadata={"shared_dependency_evidence": {**record, **overrides}}))
     theory.append_obligation(_obs("ev", "dst", ("x",), [[1]], [3]))
+    theory.append_obligation(_obs("ev_src", "src", ("x",), [[1]], [2]))
+    theory.append_obligation(_obs("ev_other", "other", ("x",), [[1]], [4]))
     result = compute_selective_propagation_sets(theory, "source")
     assert ("target" in result["b_verify_node_ids"]) is witnessed
 
 
-def test_blanket_audits_superseded_certificate_against_fresh_obligations() -> None:
+def test_shared_symbolic_directions_with_cross_domain_execution_witness() -> None:
+    theory = GlobalTheoryState()
+    theory.upsert_node(TheoryNode(
+        "source", "*", "mid_mechanism", "global power law",
+        metadata={"symbolic_mechanism": SymbolicMechanism(
+            "a*x**b", linear_parameters=("a",), nonlinear_parameters=("b",), parameter_values={"a": 2, "b": 1},
+        ).to_dict(), "domain_role_maps": {"other": {"x": "x"}}},
+    ))
+    witness = theory.explain_obligation(_obs("ev_other", "other", ("x",), [[1]], [2]))
+    assert witness.is_currently_validated and "source" in witness.bound_node_versions
+    record = dict(dependency_id="source", source_model_version=1, target_domain="dst",
+                  supporting_observation_ids=["ev_other"], epistemic_tier="active_shared")
+    for directions, expected in [(["a", "b"], True), (["a", "w0"], False)]:
+        theory.upsert_node(TheoryNode(
+            "target", "dst", "mid_mechanism", "target law", basis_terms=["x"], weights=[3],
+            metadata={"shared_dependency_evidence": {**record, "identified_parameter_directions": directions}},
+        ))
+        result = compute_selective_propagation_sets(theory, "source")
+        assert ("target" in result["b_verify_node_ids"]) is expected
+
+
+def test_legacy_generalize_certificate_matches_round_two_audit_digest() -> None:
+    theory = GlobalTheoryState()
+    engine = DialecticalRevisionEngine(u4_empowered_mode=False)
+    x = np.linspace(0.05, 0.30, 20)
+    low = _obs("low", "d", ("x",), x, 1.5 * x + 0.8 * x**2, step_index=1, tolerance=0.06)
+    assert engine.hegel_step(theory, low).chosen_action == "LocalRefit"
+    parent, = theory.active_nodes()
+    theory.upsert_node(replace(parent, scope_guard=[{"field": "x", "op": "<", "value": 0.4}]))
+    theory.explain_obligation(low)
+    x = np.linspace(2.6, 4.2, 24)
+    high = _obs("high", "d", ("x",), x, 1.5 * x + 0.8 * x**2, step_index=2, tolerance=0.18)
+    assert engine.hegel_step(theory, high).chosen_action == "Generalize"
+    cert, = theory.certificates
+    assert cert.verifier_version == "m11_v2"
+    # Full SHA-256 from eae26fa42 on the Round-2 audit's legacy Generalize case.
+    assert cert.candidate_semantic_digest == "3d2148576e7ebcd9c9849adafd2adf196aa3ab1e22306ab600e92f36b03443fb"
+    assert is_certificate_currently_valid(theory, cert)
+
+
+@pytest.mark.parametrize("verifier_version", ["m11_v2", "m11_v3"])
+def test_certificate_tracks_synchronized_donor_and_target(verifier_version) -> None:
+    theory = GlobalTheoryState()
+    theory.upsert_node(TheoryNode("donor", "src", "mid_mechanism", "source", basis_terms=["x"], weights=[2]))
+    theory.upsert_node(TheoryNode(
+        "law", "dst", "mid_mechanism", "borrowed law", basis_terms=["x"], weights=[1],
+        metadata={"bound_wormhole_id": "w", "wormhole_sync_donor": True},
+    ))
+    theory.register_wormhole(GeneralizedWormhole(
+        wormhole_id="w", source_node_id="donor", source_node_version=1,
+        target_node_id="law", target_node_version=1, morphism_kind="affine_scale",
+        input_mapping={"role_map": {"x": "x"}}, output_mapping={"scale": 1.0, "shift": 0.0},
+        epistemic_status="validated",
+    ))
+    node = theory.nodes["law"]
+    ignore_backlinks = verifier_version == "m11_v3"
+    cert = ConservativeExtensionCert(
+        certificate_id="cert", action="Generalize", candidate_node_id="law", parent_node_ids=[],
+        old_success_preservation=1, residual_explanation_gain=1, limiting_case_reduction_fidelity=1,
+        mdl_compression_delta=-1, novel_prediction_readiness=1, max_historical_regression=0,
+        relation_types=[], approved=True, candidate_node_version=node.version,
+        candidate_semantic_digest=theory.node_semantic_digest("law", ignore_backlinks=ignore_backlinks),
+        candidate_guard_digest=node.guard_digest(), verifier_version=verifier_version,
+    )
+    assert is_certificate_currently_valid(theory, cert)
+    for backlinks in (node.wormhole_peer_ids, node.child_node_ids):
+        backlinks.append("downstream")
+        assert is_certificate_currently_valid(theory, cert) is ignore_backlinks
+        backlinks.pop()
+
+    node.weights[0] = 3
+    assert not is_certificate_currently_valid(theory, cert)
+    node.weights[0] = 1.0
+    assert is_certificate_currently_valid(theory, cert)
+    obs = _obs("ev", "dst", ("x",), [[1]], [2])
+    assert theory.predict_observation_detailed(obs).values[0] == 2
+    theory.upsert_node(replace(theory.nodes["donor"], weights=[7]))
+    assert theory.predict_observation_detailed(obs).values[0] == 7
+    assert theory.node_semantic_digest("law", ignore_backlinks=ignore_backlinks) != cert.candidate_semantic_digest
+    assert not is_certificate_currently_valid(theory, cert)
+
+
+@pytest.mark.parametrize("account,home,error", [
+    ("zl701465", None, "requires explicit router-resolved CODEX_HOME"),
+    ("zl701465", "  ", "requires explicit router-resolved CODEX_HOME"),
+    ("zl701465", "/profiles/another-account", "does not match requested CODEX_ROUTER_ACCOUNT"),
+    ("   ", "/profiles/zl701465", "Empty/whitespace CODEX_ROUTER_ACCOUNT"),
+])
+def test_routed_codex_rejects_invalid_profile_before_spawn(monkeypatch, tmp_path, account, home, error) -> None:
+    monkeypatch.setenv("CODEX_ROUTER_ACCOUNT", account)
+    if home is None:
+        monkeypatch.delenv("CODEX_HOME", raising=False)
+    else:
+        monkeypatch.setenv("CODEX_HOME", home)
+
+    def unexpected_spawn(*args, **kwargs):
+        pytest.fail("Invalid routed profile reached subprocess creation")
+
+    monkeypatch.setattr(m11_os_isolation.subprocess, "Popen", unexpected_spawn)
+    with pytest.raises(RuntimeError, match=error):
+        m11_os_isolation._launch_routed_codex(str(tmp_path), {}, [])
+
+
+@pytest.mark.parametrize("verifier_version", ["m11_v2", "m11_v3"])
+def test_blanket_audits_superseded_certificate_against_fresh_obligations(verifier_version) -> None:
     prior = GlobalTheoryState()
     node = prior.upsert_node(TheoryNode("law", "d", "mid_mechanism", "law", basis_terms=["x"], weights=[1]))
     obs = _obs("ev", "d", ("x",), [[1], [2]], [1, 2])
@@ -1069,7 +1183,8 @@ def test_blanket_audits_superseded_certificate_against_fresh_obligations() -> No
         old_success_preservation=1, residual_explanation_gain=1, limiting_case_reduction_fidelity=1,
         mdl_compression_delta=-1, novel_prediction_readiness=1, max_historical_regression=0,
         relation_types=[], approved=True, candidate_node_version=node.version,
-        candidate_semantic_digest=prior.node_semantic_digest("law"), candidate_guard_digest=node.guard_digest(),
+        candidate_semantic_digest=prior.node_semantic_digest("law", ignore_backlinks=verifier_version == "m11_v3"),
+        candidate_guard_digest=node.guard_digest(), verifier_version=verifier_version,
         bound_evidence_digests={o.evidence_id: o.observation_digest() for o in (obs, other)},
     )
     prior.certificates.append(cert)

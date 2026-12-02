@@ -1582,6 +1582,23 @@ def _iter_node_shared_dependency_records(node: TheoryNode) -> list[SharedDepende
     return out
 
 
+def _source_parameter_directions(node: TheoryNode) -> set[str]:
+    """Names a dependency witness may use for coefficients of this source law."""
+    if node.layer_role == "concept":
+        contract = node.metadata.get("concept_contract") or {}
+        return set(contract.get("parameter_names", ()))
+    mechanism = node.metadata.get("symbolic_mechanism")
+    if mechanism is not None:
+        if isinstance(mechanism, SymbolicMechanism):
+            mechanism = mechanism.to_dict()
+        return set(mechanism.get("linear_parameters", ())).union(
+            mechanism.get("nonlinear_parameters", ()), mechanism.get("parameter_values", ()),
+        )
+    if len(node.basis_terms) != len(node.weights):
+        return set()
+    return set(node.basis_terms).union(f"w{i}" for i in range(len(node.weights)))
+
+
 def compute_selective_propagation_sets(
     theory: GlobalTheoryState,
     target_concept_or_node_id: str,
@@ -1647,16 +1664,25 @@ def compute_selective_propagation_sets(
             src_nid = dep_ref if dep_ref in theory.nodes else c_nid_map.get(dep_ref, "")
             if not src_nid:
                 continue
+            src_node = theory.nodes[src_nid]
             if (
                 nd.epistemic_status == "active"
                 and dep_ev.epistemic_tier in {"transfer_supported", "active_shared"}
                 and dep_ev.remaining_ambiguity == "none"
-                and dep_ev.source_model_version == theory.nodes[src_nid].version
+                and dep_ev.source_model_version == src_node.version
                 and (nd.domain == "*" or dep_ev.target_domain == nd.domain)
                 and dep_ev.supporting_observation_ids
-                and all(eid in theory.obligations for eid in dep_ev.supporting_observation_ids)
-                and (dep_ev.identified_parameter_directions
-                     or dep_ref in extract_node_called_concepts(nd, include_bindings=False))
+                and all(
+                    (obl := theory.obligations.get(eid)) is not None
+                    and (obl.observation.domain in (src_node.domain, nd.domain)
+                         or src_nid in obl.bound_node_versions or nd.node_id in obl.bound_node_versions)
+                    for eid in dep_ev.supporting_observation_ids
+                )
+                and (
+                    dep_ref in extract_node_called_concepts(nd, include_bindings=False)
+                    or (dep_ev.identified_parameter_directions
+                        and _source_parameter_directions(src_node).issuperset(dep_ev.identified_parameter_directions))
+                )
             ):
                 actual_children.setdefault(src_nid, set()).add(nd.node_id)
             else:
@@ -1956,7 +1982,7 @@ def audit_blanket_with_fault_injection(
             continue
         if (
             0 < cert.candidate_node_version < node.version
-            and cert.verifier_version == "m11_v2"
+            and cert.verifier_version in ("m11_v2", "m11_v3")
             and cert.certificate_hash == cert.compute_certificate_hash()
         ):
             # Some earlier certificates lack evidence IDs. Recover their scope

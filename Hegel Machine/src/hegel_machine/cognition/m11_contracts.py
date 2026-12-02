@@ -1724,7 +1724,7 @@ def is_certificate_currently_valid(theory: GlobalTheoryState, cert: Conservative
     if (
         node is None
         or node.epistemic_status != "active"
-        or cert.verifier_version != "m11_v2"
+        or cert.verifier_version not in ("m11_v2", "m11_v3")
         or cert.candidate_node_version != node.version
         or not cert.candidate_semantic_digest
         or cert.candidate_guard_digest != node.guard_digest()
@@ -1732,7 +1732,9 @@ def is_certificate_currently_valid(theory: GlobalTheoryState, cert: Conservative
     ):
         return False
     try:
-        return cert.candidate_semantic_digest == theory.node_semantic_digest(node.node_id)
+        return cert.candidate_semantic_digest == theory.node_semantic_digest(
+            node.node_id, ignore_backlinks=cert.verifier_version == "m11_v3",
+        )
     except KeyError:
         return False
 

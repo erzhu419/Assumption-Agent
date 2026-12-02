@@ -571,3 +571,69 @@ def test_external_partial_resume_at_cap_and_query_caps(tmp_path):
     assert replay["raw_call_receipts"][0]["parsed_proposals"] > 0
     assert replay["non_llm_work"]["active_query_attempts"] == 0
     assert replay["non_llm_work"]["actual_prompt_tokens_sent"] == replay["call_ledger"]["prompt_tokens"]
+
+
+def test_replacement_must_preserve_undeclared_sibling_arity_and_fit():
+    xs = np.arange(4, dtype=float)
+    prefix = {d: [_make_obs(d, d, ("x0",), xs, xs)] for d in ("d_00", "d_01")}
+    state = u4b.U4MemoryArchiveState()
+    state.register_shared_model("line", expression="v0 + v1", input_vars=["v0", "v1"])
+    for d in prefix:
+        state.set_domain_model(d, feature_names=["x0"], family_id="line", expression="line(x0, 0)")
+    prefix["d_01"] = [replace(prefix["d_01"][0], tolerance=1e-11)]
+    before = state.state_digest()
+    for inputs, expression, wrapper in ((["v0"], "p * v0", "line(x0)"),
+                                       (["v0", "v1"], "p * v0 + 3", "line(x0, 0) - 3"),
+                                       (["v0", "v1"], "p * v0 + 3e-9", "line(x0, 0) - 3e-9")):
+        family = dict(family_id="line", input_vars=inputs, expression=expression, shared_param_names=["p"],
+                      member_domains=["d_00"], param_bounds=[], gauge_anchor_domain="d_00")
+        update = dict(domain="d_00", family_id="line", expression=wrapper, scope_mode="replace",
+                      local_param_names=[], param_bounds=[], scope_guards=[])
+        proposal = dict(scientific_rationale="replace", shared_model_updates=[family], domain_updates=[update])
+        assert u4b.bridge._matches_output_schema(proposal, u4b.build_u4_external_json_schema())
+        result = u4b._apply_external_proposal(state, proposal, prefix)
+        assert state.state_digest() == result.state_digest() == before
+        np.testing.assert_array_equal(result.predict_domain("d_01", ["x0"], xs[:, None]), xs)
+    state.shared_models["line"]["input_vars"] = ["v0"]
+    assert state.predict_domain_detailed("d_01", ["x0"], xs[:, None])["status"] == "engine_contract_error"
+    assert state.calibrate_on_observation(prefix["d_01"][0])["mode"] == "invalid_incumbent"
+
+
+def test_archive_slope_eighteen_and_nested_fit_accounting(monkeypatch):
+    import run_u4_empowered_dialectical_benchmark as runner
+    x = np.array([[0., 0.], [1., .5], [2., -.5], [3., 1.]])
+    obs = _make_obs("steep", "d_00", ("x0", "x1"), x, 18*x[:, 0])
+    state = u4b.U4MemoryArchiveState()
+    fit = state.calibrate_on_observation(obs, max_nfev=80)
+    hegel = runner._calibrate_theory_slice_readonly(GlobalTheoryState(), obs, allow_concepts=False)
+    pred = hegel.predict_rows_detailed(obs.domain, obs.feature_names, obs.x_rows).values
+    assert fit["rmse"] < 1e-8
+    np.testing.assert_allclose(pred, state.predict_domain(obs.domain, obs.feature_names, x), atol=1e-8)
+    n = 0
+    original = u4b.fit_symbolic_regularized
+    def counted(*args, **kwargs):
+        nonlocal n
+        n += 1
+        return original(*args, **kwargs)
+    monkeypatch.setattr(u4b, "fit_symbolic_regularized", counted)
+    spec = u4w.build_u4_lineage("pilot", 0, scale="small")
+    row = u4b.run_u4_external_stream(spec, "Offline_FullHistoryBatch", max_calls_per_lineage=0)
+    assert n >= 32 and row["non_llm_work"]["fits"] == n
+    assert row["non_llm_work"]["fit_cpu_ms"] > 0
+
+
+@pytest.mark.parametrize("malformed", [None, {"input_tokens": "bad"}])
+def test_partial_usage_preserves_observed_charge_on_disk(tmp_path, monkeypatch, malformed):
+    partial = {"input_tokens": 100, "cached_input_tokens": 10, "output_tokens": 20}
+    def reply(*args, **kwargs):
+        events = [json.dumps({"type": "turn.completed", "usage": u}) for u in (partial, malformed)]
+        response = {"scientific_rationale": "none", "shared_model_updates": [], "domain_updates": []}
+        return u4b.bridge._CliAttemptOutput(returncode=0, bwrap_kernel_isolated=True,
+                                            stdout="\n".join(events), response=json.dumps(response))
+    monkeypatch.setattr(u4b.IsolatedU4ExternalGPTClient, "_invoke_codex_sandbox", reply)
+    spec = u4w.build_u4_lineage("pilot", 0, scale="small")
+    row = u4b.run_u4_external_stream(spec, "Offline_FullHistoryBatch", transport="live", out_dir=tmp_path, account_name="zl701465")
+    assert row["status"] == "paused_unknown_usage"
+    receipt = json.loads(next((tmp_path / "checkpoints/calls").glob("*/c*.json")).read_text())["receipt"]
+    assert receipt["status"] == "unknown_usage" and receipt["usage_known"] is False
+    assert (receipt["prompt_tokens"], receipt["cached_tokens"], receipt["completion_tokens"], receipt["scope1_v2_cost_units"]) == (100, 10, 20, 171)

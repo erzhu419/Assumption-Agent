@@ -641,8 +641,22 @@ class BwrapCodexIsolationWrapper:
 
 
 def _launch_routed_codex(sandbox_dir: str, options: dict[str, Any], args: list[str]) -> int:
+    raw_acct = os.environ.get("CODEX_ROUTER_ACCOUNT")
+    env_home = str(os.environ.get("CODEX_HOME", "") or "").strip()
+    if raw_acct is not None:
+        req_acct = str(raw_acct).strip()
+        if not req_acct:
+            raise RuntimeError("Empty/whitespace CODEX_ROUTER_ACCOUNT is forbidden")
+        if not env_home:
+            raise RuntimeError(
+                f"CODEX_ROUTER_ACCOUNT={req_acct!r} requires explicit router-resolved CODEX_HOME; refusing ~/.codex fallback"
+            )
+        if Path(env_home).name != req_acct:
+            raise RuntimeError(f"CODEX_HOME={env_home!r} does not match requested CODEX_ROUTER_ACCOUNT={req_acct!r}")
+        account = env_home
+    else:
+        account = env_home or Path.home() / ".codex"
     wrapper = BwrapCodexIsolationWrapper(sandbox_dir, **options)
-    account = os.environ.get("CODEX_HOME") or Path.home() / ".codex"
     launcher = os.environ.get("CODEX_REAL_BIN")
     scratch_dir = Path(launcher).parent if launcher and Path(launcher).name == "codex_bwrap_exec.sh" else None
     with wrapper.verified_codex_argv(args, codex_home=account, scratch_dir=scratch_dir) as cmd:

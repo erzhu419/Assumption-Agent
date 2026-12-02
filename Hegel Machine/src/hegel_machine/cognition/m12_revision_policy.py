@@ -2912,6 +2912,8 @@ class PolicyGuidedRevisionEngine:
             diagnosis: ConflictDiagnosis,
             pre_blanket: RevisionBlanketResult,
             initial_rmse: float,
+            *,
+            remaining_cap: int | None = None,
         ) -> list[CandidateProposal]:
             self._step_counter += 1
             memo_evaluated.clear()
@@ -2956,11 +2958,14 @@ class PolicyGuidedRevisionEngine:
                 else 0
             )
             query_available = has_oracle_now and rem_q_now > 0 and len(obs.x_rows) >= 6
+            phase_cap = self.max_candidate_evals_per_step if remaining_cap is None else remaining_cap
+            if u4_emp_step and query_available and remaining_cap is None and phase_cap >= 4:
+                phase_cap -= min(4, phase_cap // 4)
             unsearched_structural = eligible_set.intersection(EXPLORE_STRUCTURE_FAMILIES)
             search_budgets = {
                 "remaining_active_queries": rem_q_now,
-                "remaining_structural_proposals": min(len(unsearched_structural), self.max_candidate_evals_per_step),
-                "remaining_candidate_evals": self.max_candidate_evals_per_step,
+                "remaining_structural_proposals": min(len(unsearched_structural), phase_cap),
+                "remaining_candidate_evals": phase_cap,
                 "guided_family_budget": self.guided_family_budget,
             }
 
@@ -3019,7 +3024,7 @@ class PolicyGuidedRevisionEngine:
                     )
                 if not u4_zero_enabled:
                     self.fit_eval_cpu_ms_total += (time.process_time() - t_f0) * 1000.0
-                    return proposals
+                    return proposals[:phase_cap] if u4_emp_step else proposals
 
             if not u4_zero_enabled and diagnosis.conflict_kind == "noise_only" and diagnosis.explanation_path:
                 if emit_u3_decision:
@@ -3046,7 +3051,7 @@ class PolicyGuidedRevisionEngine:
                         "budget_before": search_budgets,
                     })
                 self.fit_eval_cpu_ms_total += (time.process_time() - t_f0) * 1000.0
-                return proposals
+                return proposals[:phase_cap] if u4_emp_step else proposals
             self.fit_eval_cpu_ms_total += (time.process_time() - t_f0) * 1000.0
 
             online_u1_features = [
@@ -3110,7 +3115,7 @@ class PolicyGuidedRevisionEngine:
             selective_stop_triggered = False
             had_prior_domain_nodes = len(theory.active_nodes(obs.domain)) >= 1
             has_ext_proposer = self.engine.external_proposer is not None
-            internal_cap = self.max_candidate_evals_per_step
+            internal_cap = phase_cap
             if u4_emp_step and has_ext_proposer:
                 internal_cap -= min(4, max(1, internal_cap // 4))
             if u4_emp_step:
@@ -3380,7 +3385,7 @@ class PolicyGuidedRevisionEngine:
             )
             ext_raw = (
                 []
-                if skip_external_for_verify or step_cand_evals >= self.max_candidate_evals_per_step
+                if skip_external_for_verify or step_cand_evals >= phase_cap
                 else self.engine._propose_from_external_hook(theory, obs, diagnosis, pre_blanket, initial_rmse)
             )
             if u24_guard_active or u4_emp_step:
@@ -3395,7 +3400,7 @@ class PolicyGuidedRevisionEngine:
                         *self.engine._propose_retrospective_relifting(theory, obs, pre_blanket, ext_raw, initial_rmse),
                     ]
                 for ext_p in ext_raw:
-                    if step_cand_evals >= self.max_candidate_evals_per_step:
+                    if step_cand_evals >= phase_cap:
                         hard_eval_cap_hit = True
                         break
                     t_ev_ext = time.process_time()

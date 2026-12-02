@@ -546,11 +546,44 @@ def build_public_proposer_context(
     if obs.noise_std_hint is not None:
         raise ValueError(f"Zero-leakage violation: obs.noise_std_hint is not None ({obs.evidence_id})")
 
+    if u4_empowered_context:
+        public_state = copy(public_state)
+        public_state.obligations = {
+            eid: obl for eid, obl in public_state.obligations.items()
+            if obl.observation.step_index <= obs.step_index
+        }
+        future_ids = {nid for nid, nd in public_state.nodes.items()
+                      if int(nd.metadata.get("created_step", 0) or 0) > obs.step_index}
+        if future_ids:
+            public_state.nodes = {nid: nd for nid, nd in public_state.nodes.items() if nid not in future_ids}
+            public_state.wormholes = {wid: wh for wid, wh in public_state.wormholes.items()
+                                      if wh.source_node_id not in future_ids and wh.target_node_id not in future_ids}
+            forest = public_state.forest = copy(public_state.forest)
+            hidden = future_ids | {f"mid_port:{nid}" for nid in future_ids}
+            forest.nodes = {nid: nd for nid, nd in forest.nodes.items() if nid not in hidden}
+            forest.local_implication_edges = [e for e in forest.local_implication_edges
+                                              if e["stronger_node_id"] not in hidden and e["weaker_node_id"] not in hidden]
+            forest.coarse_graining_edges = [e for e in forest.coarse_graining_edges
+                                            if e["fine_node_id"] not in hidden and e["coarse_node_id"] not in hidden]
+            forest.horizontal_wormhole_edges = {k: e for k, e in forest.horizontal_wormhole_edges.items()
+                                                if e["node_a_id"] not in hidden and e["node_b_id"] not in hidden}
+
+    base_sha = public_state.theory_sha256()
+    history = sorted((public_state.obligations or {}).values(),
+                     key=lambda item: (int(item.observation.step_index), str(item.evidence_id)))
+    if u4_empowered_context:
+        # Sample the latest batch in the current domain and the four most recent other domains.
+        latest = {}
+        for item in reversed(history):
+            if item.evidence_id == obs.evidence_id or item.domain in latest:
+                continue
+            if item.domain == obs.domain or len(latest.keys() - {obs.domain}) < 4:
+                latest[item.domain] = item
+            if len(latest) == 5:
+                break
+        history = list(reversed(latest.values()))
     prefix_history: list[dict[str, Any]] = []
-    for obl in sorted(
-        (public_state.obligations or {}).values(),
-        key=lambda item: (int(item.observation.step_index), str(item.evidence_id)),
-    ):
+    for obl in history:
         h_obs = obl.observation
         if int(h_obs.step_index) > int(obs.step_index):
             raise ValueError(
@@ -558,7 +591,7 @@ def build_public_proposer_context(
             )
         if h_obs.evidence_id == obs.evidence_id:
             continue
-        max_preview = min(len(h_obs.x_rows), 64 if u4_empowered_context else 16)
+        max_preview = min(len(h_obs.x_rows), 2 if u4_empowered_context and h_obs.domain != obs.domain else 16)
         prefix_history.append(
             {
                 "evidence_id": h_obs.evidence_id,
@@ -576,21 +609,6 @@ def build_public_proposer_context(
                 "residual_rmse": round(float(obl.residual_rmse), 6) if math.isfinite(obl.residual_rmse) else None,
             }
         )
-
-    base_sha = public_state.theory_sha256()
-    if u4_empowered_context:
-        future_ids = {
-            nid for nid, nd in (getattr(public_state, "nodes", None) or {}).items()
-            if int((nd.metadata or {}).get("created_step", 0) or 0) > int(obs.step_index)
-        }
-        if future_ids:
-            # All derived sections must read the same prefix. Keep the patch bound to the host state.
-            public_state = copy(public_state)
-            public_state.nodes = {nid: nd for nid, nd in public_state.nodes.items() if nid not in future_ids}
-            public_state.wormholes = {
-                wid: wh for wid, wh in (getattr(public_state, "wormholes", None) or {}).items()
-                if wh.source_node_id not in future_ids and wh.target_node_id not in future_ids
-            }
 
     active_nodes_summary: list[dict[str, Any]] = []
     current_domain_active_ids: list[str] = []
@@ -725,6 +743,7 @@ def build_public_proposer_context(
                 diagnosis=diagnosis,
                 blanket=blanket,
                 allow_concept_invention=allow_concept_invention,
+                preview_domains=({obs.domain, *(o.domain for o in history)} if u4_empowered_context else None),
             )
         )
         # Engine-authored diagnosis / blanket payloads are deep-scrubbed of oracle-only keys (defence in depth).
@@ -864,6 +883,7 @@ def _build_u2_4_dialectical_sections(
     diagnosis: ConflictDiagnosis,
     blanket: RevisionBlanketResult | None,
     allow_concept_invention: bool,
+    preview_domains: set[str] | None = None,
 ) -> dict[str, Any]:
     """Host-derived, prefix-causal U2.4 context: domain coverage, debt, inspection scope, wormhole status."""
     concept_map = public_state.active_concept_index() if hasattr(public_state, "active_concept_index") else {}
@@ -878,6 +898,8 @@ def _build_u2_4_dialectical_sections(
     ]
     status_by_eid = {str(eid): str(obl.epistemic_status) for eid, obl in (public_state.obligations or {}).items()}
     for h_obs in [*hist_obs, obs]:
+        if preview_domains is not None and h_obs.domain not in preview_domains:
+            continue
         entry = dom_rows.setdefault(
             h_obs.domain,
             {"domain": h_obs.domain, "feature_names": list(h_obs.feature_names), "x_cols": {}, "y": [], "batches": []},
@@ -915,7 +937,9 @@ def _build_u2_4_dialectical_sections(
                     f: [round(float(np.min(v)), 6), round(float(np.max(v)), 6)] for f, v in sorted(entry["x_cols"].items())
                 },
                 "y_range": [round(float(np.min(ys)), 6), round(float(np.max(ys)), 6)] if ys.size else None,
-                "batches": sorted(entry["batches"], key=lambda b: (b["step_index"], b["evidence_id"])),
+                "batches": sorted(entry["batches"], key=lambda b: (b["step_index"], b["evidence_id"]))[
+                    -1 if preview_domains is not None else 0:
+                ],
                 "active_node_ids": sorted(str(nd.node_id) for nd in nodes),
                 "called_concepts": sorted({cid for nd in nodes for cid in _node_called_concept_ids(nd, concept_ids)}),
             }
@@ -1783,7 +1807,7 @@ class IsolatedGPTTheoryProposer:
             allow_concept_invention=self.allow_concept_invention,
             dialectical_context=self.dialectical_context, generation_context=self.generation_context,
             u4_empowered_context=self.u4_empowered_context,
-            u4_direct_full_theory_allowed=self.u4_direct_full_theory_allowed,
+            u4_direct_full_theory_allowed=getattr(public_state, "_u4_direct_full_theory_allowed", self.u4_direct_full_theory_allowed),
         )
         output_schema = build_patch_output_json_schema(
             self.allowed_operations, allow_concept_invention=self.allow_concept_invention,
@@ -1918,6 +1942,9 @@ class IsolatedGPTTheoryProposer:
                 transport_error = None
                 output = _CliAttemptOutput()
                 usage = None
+                complete_usage = False
+                isolation_failure = False
+                malformed_usage = False
                 raw_mock = None
                 intent = {
                     "call_seq": call_seq, "call_uuid": call_uuid, "attempt_uuid": attempt_uuid,
@@ -1949,7 +1976,9 @@ class IsolatedGPTTheoryProposer:
                     else:
                         (sandbox_dir / "last_message.json").unlink(missing_ok=True)
                         output = self._invoke_codex_sandbox(sandbox_dir=sandbox_dir, stdin_payload=ctx_json)
-                        a_in, a_ca, a_out, saw_usage, cli_errors = self._parse_codex_jsonl_events(output.stdout)
+                        isolation_failure = self.use_bwrap_isolation and not output.bwrap_kernel_isolated
+                        a_in, a_ca, a_out, saw_usage, malformed_usage, cli_errors = self._parse_codex_usage_events(output.stdout)
+                        complete_usage = saw_usage and not malformed_usage
                         if saw_usage:
                             usage = self._usage_fields(a_in, a_ca, a_out)
                 except Exception as exc:
@@ -1963,12 +1992,14 @@ class IsolatedGPTTheoryProposer:
                     "base_theory_sha256": base_sha,
                     "request_sha256": req_sha,
                     "known_usage": usage,
-                    "usage_known": usage is not None,
+                    "usage_known": complete_usage,
                     "scope1_v2_cost_units": usage["scope1_v2_cost_units"] if usage else 0.0,
                     "returncode": output.returncode,
                     "timed_out": output.timed_out,
                     "bwrap_kernel_isolated": output.bwrap_kernel_isolated,
                 }
+                if isolation_failure or malformed_usage:
+                    attempt["status"] = "isolation_failure" if isolation_failure else "unknown_usage"
                 call_attempts.append(attempt)
                 self.attempt_receipts.append(attempt)
                 raw_event = {
@@ -1987,6 +2018,9 @@ class IsolatedGPTTheoryProposer:
 
                 status, err_msg = "ok", ""
                 try:
+                    if isolation_failure:
+                        status = "isolation_failure"
+                        raise RuntimeError("Live Codex response lacked bwrap kernel isolation attestation")
                     if transport_error is not None:
                         raise transport_error
                     if self.mode == "mock":
@@ -1997,14 +2031,14 @@ class IsolatedGPTTheoryProposer:
                             scope1_v2_cost_units=usage["scope1_v2_cost_units"],
                         )
                     else:
+                        if malformed_usage:
+                            status = "unknown_usage"
+                            raise ValueError("Codex reported incomplete usage")
                         if output.timed_out:
                             raise subprocess.TimeoutExpired("codex", self.timeout_seconds)
                         if output.returncode:
                             detail = "; ".join(cli_errors) or output.stderr.strip()[-400:]
                             raise subprocess.CalledProcessError(output.returncode, "codex", stderr=detail)
-                        if self.use_bwrap_isolation and not output.bwrap_kernel_isolated:
-                            status = "isolation_failure"
-                            raise RuntimeError("Live Codex response lacked bwrap kernel isolation attestation")
                         if output.response_read_error:
                             raise ValueError(output.response_read_error)
                         if output.response is None:
@@ -2027,6 +2061,7 @@ class IsolatedGPTTheoryProposer:
                     attempt.update(status=status, error_message=err_msg)
                     if (
                         self.mode == "live"
+                        and (not self.use_bwrap_isolation or output.bwrap_kernel_isolated)
                         and attempt_idx + 1 < max_total_attempts
                         and (
                             (status == "malformed_json" and usage is not None)
@@ -2076,7 +2111,8 @@ class IsolatedGPTTheoryProposer:
                 reason=err_msg,
             )
         finally:
-            known = [attempt["known_usage"] for attempt in call_attempts if attempt["usage_known"]]
+            known = [attempt["known_usage"] for attempt in call_attempts if attempt["known_usage"] is not None]
+            unknown_count = sum(not attempt["usage_known"] for attempt in call_attempts)
             prompt_tok = sum(usage["input_tokens"] for usage in known)
             cached_tok = sum(usage["cached_input_tokens"] for usage in known)
             comp_tok = sum(usage["output_tokens"] for usage in known)
@@ -2107,8 +2143,8 @@ class IsolatedGPTTheoryProposer:
                 reasoning_effort=self.reasoning_effort,
                 status=status,
                 attempt_count=len(call_attempts),
-                usage_known=bool(known) and len(known) == len(call_attempts),
-                usage_unknown_attempt_count=len(call_attempts) - len(known),
+                usage_known=bool(known) and unknown_count == 0,
+                usage_unknown_attempt_count=unknown_count,
                 attempt_receipts=call_attempts,
                 observation_digest=obs.observation_digest(),
                 mode=self.mode,
@@ -2126,7 +2162,7 @@ class IsolatedGPTTheoryProposer:
                 rejected_patches_count=rejected_count,
                 scientific_rationale=rationale_txt,
                 proposed_patches=tuple(asdict(p) for p in valid_patches),
-                bwrap_kernel_isolated=any(a["bwrap_kernel_isolated"] for a in call_attempts),
+                bwrap_kernel_isolated=bool(call_attempts) and all(a["bwrap_kernel_isolated"] for a in call_attempts),
                 error_message=err_msg,
                 request_sha256=req_sha,
                 started_at_utc=started_utc,
@@ -2376,8 +2412,13 @@ class IsolatedGPTTheoryProposer:
 
     @staticmethod
     def _parse_codex_jsonl_events(stdout_txt: str | None) -> tuple[int, int, int, bool, list[str]]:
+        counts_in, cached, out, seen, malformed, errors = IsolatedGPTTheoryProposer._parse_codex_usage_events(stdout_txt)
+        return counts_in, cached, out, seen and not malformed, errors
+
+    @staticmethod
+    def _parse_codex_usage_events(stdout_txt: str | None) -> tuple[int, int, int, bool, bool, list[str]]:
         if not stdout_txt:
-            return 0, 0, 0, False, []
+            return 0, 0, 0, False, False, []
         in_t = ca_t = out_t = 0
         saw_u = False
         bad_u = False
@@ -2412,7 +2453,7 @@ class IsolatedGPTTheoryProposer:
                 saw_u = True
             elif ev.get("type") in {"error", "turn.failed"}:
                 errs.append(str(ev.get("message") or ev.get("error") or ""))
-        return in_t, ca_t, out_t, saw_u and not bad_u, errs
+        return in_t, ca_t, out_t, saw_u, bad_u, errs
 
 
 # ============================================================================

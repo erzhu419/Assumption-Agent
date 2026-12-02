@@ -243,6 +243,9 @@ def test_z02_identical_prefix_twin_worlds_bit_identical_online_states_and_action
 
     # Unclipped RMSE against private high-regime twin probe genuinely differs while online states match
     twin_pr_a, twin_pr_b = world_a.terminal_probes[-1], world_b.terminal_probes[-1]
+    for twin_probe in (twin_pr_a, twin_pr_b):
+        abstention = u4ext.score_u4_predictions_on_probe(None, twin_probe, status="abstained")
+        assert (abstention["loss"], abstention["utility"]) == (10, 0)
     arch_a = u4ext.U4MemoryArchiveState.from_dict(m_a["state_snapshot"])
     pred_ma = arch_a.predict_domain(twin_pr_a.domain, twin_pr_a.feature_names, twin_pr_a.x_rows)
     assert pred_ma is not None
@@ -526,6 +529,8 @@ def test_z08_do_pi_bidirectional_flip_with_audit_and_do_h_alters_policy_trajecto
 
     assert swap_improve["action_flipped"] is True
     assert swap_improve["pi_a"]["queries_used"] > swap_improve["pi_b"]["queries_used"]
+    eff_pos, eff_neg = (swap["utility_delta_a_minus_b"] for swap in (swap_improve, swap_degrade))
+    assert abs(eff_pos) > 1e-6 and abs(eff_neg) > 1e-6
     assert swap_improve["utility_delta_a_minus_b"] == pytest.approx(-swap_degrade["utility_delta_a_minus_b"], abs=1e-9)
     for side in (swap_improve["pi_a"], swap_improve["pi_b"]):
         for req_key in ("eligible_actions", "policy_selected_action", "authorized_action", "executed_action", "override_reason"):
@@ -589,7 +594,16 @@ def test_z10_failed_queries_failed_fits_retries_unknown_usage_budget_and_account
     spec = u4w.build_u4_lineage("pilot", 0, scale="small")
 
     # 2. Budget exhaustion (`max_calls_per_lineage = 2`) stops cleanly without exceeding cap
-    r_cap = u4r.run_u4_hegel_stream(spec, "11_U4_FullHegel", transport="mock", max_calls_per_lineage=2)
+    scales = []
+    base_mock = u4r.make_u4_mock_response_fn(allow_concept_invention=True)
+    def capture_bounds(*args):
+        response = base_mock(*args)
+        for patch in response["patches"]:
+            if "loc_s" in patch["nonlinear_parameters"]:
+                scales.append([(b["low"], b["high"]) for b in patch["parameter_constraints"] if b["param"] == "loc_s"])
+        return response
+    r_cap = u4r.run_u4_hegel_stream(spec, "11_U4_FullHegel", transport="mock", max_calls_per_lineage=2, mock_response_fn=capture_bounds)
+    assert scales and all(bounds == [(0.2, 4.0)] for bounds in scales)
     assert r_cap["call_ledger"]["call_count"] <= 2
     assert r_cap["non_llm_work"]["budget_exhaustion"] == "max_calls_per_lineage_exhausted"
     assert r_cap["non_llm_work"]["fits"] >= len(spec.episodes)
@@ -691,6 +705,11 @@ def test_z12_timeline_causality_and_end_to_end_stage1_stage2_resume_seal_and_sca
     for r in sum_s1["streams"]:
         assert u4r.verify_u4_timeline_causality(r) == []
         if r["is_online"]:
+            episodes = r["episode_timeline"]
+            assert r["online_utility_mean_exact"] == u4ext.exact_mean(e["episode_utility"] for e in episodes)
+            assert all(len(e["producing_state_digest"]) == 64 for e in episodes)
+            if r["arm"] == "11_U4_FullHegel":
+                assert all(e["zero_call_closed"] == (not e["llm_calls_in_episode"] and e["step_valid"] and e["zero_call_gate_passed"]) for e in episodes)
             assert len(r["episode_timeline"]) == 8
             assert r["online_utility_mean"] is not None
             assert set(r["nested_calibration_curve"]["by_n_cal"].keys()) == {"2", "3", "4", "8", "16"}
@@ -720,19 +739,8 @@ def test_z12_timeline_causality_and_end_to_end_stage1_stage2_resume_seal_and_sca
 
     # 2. End-to-end Stage 2 (`00_U4_LocalFixed`, `10_U4_StructureFixed`, `01_U4_LocalPolicy`, `Online_SelfRefine`)
     s2_dir = tmp_path / "u4_stage2"
-    sum_s2 = u4r.run_u4_benchmark(
-        out_dir=s2_dir,
-        suite="pilot",
-        stage="stage2_ablations",
-        mode="zero_token",
-        lineage_indices="0",
-        scale="small",
-        workers=1,
-        seal=True,
-    )
-    assert sum_s2["status"] == "completed"
-    assert sum_s2["cost"]["total"]["call_count"] == 0
-    assert u4r.verify_u4_sha256sums(s2_dir) >= 4
+    with pytest.raises(u4r.U4ProtocolError, match="stage1-dir"):
+        u4r.run_u4_benchmark(out_dir=s2_dir, stage="stage2_ablations", mode="zero_token")
 
     # 3. Zero-token scale diagnostics smoke (`small=8 / medium=24 / large=96`)
     ladder = u4w.build_u4_scale_ladder_suite(0)
@@ -756,7 +764,8 @@ def test_exact_screen_and_gate_evidence():
     timeline = [{"observation_time_step": 4*i, "revision_time_step": 4*i+1, "prediction_time_step": 4*i+2,
                  "scoring_time_step": 4*i+3, "state_version": i+1, "producing_state_version": i+1,
                  "prediction_digest": "a"*64, "zero_call_closed": True} for i in range(2)]
-    row = {"arm": "11_U4_FullHegel", "status": "completed", "episode_timeline": timeline}
+    row = {"arm": "11_U4_FullHegel", "status": "completed", "episode_timeline": timeline,
+           "structural_revision_count": 1, "call_ledger": {"call_count": 1}}
     def gates(row, values, expected=1):
         contrasts = {primary: u4r.compute_u4_paired_contrast(values, [0]*4), secondary: {"per_lineage": [-1]*4, "mean": -1}}
         return u4r.evaluate_u4_gates([row], {"conserved": True}, contrasts, {primary: 1}, expected_streams=expected)
@@ -798,14 +807,14 @@ def test_interrupted_hegel_intent_pauses_without_dispatch(tmp_path):
     assert result["status"] == "paused_unknown_usage" and result["unknown_usage_count"] == 1
 
 
+def _paused_worker(job):
+    return {"status": "paused_unknown_usage"}
+
+
 def test_dispatch_stops_on_pause_and_manifest_coverage(tmp_path, monkeypatch):
-    calls = []
-    def paused(job):
-        calls.append(job)
-        return {"status": "paused_unknown_usage"}
-    monkeypatch.setattr(u4r, "_execute_single_u4_job", paused)
+    monkeypatch.setattr(u4r, "_execute_single_u4_job", _paused_worker)
     rows, _ = u4r._dispatch_u4_jobs_bounded([()] * 4, workers=1, accounts=("zl701465",), max_workers_per_account=1)
-    assert len(rows) == len(calls) == 1
+    assert rows == [{"status": "paused_unknown_usage"}]
     (tmp_path / "a").write_text("a")
     manifest = u4r._seal_directory_sha256(tmp_path)
     (tmp_path / "b").write_text("b")
@@ -818,16 +827,24 @@ def test_dispatch_stops_on_pause_and_manifest_coverage(tmp_path, monkeypatch):
 
 def test_stage2_imports_only_sealed_passing_stage1_pairs(tmp_path, monkeypatch):
     scores = {"11_U4_FullHegel": .8, "10_U4_StructureFixed": .6, "01_U4_LocalPolicy": .5, "00_U4_LocalFixed": .4}
+    exact_scores, isolation_failures = {}, set()
     def dispatch(jobs, **kwargs):
         rows = []
-        for spec, arm, _, _ in jobs:
+        for spec, arm, _, out in jobs:
             online = not arm.startswith("Offline_")
             timeline = [{"observation_time_step": 4*i, "revision_time_step": 4*i+1, "prediction_time_step": 4*i+2,
                          "scoring_time_step": 4*i+3, "state_version": i+1, "producing_state_version": i+1,
                          "prediction_digest": "a"*64, "step_valid": True, "fits_in_episode": 1} for i in range(len(spec.episodes))]
+            call = {"call_uuid": f"{spec.lineage_id}-{arm}", "usage_known": True, "prompt_tokens": 10, "cached_tokens": 0,
+                    "completion_tokens": 0, "scope1_v2_cost_units": 10, "attempt_count": 1, "attempt_receipts": [], "bwrap_kernel_isolated": True}
+            path = Path(out) / "checkpoints/calls" / f"{spec.lineage_id}__{arm}" / "c0001.json"
+            disk = (call | {"status": "isolation_failure"}) if arm in isolation_failures else call
+            u4r.write_json_checkpoint(path, disk)
             rows.append({"lineage_id": spec.lineage_id, "arm": arm, "is_online": online, "status": "completed",
                          "online_utility_mean": scores.get(arm, .3) if online else None, "terminal_utility": .5,
-                         "episode_timeline": timeline if online else [], "non_llm_work": {}, "raw_call_receipts": []})
+                         "episode_timeline": timeline if online else [], "non_llm_work": {}, "raw_call_receipts": [call],
+                         "structural_revision_count": 1, "state_snapshot": {"active_concepts": {"a": 1}},
+                         "call_ledger": {"call_count": 1}, "online_utility_mean_exact": exact_scores.get(arm, str(scores.get(arm, .3))) if online else None})
         return rows, {}
     monkeypatch.setattr(u4r, "_dispatch_u4_jobs_bounded", dispatch)
     opts = {"mode": "mock", "scale": "small", "lineage_indices": "0"}
@@ -841,12 +858,32 @@ def test_stage2_imports_only_sealed_passing_stage1_pairs(tmp_path, monkeypatch):
     assert len(result["streams"]) == 4
     with pytest.raises(u4r.U4ProtocolError, match="stage1-dir"):
         u4r.run_u4_benchmark(out_dir=tmp_path / "live", mode="live", stage="stage2_ablations")
+    for destination in (stage1, stage1 / "nested"):
+        with pytest.raises(u4r.U4ProtocolError, match="outside sealed"):
+            u4r.run_u4_benchmark(out_dir=destination, stage="stage2_ablations", stage1_dir=stage1, **opts)
+        u4r.verify_u4_sha256sums(stage1)
+    live_opts = dict(opts, mode="live", suite="dev")
+    live_prior = tmp_path / "simulated_live_dev"
+    u4r.run_u4_benchmark(out_dir=live_prior, seal=True, **live_opts)
+    with pytest.raises(u4r.U4ProtocolError, match="four screened"):
+        u4r.run_u4_benchmark(out_dir=tmp_path / "live2", stage="stage2_ablations", stage1_dir=live_prior, **live_opts)
+    isolation_failures.add("11_U4_FullHegel")
+    unsafe = u4r.run_u4_benchmark(out_dir=tmp_path / "live_isolation_failure", **live_opts)
+    assert unsafe["status"] == "paused_isolation_failure"
+    assert not unsafe["gates"]["contract_integrity_gate"]["passed"]
+    isolation_failures.clear()
     scores["11_U4_FullHegel"] = .1
     failed_dir = tmp_path / "failed_stage1"
     failed = u4r.run_u4_benchmark(out_dir=failed_dir, seal=True, **opts)
     assert not failed["gates"]["stage1_investment_screening_gate"]["passed"]
     with pytest.raises(u4r.U4ProtocolError, match="gate"):
         u4r.run_u4_benchmark(out_dir=tmp_path / "blocked", stage="stage2_ablations", stage1_dir=failed_dir, **opts)
+    scores.update({"11_U4_FullHegel": .52, "Strong_Online_MemoryArchive": .5})
+    exact_scores["11_U4_FullHegel"] = u4ext.exact_mean([.52, .52, .52, .519999])
+    boundary = u4r.run_u4_benchmark(out_dir=tmp_path / "exact", **opts)
+    screen = boundary["gates"]["stage1_investment_screening_gate"]
+    assert not screen["passed"]
+    assert screen["by_baseline"]["11_U4_FullHegel_minus_Strong_Online_MemoryArchive"]["mean_delta"] == .01999975
     (stage1 / "u4_report.md").write_text("changed")
     with pytest.raises(u4r.U4ProtocolError, match="checksum"):
         u4r.run_u4_benchmark(out_dir=tmp_path / "tampered", stage="stage2_ablations", stage1_dir=stage1, **opts)
@@ -878,15 +915,185 @@ def test_scale_suite_built_once(monkeypatch):
     assert calls == [0]
 
 
-def test_pool_uses_physical_cpu_initializer(monkeypatch):
-    groups = u4r.experiment_runtime.physical_cpu_groups(2, 2)
+@pytest.mark.parametrize("workers", [1, 2])
+def test_pool_uses_physical_cpu_initializer(monkeypatch, workers):
+    monkeypatch.setenv("OPENBLAS_NUM_THREADS", "32")
+    groups = u4r.experiment_runtime.physical_cpu_groups(workers, workers)
     monkeypatch.setattr(u4r, "_execute_single_u4_job", _read_worker_limits)
-    results, _ = u4r._dispatch_u4_jobs_bounded([()] * 4, workers=2, accounts=("zl701465",), max_workers_per_account=2)
-    assert all(r["cpus"] in groups and r["omp"] == "1" and all(n == 1 for n in r["blas"]) for r in results)
+    results, _ = u4r._dispatch_u4_jobs_bounded([()] * 4, workers=workers, accounts=("zl701465",), max_workers_per_account=2)
+    assert all(r["cpus"] in groups and r["openblas"] == r["omp"] == "1" and all(n == 1 for n in r["blas"]) for r in results)
 
 
 def _read_worker_limits(job):
     import os
     from threadpoolctl import threadpool_info
     return {"status": "completed", "cpus": tuple(os.sched_getaffinity(0)), "omp": os.environ.get("OMP_NUM_THREADS"),
-            "blas": [pool["num_threads"] for pool in threadpool_info() if pool["user_api"] == "blas"]}
+            "openblas": os.environ.get("OPENBLAS_NUM_THREADS"), "blas": [pool["num_threads"] for pool in threadpool_info() if pool["user_api"] == "blas"]}
+
+
+def test_concurrent_resume_excluded_until_seal_finishes(tmp_path, monkeypatch):
+    from threading import Event, Thread
+
+    spec = u4w.build_u4_lineage("pilot", 0, scale="small")
+    monkeypatch.setattr(u4r, "build_u4_suite_specs", lambda *a, **k: [spec])
+    monkeypatch.setitem(u4r.U4_STAGE_ARMS, "stage1_external", ("Offline_FullHistoryBatch",))
+    entered, release = Event(), Event()
+    orig = u4r._seal_directory_sha256
+    def seal(directory):
+        entered.set()
+        assert release.wait(30)
+        return orig(directory)
+    monkeypatch.setattr(u4r, "_seal_directory_sha256", seal)
+    opts = dict(out_dir=tmp_path, workers=1, resume=True, seal=True, max_calls_per_lineage=1)
+    # Use a real durable external call while the overlapping invocation observes the lock.
+    results = []
+    thread = Thread(target=lambda: results.append(u4r.run_u4_benchmark(**opts)))
+    thread.start()
+    try:
+        assert entered.wait(30)
+        with pytest.raises(u4r.U4ProtocolError, match="Concurrent benchmark run holds lock on output_dir"):
+            u4r.run_u4_benchmark(**opts)
+    finally:
+        release.set()
+        thread.join(30)
+    assert results[0]["cost"]["total"]["call_count"] == 1
+    assert len(list((tmp_path / "checkpoints/calls").glob("*/c*.json"))) == 1
+
+
+@pytest.mark.parametrize("arm", ["11_U4_FullHegel", "Online_SelfRefine"])
+def test_completed_stream_checks_orphan_and_lone_isolation_failure(tmp_path, monkeypatch, arm):
+    spec = u4w.build_u4_lineage("pilot", 0, scale="small")
+    monkeypatch.setattr(u4r, "build_u4_suite_specs", lambda *a, **k: [spec])
+    monkeypatch.setitem(u4r.U4_STAGE_ARMS, "stage1_external", (arm,))
+    opts = dict(out_dir=tmp_path, workers=1, max_calls_per_lineage=1)
+    result = u4r.run_u4_benchmark(**opts)
+    assert result["status"] == "completed"
+    assert result["protocol"]["max_attempts_per_lineage"] == 2
+    assert result["protocol"]["budget"]["max_attempts_per_lineage"] == 2
+    directory = tmp_path / "checkpoints/calls" / f"{spec.lineage_id}__{arm}"
+    orphan = directory / "intents/extra.json"
+    u4r.write_json_checkpoint(orphan, {"call_uuid": "orphan", "attempt_uuid": "dispatched"})
+    monkeypatch.setattr(u4r, "_dispatch_u4_jobs_bounded", lambda *a, **k: pytest.fail("dispatched unsafe stream"))
+    resumed = u4r.run_u4_benchmark(**opts, resume=True)
+    assert resumed["status"] == resumed["streams"][0]["status"] == "paused_unknown_usage"
+    orphan.unlink()
+    path, = directory.glob("c*.json")
+    payload = json.loads(path.read_text())
+    rec = payload.get("receipt", payload)
+    rec.update(status="isolation_failure", usage_known=True)
+    u4r.write_json_checkpoint(path, payload)
+    resumed = u4r.run_u4_benchmark(**opts, resume=True)
+    assert resumed["status"] == resumed["streams"][0]["status"] == "paused_isolation_failure"
+    assert not resumed["gates"]["contract_integrity_gate"]["passed"]
+    rec["status"] = "ok"
+    rec["attempt_receipts"][0].update(mode="live", bwrap_kernel_isolated=False)
+    u4r.write_json_checkpoint(path, payload)
+    assert u4r.run_u4_benchmark(**opts, resume=True)["streams"][0]["status"] == "paused_isolation_failure"
+
+
+def test_uuid_token_swap_and_private_scoring_resume(tmp_path, monkeypatch):
+    twins = u4w.build_identical_prefix_twin_worlds()
+    spec = twins[0]
+    monkeypatch.setattr(u4r, "build_u4_suite_specs", lambda *a, **k: [spec])
+    arm = "Online_SelfRefine"
+    monkeypatch.setitem(u4r.U4_STAGE_ARMS, "stage1_external", (arm,))
+    opts = dict(out_dir=tmp_path, workers=1, max_calls_per_lineage=2)
+    first = u4r.run_u4_benchmark(**opts)
+    assert first["cost"]["conservation"]["conserved"]
+    paths = sorted((tmp_path / "checkpoints/calls").glob("*/c*.json"))
+    assert len(paths) == 2
+    payloads = [json.loads(p.read_text()) for p in paths]
+    a, b = (p["receipt"] for p in payloads)
+    assert a["prompt_tokens"] != b["prompt_tokens"]
+    for field in ("prompt_tokens", "cached_tokens", "completion_tokens", "scope1_v2_cost_units"):
+        a[field], b[field] = b[field], a[field]
+    for path, payload in zip(paths, payloads):
+        u4r.write_json_checkpoint(path, payload)
+    assert not u4r.run_u4_benchmark(**opts, resume=True)["cost"]["conservation"]["conserved"]
+    spec = twins[1]
+    with pytest.raises(u4r.U4ProtocolError, match="scoring_truth_digest"):
+        u4r.run_u4_benchmark(**opts, resume=True)
+
+
+@pytest.mark.parametrize("bad", ["", "   "])
+def test_blank_stream_account(tmp_path, bad):
+    spec = u4w.build_u4_lineage("pilot", 0, scale="small")
+    for arm, run in (("11_U4_FullHegel", u4r.run_u4_hegel_stream), ("Online_SelfRefine", u4ext.run_u4_external_stream)):
+        with pytest.raises(u4r.U4ProtocolError, match="Empty"):
+            run(spec, arm, transport="live", account_name=bad, out_dir=tmp_path)
+    assert u4r._stream_account(" zl701465 ", "live", True, {}) == "zl701465"
+
+
+def test_sixteen_inactive_streams_fail_integrity():
+    rows = []
+    for i in range(4):
+        for arm in u4r.U4_STAGE_ARMS["stage1_external"]:
+            online = not arm.startswith("Offline")
+            episode = dict(observation_time_step=0, revision_time_step=1, prediction_time_step=2, scoring_time_step=3,
+                           state_version=0, producing_state_version=0, prediction_digest="a"*64, step_valid=True, fits_in_episode=1)
+            rows.append(dict(arm=arm, lineage_id=str(i), status="completed", is_online=online, episode_timeline=[episode] if online else []))
+    gate = u4r.evaluate_u4_gates(rows, {"conserved": True}, {}, {}, expected_streams=16)["contract_integrity_gate"]
+    assert not gate["timeline_violations"]
+    assert not gate["activation_passed"] and not gate["passed"]
+
+
+@pytest.mark.parametrize("hegel", [True, False])
+def test_probe_batch_freezes_predictions_before_scoring(monkeypatch, hegel):
+    spec = u4w.build_u4_lineage("pilot", 0, scale="small")
+    probes = spec.terminal_probes[:2]
+    events = []
+    def score(*args, **kwargs):
+        events.append("score")
+        return original_score(*args, **kwargs)
+    state = GlobalTheoryState() if hegel else u4ext.U4MemoryArchiveState()
+    name = "predict_rows_detailed" if hegel else "predict_domain_detailed"
+    original_predict = getattr(type(state), name)
+    def predict(*args, **kwargs):
+        events.append("predict")
+        return original_predict(*args, **kwargs)
+    monkeypatch.setattr(type(state), name, predict)
+    original_score = u4ext.score_u4_predictions_on_probe
+    if hegel:
+        state.theory_version = 37
+        monkeypatch.setattr(u4r, "score_u4_predictions_fallback", score)
+        result = u4r._evaluate_probes_readonly(state, u4r.build_u4_calibrated_initial_policy(), probes)
+        records = list(result["per_probe"].values())
+    else:
+        state.version = 37
+        monkeypatch.setattr(u4ext, "score_u4_predictions_on_probe", score)
+        records = u4ext._evaluate_probes_readonly(state, probes)["probes"]
+    assert events == ["predict", "predict", "score", "score"]
+    assert all(p["producing_state_version"] == 37 and len(p["producing_state_digest"]) == 64 for p in records)
+
+
+@pytest.mark.parametrize("arm", ["11_U4_FullHegel", "Online_SelfRefine"])
+def test_resume_attempt_budget_counts_prior_attempts_at_admission(tmp_path, arm):
+    spec = u4w.build_u4_lineage("pilot", 0, scale="small")
+    run = u4r.run_u4_hegel_stream if arm == "11_U4_FullHegel" else u4ext.run_u4_external_stream
+    opts = dict(out_dir=tmp_path, max_calls_per_lineage=2, max_retries=1)
+    first = run(spec, arm, **opts)
+    key = f"{spec.lineage_id}__{arm}"
+    path, *rest = sorted((tmp_path / "checkpoints/calls" / key).glob("c*.json"))
+    # Retain both real logical calls but inject a paid retry history exceeding the lineage cap.
+    payload = json.loads(path.read_text())
+    rec = payload.get("receipt", payload)
+    rec["attempt_count"] = 5
+    u4r.write_json_checkpoint(path, payload)
+    assert first["raw_call_receipts"] and rest
+    paused = run(spec, arm, **opts, mock_response_fn=lambda *_: pytest.fail("over-budget dispatch"))
+    assert paused["status"] == "paused_attempt_budget"
+
+
+def test_timeline_tracks_scoring_theory_version_even_without_revision(monkeypatch):
+    spec = u4w.build_u4_lineage("pilot", 0, scale="small")
+    spec = replace(spec, episodes=spec.episodes[:3], nested_calibration_tasks=())
+    evaluate = u4r._evaluate_probes_readonly
+    observed = []
+    def record(theory, policy, probes, **kwargs):
+        if probes and probes[0] in [ep.eval_probes[0] for ep in spec.episodes]:
+            observed.append((theory.theory_version, theory.theory_sha256()))
+        return evaluate(theory, policy, probes, **kwargs)
+    monkeypatch.setattr(u4r, "_evaluate_probes_readonly", record)
+    result = u4r.run_u4_hegel_stream(spec, "11_U4_FullHegel", transport="zero_token")
+    assert len(observed) == 3
+    assert [(e["producing_state_version"], e["producing_state_digest"]) for e in result["episode_timeline"]] == observed

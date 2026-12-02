@@ -73,12 +73,14 @@ from .m11_revision_blanket import (
     ConflictDiagnosis,
     ContradictionEngine,
     DynamicRevisionBlanket,
+    compute_selective_propagation_sets,
     _obligation_passes_retention,
 )
 from .m11_theory_state import (
     GlobalTheoryState,
     RevisionTransaction,
     _rewrite_ast_names,
+    _unique_input_support,
     analyze_parameter_identifiability,
     build_feature_env,
     build_reference_gauge,
@@ -94,6 +96,7 @@ from .m11_theory_state import (
     extract_basis_variables,
     extract_called_concepts,
     extract_node_called_concepts,
+    fit_joint_shared_mechanism,
     fit_symbolic_mechanism,
     fit_symbolic_regularized,
     pullback_scope_guard_affine,
@@ -3521,7 +3524,7 @@ class DialecticalRevisionEngine:
         # Tier 3: Variable-projected input scale `s_x` + output scale/affine (`k_free = k + 1` or `k + 2 <= n_rows - 1`)
         skip_linear_search = (
             self.u4_empowered_mode and is_pure_linear_donor
-            and (n_rows < 2 * k + 2 or min((c[0] for c in candidates), default=float("inf")) <= 0.30)
+            and min((c[0] for c in candidates), default=float("inf")) <= 0.30
         )
         if n_rows >= k + 2 and not skip_linear_search:
             if is_concept_src:
@@ -4867,6 +4870,7 @@ class DialecticalRevisionEngine:
         batches: list[WorldObservation],
         concept_registry: dict[str, ConceptContract] | None = None,
         allow_input_scale_slot0: bool = False,
+        input_scale_bounds: tuple[float, float] = (0.10, 25.0),
         allow_output_shift: bool = False,
     ) -> tuple[float, float, dict[str, float], float, float, float] | None:
         """Fit `(param_values, sx0, sy, ty)` for a candidate `ConceptContract` template on `batches` (`U24-G2`)."""
@@ -4882,6 +4886,9 @@ class DialecticalRevisionEngine:
         tols = [max(float(b.tolerance), 1e-6) for b in present]
         row_w = self._batch_row_weights(present)
 
+        pinned = {p: param_bounds[p][0] for p in param_names
+                  if self.u4_empowered_mode and param_bounds[p][0] == param_bounds[p][1]}
+        param_names = tuple(p for p in param_names if p not in pinned)
         n_nl = len(param_names) + (1 if allow_input_scale_slot0 else 0)
         n_lin = 2 if allow_output_shift else 1
         if n_rows < n_nl + n_lin + 1:
@@ -4894,8 +4901,8 @@ class DialecticalRevisionEngine:
             for i, p in enumerate(param_names)
         ]
         if allow_input_scale_slot0:
-            lo_list.append(0.10)
-            hi_list.append(25.0)
+            lo_list.append(input_scale_bounds[0])
+            hi_list.append(input_scale_bounds[1])
             seed_list.append(1.0)
         lo_arr = np.asarray(lo_list, dtype=float)
         hi_arr = np.asarray(hi_list, dtype=float)
@@ -4906,6 +4913,8 @@ class DialecticalRevisionEngine:
         n_params = len(param_names)
         compiled_body = _compile_basis_term(body_ir.strip())
         env_buf: dict[str, Any] = {input_roles[idx_r]: base_cols[idx_r] for idx_r in range(k)}
+
+        env_buf.update(pinned)
 
         def _eval_and_project(theta: np.ndarray) -> tuple[np.ndarray, float, float] | None:
             if allow_input_scale_slot0:
@@ -4958,7 +4967,7 @@ class DialecticalRevisionEngine:
             splits0 = np.split(y_cat - y_hat0, offsets)
             rmses0 = [float(np.sqrt(np.mean(r**2))) for r in splits0]
             mr0 = max(rm / tl for rm, tl in zip(rmses0, tols))
-            return mr0, max(rmses0), {}, 1.0, sy0, ty0
+            return mr0, max(rmses0), pinned, 1.0, sy0, ty0
 
         def _res_fn(theta: np.ndarray) -> np.ndarray:
             proj = _eval_and_project(theta)
@@ -4970,7 +4979,8 @@ class DialecticalRevisionEngine:
         starts: list[np.ndarray] = []
         seen_starts: set[tuple[float, ...]] = set()
         for mult in (1.0, 0.35, 2.8):
-            cand_s = np.clip(seed_arr * mult, lo_arr + 1e-5, hi_arr - 1e-5)
+            margin = np.minimum(1e-5, (hi_arr - lo_arr) * 0.25) if self.u4_empowered_mode else 1e-5
+            cand_s = np.clip(seed_arr * mult, lo_arr + margin, hi_arr - margin)
             key_s = tuple(float(v) for v in cand_s.tolist())
             if key_s not in seen_starts:
                 seen_starts.add(key_s)
@@ -4994,7 +5004,7 @@ class DialecticalRevisionEngine:
             if not math.isfinite(mr):
                 continue
             sx0_opt = float(opt.x[-1]) if allow_input_scale_slot0 else 1.0
-            p_opt = {param_names[i]: float(opt.x[i]) for i in range(len(param_names))}
+            p_opt = {**pinned, **dict(zip(param_names, map(float, opt.x[:n_params])))}
             if use_nll_fit:
                 std_sse = float(np.sum(((y_cat - y_hat) * row_w) ** 2))
                 cur_key = (0 if mr <= 1.0 else 1, std_sse if mr <= 1.0 else mr)
@@ -5765,11 +5775,31 @@ class DialecticalRevisionEngine:
         def _stack_batches(b_list: list[WorldObservation]) -> tuple[list[WorldObservation], np.ndarray, np.ndarray, list[int], list[float]] | None:
             b_use = (
                 self._deduplicate_batches(b_list)
-                if self.epistemic_scoring_mode == UNIFIED_NLL_MDL_MODE
+                if self.u4_empowered_mode or self.epistemic_scoring_mode == UNIFIED_NLL_MDL_MODE
                 else [b for b in b_list if b.x_rows]
             )
             if not b_use:
                 return None
+            if self.u4_empowered_mode:
+                # Use the same per-input sufficient statistics as fit_joint_shared_mechanism.
+                # Keep batch boundaries for the production verifier and reference-domain selection.
+                if any(b.feature_names != b_use[0].feature_names for b in b_use):
+                    return None
+                x = np.vstack([b.x_rows for b in b_use])
+                y = np.concatenate([b.y_values for b in b_use])
+                sigma = np.concatenate([np.full(len(b.x_rows), compute_observation_noise_scale(
+                    b, noise_scale_ratio=self.public_noise_scale_ratio)) for b in b_use])
+                first, means, scales = _unique_input_support(x, y, sigma)
+                pooled = []
+                offset = 0
+                for batch in b_use:
+                    end = offset + len(batch.x_rows)
+                    mask = (first >= offset) & (first < end)
+                    if np.any(mask):
+                        pooled.append(replace(batch, x_rows=tuple(map(tuple, x[first[mask]])),
+                                              y_values=tuple(means[mask])))
+                    offset = end
+                return pooled, means, 1.0 / scales, [len(b.x_rows) for b in pooled], [b.tolerance for b in pooled]
             y_list: list[np.ndarray] = []
             w_list: list[np.ndarray] = []
             lens: list[int] = []
@@ -5859,6 +5889,7 @@ class DialecticalRevisionEngine:
                         "feature_names": p_fnames,
                         "role_map": p_rmap,
                         "guard": p_guard,
+                        "fit_batches": p_batches_filtered,
                         "mechanism": p_mech,
                         "x_env": build_feature_env(p_fnames, x_cat_p, p_rmap),
                         "x_cat": x_cat_p,
@@ -5892,13 +5923,18 @@ class DialecticalRevisionEngine:
                     }
                 )
 
+        verify_callers = None
+        if self.u4_empowered_mode and any(n.metadata.get("shared_dependency_evidence") for n in theory.nodes.values()):
+            verify_callers = set(compute_selective_propagation_sets(theory, target_cid)["b_verify_node_ids"])
         for nd in theory.active_nodes():
             if nd.layer_role == "concept":
                 continue
             if has_patch_caller_expr and (nd.node_id in patch_targets_set or (not patch_targets_set and nd.domain == eff_target_dom)):
                 continue
             trans_c = set(theory._transitive_called_concepts(extract_node_called_concepts(nd)))
-            if not (trans_c & affected_concept_closure):
+            # A witnessed dependent without an executable concept call needs reverification
+            # in evaluate_candidate. It contributes no shared parameter to the fit.
+            if not (trans_c & affected_concept_closure) or (verify_callers is not None and nd.node_id not in verify_callers):
                 continue
 
             dom_batches = [
@@ -6005,6 +6041,7 @@ class DialecticalRevisionEngine:
                             "feature_names": fnames_nd,
                             "role_map": rmap_nd,
                             "guard": list(nd.scope_guard),
+                            "fit_batches": dom_batches,
                             "mechanism": mech_nd,
                             "x_env": build_feature_env(fnames_nd, x_cat_nd, rmap_nd),
                             "x_cat": x_cat_nd,
@@ -6046,8 +6083,6 @@ class DialecticalRevisionEngine:
         )
 
         total_rows_all = sum(int(rec["y_vec"].shape[0]) for rec in caller_records)
-        if external_patch is None and total_rows_all < len(p_names_try) + len(caller_records) + 2:
-            return None
 
         # Stage U4 opt-in: jointly optimize caller nonlinear params (`loc_s`, etc.) and `obs.domain` wormhole `sx0`
         extra_theta_specs: list[tuple[int, str, str, float, float, float]] = []
@@ -6314,7 +6349,37 @@ class DialecticalRevisionEngine:
         best_cascade: tuple[float, dict[str, float], list[dict[str, Any]]] | None = None
         best_casc_key: tuple[int, float] | None = None
 
-        if not p_names_try and not extra_theta_specs:
+        # Direct, parameter-free callers are exactly the shared fitter's task interface.
+        # Mixed AST callers and projected wormhole parameters still require the cascade.
+        direct_datasets = {}
+        direct_role_maps = {}
+        if self.u4_empowered_mode and p_names_try and self.public_noise_scale_ratio == DEFAULT_PUBLIC_NOISE_SCALE_RATIO:
+            for rec in caller_records:
+                mech = rec.get("mechanism")
+                if (mech is None or mech.linear_parameters or mech.nonlinear_parameters or rec["param_bindings"]
+                        or rec["domain"] in direct_datasets):
+                    break
+                wrapper = self._affine_concept_caller(mech, target_cid, rec["role_map"])
+                if wrapper is None or len(wrapper[0]) != len(c_orig.input_roles) or wrapper[1:] != (1.0, 0.0):
+                    break
+                direct_datasets[rec["domain"]] = rec["fit_batches"]
+                direct_role_maps[rec["domain"]] = dict(zip(c_orig.input_roles, wrapper[0], strict=True))
+
+        all_direct = len(direct_datasets) == len(caller_records)
+        min_rows = len(p_names_try) + (1 if all_direct else len(caller_records) + 2)
+        if external_patch is None and total_rows_all < min_rows:
+            return None
+        if all_direct:
+            fit = fit_joint_shared_mechanism(
+                direct_datasets, body_try, p_names_try, param_bounds=p_bounds_try, param_init=p_seed_try,
+                feature_role_maps=direct_role_maps, concept_registry=active_c,
+            )
+            if fit["ok"]:
+                fitted = fit["shared_params"]
+                ev = _eval_joint_cascade(np.asarray([fitted[p] for p in p_names_try]))
+                if ev is not None and ev[1] <= max_accept_ratio:
+                    best_cascade = (ev[1], fitted, ev[2])
+        elif not p_names_try and not extra_theta_specs:
             ev0 = _eval_joint_cascade(np.empty(0, dtype=float))
             if ev0 is not None and math.isfinite(ev0[1]) and ev0[1] <= max_accept_ratio:
                 best_cascade = (ev0[1], {}, ev0[2])
@@ -6942,8 +7007,8 @@ class DialecticalRevisionEngine:
         declared_features: Sequence[str],
         caller_param_names: Sequence[str],
         param_constraints: dict[str, tuple[float | None, float | None]],
-    ) -> tuple[str, ...] | None:
-        """Return feature permutation iff `expression` is a pure affine/input-scaled wrapper around `concept_id(...)`."""
+    ) -> tuple[tuple[str, ...], str | None, str | None, str | None] | None:
+        """Return the feature permutation and the free input scale, output scale and shift names."""
         try:
             body = ast.parse(expression.strip(), mode="eval").body
         except SyntaxError:
@@ -6951,40 +7016,40 @@ class DialecticalRevisionEngine:
         p_set = set(caller_param_names)
         f_set = set(declared_features)
 
-        def is_scalar(node: ast.AST) -> bool:
-            if isinstance(node, ast.Constant) and type(node.value) in (int, float):
-                return True
-            if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
-                return is_scalar(node.operand)
-            return isinstance(node, ast.Name) and node.id in p_set
+        def is_scalar(node: ast.AST, identity: float) -> bool:
+            if isinstance(node, ast.Name) and node.id in p_set:
+                lo, hi = param_constraints.get(node.id, (None, None))
+                return lo is None or hi is None or lo < hi
+            return isinstance(node, ast.Constant) and type(node.value) in (int, float) and node.value == identity
 
         def is_pos_scalar(node: ast.AST) -> bool:
-            if isinstance(node, ast.Constant) and type(node.value) in (int, float):
-                return float(node.value) > 0.0
-            if isinstance(node, ast.Name) and node.id in p_set:
+            if not is_scalar(node, 1.0):
+                return False
+            if isinstance(node, ast.Name):
                 lo = param_constraints.get(node.id, (None, None))[0]
-                return lo is None or float(lo) >= 0.0
-            return False
+                return lo is not None and float(lo) > 0.0
+            return True
 
-        # Unwrap outer additive constant/parameter offset
+        scale = shift = input_scale = None
         if isinstance(body, ast.BinOp) and isinstance(body.op, (ast.Add, ast.Sub)):
-            if is_scalar(body.right):
-                body = body.left
-            elif isinstance(body.op, ast.Add) and is_scalar(body.left):
-                body = body.right
+            if is_scalar(body.right, 0.0):
+                if isinstance(body.op, ast.Sub) and isinstance(body.right, ast.Name):
+                    return None
+                shift, body = getattr(body.right, "id", None), body.left
+            elif isinstance(body.op, ast.Add) and is_scalar(body.left, 0.0):
+                shift, body = getattr(body.left, "id", None), body.right
             else:
                 return None
-        # Unwrap outer multiplicative constant/parameter scale
         if isinstance(body, ast.BinOp) and isinstance(body.op, ast.Mult):
-            if is_scalar(body.left):
-                body = body.right
-            elif is_scalar(body.right):
-                body = body.left
+            if is_scalar(body.left, 1.0):
+                scale, body = getattr(body.left, "id", None), body.right
+            elif is_scalar(body.right, 1.0):
+                scale, body = getattr(body.right, "id", None), body.left
             else:
                 return None
         if not (isinstance(body, ast.Call) and isinstance(body.func, ast.Name) and body.func.id == concept_id):
             return None
-        if len(body.args) != len(input_roles):
+        if len(body.args) != len(input_roles) or body.keywords:
             return None
 
         # Precompute which concept input slots are already wrapped in `maximum(role, 0.0)` inside `body_ir`
@@ -7025,24 +7090,27 @@ class DialecticalRevisionEngine:
         for idx_a, arg in enumerate(body.args):
             # Strip optional positive/scalar multiplicative input scaling
             inner_a = arg
-            scaled_pos = True
+            scale_arg = None
             if isinstance(inner_a, ast.BinOp) and isinstance(inner_a.op, ast.Mult):
-                if is_scalar(inner_a.left):
-                    scaled_pos = is_pos_scalar(inner_a.left)
+                if is_pos_scalar(inner_a.left):
+                    scale_arg = getattr(inner_a.left, "id", None)
                     inner_a = inner_a.right
-                elif is_scalar(inner_a.right):
-                    scaled_pos = is_pos_scalar(inner_a.right)
+                elif is_pos_scalar(inner_a.right):
+                    scale_arg = getattr(inner_a.right, "id", None)
                     inner_a = inner_a.left
                 else:
                     return None
+            if scale_arg is not None:
+                if idx_a != 0:
+                    return None
+                input_scale = scale_arg
             col = resolve_feat(inner_a)
             if col is not None:
                 perm_out.append(col)
                 continue
             # Also accept `maximum(x, 0.0)` or `maximum(s * x, 0.0)` when concept body already guards `maximum(__a{i}, 0.0)`
             if (
-                scaled_pos
-                and isinstance(inner_a, ast.Call)
+                isinstance(inner_a, ast.Call)
                 and isinstance(inner_a.func, ast.Name)
                 and inner_a.func.id == "maximum"
                 and len(inner_a.args) == 2
@@ -7055,17 +7123,24 @@ class DialecticalRevisionEngine:
                 if cand_f is not None:
                     if isinstance(cand_f, ast.BinOp) and isinstance(cand_f.op, ast.Mult):
                         if is_pos_scalar(cand_f.left):
-                            cand_f = cand_f.right
+                            inner_scale, cand_f = getattr(cand_f.left, "id", None), cand_f.right
                         elif is_pos_scalar(cand_f.right):
-                            cand_f = cand_f.left
+                            inner_scale, cand_f = getattr(cand_f.right, "id", None), cand_f.left
                         else:
                             return None
+                        if inner_scale is not None:
+                            if idx_a != 0 or input_scale is not None:
+                                return None
+                            input_scale = inner_scale
                     col_m = resolve_feat(cand_f)
                     if col_m is not None:
                         perm_out.append(col_m)
                         continue
             return None
-        return tuple(perm_out)
+        binding_names = [p for p in (scale, shift, input_scale) if p is not None]
+        if len(set(binding_names)) != len(binding_names):
+            return None
+        return tuple(perm_out), input_scale, scale, shift
 
     @staticmethod
     def _affine_concept_caller(
@@ -7290,10 +7365,9 @@ class DialecticalRevisionEngine:
                                 break
 
             symbolic_caller = None
-            affine = None
             ref_gauge_ext: dict[str, Any] = {}
             caller_params = (*patch.linear_parameters, *patch.nonlinear_parameters)
-            affine_wrapper_perm = (
+            affine_wrapper = (
                 self._parse_affine_concept_wrapper(
                     patch.proposed_expression,
                     c_draft.concept_id,
@@ -7307,9 +7381,47 @@ class DialecticalRevisionEngine:
                 if (self.u4_empowered_mode and patch.proposed_expression)
                 else None
             )
-            if affine_wrapper_perm is not None:
-                perm_use = affine_wrapper_perm
-            if self.u4_empowered_mode and patch.proposed_expression and affine_wrapper_perm is None:
+            input_param = scale_param = shift_param = None
+            if affine_wrapper is not None:
+                perm_use, input_param, scale_param, shift_param = affine_wrapper
+
+            def wrapper_bounds(name: str | None, identity: float) -> tuple[float, float]:
+                if name is None:
+                    return identity, identity
+                lo, hi = patch.parameter_constraints.get(name, (None, None))
+                return (-math.inf if lo is None else lo, math.inf if hi is None else hi)
+
+            input_bounds = wrapper_bounds(input_param, 1.0)
+            scale_bounds = wrapper_bounds(scale_param, 1.0)
+            shift_bounds = wrapper_bounds(shift_param, 0.0)
+            authored = self.u4_empowered_mode and bool(patch.proposed_expression)
+            best_ext_fit = None
+            if not authored or affine_wrapper is not None:
+                cand_perms = [perm_use] if perm_use is not None else list(permutations(declared_features, k_c))
+                for p_try in cand_perms:
+                    for fit_input in (False, True) if input_param else (False,):
+                        if fit_input and best_ext_fit is not None and best_ext_fit[0] <= 0.5:
+                            break
+                        if not fit_input and not input_bounds[0] <= 1.0 <= input_bounds[1]:
+                            continue
+                        for allow_sh in (False, True) if (affine_wrapper is None or shift_param) else (False,):
+                            f_res = self._fit_concept_template_on_batches(
+                                input_roles=c_draft.input_roles, body_ir=c_draft.body_ir,
+                                param_names=c_draft.parameter_names, param_bounds=p_bounds_fit,
+                                param_seeds=c_draft.parameter_values, perm=p_try, batches=batches,
+                                concept_registry=active_c, allow_input_scale_slot0=fit_input,
+                                input_scale_bounds=input_bounds, allow_output_shift=allow_sh,
+                            )
+                            if f_res is None:
+                                continue
+                            if affine_wrapper is not None and not (
+                                scale_bounds[0] - 1e-9 <= f_res[4] <= scale_bounds[1] + 1e-9
+                                and shift_bounds[0] - 1e-9 <= f_res[5] <= shift_bounds[1] + 1e-9
+                            ):
+                                continue
+                            if best_ext_fit is None or f_res[0] < best_ext_fit[0]:
+                                best_ext_fit = (*f_res, p_try)
+            if authored and (best_ext_fit is None or best_ext_fit[0] > 0.5):
                 expression = patch.proposed_expression
                 if c_draft.concept_id not in extract_called_concepts([expression]):
                     raise ValueError("Authored concept caller must reference the new concept")
@@ -7332,33 +7444,10 @@ class DialecticalRevisionEngine:
                     expression, patch.linear_parameters, patch.nonlinear_parameters, caller_bounds,
                     parameter_values={pn: fit["params"][pn] for pn in caller_params},
                 )
-                affine = self._affine_concept_caller(symbolic_caller, c_draft.concept_id, patch.feature_role_map)
                 fit_rmse = fit["rmse"]
-                if affine is not None:
-                    win_perm, sy_f, ty_f = affine
-                    sx0_f = 1.0
             else:
-                cand_perms = [perm_use] if perm_use is not None else list(permutations(declared_features, k_c))
-                best_ext_fit: tuple[float, float, dict[str, float], float, float, float, tuple[str, ...]] | None = None
-                for p_try in cand_perms:
-                    for allow_sh in (False, True):
-                        f_res = self._fit_concept_template_on_batches(
-                            input_roles=c_draft.input_roles,
-                            body_ir=c_draft.body_ir,
-                            param_names=c_draft.parameter_names,
-                            param_bounds=p_bounds_fit,
-                            param_seeds=c_draft.parameter_values,
-                            perm=p_try,
-                            batches=batches,
-                            concept_registry=active_c,
-                            allow_input_scale_slot0=False,
-                            allow_output_shift=allow_sh,
-                        )
-                        if f_res is not None and (best_ext_fit is None or f_res[0] < best_ext_fit[0]):
-                            best_ext_fit = (*f_res, p_try)
                 if best_ext_fit is None or not math.isfinite(best_ext_fit[0]):
                     raise ValueError("External ConceptContract could not be fitted on observation batches")
-
                 _, fit_rmse, p_fitted, sx0_f, sy_f, ty_f, win_perm = best_ext_fit
                 scale_param_ext = self._detect_free_multiplicative_scale_param(
                     c_draft.body_ir,
@@ -7370,7 +7459,7 @@ class DialecticalRevisionEngine:
                 if scale_param_ext is not None:
                     absorbed_val = float(p_fitted[scale_param_ext]) * float(sy_f)
                     lo_sp, hi_sp = p_bounds_fit[scale_param_ext]
-                    if lo_sp - 1e-9 <= absorbed_val <= hi_sp + 1e-9:
+                    if lo_sp - 1e-9 <= absorbed_val <= hi_sp + 1e-9 and scale_bounds[0] <= 1.0 <= scale_bounds[1]:
                         p_fitted = {
                             **p_fitted,
                             scale_param_ext: float(np.clip(absorbed_val, lo_sp, hi_sp)),
@@ -7378,7 +7467,7 @@ class DialecticalRevisionEngine:
                         sy_f = 1.0
                         ref_gauge_ext = build_reference_gauge(
                             target_domain,
-                            pin_input_scale=True,
+                            pin_input_scale=abs(sx0_f - 1.0) <= 1e-9,
                             pin_output_scale=True,
                         )
             host_trusted_eids = tuple(dict.fromkeys(b.evidence_id for b in batches if b.x_rows))
@@ -7407,7 +7496,7 @@ class DialecticalRevisionEngine:
             cand_th.register_concept_node(c_verified)
             chosen_contract = c_verified
             is_new_or_revised_concept = True
-            if symbolic_caller is None or affine is not None:
+            if symbolic_caller is None:
                 in_map_ext = {
                     "role_map": {f"__r{i}": win_perm[i] for i in range(k_c)},
                     "scales": {"__r0": sx0_f} if abs(sx0_f - 1.0) > 1e-9 else {},
@@ -7416,10 +7505,11 @@ class DialecticalRevisionEngine:
                 out_map_ext = {"scale": sy_f, "shift": ty_f}
                 k_free_ext = (
                     len(c_verified.parameter_names)
+                    + int(abs(sx0_f - 1.0) > 1e-9)
                     + (0 if abs(sy_f - 1.0) <= 1e-9 else 1)
                     + (1 if abs(ty_f) > 1e-9 else 0)
                 )
-            if symbolic_caller is not None:
+            else:
                 k_free_ext = len(c_draft.parameter_names) + len(caller_params)
         elif patch.wormhole_specs:
             if not self.concept_instantiation_enabled:
@@ -7457,7 +7547,7 @@ class DialecticalRevisionEngine:
             demoted_ids.append(old_nd.node_id)
 
         dom_tol = batches[-1].tolerance if batches else obs.tolerance
-        if symbolic_caller is not None and affine is None:
+        if symbolic_caller is not None:
             calls = cand_th._transitive_called_concepts(extract_called_concepts([symbolic_caller.expression]))
             registry = cand_th.active_concept_index()
             bound_node = TheoryNode(
@@ -8260,10 +8350,11 @@ class DialecticalRevisionEngine:
         self, theory: GlobalTheoryState, obs: WorldObservation, diagnosis: ConflictDiagnosis,
         blanket: RevisionBlanketResult, initial_rmse: float,
     ) -> list[CandidateProposal]:
-        if self.external_proposer is None or (self.concept_instantiation_enabled and not self.concept_evolution_enabled):
+        if self.external_proposer is None or (not self.u4_empowered_mode and self.concept_instantiation_enabled and not self.concept_evolution_enabled):
             return []
         public_state = theory.clone()
         public_state.verification_receipts = type(theory.verification_receipts)()
+        public_state._u4_direct_full_theory_allowed = self.u4_direct_full_theory_enabled
         wrapper = getattr(self, "_m12_policy_wrapper_ref", None)
         if self.u4_empowered_mode and getattr(wrapper, "_pending_step_decisions", None):
             wrapper._pending_step_decisions[-1]["external_proposer_called"] = True
@@ -8439,6 +8530,23 @@ class DialecticalRevisionEngine:
                 theory, cand_th, conflict_evidence_id=obs.evidence_id,
                 is_interventional=obs.is_interventional, intervened_var=obs.intervened_var,
             )
+            # A witness belongs to the source version it validated. Check both sides of
+            # the edit so advancing that version cannot turn an existing dependency into cache reuse.
+            if self.u4_empowered_mode:
+                for state in (theory, cand_th):
+                    if not any(n.metadata.get("shared_dependency_evidence") for n in state.nodes.values()):
+                        continue
+                    for root in blanket.b_edit_nodes:
+                        if root not in state.nodes:
+                            continue
+                        scope = compute_selective_propagation_sets(state, root, include_unlinked_candidates=False)
+                        blanket.b_verify_nodes = sorted(set(blanket.b_verify_nodes).union(scope["b_verify_node_ids"]))
+                        blanket.b_inspect_nodes = sorted(set(blanket.b_inspect_nodes).union(scope["b_inspect_node_ids"]))
+                        blanket.expanded_to_global |= len(scope["affected_domains"]) > 1
+                        recheck = set(blanket.obligations_to_reverify).union(scope["affected_obligation_ids"])
+                        blanket.obligations_to_reverify = sorted(recheck)
+                        blanket.obligations_certificate_reused = [eid for eid in blanket.obligations_certificate_reused
+                                                                  if eid not in recheck]
         else:
             blanket = RevisionBlanketResult(
                 conflict_evidence_id=obs.evidence_id,
@@ -8789,11 +8897,55 @@ class DialecticalRevisionEngine:
     def _winner_key(proposal: CandidateProposal) -> tuple[float, float]:
         return proposal.objective_score, INTRINSIC_ACTION_COSTS.get(proposal.action, 1.0)
 
+    def _closure_law_key(self, proposal: CandidateProposal) -> tuple[Any, ...]:
+        key = self._proposal_structure(proposal)[1:]
+        node = proposal.candidate_theory.nodes.get(proposal.primary_node_id)
+        if not self.u4_empowered_mode or node is None:
+            return key
+        symbolic = node.metadata.get("symbolic_mechanism") or {}
+        params = symbolic.parameter_values if isinstance(symbolic, SymbolicMechanism) else symbolic.get("parameter_values", {})
+        return (*key, tuple(node.basis_terms), tuple(round(float(w), 6) for w in node.weights),
+                tuple(sorted((k, round(float(v), 6)) for k, v in params.items())))
+
+    @staticmethod
+    def _unidentified_extrapolation(best: CandidateProposal, obs: WorldObservation | None) -> bool:
+        node = best.candidate_theory.nodes.get(best.primary_node_id)
+        meta = node.metadata if node is not None else {}
+        support = meta.get("parameter_support_summary") or {}
+        k_free = max(0, best.k_free_target)
+        if (isinstance(support, dict) and "unidentified" in (support.get("identifiability_status") or {}).values()
+                and int(support.get("unique_support_rows") or 0) <= max(1, k_free)):
+            return True
+        if meta.get("uncorroborated_extrapolation"):
+            return True
+        if best.action in {"Unify", "ConceptInstantiate"}:
+            shifts = (meta.get("wormhole_input_mapping") or {}).get("shifts") or {}
+            if k_free >= 5 or any(abs(float(v)) > 1e-6 for v in shifts.values()):
+                return True
+        if obs is None or len(obs.x_rows) < 3 or len(obs.feature_names) < 2:
+            return False
+        x = np.asarray(obs.x_rows, dtype=float)
+        return bool(np.any(np.std(x, axis=0) < 1e-6) or np.linalg.matrix_rank(x - x.mean(axis=0)) < x.shape[1])
+
+    def _closure_rivals(
+        self, passing: list[CandidateProposal], obs: WorldObservation | None,
+    ) -> tuple[int, list[tuple[CandidateProposal, CandidateProposal]]]:
+        distinct = {}
+        for candidate in sorted(passing, key=self._winner_key):
+            distinct.setdefault(self._closure_law_key(candidate), candidate)
+        best, *others = distinct.values()
+        # A caller without the observation cannot rule out deficient input rank.
+        extrapolating = obs is None or self._unidentified_extrapolation(best, obs)
+        return len(distinct), [(best, other) for other in others
+                               if extrapolating or other.objective_score <= best.objective_score + 12.0]
+
     def _underdetermined_competitors(
-        self, valid_proposals: list[CandidateProposal]
+        self, valid_proposals: list[CandidateProposal], obs: WorldObservation | None = None
     ) -> list[tuple[CandidateProposal, CandidateProposal]]:
         if len(valid_proposals) < 2:
             return []
+        if self.u4_empowered_mode:
+            return self._closure_rivals(valid_proposals, obs)[1]
         ranked = sorted(valid_proposals, key=self._winner_key)
         winner = ranked[0]
         winner_structure = self._proposal_structure(winner)[1:]
@@ -8829,9 +8981,9 @@ class DialecticalRevisionEngine:
         return pairs
 
     def _tied_candidate_pair(
-        self, valid_proposals: list[CandidateProposal]
+        self, valid_proposals: list[CandidateProposal], obs: WorldObservation | None = None
     ) -> tuple[CandidateProposal, CandidateProposal] | None:
-        pairs = self._underdetermined_competitors(valid_proposals)
+        pairs = self._underdetermined_competitors(valid_proposals, obs)
         return pairs[0] if pairs else None
 
     def evaluate_zero_call_closure_gate(
@@ -8861,8 +9013,6 @@ class DialecticalRevisionEngine:
             }
 
         best = min(passing, key=self._winner_key)
-        p_node = best.candidate_theory.nodes.get(best.primary_node_id)
-        meta = dict(p_node.metadata or {}) if p_node is not None else {}
         tol = max(float(obs.tolerance), 1e-6)
         n_rows = len(obs.x_rows)
         k_free = max(int(getattr(best, "k_free_target", 0) or 0), 0)
@@ -8879,36 +9029,16 @@ class DialecticalRevisionEngine:
             and float(best.new_rmse) <= tol + 1e-9
         )
 
-        raw_supp = meta.get("parameter_support_summary")
-        has_unidentified_extrap = False
-        if isinstance(raw_supp, dict):
-            id_map = raw_supp.get("identifiability_status") or {}
-            uniq_r = int(raw_supp.get("unique_support_rows", 0) or 0)
-            if any(str(v) == "unidentified" for v in id_map.values()) and uniq_r <= max(k_free, 1):
-                has_unidentified_extrap = True
-        if bool(meta.get("uncorroborated_extrapolation", False)):
-            has_unidentified_extrap = True
-        if n_rows >= 3 and len(obs.feature_names) >= 2:
-            x_chk = np.asarray(obs.x_rows, dtype=float).reshape(n_rows, len(obs.feature_names))
-            if np.any(np.std(x_chk, axis=0) < 1e-6) or np.linalg.matrix_rank(x_chk - x_chk.mean(axis=0)) < x_chk.shape[1]:
-                has_unidentified_extrap = True
+        has_unidentified_extrap = self._unidentified_extrapolation(best, obs)
 
         is_incumbent_reuse = bool(
             best.action in {"Reuse", "NoChange"}
             and bool(theory.active_nodes(obs.domain))
         )
-        if not is_incumbent_reuse and best.action == "AncestorReweight":
-            dom_active_ids = {nd.node_id for nd in theory.active_nodes(obs.domain)}
-            if best.primary_node_id in dom_active_ids:
-                is_incumbent_reuse = True
-        if not is_incumbent_reuse and best.action in {"Unify", "ConceptInstantiate"}:
-            wim_chk = meta.get("wormhole_input_mapping") or {}
-            shifts_chk = wim_chk.get("shifts") or {}
-            if any(abs(float(sv)) > 1e-6 for sv in shifts_chk.values()) or k_free >= 5:
-                has_unidentified_extrap = True
         has_corroborated_donor = bool(
             best.action in {"Unify", "ConceptInstantiate", "AncestorReweight"}
             and donor_rows >= max(2, k_free)
+            and (best.action != "AncestorReweight" or n_rows >= max(k_free + 2, 4))
             and not has_unidentified_extrap
         )
         has_sufficient_local = bool(
@@ -8918,31 +9048,20 @@ class DialecticalRevisionEngine:
         )
         g_support = bool(
             not has_unidentified_extrap
-            and (is_incumbent_reuse or has_corroborated_donor or has_sufficient_local)
+            and (is_incumbent_reuse or has_corroborated_donor or (has_sufficient_local and best.action != "AncestorReweight"))
         )
 
-        distinct_by_struct: dict[Any, CandidateProposal] = {}
-        for p in sorted(passing, key=self._winner_key):
-            s_key = self._proposal_structure(p)[1:]
-            if s_key not in distinct_by_struct:
-                distinct_by_struct[s_key] = p
-        distinct_list = list(distinct_by_struct.values())
-        n_distinct = len(distinct_list)
-
+        n_distinct, rivals = self._closure_rivals(passing, obs)
         max_disagreement = 0.0
         has_tied_disagreement = False
         disagree_limit = float(self.disagreement_tol_multiplier) * tol
-        comp_alts = [
-            alt for alt in distinct_list[1:]
-            if has_unidentified_extrap or (float(alt.objective_score) - float(best.objective_score)) <= 12.0
-        ]
-        if comp_alts:
+        if rivals:
             compared_any = False
             comparison_error = False
             try:
                 pool_rows = self._build_probe_pool(theory, obs)
                 if pool_rows is not None and len(pool_rows):
-                    for alt in comp_alts:
+                    for _, alt in rivals:
                         distance, usable, *_ = self._pair_probe_disagreement(obs, pool_rows, best, alt)
                         if not len(usable) or not math.isfinite(distance):
                             comparison_error = True
@@ -9150,21 +9269,7 @@ class DialecticalRevisionEngine:
         ):
             return None
 
-        candidate_pairs = self._underdetermined_competitors(valid_proposals)
-        if self.u4_empowered_mode and candidate_pairs:
-            has_degen = False
-            if len(obs.x_rows) >= 3 and len(obs.feature_names) >= 2:
-                x_aq_chk = np.asarray(obs.x_rows, dtype=float).reshape(len(obs.x_rows), len(obs.feature_names))
-                has_degen = bool(
-                    np.any(np.std(x_aq_chk, axis=0) < 1e-4)
-                    or np.linalg.matrix_rank(x_aq_chk - x_aq_chk.mean(axis=0)) < x_aq_chk.shape[1]
-                )
-            if not has_degen:
-                candidate_pairs = [
-                    (c1_p, c2_p)
-                    for c1_p, c2_p in candidate_pairs
-                    if (float(c2_p.objective_score) - float(c1_p.objective_score)) <= 12.0
-                ]
+        candidate_pairs = self._underdetermined_competitors(valid_proposals, obs)
         if not candidate_pairs:
             return None
 
@@ -10296,7 +10401,8 @@ class DialecticalRevisionEngine:
         proposals.extend(self._propose_reground(theory, obs, initial_rmse))
         proposals.extend(self._propose_unify(theory, obs, initial_rmse))
         proposals.extend(self._propose_merge_and_rewire(theory, obs, diagnosis.explanation_path))
-        proposals.extend(self._propose_from_external_hook(theory, obs, diagnosis, pre_blanket, initial_rmse))
+        if not (self.u4_empowered_mode and self.u4_zero_call_closure_enabled):
+            proposals.extend(self._propose_from_external_hook(theory, obs, diagnosis, pre_blanket, initial_rmse))
         if self.concept_evolution_enabled and self.retrospective_relifting_enabled:
             proposals.extend(self._propose_retrospective_relifting(theory, obs, pre_blanket, proposals, initial_rmse))
         return proposals
@@ -10663,6 +10769,8 @@ class DialecticalRevisionEngine:
         post_intake_sha: str,
         post_query_pre_state_sha: str,
         query_opportunity: dict[str, Any],
+        unwrapped_decisions: list[dict[str, Any]],
+        post_query_gate: dict[str, Any] | None,
         post_query_receipt_idx: int,
         pre_query_candidate_ids: list[str],
         pre_query_elapsed_ms: float,
@@ -10684,6 +10792,7 @@ class DialecticalRevisionEngine:
         m12_wrapper = getattr(self, "_m12_policy_wrapper_ref", None)
         u3_active = bool(
             (m12_wrapper is not None and getattr(m12_wrapper, "_pending_step_decision", None) is not None)
+            or self.u4_empowered_mode
             or theory.generation_index > 0
             or bool(theory.lineage_id)
         )
@@ -10717,7 +10826,11 @@ class DialecticalRevisionEngine:
         final_sha = theory.theory_sha256()
         receipt_events = theory.verification_receipts.events
         if not decisions:
-            decisions = [{}, {}] if active_queries_issued else [{"budget_before": {"remaining_active_queries": pre_query_remaining_budget}}]
+            decisions = list(unwrapped_decisions) or [{}]
+            if self.u4_empowered_mode or not active_queries_issued:
+                decisions[0]["budget_before"] = {"remaining_active_queries": pre_query_remaining_budget}
+            if active_queries_issued and len(decisions) == 1:
+                decisions.append({})
         if active_query_attempts and not active_queries_issued:
             # Without new evidence the engine executes a previously evaluated candidate.
             # Its public features are unchanged and the failed reservation consumed budget.
@@ -10734,7 +10847,7 @@ class DialecticalRevisionEngine:
                     "policy_selected_action": None,
                     "authorized_action": "Reuse" if eff_op_out in {"Reuse", "NoChange"} else "ExploreStructure",
                     "override_reason": "commit_after_failed_query",
-                    "zero_call_gate": None,
+                    "zero_call_gate": first.get("zero_call_gate"),
                     "external_proposer_called": False,
                 } if self.u4_empowered_mode else {}),
             })
@@ -10762,8 +10875,10 @@ class DialecticalRevisionEngine:
                 outcome_status = "query_failed"
             routing = {}
             if self.u4_empowered_mode:
-                if acquired:
+                if attempts:
                     executed_action = "AcquireObservation"
+                elif post_query and eff_op_out in {"NoChange", "Reuse"}:
+                    executed_action = eff_op_out
                 elif pending.get("external_proposer_called") or (not attempts and eff_op_out not in {"Reuse", "NoChange"}):
                     executed_action = "ExploreStructure"
                 elif primary_node_id and not attempts:
@@ -10775,6 +10890,8 @@ class DialecticalRevisionEngine:
                 routing = {key: deepcopy(pending.get(key)) for key in (
                     "policy_selected_action", "authorized_action", "override_reason", "zero_call_gate", "eligible_meta_actions",
                 )}
+                if post_query and post_query_gate is not None:
+                    routing["zero_call_gate"] = post_query_gate
                 routing["executed_action"] = executed_action
                 routing["post_theory_sha256"] = post_query_pre_state_sha if attempts else final_sha
                 if "telemetry_index" in pending:
@@ -10854,12 +10971,30 @@ class DialecticalRevisionEngine:
         diagnosis = d_view.diagnosis
         pre_blanket = d_view.blanket
 
-        evaluated = [
-            self.evaluate_candidate(theory, obs, proposal, diagnosis=diagnosis)
-            for proposal in self._collect_all_proposals(theory, obs, diagnosis, pre_blanket, initial_rmse)
-        ] if obs.x_rows else []
+        unwrapped_decisions: list[dict[str, Any]] = []
+        post_query_gate = None
+
+        def collect_and_evaluate(remaining_cap: int | None = None) -> list[CandidateProposal]:
+            kwargs = {"remaining_cap": remaining_cap} if remaining_cap is not None else {}
+            candidates = self._collect_all_proposals(theory, obs, diagnosis, pre_blanket, initial_rmse, **kwargs) if obs.x_rows else []
+            evaluated = [self.evaluate_candidate(theory, obs, p, diagnosis=diagnosis) for p in candidates]
+            if self.u4_empowered_mode and self.u4_zero_call_closure_enabled and (m12_wrapper is None or not obs.x_rows):
+                gate = self.evaluate_zero_call_closure_gate(evaluated, theory, obs)
+                explore = not gate["passed"] and self.external_proposer is not None and bool(obs.x_rows)
+                unwrapped_decisions.append({
+                    "zero_call_gate": gate, "external_proposer_called": explore,
+                    "authorized_action": "Reuse" if gate["passed"] else "ExploreStructure",
+                })
+                if explore:
+                    external = self._propose_from_external_hook(theory, obs, diagnosis, pre_blanket, initial_rmse)
+                    if self.concept_evolution_enabled and self.retrospective_relifting_enabled and external:
+                        external.extend(self._propose_retrospective_relifting(theory, obs, pre_blanket, external, initial_rmse))
+                    evaluated.extend(self.evaluate_candidate(theory, obs, p, diagnosis=diagnosis) for p in external)
+            return evaluated
+
+        evaluated = collect_and_evaluate()
         valid = [proposal for proposal in evaluated if proposal.gate_passed]
-        pre_query_tie = self._tied_candidate_pair(valid)
+        pre_query_tie = self._tied_candidate_pair(valid, obs)
         previous_winner = min(valid, key=self._winner_key) if valid else None
         existing_query = theory.obligations.get(f"{obs.evidence_id}_active_query")
         query_obs = existing_query.observation if existing_query is not None else None
@@ -10868,6 +11003,7 @@ class DialecticalRevisionEngine:
         pre_query_remaining_budget = self.remaining_active_query_budget(theory, obs)
         post_query_pre_state_sha = ""
         post_query_receipt_idx = pre_receipt_idx
+        survival_truncated = False
         pre_query_candidate_ids: list[str] = []
         pre_query_elapsed_ms = 0.0
         pre_disagreement_val = 0.0
@@ -10898,11 +11034,18 @@ class DialecticalRevisionEngine:
             if active_queries_issued:
                 pre_valid_u4 = list(valid) if self.u4_empowered_mode else []
                 reused_post_aq: list[CandidateProposal] = []
+                remaining_cap = (max(0, m12_wrapper.max_candidate_evals_per_step - len(evaluated))
+                                 if self.u4_empowered_mode and m12_wrapper is not None else None)
                 if self.u4_empowered_mode and query_obs is not None:
                     post_fast_cands: list[CandidateProposal] = list(pre_valid_u4)
                     if self.concept_instantiation_enabled:
                         post_fast_cands.extend(self._propose_concept_instantiate(theory, obs, initial_rmse))
-                    for p_fast in post_fast_cands:
+                    for p_fast in sorted(post_fast_cands, key=self._winner_key):
+                        if remaining_cap == 0:
+                            survival_truncated = True
+                            break
+                        if remaining_cap is not None:
+                            remaining_cap -= 1
                         ev_f = self.evaluate_candidate(theory, obs, p_fast, diagnosis=diagnosis)
                         if ev_f.gate_passed and query_obs.evidence_id in ev_f.verification_results and _observation_passed(ev_f.verification_results[query_obs.evidence_id]):
                             reused_post_aq.append(ev_f)
@@ -10916,12 +11059,7 @@ class DialecticalRevisionEngine:
                             "rejected_candidate_work", evidence_id=obs.evidence_id,
                             candidate_id=proposed.primary_node_id, stage="superseded_after_query",
                         )
-                    evaluated = [
-                        self.evaluate_candidate(theory, obs, proposal, diagnosis=diagnosis)
-                        for proposal in self._collect_all_proposals(
-                            theory, obs, diagnosis, pre_blanket, initial_rmse
-                        )
-                    ]
+                    evaluated = collect_and_evaluate(remaining_cap)
 
         if query_obs is not None:
             checked = []
@@ -10938,8 +11076,20 @@ class DialecticalRevisionEngine:
                     )
             evaluated = checked
         valid = [proposal for proposal in evaluated if proposal.gate_passed]
+        if active_queries_issued and self.u4_empowered_mode and self.u4_zero_call_closure_enabled:
+            # A discriminating measurement can resolve the first gate's uncertainty. Recheck
+            # it on the actual measured support and independently validated survivors.
+            assert query_obs is not None
+            combined = replace(obs, x_rows=(*obs.x_rows, *query_obs.x_rows),
+                               y_values=(*obs.y_values, *query_obs.y_values))
+            survivors = [replace(p, new_rmse=max(p.new_rmse, p.verification_results[query_obs.evidence_id].residual_rmse))
+                         for p in valid]
+            post_query_gate = self.evaluate_zero_call_closure_gate(survivors, theory, combined)
+            if survival_truncated:
+                post_query_gate.update(passed=False, unambiguous_fast_path=False, g_uncertainty=False,
+                                       reason="post_query_candidate_budget_exhausted")
         if active_queries_issued and probe_pool_used is not None and len(valid) >= 2:
-            post_pairs = self._underdetermined_competitors(valid)
+            post_pairs = self._underdetermined_competitors(valid, obs)
             for p1, p2 in post_pairs:
                 m_dis, _, _, _, _ = self._pair_probe_disagreement(obs, probe_pool_used, p1, p2)
                 if m_dis > post_disagreement_val:
@@ -10969,6 +11119,7 @@ class DialecticalRevisionEngine:
                 post_intake_sha=post_intake_sha,
                 post_query_pre_state_sha=post_query_pre_state_sha,
                 query_opportunity=query_opportunity,
+                unwrapped_decisions=unwrapped_decisions, post_query_gate=post_query_gate,
                 post_query_receipt_idx=post_query_receipt_idx,
                 pre_query_candidate_ids=pre_query_candidate_ids,
                 pre_query_elapsed_ms=pre_query_elapsed_ms,
@@ -11018,7 +11169,7 @@ class DialecticalRevisionEngine:
         winner = min(valid, key=self._winner_key)
         if active_queries_issued and query_obs is not None and previous_winner is not None:
             # `P2-01`: `winner_changed` is True ONLY when the winning hypothesis structure genuinely changed!
-            query_changed_winner = self._proposal_structure(winner)[1:] != self._proposal_structure(previous_winner)[1:]
+            query_changed_winner = self._closure_law_key(winner) != self._closure_law_key(previous_winner)
             if not query_changed_winner and pre_query_tie is not None:
                 old_winner, old_alternative = pre_query_tie
                 winning_check = winner.candidate_theory.explain_obligation(query_obs, update_ledger=False)
@@ -11140,8 +11291,8 @@ class DialecticalRevisionEngine:
                 for nid, node in win_th.nodes.items():
                     bound_nodes[f"candidate:{nid}"] = canonical_json_hash(TheoryNode.from_dict(node.to_dict()).to_dict())
                 winner.certificate = replace(
-                    cert, bound_node_digests=bound_nodes,
-                    candidate_semantic_digest=win_th.node_semantic_digest(cert.candidate_node_id),
+                    cert, verifier_version="m11_v3", bound_node_digests=bound_nodes,
+                    candidate_semantic_digest=win_th.node_semantic_digest(cert.candidate_node_id, ignore_backlinks=True),
                     certificate_hash="",
                 )
                 if not cert.approved or not is_certificate_currently_valid(win_th, winner.certificate):
@@ -11255,6 +11406,7 @@ class DialecticalRevisionEngine:
             post_intake_sha=post_intake_sha,
             post_query_pre_state_sha=post_query_pre_state_sha,
             query_opportunity=query_opportunity,
+            unwrapped_decisions=unwrapped_decisions, post_query_gate=post_query_gate,
             post_query_receipt_idx=post_query_receipt_idx,
             pre_query_candidate_ids=pre_query_candidate_ids,
             pre_query_elapsed_ms=pre_query_elapsed_ms,
