@@ -1737,7 +1737,7 @@ def is_certificate_currently_valid(theory: GlobalTheoryState, cert: Conservative
             return False
         if is_v3 or not theory.wormholes:
             return True
-        # v2 bound donor snapshots separately from the candidate's semantic digest.
+        # v2 bound donor & transitive concept snapshots separately from the candidate's semantic digest.
         for _, target, wh in theory.iter_semantic_inputs(node.node_id, follow_wormholes=True):
             if target is None or wh is None:
                 continue
@@ -1745,18 +1745,21 @@ def is_certificate_currently_valid(theory: GlobalTheoryState, cert: Conservative
             donor = theory.nodes.get(src_id)
             if donor is None or donor.version != wh.source_node_version:
                 return False
-            key = f"candidate:{src_id}"
-            if key in cert.bound_node_digests:
-                digest = canonical_json_hash(TheoryNode.from_dict(donor.to_dict()).to_dict())
-            elif src_id in cert.bound_node_digests:
-                key = src_id
-                digest = theory.node_semantic_digest(src_id)
-            elif target.metadata.get("wormhole_sync_donor"):
-                return False
-            else:
-                continue
-            if digest != cert.bound_node_digests[key]:
-                return False
+            for dep_id, dep_node, _ in theory.iter_semantic_inputs(src_id, follow_wormholes=False):
+                if dep_node is None:
+                    return False
+                key = f"candidate:{dep_id}"
+                if key in cert.bound_node_digests:
+                    digest = canonical_json_hash(TheoryNode.from_dict(dep_node.to_dict()).to_dict())
+                elif dep_id in cert.bound_node_digests:
+                    key = dep_id
+                    digest = theory.node_semantic_digest(dep_id)
+                elif target.metadata.get("wormhole_sync_donor"):
+                    return False
+                else:
+                    continue
+                if digest != cert.bound_node_digests[key]:
+                    return False
         return True
     except KeyError:
         return False

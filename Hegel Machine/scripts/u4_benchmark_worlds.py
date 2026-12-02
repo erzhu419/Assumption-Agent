@@ -273,7 +273,7 @@ class U4LineageSpec:
     def scoring_truth_digest(self) -> str:
         groups = [probes for ep in self.episodes for probes in (ep.eval_probes, ep.retention_probes)]
         groups.extend([self.terminal_probes, *(t.probes for t in self.nested_calibration_tasks)])
-        return canonical_json_hash({"probes": [[vars(p) for p in group] for group in groups], "nested_task_roles": self.private_truth.nested_task_roles}, length=64)
+        return canonical_json_hash({"probes": [[vars(p) for p in group] for group in groups], "nested_task_roles": self.private_truth.nested_task_roles, "domain_roles": self.private_truth.domain_roles}, length=64)
     def public_metadata(self) -> dict[str, Any]:
         obs = self.public_observations()
         return {"lineage_id": self.lineage_id, "suite": self.suite, "scale": self.scale, "generations": int(self.generations), "n_episodes": len(self.episodes), "public_domains": sorted({o.domain for o in obs}), "public_prefix_digest": public_prefix_digest(obs), "serialized_tokens": estimate_serialized_prefix_tokens(obs)}
@@ -878,6 +878,7 @@ def verify_u4_timeline_causality(row: Mapping[str, Any]) -> list[str]:
             issues.append("non_causal_episode_timestamps")
         probes = item.get("probe_prediction_digests")
         if (item.get("producing_state_version") != sv or not isinstance(probes, Mapping) or not probes or
+                ("state_digest" in item and item.get("producing_state_digest") != item.get("state_digest")) or
                 not all(isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v) for v in (*probes.values(), item.get("producing_state_digest"))) or
                 item.get("prediction_digest") != canonical_json_hash(dict(probes), length=64)):
             issues.append("missing_prediction_provenance")

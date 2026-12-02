@@ -7858,6 +7858,7 @@ class DialecticalRevisionEngine:
         return [
             obl.observation for obl in theory.obligations.values()
             if obl.evidence_id != obs.evidence_id and obl.domain == obs.domain
+            and int(obl.observation.step_index) <= int(obs.step_index)
             and obl.observation.feature_names == obs.feature_names
             and obl.observation.x_rows
             and (obl.observation.is_interventional, obl.observation.intervened_var)
@@ -7889,6 +7890,7 @@ class DialecticalRevisionEngine:
             obl
             for obl in theory.obligations.values()
             if obl.domain == raw_dom and obl.observation.x_rows
+            and int(obl.observation.step_index) <= int(obs.step_index)
         ]
         if not dom_obls:
             raise ValueError(f"Patch domain {raw_dom!r} is not a declared historical domain in theory.obligations")

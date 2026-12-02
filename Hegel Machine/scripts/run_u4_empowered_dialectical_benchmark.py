@@ -348,7 +348,7 @@ def _calibrate_theory_slice_readonly(theory: GlobalTheoryState, cal_obs: WorldOb
         if n_rows >= 6:
             templates += [(f"loc_a * sin(loc_w * maximum({d_f}, 0.0)) * exp(-0.22 * maximum({d_f}, 0.0)) + loc_b * {z_f} + loc_c", ("loc_a", "loc_w", "loc_b", "loc_c"), {"loc_a": 2.0, "loc_w": 2.0, "loc_b": 0.5, "loc_c": 0.0}, {"loc_w": 2.0}, {"loc_w": 0.25}),
                           (f"loc_a * maximum({d_f}, 0.0) * exp(-loc_k * maximum({d_f}, 0.0)) + loc_b * {z_f} + loc_c", ("loc_a", "loc_k", "loc_b", "loc_c"), {"loc_a": 3.5, "loc_k": 0.9, "loc_b": -0.5, "loc_c": 0.0}, {"loc_k": 0.9}, {"loc_k": 0.25})]
-        fb_bnds = {**external._DEFAULT_BOUNDS, "loc_c": (-10.0, 10.0)}
+        fb_bnds = dict(external._DEFAULT_BOUNDS)
         for t_expr, t_p, t_init, pm, ps in templates:
             fit_l = fit_fn(t_expr, fnames, x_mat, y_vec, t_p, param_bounds={p: fb_bnds[p] for p in t_p}, param_init=t_init,
                                              prior_mean=pm, prior_precision_sqrt=ps, prior_param_names=tuple(pm or ()), noise_sigma=sigma, max_nfev=80, compute_support_summary=False)
@@ -620,9 +620,9 @@ def _usage_vector(r):
 def _isolation_failed(receipt, mode):
     live = mode == "live" or receipt.get("mode") == "live"
     failed = {"isolation_failure", "isolation_error"}
-    return receipt.get("status") in failed or any(r.get("status") in failed or
-               ((live or r.get("mode") == "live") and r.get("bwrap_kernel_isolated") is not True)
-               for r in (receipt.get("attempt_receipts") or (receipt,)))
+    return (receipt.get("status") in failed or (live and receipt.get("bwrap_kernel_isolated") is not True) or
+            any(r.get("status") in failed or ((live or r.get("mode") == "live") and r.get("bwrap_kernel_isolated") is not True)
+                for r in (receipt.get("attempt_receipts") or ())))
 def _attempts_left(receipts, calls, retries):
     return calls * (1 + retries) - sum(max(r.attempt_count, len(r.attempt_receipts)) for r in receipts)
 def _disk_pause(out_dir, spec, arm, account, mode, calls, retries, *, hold=False):
@@ -644,7 +644,7 @@ def _disk_pause(out_dir, spec, arm, account, mode, calls, retries, *, hold=False
         uid, aid = event.get("call_uuid"), event.get("attempt_uuid")
         if event.get("status") != "in_flight" and aid not in attempts.get(uid, ()):
             orphan_events[uid, aid] = event
-    if any(_isolation_failed(r, mode) for r in [*receipts, *orphan_events.values()]): status = "paused_isolation_failure"
+    if any(_isolation_failed(r, mode) for r in [*receipts, *(e for e in raw if e.get("status") != "in_flight")]): status = "paused_isolation_failure"
     elif unknown: status = "paused_unknown_usage"
     elif len(receipts) > calls or sum(max(r.get("attempt_count", 0), len(r.get("attempt_receipts", ()))) for r in receipts) > calls * (1 + retries): status = "paused_attempt_budget"
     elif hold and receipts:

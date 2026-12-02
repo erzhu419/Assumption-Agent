@@ -715,6 +715,7 @@ def _evaluate_nested_calibration_readonly(state: U4MemoryArchiveState, spec: U4L
     def score(task, n):
         with state.counted_trial() as trial:
             trial.calibrate_on_observation(task.calibration_by_n[n], max_nfev=80, compute_support=False)
+            trial.verify_count += len(task.probes)
         return _evaluate_probes_readonly(trial, task.probes, check_digest=False)
     curve = nested_calibration_curve(spec, score)
     if state.state_digest() != pre_dig: raise AssertionError("Nested calibration mutated frozen U4MemoryArchiveState!")
