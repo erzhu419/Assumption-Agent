@@ -21,6 +21,10 @@ from hegel_machine.cognition.m11_theory_state import (  # noqa: E402
     evaluate_basis_term, evaluate_scope_guard_mask, extract_basis_variables, fit_joint_shared_mechanism, fit_symbolic_regularized, scope_guard_for_time_window,
 )
 import run_u3_bare_gpt_baseline as u3_bare  # noqa: E402
+from u4_transport import (  # noqa: E402
+    U4_CODEX_EXTRA_ARGS, U4_DEFAULT_TIMEOUT_SECONDS, build_u4_external_instructions, build_u4_external_json_schema,
+    expand_u4_external_context_refs, project_u4_external_context_for_transport, serialize_u4_external_payload,
+)
 from u4_benchmark_worlds import episode_prediction_digests, prediction_digest, U4_CANARY_FORBIDDEN_STRINGS, U4_NESTED_CAL_SIZES, U4ActiveQueryOracle, U4LineageSpec, assert_u4_zero_leakage, estimate_serialized_prefix_tokens  # noqa: E402
 U4_EXTERNAL_ARMS: tuple[str, ...] = ("Strong_Online_MemoryArchive", "Online_PrefixFullHistory", "Online_SelfRefine", "Offline_FullHistoryBatch")
 U4_ONLINE_EXTERNAL_ARMS: tuple[str, ...] = ("Strong_Online_MemoryArchive", "Online_PrefixFullHistory", "Online_SelfRefine")
@@ -326,25 +330,6 @@ def u4_lineage_forbidden_strings(spec: U4LineageSpec, *, upto_episode: int | Non
     for t in spec.nested_calibration_tasks:
         tokens.update([t.task_id, t.domain, *(c.evidence_id for c in t.calibration_by_n.values()), *(p.probe_id for p in t.probes)])
     return tuple(sorted(tok for tok in tokens if tok))
-def build_u4_external_json_schema() -> dict[str, Any]:
-    b_item = {"type": "object", "additionalProperties": False, "required": ["param", "low", "high"], "properties": {"param": {"type": "string"}, "low": {"type": ["number", "null"]}, "high": {"type": ["number", "null"]}}}
-    g_item = {"type": "object", "additionalProperties": False, "required": ["field", "op", "value"], "properties": {"field": {"type": "string"}, "op": {"type": "string", "enum": ["<", "<=", ">", ">=", "=="]}, "value": {"type": "number"}}}
-    sh_item = {"type": "object", "additionalProperties": False, "required": ["family_id", "input_vars", "expression", "shared_param_names", "param_bounds", "member_domains", "gauge_anchor_domain"], "properties": {"family_id": {"type": "string"}, "input_vars": {"type": "array", "items": {"type": "string"}}, "expression": {"type": "string"}, "shared_param_names": {"type": "array", "items": {"type": "string"}}, "param_bounds": {"type": "array", "items": b_item}, "member_domains": {"type": "array", "items": {"type": "string"}}, "gauge_anchor_domain": {"type": "string"}}}
-    dom_item = {"type": "object", "additionalProperties": False, "required": ["domain", "family_id", "expression", "local_param_names", "param_bounds", "scope_guards", "scope_mode"], "properties": {"domain": {"type": "string"}, "family_id": {"type": ["string", "null"]}, "expression": {"type": "string"}, "local_param_names": {"type": "array", "items": {"type": "string"}}, "param_bounds": {"type": "array", "items": b_item}, "scope_guards": {"type": "array", "items": g_item}, "scope_mode": {"type": "string", "enum": ["replace", "append_branch"]}}}
-    return {"type": "object", "additionalProperties": False, "required": ["scientific_rationale", "shared_model_updates", "domain_updates"], "properties": {"scientific_rationale": {"type": "string"}, "shared_model_updates": {"type": "array", "items": sh_item}, "domain_updates": {"type": "array", "items": dom_item}}}
-def build_u4_external_instructions(arm: str) -> str:
-    return f"Autonomous scientific baseline ({arm}) in read-only sandbox (`public_context.json`, `patch_schema.json`, `instructions.txt`). Grammar: `+ - * / **`, `sin cos tanh exp log1p sqrt abs maximum minimum`. Propose `shared_model_updates` & `domain_updates` JSON."
-@contextmanager
-def _bind_u4_schema_and_forbidden(client: Any | None = None, extra_forbidden: tuple[str, ...] = ()):
-    orig_s, orig_i, orig_f = u3_bare.build_bare_gpt_output_json_schema, u3_bare.build_bare_gpt_instructions, (client.canary_forbidden_strings if client is not None else ())
-    u3_bare.build_bare_gpt_output_json_schema, u3_bare.build_bare_gpt_instructions = build_u4_external_json_schema, build_u4_external_instructions
-    if client is not None and extra_forbidden:
-        client.canary_forbidden_strings = tuple(dict.fromkeys([*orig_f, *extra_forbidden]))
-    try:
-        yield
-    finally:
-        u3_bare.build_bare_gpt_output_json_schema, u3_bare.build_bare_gpt_instructions = orig_s, orig_i
-        if client is not None and extra_forbidden: client.canary_forbidden_strings = orig_f
 def add_known_usage(call, usages):
     tokens = {k: call.get(k, 0) + sum(u[src] for u in usages) for k, src in
               (("prompt_tokens", "input_tokens"), ("cached_tokens", "cached_input_tokens"), ("completion_tokens", "output_tokens"))}
@@ -361,7 +346,13 @@ class U4CallJournal(u3_bare.BareCallJournal):
             receipt["status"] = "unknown_usage"
         super().save_call(seq, payload)
 class IsolatedU4ExternalGPTClient(u3_bare.IsolatedBareGPTClient):
-    def __init__(self, *, mode: str, mock_response_fn: Callable[[Path, dict[str, Any]], dict[str, Any]] | None = None, **kwargs: Any) -> None:
+    _build_output_schema = staticmethod(build_u4_external_json_schema)
+    _build_instructions = staticmethod(build_u4_external_instructions)
+    _serialize_request_payload = staticmethod(serialize_u4_external_payload)
+    _request_file_ending = ""
+
+    def __init__(self, *, mode: str, timeout_seconds: float = U4_DEFAULT_TIMEOUT_SECONDS,
+                 mock_response_fn: Callable[[Path, dict[str, Any]], dict[str, Any]] | None = None, **kwargs: Any) -> None:
         mock = mock_response_fn or make_u4_external_mock_response_fn()
         def checked_mock(sandbox, context):
             response = mock(sandbox, context)
@@ -369,8 +360,8 @@ class IsolatedU4ExternalGPTClient(u3_bare.IsolatedBareGPTClient):
             p, c, o = (usage.get(k) for k in ("prompt_tokens", "cached_tokens", "completion_tokens"))
             if not all(type(v) is int and v >= 0 for v in (p, c, o)) or c > p: raise ValueError("Incomplete mock usage")
             return response
-        with _bind_u4_schema_and_forbidden():
-            super().__init__(mode=mode, mock_response_fn=checked_mock if mode == "mock" else None, **kwargs)
+        super().__init__(mode=mode, mock_response_fn=checked_mock if mode == "mock" else None,
+                         timeout_seconds=timeout_seconds, extra_codex_args=U4_CODEX_EXTRA_ARGS, **kwargs)
     def _persist_attempt_event(self, attempt, raw_event):
         if self.mode == "live" and not attempt["usage_known"]:
             p, c, o, _, _ = self._parse_codex_jsonl_events(raw_event.get("stdout"))
@@ -378,10 +369,13 @@ class IsolatedU4ExternalGPTClient(u3_bare.IsolatedBareGPTClient):
             for record in (attempt, raw_event):
                 record.update(known_usage=partial, scope1_v2_cost_units=partial["scope1_v2_cost_units"])
         super()._persist_attempt_event(attempt, raw_event)
-    def invoke_u4_call(self, *, call_tag: str, step_index: int, domain_tag: str, public_context: dict[str, Any], extra_forbidden_strings: tuple[str, ...] = ()) -> dict[str, Any]:
-        with _bind_u4_schema_and_forbidden(self, extra_forbidden_strings):
-            return self.invoke_bare_call(call_tag=call_tag, step_index=step_index, domain_tag=domain_tag, public_context=public_context)
+    def invoke_u4_call(self, *, call_tag: str, step_index: int, domain_tag: str, public_context: dict[str, Any],
+                       extra_forbidden_strings: tuple[str, ...] = (), replay_receipt: bridge.ProposerCallReceipt | None = None) -> dict[str, Any]:
+        return self.invoke_bare_call(call_tag=call_tag, step_index=step_index, domain_tag=domain_tag,
+                                     public_context=project_u4_external_context_for_transport(public_context),
+                                     extra_forbidden_strings=extra_forbidden_strings, replay_receipt=replay_receipt)
 def _synthesize_public_u4_proposal(public_context: Mapping[str, Any]) -> dict[str, Any]:
+    public_context = expand_u4_external_context_refs(public_context)
     domains_info = list(public_context.get("observed_domains") or ())
     full_resynth, target_dom = bool(public_context.get("full_prefix_resynthesis", False)), public_context.get("focus_domain")
     prior_dom_models = dict(((public_context.get("archive_state") or {}).get("domain_models")) or {})
@@ -676,7 +670,7 @@ def _build_u4_public_context(*, arm: str, lineage_id: str, prefix_by_dom: Mappin
         for o in batches:
             if o.noise_std_hint is not None or int(o.step_index) > int(step_index):
                 raise AssertionError(f"Zero-leakage/causal violation on {o.evidence_id}")
-            item = {"evidence_id": o.evidence_id, "step_index": int(o.step_index), "domain": o.domain, "feature_names": list(o.feature_names), "n_rows": len(o.x_rows), "x_rows": [[round(float(v), 8) for v in r] for r in o.x_rows], "y_values": [round(float(v), 8) for v in o.y_values], "tolerance": float(o.tolerance)}
+            item = {"evidence_id": o.evidence_id, "step_index": int(o.step_index), "domain": o.domain, "feature_names": list(o.feature_names), "n_rows": len(o.x_rows), "x_rows": [[float(v) for v in r] for r in o.x_rows], "y_values": [float(v) for v in o.y_values], "tolerance": float(o.tolerance)}
             b_dicts.append(item)
             chronological.append(item)
             det = state.predict_domain_detailed(dom, o.feature_names, o.x_rows)
@@ -766,7 +760,7 @@ def _select_offline_active_query_domains(prefix_by_dom: Mapping[str, Sequence[Wo
                 if float(np.max(u_p)) <= 2.15:
                     even_low.append(d_id)
     return [*zero_z, *sparse_d, *(even_low[:2] if not even_has_hi else ())]
-def run_u4_external_stream(spec: U4LineageSpec, arm: str, *, protocol: dict[str, Any] | Mapping[str, Any] | None = None, out_dir: Path | None = None, transport: str = "mock", model: str = "gpt-6.2-astra", reasoning_effort: str = "high", timeout_seconds: float = 1200.0, max_calls_per_lineage: int = 24, max_retries: int = 1, use_bwrap_isolation: bool = True, mock_response_fn: Any = None, account_name: str | None = None) -> dict[str, Any]:
+def run_u4_external_stream(spec: U4LineageSpec, arm: str, *, protocol: dict[str, Any] | Mapping[str, Any] | None = None, out_dir: Path | None = None, transport: str = "mock", model: str = "gpt-6.2-astra", reasoning_effort: str = "high", timeout_seconds: float = U4_DEFAULT_TIMEOUT_SECONDS, max_calls_per_lineage: int = 24, max_retries: int = 1, use_bwrap_isolation: bool = True, mock_response_fn: Any = None, account_name: str | None = None) -> dict[str, Any]:
     if arm not in U4_EXTERNAL_ARMS: raise ValueError(f"Unknown U4 external arm {arm!r}")
     assert_u4_zero_leakage(spec)
     proto = dict(protocol or {})
@@ -776,6 +770,7 @@ def run_u4_external_stream(spec: U4LineageSpec, arm: str, *, protocol: dict[str,
     from run_u4_empowered_dialectical_benchmark import _stream_account, _account_env_context, _disk_pause, _isolation_failed, _attempts_left
     account_name = _stream_account(account_name, eff_transport, use_bwrap_isolation, proto)
     eff_model, eff_effort, eff_timeout = str(proto.get("model", model)), str(proto.get("reasoning_effort", reasoning_effort)), float(proto.get("timeout_seconds", timeout_seconds))
+    if not math.isfinite(eff_timeout) or eff_timeout <= 0: raise ValueError("timeout_seconds must be positive and finite")
     eff_max_calls = max(0, int(proto.get("max_calls_per_lineage", b_sub.get("max_calls_per_lineage", max_calls_per_lineage))))
     eff_retries = max(0, int(proto.get("max_retries", b_sub.get("max_retries", max_retries))))
     max_aq_calls = max(0, int(proto.get("max_active_queries_per_lineage", proto.get("max_active_queries", b_sub.get("max_active_queries_per_lineage", 6)))))
@@ -807,11 +802,9 @@ def run_u4_external_stream(spec: U4LineageSpec, arm: str, *, protocol: dict[str,
         if eff_transport == "zero_token":
             state = _apply_external_proposal(state, _synthesize_public_u4_proposal(pub_ctx), prefix_by_dom, reset_prior_state=full_r)
             return
-        if previous:
-            parts = [build_u4_external_instructions(arm), *(json.dumps(obj, indent=2, sort_keys=True, ensure_ascii=False) for obj in (build_u4_external_json_schema(), pub_ctx))]
-            if hashlib.sha256("\0".join(parts).encode()).hexdigest() != previous.request_sha256 or previous.request_sha256 not in client._saved_responses_by_req:
-                raise InfraExecutionPausedError("External resume request cannot be replayed", previous, None)
-        parsed = client.invoke_u4_call(call_tag=tag, step_index=step, domain_tag=focus_d or "all_domains", public_context=pub_ctx, extra_forbidden_strings=u4_lineage_forbidden_strings(spec, upto_episode=upto_ep) if upto_ep is not None else ())
+        parsed = client.invoke_u4_call(call_tag=tag, step_index=step, domain_tag=focus_d or "all_domains",
+                                       public_context=pub_ctx, replay_receipt=previous,
+                                       extra_forbidden_strings=u4_lineage_forbidden_strings(spec, upto_episode=upto_ep) if upto_ep is not None else ())
         calls_used = len(client.call_receipts)
         if any(_isolation_failed(r.to_dict(), eff_transport) for r in client.call_receipts):
             raise InfraExecutionPausedError("isolation_failure", client.call_receipts[-1], None)

@@ -2093,7 +2093,9 @@ def fit_symbolic_regularized(
     }
     for fk, fv in frozen_map.items():
         base_fast_env[fk] = float(fv)
-    work_fast_env: dict[str, Any] = dict(base_fast_env)
+    # The compiled no-concept expression reads features and parameters together.
+    # Concept binding takes a separate mapping containing just trial parameters.
+    work_fast_env: dict[str, Any] = dict(frozen_map) if called_cids else dict(base_fast_env)
 
     def _assemble_params(free_vec: np.ndarray) -> dict[str, float]:
         out = dict(frozen_map)
@@ -2101,10 +2103,10 @@ def fit_symbolic_regularized(
             out[pname] = float(free_vec[idx_p])
         return out
 
-    def _eval_predictions(p_dict: dict[str, float]) -> np.ndarray:
+    def _eval_predictions_vec(free_vec: np.ndarray) -> np.ndarray:
+        for idx_p, pname in enumerate(free_params):
+            work_fast_env[pname] = float(free_vec[idx_p])
         if not called_cids:
-            for pname in free_params:
-                work_fast_env[pname] = p_dict[pname]
             with np.errstate(all="ignore"):
                 raw = compiled_expr(work_fast_env, expr_clean, False, None, None, None, ())
                 pred = raw if (type(raw) is np.ndarray and raw.shape == y_arr.shape) else np.asarray(np.broadcast_to(raw, y_arr.shape), dtype=float)
@@ -2112,7 +2114,7 @@ def fit_symbolic_regularized(
                 raise ValueError("Non-finite prediction")
             return pred
         ev_env, eff_reg, eff_cb = _bind_trial_params_for_eval(
-            base_fast_env, p_dict, concept_registry, concept_param_bindings, called_cids
+            base_fast_env, work_fast_env, concept_registry, concept_param_bindings, called_cids
         )
         with np.errstate(all="ignore"):
             raw = compiled_expr(ev_env, expr_clean, False, eff_reg, None, eff_cb, ())
@@ -2122,14 +2124,16 @@ def fit_symbolic_regularized(
     n_aug = y_arr.size + (prior_l_mat.shape[0] if prior_l_mat.size > 0 else 0)
     penalty_val = min(1e50, max(1.0, float(np.max(np.abs(y_arr))) / sigma) * 1e6)
     penalty_vec = np.full(n_aug, penalty_val, dtype=float)
+    prior_names_bound = all(p in free_params or p in frozen_map for p in prior_p_order)
 
     def _augmented_residual(free_vec: np.ndarray) -> np.ndarray:
         try:
-            p_dict = _assemble_params(free_vec)
-            pred = _eval_predictions(p_dict)
+            pred = _eval_predictions_vec(free_vec)
             r_data = (pred - y_arr) / sigma
             if prior_l_mat.size > 0:
-                theta_vec = np.asarray([p_dict[p] for p in prior_p_order], dtype=float)
+                if not prior_names_bound:
+                    return penalty_vec
+                theta_vec = np.asarray([work_fast_env[p] for p in prior_p_order], dtype=float)
                 r_prior = prior_l_mat @ (theta_vec - prior_mu)
                 r_tot = np.concatenate([r_data, r_prior])
             else:
@@ -2146,7 +2150,7 @@ def fit_symbolic_regularized(
         best_free = np.empty(0, dtype=float)
         try:
             best_params = _assemble_params(best_free)
-            best_pred = _eval_predictions(best_params)
+            best_pred = _eval_predictions_vec(best_free)
             r_final = _augmented_residual(best_free)
             best_reg_obj = float(np.sum(r_final**2))
             total_nfev = 1
@@ -2231,7 +2235,7 @@ def fit_symbolic_regularized(
 
         best_params = _assemble_params(best_free)
         try:
-            best_pred = _eval_predictions(best_params)
+            best_pred = _eval_predictions_vec(best_free)
             ok_fit = bool(any_converged and np.all(np.isfinite(best_pred)) and best_reg_obj < 0.99 * float(np.sum(penalty_vec**2)))
         except (KeyError, ValueError, ArithmeticError):
             best_pred = np.full_like(y_arr, np.nan)

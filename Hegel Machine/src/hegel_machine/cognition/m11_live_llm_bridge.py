@@ -1686,6 +1686,7 @@ class IsolatedGPTTheoryProposer:
         model: str = "gpt-6.2-sol",
         reasoning_effort: str = "high",
         executable: str | None = None,
+        extra_codex_args: Sequence[str] = (),
         timeout_seconds: float = 600.0,
         max_retries: int = 1,
         max_patches: int = 4,
@@ -1731,6 +1732,7 @@ class IsolatedGPTTheoryProposer:
         )
         self.model = str(model)
         self.reasoning_effort = str(reasoning_effort)
+        self.extra_codex_args = tuple(str(x) for x in extra_codex_args)
         self._custom_executable = executable is not None
         self.executable = executable or self._discover_codex_executable()
         self.use_bwrap_isolation = bool(use_bwrap_isolation)
@@ -2364,6 +2366,8 @@ class IsolatedGPTTheoryProposer:
         ]
         for feat in _DISABLED_CODEX_FEATURES:
             codex_tail.extend(("--disable", feat))
+        if self.extra_codex_args:
+            codex_tail.extend(self.extra_codex_args)
         codex_tail.extend(("--model", self.model, "-"))
 
         clean_env = {

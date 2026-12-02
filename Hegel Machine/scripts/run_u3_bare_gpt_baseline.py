@@ -1523,6 +1523,14 @@ class BareCallJournal:
 class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
     """Reuses `IsolatedGPTTheoryProposer`'s `bwrap` sandbox & `cost_policy` conservation with Bare-GPT schemas."""
 
+    _build_output_schema = staticmethod(build_bare_gpt_output_json_schema)
+    _build_instructions = staticmethod(build_bare_gpt_instructions)
+    _request_file_ending = "\n"
+
+    @staticmethod
+    def _serialize_request_payload(obj: Any) -> str:
+        return json.dumps(obj, indent=2, sort_keys=True, ensure_ascii=False)
+
     @staticmethod
     def _failure_status(exc: Exception) -> str:
         if isinstance(exc, _BareSchemaValidationError):
@@ -1540,7 +1548,7 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
         saved_raw: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
         """Recover interrupted pre-dispatch intents and raw attempts deterministically without re-dispatching."""
-        output_schema = build_bare_gpt_output_json_schema()
+        output_schema = self._build_output_schema()
         committed_uuids: set[str] = set()
         max_seq = 0
         for item in saved_raw:
@@ -1732,6 +1740,7 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
         forbidden_strings: tuple[str, ...],
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         max_retries: int = 1,
+        extra_codex_args: Sequence[str] = (),
         mock_response_fn: Callable[[Path, dict[str, Any]], dict[str, Any]] | None = None,
         use_bwrap_isolation: bool = True,
         keep_sandbox_for_audit: bool = False,
@@ -1769,6 +1778,7 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
             model=model,
             reasoning_effort=reasoning_effort,
             timeout_seconds=float(timeout_seconds),
+            extra_codex_args=extra_codex_args,
             max_retries=int(max_retries),
             max_patches=4,
             run_id=run_id,
@@ -1791,6 +1801,8 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
         step_index: int,
         domain_tag: str,
         public_context: dict[str, Any],
+        extra_forbidden_strings: tuple[str, ...] = (),
+        replay_receipt: ProposerCallReceipt | None = None,
     ) -> dict[str, Any]:
         """Execute (or deterministically replay on `--resume`) one isolated Bare-GPT LLM call."""
         bad_unknown = next(
@@ -1804,13 +1816,17 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
                 bad_unknown.attempt_receipts[-1] if bad_unknown.attempt_receipts else None,
             )
 
-        output_schema = build_bare_gpt_output_json_schema()
-        instructions_txt = build_bare_gpt_instructions(self.arm)
-        ctx_json = json.dumps(public_context, indent=2, sort_keys=True, ensure_ascii=False)
-        schema_json = json.dumps(output_schema, indent=2, sort_keys=True, ensure_ascii=False)
+        output_schema = self._build_output_schema()
+        instructions_txt = self._build_instructions(self.arm)
+        ctx_json = self._serialize_request_payload(public_context)
+        schema_json = self._serialize_request_payload(output_schema)
         req_sha = hashlib.sha256((instructions_txt + "\0" + schema_json + "\0" + ctx_json).encode("utf-8")).hexdigest()
         ctx_sha = hashlib.sha256(ctx_json.encode("utf-8")).hexdigest()
 
+        if replay_receipt is not None and (
+            replay_receipt.request_sha256 != req_sha or req_sha not in self._saved_responses_by_req
+        ):
+            raise InfraExecutionPausedError("External resume request cannot be replayed", replay_receipt, None)
         if req_sha in self._saved_responses_by_req:
             self.logical_cache_reuses += 1
             return deepcopy(self._saved_responses_by_req[req_sha])
@@ -1854,14 +1870,14 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
         }
 
         try:
-            write_text_incrementally(sandbox_dir / "public_context.json", ctx_json + "\n")
-            (sandbox_dir / "patch_schema.json").write_text(schema_json + "\n", encoding="utf-8")
-            (sandbox_dir / "instructions.txt").write_text(instructions_txt + "\n", encoding="utf-8")
+            write_text_incrementally(sandbox_dir / "public_context.json", ctx_json + self._request_file_ending)
+            (sandbox_dir / "patch_schema.json").write_text(schema_json + self._request_file_ending, encoding="utf-8")
+            (sandbox_dir / "instructions.txt").write_text(instructions_txt + self._request_file_ending, encoding="utf-8")
 
             verify_sandbox_isolation(
                 sandbox_dir,
                 current_step_index=step_index,
-                extra_forbidden_strings=self.canary_forbidden_strings,
+                extra_forbidden_strings=tuple(dict.fromkeys((*self.canary_forbidden_strings, *extra_forbidden_strings))),
             )
             self.captured_requests.append(
                 {

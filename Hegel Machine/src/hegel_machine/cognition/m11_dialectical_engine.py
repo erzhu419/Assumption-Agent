@@ -3321,6 +3321,7 @@ class DialecticalRevisionEngine:
             ty: float,
             m_kind: str,
             k_free: int,
+            g_precomputed: np.ndarray | None = None,
         ) -> None:
             if any(abs(float(v)) < 1e-6 or not math.isfinite(float(v)) for v in sx):
                 return
@@ -3329,8 +3330,9 @@ class DialecticalRevisionEngine:
             if abs(sy) < 1e-6 or not (math.isfinite(sy) and math.isfinite(ty)):
                 return
             try:
-                z_m = x_cat * sx[None, :] + tx[None, :]
-                y_h = sy * eval_donor(z_m) + ty
+                if g_precomputed is None:
+                    g_precomputed = eval_donor(x_cat * sx[None, :] + tx[None, :])
+                y_h = sy * g_precomputed + ty
             except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
                 return
             mr, m_rmse = score_pred(y_h)
@@ -3449,11 +3451,11 @@ class DialecticalRevisionEngine:
                     out_m1 = solve_out_affine(g_mom, allow_shift=False)
                     if out_m1 is not None:
                         if not check_sparse_concept or score_pred(out_m1[0] * g_mom)[0] <= 0.65:
-                            try_record(sx_mom, tx_use, out_m1[0], 0.0, "affine_scale", k_t2_base + 1)
+                            try_record(sx_mom, tx_use, out_m1[0], 0.0, "affine_scale", k_t2_base + 1, g_mom)
                     out_m2 = solve_out_affine(g_mom, allow_shift=True)
                     if out_m2 is not None:
                         if not check_sparse_concept or score_pred(out_m2[0] * g_mom + out_m2[1])[0] <= 0.65:
-                            try_record(sx_mom, tx_use, out_m2[0], out_m2[1], "affine_scale", k_t2_base + 2)
+                            try_record(sx_mom, tx_use, out_m2[0], out_m2[1], "affine_scale", k_t2_base + 2, g_mom)
                 except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
                     pass
 
@@ -3633,7 +3635,7 @@ class DialecticalRevisionEngine:
                         g_opt = eval_donor(x_cat * sx_opt[None, :] + tx_opt[None, :])
                         out_opt = solve_out_affine(g_opt, allow_shift=allow_ty_full)
                         if out_opt is not None:
-                            try_record(sx_opt, tx_opt, out_opt[0], out_opt[1], "conjugate_transform", k_f_full)
+                            try_record(sx_opt, tx_opt, out_opt[0], out_opt[1], "conjugate_transform", k_f_full, g_opt)
                     except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
                         pass
 

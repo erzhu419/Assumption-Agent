@@ -3,14 +3,12 @@
 from __future__ import annotations
 import argparse, fcntl, hashlib, json, math, os, sys, time
 from collections.abc import Iterable, Mapping, Sequence
-from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from fractions import Fraction
-from multiprocessing import get_context
 from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
@@ -30,6 +28,7 @@ from run_u1_unified_kernel_validation import exact_sign_test_two_sided, exact_wi
 from u4_benchmark_worlds import evaluate_u4_gates, verify_u4_timeline_causality, U4_CANARY_FORBIDDEN_STRINGS, U4_NESTED_CAL_SIZES, U4LineageSpec, assert_u4_zero_leakage, build_u4_confirmation_suite, build_u4_dev_suite, build_u4_pilot_suite, build_u4_scale_ladder_suite, estimate_serialized_prefix_tokens  # noqa: E402
 from run_u3_recursive_coevolution import parse_lineage_indices, source_code_digest, _verify_sealed_sha256_manifest, U3ProtocolError
 import u4_external_baselines as external
+import u4_transport
 IsolatedGPTPatchProposer = IsolatedGPTTheoryProposer
 U4_HEGEL_ARMS: tuple[str, ...] = ("00_U4_LocalFixed", "10_U4_StructureFixed", "01_U4_LocalPolicy", "11_U4_FullHegel")
 U4_HEGEL_ARM_FLAGS: dict[str, dict[str, bool]] = {
@@ -41,7 +40,8 @@ U4_STAGE_ARMS: dict[str, tuple[str, ...]] = {
     "all": ("11_U4_FullHegel", "Strong_Online_MemoryArchive", "Online_PrefixFullHistory", "Offline_FullHistoryBatch", "00_U4_LocalFixed", "10_U4_StructureFixed", "01_U4_LocalPolicy", "Online_SelfRefine")}
 DEFAULT_CODEX_ACCOUNTS, RETIRED_CODEX_ACCOUNTS = ("erzhu419-gmail", "zl701465"), frozenset({"erzhu419-me"})
 ALLOWED_CODEX_ACCOUNTS = frozenset({*DEFAULT_CODEX_ACCOUNTS, *RETIRED_CODEX_ACCOUNTS})
-DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_CALLS_PER_LINEAGE = 1200.0, 24
+DEFAULT_TIMEOUT_SECONDS = u4_transport.U4_DEFAULT_TIMEOUT_SECONDS
+DEFAULT_MAX_CALLS_PER_LINEAGE = 24
 U4_BUDGET_DEFAULTS: dict[str, Any] = {"max_calls_per_lineage": DEFAULT_MAX_CALLS_PER_LINEAGE, "max_retries": 1, "max_patches": 4,
                                       "max_active_queries_per_step": 1, "max_active_queries_per_generation": 2, "max_active_queries_per_lineage": 6, "active_query_points_per_call": 4}
 class U4ProtocolError(RuntimeError, ValueError):
@@ -240,7 +240,7 @@ class U4JournaledProposer(IsolatedGPTTheoryProposer):
                 self._mock_unk = True
             return resp
         forb = tuple(dict.fromkeys([*U4_CANARY_FORBIDDEN_STRINGS, *(str(s) for s in extra_forbidden_strings if s)]))
-        super().__init__(attempt_intent_callback=self._save_intent,
+        super().__init__(attempt_intent_callback=self._save_intent, extra_codex_args=u4_transport.U4_CODEX_EXTRA_ARGS,
             arm="FullHegel" if allow_concept_invention else "EqualExprLocal", allowed_operations=ops, allow_concept_invention=allow_concept_invention, model=model, reasoning_effort=reasoning_effort,
             timeout_seconds=timeout_seconds, max_retries=max_retries, max_patches=max_patches, run_id=hashlib.sha256(f"{run_nonce}:{stream_key}".encode("utf-8")).hexdigest()[:16],
             use_bwrap_isolation=use_bwrap_isolation, canary_forbidden_strings=forb, mock_response_fn=(_wrapped_mock if raw_fn is not None else None),
@@ -297,6 +297,9 @@ def _calibrate_theory_slice_readonly(theory: GlobalTheoryState, cal_obs: WorldOb
     n_rows, tol, sigma = len(cal_obs.x_rows), max(float(cal_obs.tolerance), 1e-6), max(compute_observation_noise_scale(cal_obs), 1e-6)
     cands, c_idx = [], th_c.active_concept_index()
     score_fn = lambda r, k: (r / tol) ** 2 + 0.03 * max(k, 1) / max(n_rows, 1)
+    def record(fit, node_args, concept_update=None):
+        rmse = float(fit["rmse"])
+        cands.append((score_fn(rmse, int(fit["effective_dof"])), rmse, (node_args, concept_update)))
     if allow_concepts:
         for cid, c_obj in list(c_idx.items())[:4]:
             arity = len(c_obj.input_roles)
@@ -323,12 +326,11 @@ def _calibrate_theory_slice_readonly(theory: GlobalTheoryState, cal_obs: WorldOb
                     fit = fit_fn(expr, fnames, x_mat, y_vec, (*c_p, *loc_p), param_bounds=bnds, param_init=init, prior_mean=p_mean, prior_precision_sqrt=p_prec,
                                                    prior_param_names=tuple(p_mean or ()), frozen_params=frz, noise_sigma=sigma, concept_registry=c_idx, max_nfev=80, compute_support_summary=False)
                     if fit.get("ok"):
-                        sub, ver = _light_structural_clone(th_c), int(c_obj.version)
+                        ver, update = int(c_obj.version), None
                         if c_p and (frz is None or any(p not in frz for p in c_p)):
                             ver += 1
-                            sub.register_concept_node(replace(c_obj, version=ver, parameter_values={p: float(fit["params"][p]) for p in c_p}))
-                        _upsert_mech_node(sub, f"ncal_{cal_obs.domain}", cal_obs.domain, expr, ("loc_a", "loc_c"), ("loc_s",), {k: fit["params"][k] for k in loc_p}, {cid: ver}, bnds)
-                        cands.append((score_fn(float(fit["rmse"]), int(fit["effective_dof"])), float(fit["rmse"]), sub))
+                            update = (c_obj, ver, {p: float(fit["params"][p]) for p in c_p})
+                        record(fit, (f"ncal_{cal_obs.domain}", cal_obs.domain, expr, ("loc_a", "loc_c"), ("loc_s",), {k: fit["params"][k] for k in loc_p}, {cid: ver}, bnds), update)
     for item in th_c.retrieve_executable_hypotheses(cal_obs, include_archived=True, max_candidates=8)[:3]:
         nd = th_c.nodes.get(str(item.get("node_id", "")))
         sm_raw = (nd.metadata or {}).get("symbolic_mechanism") if nd is not None else None
@@ -339,9 +341,7 @@ def _calibrate_theory_slice_readonly(theory: GlobalTheoryState, cal_obs: WorldOb
             fit_d = fit_fn(sm.expression, fnames, x_mat, y_vec, all_p, param_bounds={p: sm.parameter_constraints.get(p, (-25.0, 25.0)) for p in all_p}, param_init=sm.parameter_values,
                                              prior_mean=sm.parameter_values, prior_precision_sqrt={p: 0.35 for p in all_p}, prior_param_names=all_p, noise_sigma=sigma, max_nfev=80, compute_support_summary=False)
             if fit_d.get("ok"):
-                sub = _light_structural_clone(th_c)
-                _upsert_mech_node(sub, f"ncal_d_{cal_obs.domain}", cal_obs.domain, sm.expression, sm.linear_parameters, sm.nonlinear_parameters, {p: fit_d["params"][p] for p in all_p}, constraints=sm.parameter_constraints)
-                cands.append((score_fn(float(fit_d["rmse"]), int(fit_d["effective_dof"])), float(fit_d["rmse"]), sub))
+                record(fit_d, (f"ncal_d_{cal_obs.domain}", cal_obs.domain, sm.expression, sm.linear_parameters, sm.nonlinear_parameters, {p: fit_d["params"][p] for p in all_p}, None, sm.parameter_constraints))
     if min((c[1] for c in cands), default=float("inf")) > tol and len(fnames) >= 2 and n_rows >= 2:
         d_f, z_f = (fnames[1], fnames[0]) if float(np.min(x_mat[:, 0])) < -0.05 and float(np.min(x_mat[:, 1])) >= 0.0 else (fnames[0], fnames[1])
         templates = [(f"loc_a * {d_f} + loc_b * {z_f} + loc_c", ("loc_a", "loc_b", "loc_c"), {"loc_a": 1.0, "loc_b": 0.5, "loc_c": 0.0}, None, None)]
@@ -353,10 +353,16 @@ def _calibrate_theory_slice_readonly(theory: GlobalTheoryState, cal_obs: WorldOb
             fit_l = fit_fn(t_expr, fnames, x_mat, y_vec, t_p, param_bounds={p: fb_bnds[p] for p in t_p}, param_init=t_init,
                                              prior_mean=pm, prior_precision_sqrt=ps, prior_param_names=tuple(pm or ()), noise_sigma=sigma, max_nfev=80, compute_support_summary=False)
             if fit_l.get("ok"):
-                sub, lin_p = _light_structural_clone(th_c), tuple(p for p in t_p if p in {"loc_a", "loc_b", "loc_c"})
-                _upsert_mech_node(sub, f"ncal_l_{cal_obs.domain}", cal_obs.domain, t_expr, lin_p, [p for p in t_p if p not in lin_p], {p: fit_l["params"][p] for p in t_p}, constraints=fb_bnds)
-                cands.append((score_fn(float(fit_l["rmse"]), int(fit_l["effective_dof"])), float(fit_l["rmse"]), sub))
-    return min(cands, key=lambda item: (item[0], item[1]))[2] if cands else th_c
+                lin_p = tuple(p for p in t_p if p in {"loc_a", "loc_b", "loc_c"})
+                record(fit_l, (f"ncal_l_{cal_obs.domain}", cal_obs.domain, t_expr, lin_p, [p for p in t_p if p not in lin_p], {p: fit_l["params"][p] for p in t_p}, None, fb_bnds))
+    if not cands: return th_c
+    node_args, update = min(cands, key=lambda item: (item[0], item[1]))[2]
+    winner = _light_structural_clone(th_c)
+    if update:
+        concept, version, params = update
+        winner.register_concept_node(replace(concept, version=version, parameter_values=params))
+    _upsert_mech_node(winner, *node_args)
+    return winner
 def evaluate_nested_calibration_on_theory(theory: GlobalTheoryState, policy: LearnedRevisionPolicy, spec: U4LineageSpec, arm: str = "11_U4_FullHegel") -> dict[str, Any]:
     pre_dig, started = theory.full_checkpoint_digest(policy), time.process_time()
     work = {"fits": 0, "verifications": 0, "fit_cpu_ms": 0.0}
@@ -405,6 +411,7 @@ def run_u4_hegel_stream(spec: U4LineageSpec, arm: str, *, protocol: Mapping[str,
     if arm not in U4_HEGEL_ARMS or transport not in {"zero_token", "mock", "live"}:
         raise ValueError(f"Invalid arm={arm!r} or transport={transport!r}")
     stream_key, proto_dict = f"{spec.lineage_id}__{arm}", dict(protocol or {})
+    timeout_seconds = _validate_timeout(proto_dict.get("timeout_seconds", timeout_seconds))
     account_name = _stream_account(account_name, transport, use_bwrap_isolation, proto_dict)
     proto_dig = _json_sha256([proto_dict, spec.scoring_truth_digest()])
     stream_ckpt = (Path(out_dir) / "checkpoints" / "streams" / f"{stream_key}.json") if out_dir is not None else None
@@ -473,12 +480,13 @@ def run_u4_hegel_stream(spec: U4LineageSpec, arm: str, *, protocol: Mapping[str,
         elig_actions, pol_sel = list(dt0.get("eligible_actions") or ()), str(dt0.get("policy_selected_action") or dt0.get("selected_meta_action") or "ExploreStructure")
         v_ratio: float | None = None
         if len(pre_state.obligations) > 0 and rep.chosen_action not in {"Reuse", "NoChange"}:
-            tb = DynamicRevisionBlanket.compute_candidate_blanket(pre_state, state)
-            v_ratio = round(len(tb.obligations_to_reverify) / float(len(pre_state.obligations)), 6)
             if len(spec.episodes) <= 12 or int(ep.episode_index) in {1, len(spec.episodes) // 2, len(spec.episodes) - 1}:
                 b_aud = audit_blanket_with_fault_injection(_light_structural_clone(pre_state), _light_structural_clone(state), fault_mode="none")
                 blanket_failures += int(not b_aud.get("audit_passed"))
                 v_ratio = round(float(b_aud["v_blanket_over_v_full"]), 6) if (b_aud.get("audit_passed") and b_aud.get("v_blanket_over_v_full") is not None) else None
+            else:
+                tb = DynamicRevisionBlanket.compute_candidate_blanket(pre_state, state)
+                v_ratio = round(len(tb.obligations_to_reverify) / float(len(pre_state.obligations)), 6)
             if v_ratio is not None: blanket_ratios.append(v_ratio)
         last_obs = ep.observations[-1]
         step_valid = bool(rep.contradiction_resolved and math.isfinite(float(rep.final_rmse)) and float(rep.final_rmse) <= float(last_obs.tolerance) + 1e-9)
@@ -703,36 +711,17 @@ def _execute_single_u4_job(job: tuple[Any, ...]) -> dict[str, Any]:
         return res
     finally:
         shutdown_prediction_workers()
-def _dispatch_u4_jobs_bounded(jobs: Sequence[tuple[Any, ...]], *, workers: int, accounts: tuple[str, ...], max_workers_per_account: int) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    cap, peak = min(max(1, int(workers)), len(jobs), max_workers_per_account * len(accounts)), {a: 0 for a in accounts}
-    if not jobs: return [], peak
-    shutdown_prediction_workers()
-    active, results = {a: 0 for a in accounts}, [None] * len(jobs)
-    ctx = get_context("fork")
-    groups = experiment_runtime.physical_cpu_groups(cap, cap)
-    queue = ctx.Queue()
-    for group in groups: queue.put(group)
-    def initialize():
-        experiment_runtime._initialize_worker(queue.get())
-    cap = len(groups)
-    with ProcessPoolExecutor(max_workers=cap, mp_context=ctx, initializer=initialize) as ex:
-        pending, nxt = {}, 0
-        while nxt < len(jobs) or pending:
-            while nxt < len(jobs) and len(pending) < cap and not any(f.done() for f in pending):
-                acc = min(active, key=active.__getitem__)
-                if active[acc] >= max_workers_per_account: break
-                active[acc] = active.pop(acc) + 1
-                peak[acc] = max(peak[acc], active[acc])
-                pending[ex.submit(_execute_single_u4_job, (*jobs[nxt][:4], acc))] = (nxt, acc)
-                nxt += 1
-            for fut in wait(pending, return_when=FIRST_COMPLETED)[0]:
-                pos, acc = pending.pop(fut)
-                try:
-                    results[pos] = fut.result()
-                    if results[pos]["status"].startswith("paused"): nxt = len(jobs)
-                finally:
-                    active[acc] -= 1
-    return [r for r in results if r is not None], peak
+def _dispatch_u4_jobs_bounded(jobs, *, workers, accounts, max_workers_per_account, transport_mode=None, worker_stagger_sec=None):
+    dispatched = u4_transport.dispatch_u4_jobs_bounded(
+        jobs, worker_fn=_execute_single_u4_job, workers=workers, accounts=accounts, max_workers_per_account=max_workers_per_account,
+        transport_mode=transport_mode or "mock", worker_stagger_sec=worker_stagger_sec)
+    return dispatched[:2] if transport_mode is None else dispatched
+
+def _validate_timeout(seconds):
+    value = float(seconds)
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError("timeout_seconds must be positive and finite")
+    return value
 def _seal_directory_sha256(out_dir: Path) -> Path:
     files = [p for p in sorted(out_dir.rglob("*")) if p.is_file() and p != out_dir / "SHA256SUMS.txt"]
     sums_path, tmp_path = out_dir / "SHA256SUMS.txt", out_dir / f".SHA256SUMS.{uuid4().hex}.tmp"
@@ -773,8 +762,11 @@ def run_u4_benchmark(*, out_dir, stage1_dir=None, stage="stage1_external", **opt
         return _run_locked(out_dir=out_dir, stage1_dir=stage1_dir, stage=stage, **options)
 def _run_locked(*, out_dir: Path, stage1_dir: Path | None = None, suite: str = "pilot", stage: str = "stage1_external", mode: str = "mock", lineage_indices: str | Sequence[int] | None = None,
                      scale: str = "medium", model: str = "gpt-6.2-astra", reasoning_effort: str = "high", codex_accounts: str | Sequence[str] | None = None,
-                     allow_retired_accounts: bool = False, max_workers_per_account: int = 8, workers: int = 8, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+                     allow_retired_accounts: bool = False, max_workers_per_account: int = 8, workers: int = 8, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS, worker_stagger_sec: float | None = None,
                      max_calls_per_lineage: int = DEFAULT_MAX_CALLS_PER_LINEAGE, max_retries: int = 1, use_bwrap_isolation: bool = True, resume: bool = False, seal: bool = False) -> dict[str, Any]:
+    timeout_seconds = _validate_timeout(timeout_seconds)
+    if worker_stagger_sec is not None:
+        worker_stagger_sec = u4_transport.resolve_u4_worker_stagger_seconds(mode, 0, worker_stagger_sec)
     if stage not in U4_STAGE_ARMS or mode not in {"zero_token", "mock", "live"}: raise ValueError(f"Invalid stage={stage!r} or mode={mode!r}")
     accounts, per_acc_cap, out_dir = parse_u4_codex_accounts(codex_accounts, allow_retired=allow_retired_accounts), resolve_u4_max_workers_per_account(max_workers_per_account), Path(out_dir).resolve()
     if os.path.lexists(out_dir / "SHA256SUMS.txt"): raise U4ProtocolError(f"{out_dir} is already sealed with SHA256SUMS.txt")
@@ -787,7 +779,7 @@ def _run_locked(*, out_dir: Path, stage1_dir: Path | None = None, suite: str = "
                 "transport": mode, "transport_mode": mode, "model": model, "reasoning_effort": reasoning_effort, "codex_accounts": list(accounts), "max_workers_per_account": per_acc_cap,
                 "timeout_seconds": float(timeout_seconds), "max_calls_per_lineage": int(max_calls_per_lineage), "max_retries": int(max_retries), "use_bwrap_isolation": bool(use_bwrap_isolation),
                 "budget": budget, "max_attempts_per_lineage": budget["max_attempts_per_lineage"]}
-    manifest.update(allow_retired_accounts=allow_retired_accounts, source_code_digest=_json_sha256([source_code_digest(), *(sha256_bytes(Path(__file__).with_name(n)) for n in (Path(__file__).name, "u4_benchmark_worlds.py", "u4_external_baselines.py", "run_u3_bare_gpt_baseline.py"))]),
+    manifest.update(allow_retired_accounts=allow_retired_accounts, source_code_digest=_json_sha256([source_code_digest(), *(sha256_bytes(Path(__file__).with_name(n)) for n in (Path(__file__).name, "u4_benchmark_worlds.py", "u4_external_baselines.py", "u4_transport.py", "run_u3_bare_gpt_baseline.py"))]),
                     world_prefix_digest=_json_sha256([s.public_prefix_digest() for s in specs]), scoring_truth_digest=_json_sha256([s.scoring_truth_digest() for s in specs]))
     inherited = {}
     if stage == "stage2_ablations" and mode == "live" and suite == "pilot" and len(specs) != 4:
@@ -795,7 +787,7 @@ def _run_locked(*, out_dir: Path, stage1_dir: Path | None = None, suite: str = "
     if stage == "stage2_ablations" and stage1_dir:
         verify_u4_sha256sums(stage1_dir)
         prior = read_json_checkpoint(Path(stage1_dir) / "u4_summary.json")
-        match = ("transport", "model", "reasoning_effort", "lineage_ids", "source_code_digest", "world_prefix_digest", "scoring_truth_digest", "budget", "use_bwrap_isolation")
+        match = ("transport", "timeout_seconds", "model", "reasoning_effort", "lineage_ids", "source_code_digest", "world_prefix_digest", "scoring_truth_digest", "budget", "use_bwrap_isolation")
         if mode == "live" and (prior["protocol"].get("suite") != "pilot" or prior.get("n_lineages", 0) < 4 or len(set(prior["protocol"]["lineage_ids"])) < 4): raise U4ProtocolError("Live Stage 2 requires at least four screened Stage 1 pilot lineages")
         if prior.get("status") != "completed" or prior["gates"]["contract_integrity_gate"]["passed"] is not True or prior["protocol"]["stage"] != "stage1_external" or prior["gates"]["stage1_investment_screening_gate"]["passed"] is not True or any(prior["protocol"].get(k) != manifest[k] for k in match):
             raise U4ProtocolError("Stage 1 gate or protocol mismatch")
@@ -816,7 +808,14 @@ def _run_locked(*, out_dir: Path, stage1_dir: Path | None = None, suite: str = "
     if paused:
         held = {(r["lineage_id"], r["arm"]) for r in paused}
         paused.extend(r for s, a, _, _ in jobs if (s.lineage_id, a) not in held and (r := _disk_pause(out_dir, s, a, None, mode, max_calls_per_lineage, budget["max_retries"], hold=True)))
-    rows, peak_per_account = (paused, dict.fromkeys(accounts, 0)) if paused else _dispatch_u4_jobs_bounded(jobs, workers=workers, accounts=accounts, max_workers_per_account=per_acc_cap)
+    if paused:
+        rows, peak_per_account = paused, dict.fromkeys(accounts, 0)
+        dispatch_runtime = dict(requested_workers=workers, effective_cap=0, live_smt_enabled=False,
+                                worker_stagger_sec=u4_transport.resolve_u4_worker_stagger_seconds(mode, 0, worker_stagger_sec))
+    else:
+        rows, peak_per_account, *metadata = _dispatch_u4_jobs_bounded(
+            jobs, workers=workers, accounts=accounts, max_workers_per_account=per_acc_cap, transport_mode=mode, worker_stagger_sec=worker_stagger_sec)
+        dispatch_runtime = metadata[0] if metadata else {}
     by_id = {s.lineage_id: s for s in specs}
     for row in rows:
         if row["status"] == "completed" and (unsafe := _disk_pause(out_dir, by_id[row["lineage_id"]], row["arm"], row.get("assigned_account"), mode, max_calls_per_lineage, budget["max_retries"])):
@@ -865,7 +864,7 @@ def _run_locked(*, out_dir: Path, stage1_dir: Path | None = None, suite: str = "
                       "paused" if any(str(r.get("status", "")).startswith("paused") for r in rows) else "engine_contract_error" if any(r.get("status") != "completed" for r in rows) else "completed" if conservation["conserved"] else "integrity_failure")
     summary: dict[str, Any] = {
         "schema_version": "u4_empowered_dialectical_summary_v1", "n_lineages": len(specs), "generated_at_utc": datetime.now(timezone.utc).isoformat(), "status": overall_status, "pilot_descriptive_only": bool(len(specs) < 16),
-        "protocol": protocol, "peak_workers_per_account": peak_per_account, "arm_summaries": arm_summaries, "offline_terminal_reference": arm_summaries.get("Offline_FullHistoryBatch"),
+        "protocol": protocol, "dispatch_runtime": dispatch_runtime, "peak_workers_per_account": peak_per_account, "arm_summaries": arm_summaries, "offline_terminal_reference": arm_summaries.get("Offline_FullHistoryBatch"),
         "primary_contrasts": primary_contrasts, "secondary_contrasts": secondary_contrasts, "scope1_v2_cost_ratios": cost_ratios, "gates": gates,
         "cost": {"total": total_ledger, "by_arm": by_arm_ledger, "conservation": conservation}, "non_llm_work_by_arm": non_llm_by_arm, "streams": [{k: v for k, v in r.items() if k != "raw_call_receipts"} for r in rows]}
     write_json_checkpoint(out_dir / "u4_summary.json", summary, base=out_dir / "u4_summary.json", indent=2, allow_nan=False)
@@ -879,6 +878,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     for flag, kw in (("--suite", {"choices": ("pilot", "dev", "confirmation", "scale_ladder"), "default": "pilot"}), ("--stage", {"choices": ("stage1_external", "stage2_ablations", "all"), "default": "stage1_external"}),
                      ("--mode", {"choices": ("zero_token", "mock", "live"), "default": "mock"}), ("--allow-paid-live", {"action": "store_true"}), ("--model", {"type": str, "default": "gpt-6.2-astra"}),
                      ("--reasoning-effort", {"type": str, "default": "high"}), ("--codex-accounts", {"type": str, "default": "erzhu419-gmail,zl701465"}), ("--max-workers-per-account", {"type": int, "default": 8}),
+                     ("--timeout-seconds", {"type": _validate_timeout, "default": DEFAULT_TIMEOUT_SECONDS}), ("--worker-stagger-sec", {"type": float, "default": None}),
                      ("--stage1-dir", {"type": Path}), ("--allow-retired-accounts", {"action": "store_true"}), ("--workers", {"type": int, "default": 8}), ("--lineage-indices", {"type": str, "default": None}), ("--output-dir", {"type": Path, "required": True}), ("--resume", {"action": "store_true"}), ("--seal", {"action": "store_true"})):
         ap.add_argument(flag, **kw)
     return ap.parse_args(argv)
@@ -893,7 +893,7 @@ def main(argv: list[str] | None = None) -> None:
         if args.seal: _seal_directory_sha256(out)
         print(json.dumps({"status": "completed", "mode": "zero_token_scale_ladder", "scales": list(diag["scales"])}, indent=2)); return
     s = run_u4_benchmark(out_dir=args.output_dir, suite=args.suite, stage=args.stage, mode=args.mode, lineage_indices=args.lineage_indices, model=args.model, reasoning_effort=args.reasoning_effort,
-                         stage1_dir=args.stage1_dir, allow_retired_accounts=args.allow_retired_accounts, codex_accounts=args.codex_accounts, max_workers_per_account=args.max_workers_per_account, workers=args.workers, resume=args.resume, seal=args.seal)
+                         timeout_seconds=args.timeout_seconds, worker_stagger_sec=args.worker_stagger_sec, stage1_dir=args.stage1_dir, allow_retired_accounts=args.allow_retired_accounts, codex_accounts=args.codex_accounts, max_workers_per_account=args.max_workers_per_account, workers=args.workers, resume=args.resume, seal=args.seal)
     print(json.dumps({"status": s["status"], "pilot_descriptive_only": s["pilot_descriptive_only"], "calls": s["cost"]["total"]["call_count"], "conserved": s["cost"]["conservation"]["conserved"],
                       "integrity_gate": s["gates"]["contract_integrity_gate"]["passed"], "stage1_gate": s["gates"]["stage1_investment_screening_gate"]["passed"]}, indent=2))
 if __name__ == "__main__": main()
