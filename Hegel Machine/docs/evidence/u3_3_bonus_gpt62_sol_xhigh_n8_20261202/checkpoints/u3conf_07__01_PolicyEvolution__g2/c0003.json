@@ -1,0 +1,254 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "4a4cc9dd8a0d41bf89f7e9e021633fd5",
+  "run_id": "a3dd4342d8d1873f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a3dd4342d8d1873f_c0003_m85i0g2o",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4a4cc9dd8a0d41bf89f7e9e021633fd5",
+      "attempt_uuid": "93342d00422d425f8611bb20de8e137c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_06",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "1501d758076140fad2b677e8e4360d59c9b9f3264238b29cc105959bb88e6bfb",
+      "known_usage": {
+        "input_tokens": 16263,
+        "cached_input_tokens": 0,
+        "output_tokens": 8820,
+        "scope1_v2_cost_units": 51543.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 51543.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3d320251f0b2c1a7da18485393715c68557cc0c47b335ed1da3d110cd85169c0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cea7aba89b2292167431d52b6b8568b590574c6a8800fedd17af33f0d31a8588",
+  "mode": "live",
+  "prompt_tokens": 16263,
+  "uncached_prompt_tokens": 16263,
+  "cached_tokens": 0,
+  "completion_tokens": 8820,
+  "total_tokens": 25083,
+  "proxy_v1_u_025c_1o": 25083,
+  "proxy_v2_u_010c_4o": 51543,
+  "scope1_v2_cost_units": 51543.0,
+  "wall_ms": 207963.04,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current dom_0 batch samples only the descending tail; the earlier rise and active-query points support a single smooth turnover rather than a separate regime. A zero baseline is consistent with the smallest dom_0 inputs. The grouped alternative tests whether dom_1 shares the same rise\u2013decay form while allowing the negative baseline indicated by its near-zero query. It leaves the other domains unresolved rather than assuming they share the same feature dependence.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * r_u)) * exp(-k2 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.15,
+          4.0
+        ],
+        "k2": [
+          0.03,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay explains the early rise, the active-query points, and the current declining tail with one law in r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero linearly as r_u approaches zero from above.",
+          "regime": "Near zero"
+        },
+        {
+          "expected_behavior": "The response has one maximum and then decays approximately exponentially once the rise factor saturates.",
+          "regime": "From the early batch through the current tail"
+        },
+        {
+          "expected_behavior": "Changing r_w at fixed r_u does not systematically change the response.",
+          "regime": "Matched r_u values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Define a reusable rise\u2013decay operator with separate scaled inputs for the buildup and decay.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "When both inputs are positive multiples of the same nonnegative driver, the operator rises from zero, peaks once, and returns toward zero.",
+          "regime": "A driver sweep with fixed positive input scales"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(k1 * r_u, k2 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.15,
+          4.0
+        ],
+        "k2": [
+          0.03,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the shared operator in dom_0 without an additive baseline or a separate tail regime.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same fitted curve passes through the descending active-query points and continues smoothly into the current batch.",
+          "regime": "Active-query values near r_u = 2.2 and the later tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_decay(k1 * w_q, k2 * w_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.15,
+          4.0
+        ],
+        "k2": [
+          0.03,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the same operator acts on w_q, with domain-specific rates, amplitude, and a baseline to account for the near-zero active-query response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline as w_q approaches zero, then rises through zero.",
+          "regime": "Small nonnegative w_q"
+        },
+        {
+          "expected_behavior": "The response at w_q near 2.04 is lower than at w_q near 1.80 because the curve has turned over.",
+          "regime": "Upper active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1501d758076140fad2b677e8e4360d59c9b9f3264238b29cc105959bb88e6bfb",
+  "started_at_utc": "2026-12-02T00:45:00.390533+00:00",
+  "ended_at_utc": "2026-12-02T00:48:16.100720+00:00"
+}

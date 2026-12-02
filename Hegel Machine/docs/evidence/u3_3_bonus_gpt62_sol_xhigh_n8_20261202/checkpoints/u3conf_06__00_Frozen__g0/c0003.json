@@ -1,0 +1,248 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "3a1aa6e438424dbdaa7ee3ec206ea90b",
+  "run_id": "b2a4b65a810c1fce",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "9933c43013f2152d1eb3cf5545da3230688928bfa10b2a914aced077c241dcfd",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b2a4b65a810c1fce_c0003_soi6wwi4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3a1aa6e438424dbdaa7ee3ec206ea90b",
+      "attempt_uuid": "b54b64121b6949a1ae97ff90ab314417",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_01",
+      "base_theory_sha256": "9933c43013f2152d1eb3cf5545da3230688928bfa10b2a914aced077c241dcfd",
+      "request_sha256": "9617c432d585d14b66a6b438901a57a2ac2b51664f58335ad2d96c613f4a912d",
+      "known_usage": {
+        "input_tokens": 12291,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6468,
+        "scope1_v2_cost_units": 30675.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 30675.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c072e2bcaf1e712a752d58008e56f31108dbc3c62382b6250850a25cb55dd6ad",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_06__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "71c3ea59ff0f955c2d158ab0efc69310f2b8c930ce27d091c3622b8a0cfbb6b6",
+  "mode": "live",
+  "prompt_tokens": 12291,
+  "uncached_prompt_tokens": 3971,
+  "cached_tokens": 8320,
+  "completion_tokens": 6468,
+  "total_tokens": 18759,
+  "proxy_v1_u_025c_1o": 12519,
+  "proxy_v2_u_010c_4o": 30675,
+  "scope1_v2_cost_units": 30675.0,
+  "wall_ms": 143522.09,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The magnitude of the dom_1 response rises smoothly with s_1 while s_0 varies irregularly. A single exponential describes both the smallest and largest observed s_1 values without an offset. The donor has a similar saturation shape but a positive amplitude, so direct Unify would not capture the sign reversal. The independent candidate preserves dom_0 unchanged; the atomic alternative tests whether separate input scales and opposite output signs let one normalized curve explain dom_1 and both historical dom_0 batches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9933c43013f2152d1eb3cf5545da3230688928bfa10b2a914aced077c241dcfd",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "-A * (1 - exp(-k1 * s_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_1 is consistent with a zero-offset exponential approach to a negative plateau driven by s_1 alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero from below as s_1 approaches zero.",
+          "regime": "Small positive s_1"
+        },
+        {
+          "expected_behavior": "The response approaches -A. Equal increments in s_1 reduce the remaining distance to -A by the same fraction.",
+          "regime": "Increasing s_1 beyond the observed range"
+        },
+        {
+          "expected_behavior": "The predicted response stays fixed when only s_0 changes.",
+          "regime": "Fixed s_1 with varying s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "9933c43013f2152d1eb3cf5545da3230688928bfa10b2a914aced077c241dcfd",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two domains may share a normalized saturation curve with a common curvature parameter, while retaining their own driver scales and signed plateaus.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling each driver and dividing each response by its signed plateau, both domains follow the same curve. The negative log of the normalized plateau gap is u + h*u**2 for scaled driver u.",
+          "regime": "Overlapping ranges after domain-specific calibration"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gap_closure",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0 - h * __a0**2)",
+        "parameter_names": [
+          "h"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "h": [
+            0.0,
+            0.2
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gap_closure"
+    },
+    {
+      "base_theory_sha256": "9933c43013f2152d1eb3cf5545da3230688928bfa10b2a914aced077c241dcfd",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_gap_closure(k1 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_0 retains its positive saturation response to q_m, with the relative curvature of the exponent now constrained by the shared concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One calibration matches both historical batches within their tolerances and approaches A from below at large q_m.",
+          "regime": "The original q_m sweep and the higher-q_m intervention batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gap_closure"
+    },
+    {
+      "base_theory_sha256": "9933c43013f2152d1eb3cf5545da3230688928bfa10b2a914aced077c241dcfd",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "-A * c_gap_closure(k1 * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_1 uses the same normalized saturation curve with its own s_1 scale and a negative output amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases smoothly toward -A, and the curvature inferred jointly with dom_0 predicts how quickly it closes the remaining gap.",
+          "regime": "An extended sweep to larger s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gap_closure"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9617c432d585d14b66a6b438901a57a2ac2b51664f58335ad2d96c613f4a912d",
+  "started_at_utc": "2026-12-01T23:30:41.937418+00:00",
+  "ended_at_utc": "2026-12-01T23:32:59.062916+00:00"
+}

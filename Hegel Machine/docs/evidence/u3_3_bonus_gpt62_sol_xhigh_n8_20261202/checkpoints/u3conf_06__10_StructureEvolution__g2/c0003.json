@@ -1,0 +1,297 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "a494a445cb1440b293040b2dd7e4a4fb",
+  "run_id": "82f8df6ab2f0cf8b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "d421c908e342f097d7569f786f7d0e6800b9d41822af088721ba080249879349",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_82f8df6ab2f0cf8b_c0003_7zvlzc5p",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a494a445cb1440b293040b2dd7e4a4fb",
+      "attempt_uuid": "f33f69d8641f4113b544e53762cc8fa8",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_06",
+      "base_theory_sha256": "d421c908e342f097d7569f786f7d0e6800b9d41822af088721ba080249879349",
+      "request_sha256": "5603cc9d1e6bd5a18cc91374031d3a60c52bdd3de8fe83e594da70095ee5b906",
+      "known_usage": {
+        "input_tokens": 19794,
+        "cached_input_tokens": 8320,
+        "output_tokens": 10330,
+        "scope1_v2_cost_units": 53626.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 53626.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3c9d4f3d2a2a10e42e517fb7c2bcbb2c0216e32d86960159b34931a2e32d971a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9f7a2b888ac565e8c62c755f9ad4253deb44bdd0872e836383fbc7f60f013667",
+  "mode": "live",
+  "prompt_tokens": 19794,
+  "uncached_prompt_tokens": 11474,
+  "cached_tokens": 8320,
+  "completion_tokens": 10330,
+  "total_tokens": 30124,
+  "proxy_v1_u_025c_1o": 23884,
+  "proxy_v2_u_010c_4o": 53626,
+  "scope1_v2_cost_units": 53626.0,
+  "wall_ms": 223801.15,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_0 rows show a saturating rise, but the active queries already fall below c_01. The extended range resolves a broad maximum followed by a nearly linear decline despite alternating q_n values. This favors a smooth loss over a sharp regime boundary. The validated dom_1 mapping shows a similar shortfall at comparable scaled inputs, making shared revision worth testing against all callers. The unverified links into dom_4 do not establish additional role mappings.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d421c908e342f097d7569f786f7d0e6800b9d41822af088721ba080249879349",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * q_m)) - B * q_m",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          8.0
+        ],
+        "B": [
+          0.0,
+          0.6
+        ],
+        "k1": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise opposed by a linear loss explains the early dom_0 trajectory and the later decline with one smooth law. The near-origin observations support omitting an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as q_m approaches zero and rises at low q_m.",
+          "regime": "Low q_m"
+        },
+        {
+          "expected_behavior": "The response has a single broad maximum near the start of the extended range and then declines at an approximately constant rate, with no systematic dependence on q_n.",
+          "regime": "Extended q_m range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d421c908e342f097d7569f786f7d0e6800b9d41822af088721ba080249879349",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the same saturating rise and linear loss can replace the one-input core once for all callers. The high-input dom_1 queries, after the validated sign and scale mapping, also fall below the old core.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After undoing the validated input and output scales, the query points approach the dom_0 maximum from below rather than approaching the old saturation level.",
+          "regime": "High-input dom_1 queries"
+        },
+        {
+          "expected_behavior": "The revised core preserves the earlier predictions under the existing caller adaptations, including the multiplicative modulation in c_02.",
+          "regime": "Previously verified caller ranges"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0)) - p2 * __a0",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            1.0,
+            8.0
+          ],
+          "p1": [
+            0.25,
+            4.0
+          ],
+          "p2": [
+            0.0,
+            0.6
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d421c908e342f097d7569f786f7d0e6800b9d41822af088721ba080249879349",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the simpler shared revision loses accuracy in the early batches, retain the quadratic saturation term and add a linear loss to account for the decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If quadratic curvature is needed, the simpler shared law leaves systematic residuals at low and intermediate inputs that this revision removes.",
+          "regime": "Low and intermediate scaled inputs across callers"
+        },
+        {
+          "expected_behavior": "The quadratic term changes the approach to the maximum but does not cause the late decline to steepen indefinitely.",
+          "regime": "High scaled inputs"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * (1 - exp(-p1 * __a0 - p2 * __a0 ** 2)) - p3 * __a0",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2",
+          "p3"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            1.0,
+            8.0
+          ],
+          "p1": [
+            0.25,
+            4.0
+          ],
+          "p2": [
+            0.0,
+            0.4
+          ],
+          "p3": [
+            0.0,
+            0.6
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d421c908e342f097d7569f786f7d0e6800b9d41822af088721ba080249879349",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(q_m) - B * (log1p(exp(k1 * (q_m - t))) - log1p(exp(-k1 * t)))",
+      "linear_parameters": [
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "t"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          0.4
+        ],
+        "k1": [
+          0.5,
+          5.0
+        ],
+        "t": [
+          1.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a dom_0-specific alternative that preserves c_01 and adds a smoothly activated loss, normalized to vanish at q_m = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The departure from c_01 is small at low input, becomes detectable in the historical active-query range, and grows smoothly through the maximum without a threshold discontinuity.",
+          "regime": "Low through intermediate q_m"
+        },
+        {
+          "expected_behavior": "Once the loss is fully engaged, the gap below c_01 increases approximately linearly with q_m rather than leveling off.",
+          "regime": "Upper q_m range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5603cc9d1e6bd5a18cc91374031d3a60c52bdd3de8fe83e594da70095ee5b906",
+  "started_at_utc": "2026-12-02T00:13:33.039758+00:00",
+  "ended_at_utc": "2026-12-02T00:17:04.985020+00:00"
+}

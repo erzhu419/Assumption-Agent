@@ -1,0 +1,140 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "1ab7363e44f1442c92507e72fb3c158d",
+  "run_id": "1d8f355e116a5117",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "ccf4eb1fbc20afe6c7a7aca64bbf46a7e2da7ea94b9d1851115ad5a43c49bd4a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1d8f355e116a5117_c0002_fbwq6f8q",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1ab7363e44f1442c92507e72fb3c158d",
+      "attempt_uuid": "8feb1c2ea49d4fffae45f3d58adf9f2a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_02",
+      "base_theory_sha256": "ccf4eb1fbc20afe6c7a7aca64bbf46a7e2da7ea94b9d1851115ad5a43c49bd4a",
+      "request_sha256": "8b42f50595b215224dfeb570bf66c34734eca704e167d3f0ea9a5436df5ae48d",
+      "known_usage": {
+        "input_tokens": 14145,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3909,
+        "scope1_v2_cost_units": 22293.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22293.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "71b2b12be1fb2cdb240400a2e433740fbf58a61f5e271463579d9f90c9ca6094",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7179c22a63b712c90e65b250406fa43d6ad97afe23abd3e64cce91888b3ab905",
+  "mode": "live",
+  "prompt_tokens": 14145,
+  "uncached_prompt_tokens": 5825,
+  "cached_tokens": 8320,
+  "completion_tokens": 3909,
+  "total_tokens": 18054,
+  "proxy_v1_u_025c_1o": 11814,
+  "proxy_v2_u_010c_4o": 22293,
+  "scope1_v2_cost_units": 22293.0,
+  "wall_ms": 87332.33,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, the response falls steeply at small w_p and flattens smoothly through the far-range query points, matching the shape of the validated dom_1 branch. The near-zero query supports fitting a separate baseline. Reuse c_01 before changing its shape: domain-specific scales and a baseline can account for the new branch without revising either validated caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ccf4eb1fbc20afe6c7a7aca64bbf46a7e2da7ea94b9d1851115ad5a43c49bd4a",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_1_20"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the validated dom_1 mechanism to dom_2, allowing the driver scale, output scale, and baseline to differ.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases as w_p rises, but the decline is much gentler near the upper end of the observed range than near zero.",
+          "regime": "Observed w_p range"
+        },
+        {
+          "expected_behavior": "Changing w_q at fixed w_p produces no systematic response shift.",
+          "regime": "Matched w_p with varying w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ccf4eb1fbc20afe6c7a7aca64bbf46a7e2da7ea94b9d1851115ad5a43c49bd4a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If automatic transfer does not recover the driver mapping, bind c_01 explicitly to w_p and fit only dom_2's scales and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline rather than zero.",
+          "regime": "w_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The same smooth curve accounts for the far-range query points and the main batch without a w_q term or a regime switch.",
+          "regime": "From the main batch through the upper-range query points"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8b42f50595b215224dfeb570bf66c34734eca704e167d3f0ea9a5436df5ae48d",
+  "started_at_utc": "2026-12-01T22:24:54.838078+00:00",
+  "ended_at_utc": "2026-12-01T22:26:19.208233+00:00"
+}

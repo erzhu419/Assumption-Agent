@@ -1,0 +1,140 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "da3ba1318be3400ba40837471485dc3a",
+  "run_id": "0ef3ccb73cee63d5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7165e95064cf9d866745a3f916787277075df9c53862bafa062842284e51e90b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0ef3ccb73cee63d5_c0002_7gpd7ats",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "da3ba1318be3400ba40837471485dc3a",
+      "attempt_uuid": "a11a9a1424de466c8f542de9ef8120b0",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_05",
+      "base_theory_sha256": "7165e95064cf9d866745a3f916787277075df9c53862bafa062842284e51e90b",
+      "request_sha256": "4bad02343bd44baa68ea7e73cb79a792e32c6eb78ca0b1094d57a325381b1dd5",
+      "known_usage": {
+        "input_tokens": 17961,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5215,
+        "scope1_v2_cost_units": 31333.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31333.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4ee0b246b9d9edddcd2f84b9bbcf3077c7fbea64c1c3c0e9bf0a355b288c125b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b1bf5a1c24824c8bd8e5ce00cb2b9946fcba9942a8768542ab8ebd25028289d0",
+  "mode": "live",
+  "prompt_tokens": 17961,
+  "uncached_prompt_tokens": 9641,
+  "cached_tokens": 8320,
+  "completion_tokens": 5215,
+  "total_tokens": 23176,
+  "proxy_v1_u_025c_1o": 16936,
+  "proxy_v2_u_010c_4o": 31333,
+  "scope1_v2_cost_units": 31333.0,
+  "wall_ms": 131916.63,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_5 rows are consistent with the dom_4 pattern: h_1 drives saturation and h_2 modulates its amplitude. Test direct transfer first. Because its reported RMSE of 0.103583 exceeds the 0.095 tolerance, also test a domain-local calibration that reuses c_01 without changing its historical callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7165e95064cf9d866745a3f916787277075df9c53862bafa062842284e51e90b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_27"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test transfer of the dom_4 mechanism, mapping k_a to h_1 and k_b to h_2. The reported transfer error exceeds tolerance, so this match is not yet validated.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After calibration, h_1 drives the same saturating rise as k_a, while h_2 changes the response amplitude rather than the saturation rate.",
+          "regime": "Matched driver and modulator settings in dom_4 and dom_5"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7165e95064cf9d866745a3f916787277075df9c53862bafa062842284e51e90b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * h_2) * c_01(s * h_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the established c_01 saturation curve and fit dom_5's input scale, baseline amplitude, and amplitude modulation independently. The observed rows do not require an additive offset or an h_0 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as h_1 approaches zero at fixed h_2.",
+          "regime": "Near-zero driver"
+        },
+        {
+          "expected_behavior": "At fixed h_2 the response approaches a plateau; the plateau height varies affinely with h_2.",
+          "regime": "Large h_1 at several fixed h_2 values"
+        },
+        {
+          "expected_behavior": "Changing h_0 alone leaves the response unchanged.",
+          "regime": "Vary h_0 at fixed h_1 and h_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4bad02343bd44baa68ea7e73cb79a792e32c6eb78ca0b1094d57a325381b1dd5",
+  "started_at_utc": "2026-12-01T22:56:19.958549+00:00",
+  "ended_at_utc": "2026-12-01T22:58:24.283616+00:00"
+}

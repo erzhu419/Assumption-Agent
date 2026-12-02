@@ -1,0 +1,191 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a2e648cc58f0488fbe1c9ae86febe9d6",
+  "run_id": "83856a6671a35bf3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "734545b2b8f8a5f841a92a26205097b3e806bbd165232c74ca9e6da4c7d81168",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_83856a6671a35bf3_c0002_ivhetcrc",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a2e648cc58f0488fbe1c9ae86febe9d6",
+      "attempt_uuid": "14017a3271a644e09482a02964f0d395",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_04",
+      "base_theory_sha256": "734545b2b8f8a5f841a92a26205097b3e806bbd165232c74ca9e6da4c7d81168",
+      "request_sha256": "0b0621f18b3fbd31e8722ae5be4cbfc184b88a8d8e9ec3df69e4958a2eb5be27",
+      "known_usage": {
+        "input_tokens": 16226,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7128,
+        "scope1_v2_cost_units": 37250.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 37250.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "22d2f5c945589aaa1d856176092c1bce55dc4b8cbf3f82d58611b71eef425850",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d425d66138482089f32213c72326465deed1187ee91dbaff2e2a23d9ce5230e5",
+  "mode": "live",
+  "prompt_tokens": 16226,
+  "uncached_prompt_tokens": 7906,
+  "cached_tokens": 8320,
+  "completion_tokens": 7128,
+  "total_tokens": 23354,
+  "proxy_v1_u_025c_1o": 17114,
+  "proxy_v2_u_010c_4o": 37250,
+  "scope1_v2_cost_units": 37250.0,
+  "wall_ms": 157385.97,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Reuse c_01 without changing its validated callers. Domain 2 shows the same rise and rollover, while domain 3 is consistent with an inverted curve. In domain 4, the response is sensitive to p_1 at intermediate and large p_0 but remains near its baseline in the high-p_1 query at nearly zero p_0. That contrast favors amplitude modulation over an additive p_1 term. The atomic group tests all three unresolved domains against their observational and query batches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "734545b2b8f8a5f841a92a26205097b3e806bbd165232c74ca9e6da4c7d81168",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Domain 2 reuses the established rise-and-rollover curve with a rescaled s_0 and an additive baseline. The observed s_1 variation does not require a second driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline as s_0 approaches zero, rises to a maximum, and then falls across the upper query range.",
+          "regime": "Near-zero and upper-range s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rollover"
+    },
+    {
+      "base_theory_sha256": "734545b2b8f8a5f841a92a26205097b3e806bbd165232c74ca9e6da4c7d81168",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * m_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Domain 3 reuses the same curve with a negative output scale, producing a trough rather than a peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls to a smooth minimum near m_1 = 1 and then begins to recover. Changing m_0 at fixed m_1 does not shift the curve.",
+          "regime": "Measurements on either side of the apparent trough"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rollover"
+    },
+    {
+      "base_theory_sha256": "734545b2b8f8a5f841a92a26205097b3e806bbd165232c74ca9e6da4c7d81168",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * p_1) * c_01(s * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Domain 4 reuses the rollover curve in p_0, with p_1 changing its amplitude rather than its baseline or turnover location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_0, increasing p_1 lowers the response approximately linearly. This effect vanishes near p_0 = 0, is strongest near the trough, and weakens beyond it.",
+          "regime": "p_1 sweeps at near-zero, intermediate, and upper-range p_0"
+        },
+        {
+          "expected_behavior": "The curves reach their minimum at the same p_0 within the observed p_1 range, but higher p_1 produces a deeper minimum.",
+          "regime": "p_0 sweeps at different fixed p_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rollover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0b0621f18b3fbd31e8722ae5be4cbfc184b88a8d8e9ec3df69e4958a2eb5be27",
+  "started_at_utc": "2026-12-01T23:13:25.836661+00:00",
+  "ended_at_utc": "2026-12-01T23:15:55.463698+00:00"
+}

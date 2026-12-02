@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "771259c01da5475db044b48e2038d347",
+  "run_id": "0c67fe9f84b25a2c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "e660eb647b96c10e0663ffb0dd1b6cda8810dab81f466a22f82356d341aecf49",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0c67fe9f84b25a2c_c0001_313qjjr5",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "771259c01da5475db044b48e2038d347",
+      "attempt_uuid": "7e9011144d4244ef973ca80837c10a80",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_04",
+      "base_theory_sha256": "e660eb647b96c10e0663ffb0dd1b6cda8810dab81f466a22f82356d341aecf49",
+      "request_sha256": "3f437b771a15187a9b150bb31474b7ed4d43901b00b5219b7d5c0fe1c7d40b39",
+      "known_usage": {
+        "input_tokens": 15893,
+        "cached_input_tokens": 8320,
+        "output_tokens": 11232,
+        "scope1_v2_cost_units": 53333.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 53333.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "65a5134ccf6c7a9b5da1912165352d99a539a775293e9c397ca3bc5d1e1d8da1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a184c8d8584b7c7ce4371ab7d66b097bed1fea2beff0fd75b4879f9085dd734",
+  "mode": "live",
+  "prompt_tokens": 15893,
+  "uncached_prompt_tokens": 7573,
+  "cached_tokens": 8320,
+  "completion_tokens": 11232,
+  "total_tokens": 27125,
+  "proxy_v1_u_025c_1o": 20885,
+  "proxy_v2_u_010c_4o": 53333,
+  "scope1_v2_cost_units": 53333.0,
+  "wall_ms": 254252.7,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Reuse the validated c_01 without changing its existing callers. The high-g_a queries in dom_2 reveal a smooth turnover that the original batch alone would miss, while dom_3 samples only a rising segment. In dom_4, nearby u_x values show that larger u_y makes the response more negative; an amplitude interaction tests whether this sensitivity and the baseline response share the same driver profile. The atomic candidate tests all three unexplained domains together.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e660eb647b96c10e0663ffb0dd1b6cda8810dab81f466a22f82356d341aecf49",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.4,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 observations are consistent with a positive rescaling of c_01 on v_b, without an additive offset or a v_a term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as v_b approaches zero and is unchanged by varying v_a.",
+          "regime": "Small nonnegative v_b at different fixed values of v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_backbone"
+    },
+    {
+      "base_theory_sha256": "e660eb647b96c10e0663ffb0dd1b6cda8810dab81f466a22f82356d341aecf49",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * g_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.4,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sign-reversed, rescaled c_01 with an offset accounts for both the initial decrease and the subsequent recovery in dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One smooth minimum separates the decreasing response at low g_a from the increasing response in the high-g_a query range.",
+          "regime": "Sweep g_a from the original batch into the query range at fixed g_b"
+        },
+        {
+          "expected_behavior": "The response approaches the fitted offset and does not vary with g_b.",
+          "regime": "g_a approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_backbone"
+    },
+    {
+      "base_theory_sha256": "e660eb647b96c10e0663ffb0dd1b6cda8810dab81f466a22f82356d341aecf49",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * u_y) * c_01(s * u_x) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.4,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, u_y changes the amplitude of the rescaled c_01 response to u_x, rather than contributing an independent additive effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls linearly with u_y. The slope magnitude follows the same u_x profile as the offset-subtracted response at fixed u_y.",
+          "regime": "Sweep u_y at several fixed positive u_x values"
+        },
+        {
+          "expected_behavior": "The response curves at different u_y values converge to the same offset.",
+          "regime": "u_x approaches zero from above at fixed finite u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_backbone"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3f437b771a15187a9b150bb31474b7ed4d43901b00b5219b7d5c0fe1c7d40b39",
+  "started_at_utc": "2026-12-01T23:33:29.682806+00:00",
+  "ended_at_utc": "2026-12-01T23:37:31.188596+00:00"
+}

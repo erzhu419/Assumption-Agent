@@ -1,0 +1,194 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "fd3508e940bd42b6877eb7d55f30c0ef",
+  "run_id": "df7c5e0a70c8a4ac",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "a58d1bdb4ac6fa7dbc553c07c01857833eeb212dbbdeee06a1b63f7dd8280d64",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_df7c5e0a70c8a4ac_c0002_wysthyju",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fd3508e940bd42b6877eb7d55f30c0ef",
+      "attempt_uuid": "0180ca4e77484dd981da4f0d99af0c81",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_04",
+      "base_theory_sha256": "a58d1bdb4ac6fa7dbc553c07c01857833eeb212dbbdeee06a1b63f7dd8280d64",
+      "request_sha256": "ff7fba0b4ecb806a4af2f41c9729cc9c043083bd788f3f2937d610b6ee598f14",
+      "known_usage": {
+        "input_tokens": 16282,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7152,
+        "scope1_v2_cost_units": 37402.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 37402.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "52990ec6cba426cab37b11d236f07d342653227d6f68c4fbef88c8a2b7aafdf6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "30d9a0fda841b50e7e9872126590d6631e6130523437e5a64afb2d6aed3fb5cb",
+  "mode": "live",
+  "prompt_tokens": 16282,
+  "uncached_prompt_tokens": 7962,
+  "cached_tokens": 8320,
+  "completion_tokens": 7152,
+  "total_tokens": 23434,
+  "proxy_v1_u_025c_1o": 17194,
+  "proxy_v2_u_010c_4o": 37402,
+  "scope1_v2_cost_units": 37402.0,
+  "wall_ms": 158667.93,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Reuse c_01 without changing its validated callers. The dom_2 and dom_3 previews show decreasing responses that flatten, consistent with reversing the output scale of the established law. In dom_4, the near-zero v_a query has a low response despite high v_b, while the high-v_a queries show a large response difference as v_b varies. That pattern favors a v_b-dependent amplitude over a separate additive v_b term. The three patches form one candidate so the host can test this shared law against all unresolved batches together.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a58d1bdb4ac6fa7dbc553c07c01857833eeb212dbbdeee06a1b63f7dd8280d64",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * v_b) * c_01(s * v_a)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.35,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, v_a drives the established saturating response, while v_b changes its amplitude rather than adding an independent response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in v_b, with a positive slope that grows with v_a and approaches a plateau.",
+          "regime": "Vary v_b at fixed positive v_a."
+        },
+        {
+          "expected_behavior": "The response approaches a common baseline, even when v_b is large.",
+          "regime": "Take v_a toward zero at several fixed values of v_b."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "a58d1bdb4ac6fa7dbc553c07c01857833eeb212dbbdeee06a1b63f7dd8280d64",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(s * k_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.35,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, an offset and a negative output scale adapt the established saturation law to the decreasing response along k_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases toward a finite negative plateau as k_a rises, with no systematic shift from k_b.",
+          "regime": "Extend k_a beyond the original batch and vary k_b independently."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "a58d1bdb4ac6fa7dbc553c07c01857833eeb212dbbdeee06a1b63f7dd8280d64",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.4,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, the five observations are consistent with a negatively scaled saturation in g_b, without a separate offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero regardless of g_a.",
+          "regime": "Sample g_b below the observed range, approaching zero."
+        },
+        {
+          "expected_behavior": "Further increases in g_b yield progressively smaller decreases in the response.",
+          "regime": "Extend g_b above the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ff7fba0b4ecb806a4af2f41c9729cc9c043083bd788f3f2937d610b6ee598f14",
+  "started_at_utc": "2026-12-01T22:23:23.809432+00:00",
+  "ended_at_utc": "2026-12-01T22:25:55.142654+00:00"
+}

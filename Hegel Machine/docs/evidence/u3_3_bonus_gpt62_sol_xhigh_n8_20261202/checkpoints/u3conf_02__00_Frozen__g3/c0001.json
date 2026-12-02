@@ -1,0 +1,260 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b0ba80b39fe645c29b673c1eb1702c75",
+  "run_id": "40dfd840aadef2cc",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_40dfd840aadef2cc_c0001_23cxuzq7",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b0ba80b39fe645c29b673c1eb1702c75",
+      "attempt_uuid": "affa4249e221472eaf36f6e2fdc2cf0d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "67c697c018134f95eea12ea9d5583f903a7c34aa6ba27922a27921dfd6f0fbad",
+      "known_usage": {
+        "input_tokens": 17087,
+        "cached_input_tokens": 8320,
+        "output_tokens": 12941,
+        "scope1_v2_cost_units": 61363.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 61363.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6e7a3e7c7dbeaa372fc45bbc5d34d8c16b4225270147dad8f8eff6e34ccc3f85",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_02__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 17087,
+  "uncached_prompt_tokens": 8767,
+  "cached_tokens": 8320,
+  "completion_tokens": 12941,
+  "total_tokens": 30028,
+  "proxy_v1_u_025c_1o": 23788,
+  "proxy_v2_u_010c_4o": 61363,
+  "scope1_v2_cost_units": 61363.0,
+  "wall_ms": 278632.52,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_6 rows are consistent with a saturating response in m_0 attenuated by m_1. The joint candidate tests whether dom_0 shares the same rising component while accounting separately for its smooth downturn. The dom_0 intervention rows support retaining f_0 as the driver and omitting f_1. The other historical domains remain open rather than being forced into this shared law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(c0 + A * (1 - exp(-k1 * m_0))) / (1 + k2 * m_1)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.001,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, the response rises toward a plateau with m_0, while m_1 attenuates both the rising component and the baseline. No observation pins the baseline to zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with diminishing slope as m_0 increases and approaches a finite plateau.",
+          "regime": "Fixed nonnegative m_1, increasing m_0"
+        },
+        {
+          "expected_behavior": "Increasing m_1 lowers the response. The ratio of responses at two fixed m_1 levels is independent of m_0.",
+          "regime": "Matched m_0 at different m_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common exponential saturation stage can account for the rising portions of dom_0 and dom_6 without requiring the same attenuation mechanism.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removing the domain-specific attenuation, subtracting any baseline, and scaling the axes, the rising components follow the same curve: linear near zero and asymptotic to one.",
+          "regime": "Nonnegative scaled driver in both calling domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_sat_gain(k1 * f_0) * exp(-k2 * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.001,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One smooth law covers the early rise, the intervention rows, and the late decline in dom_0: a saturating gain multiplied by gradual attenuation in f_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly in f_0; changing f_1 at fixed f_0 does not change the prediction.",
+          "regime": "Near-zero f_0, including matched-driver intervention rows"
+        },
+        {
+          "expected_behavior": "The response has a single smooth maximum near f_0 = 3, then declines across the upper observed range.",
+          "regime": "f_0 from 2 to approximately 6"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(c0 + A * c_sat_gain(k1 * m_0)) / (1 + k2 * m_1)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.001,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_6 uses the shared saturating gain, but its attenuation acts through m_1 rather than through the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Multiplying the response by the fitted attenuation denominator collapses the different m_1 levels onto a single offset saturation curve.",
+          "regime": "A grid varying m_0 and m_1 independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "67c697c018134f95eea12ea9d5583f903a7c34aa6ba27922a27921dfd6f0fbad",
+  "started_at_utc": "2026-12-01T23:17:46.978648+00:00",
+  "ended_at_utc": "2026-12-01T23:22:13.043128+00:00"
+}

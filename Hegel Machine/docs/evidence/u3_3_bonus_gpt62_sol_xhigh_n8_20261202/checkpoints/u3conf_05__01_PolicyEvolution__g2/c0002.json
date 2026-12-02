@@ -1,0 +1,217 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "8942106fb9e9461caddc500a31bdcfe5",
+  "run_id": "39d172d9c578668a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "c85e203ea53072596cd286a131db5c28ad33e0fec82fca3d3448d6af6309ad43",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_39d172d9c578668a_c0002_qtob7oqp",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8942106fb9e9461caddc500a31bdcfe5",
+      "attempt_uuid": "6929c2fd935e4899aa52463820974cf5",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_05",
+      "base_theory_sha256": "c85e203ea53072596cd286a131db5c28ad33e0fec82fca3d3448d6af6309ad43",
+      "request_sha256": "6a3c23f3654d577c222f7884ec037faf4f54f8dd97e95cd9e074b4d2d98fd46c",
+      "known_usage": {
+        "input_tokens": 15498,
+        "cached_input_tokens": 8320,
+        "output_tokens": 8072,
+        "scope1_v2_cost_units": 40298.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 40298.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "02e36b6881e52a32260ab71118e4130c2d5f971ad176cff57a6f87aea20b58d1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "54493fdfa73f58afc243d873ac39a4773115dddf1175231cb413611aa606f689",
+  "mode": "live",
+  "prompt_tokens": 15498,
+  "uncached_prompt_tokens": 7178,
+  "cached_tokens": 8320,
+  "completion_tokens": 8072,
+  "total_tokens": 23570,
+  "proxy_v1_u_025c_1o": 17330,
+  "proxy_v2_u_010c_4o": 40298,
+  "scope1_v2_cost_units": 40298.0,
+  "wall_ms": 174252.92,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_5 observations are consistent with the validated dom_4 pattern after aligning d_n with the drive and d_l with the amplitude modifier. Direct transfer is the simplest test. The atomic alternative tests whether both domains can share the saturation rate and fractional gain while fitting separate baselines and amplitudes. The earlier unresolved domains may be consistent with constant-gain versions of the same law, but these patches do not resolve those debts.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c85e203ea53072596cd286a131db5c28ad33e0fec82fca3d3448d6af6309ad43",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 mechanism is a plausible donor for dom_5: d_n corresponds to the saturating drive u_x, d_l to the amplitude modifier u_y, and d_m need not enter the response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a plateau that is more negative at larger d_l.",
+          "regime": "Increase d_n at fixed d_l."
+        },
+        {
+          "expected_behavior": "There is no systematic response to d_m.",
+          "regime": "Vary d_m at fixed d_n and d_l."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c85e203ea53072596cd286a131db5c28ad33e0fec82fca3d3448d6af6309ad43",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common normalized mechanism uses one saturation rate and one fractional gain per unit of the modifier. Each domain can fit its own baseline and overall amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The modifier scales the initial slope and plateau by the same factor, without changing the drive at half saturation.",
+          "regime": "Compare drive sweeps at different fixed modifier values."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_saturating_gain",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + k2 * __a1) * tanh(k1 * __a0)",
+        "parameter_names": [
+          "k1",
+          "k2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.1,
+            8.0
+          ],
+          "k2": [
+            0.0,
+            5.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturating_gain"
+    },
+    {
+      "base_theory_sha256": "c85e203ea53072596cd286a131db5c28ad33e0fec82fca3d3448d6af6309ad43",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * c_saturating_gain(u_x, u_y)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated dom_4 branch retains its baseline and amplitude while testing whether its normalized saturation and gain can be shared with dom_5.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The jointly fitted mechanism still meets the historical tolerance of 0.085.",
+          "regime": "Reevaluate the full dom_4 history after fitting both domains."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturating_gain"
+    },
+    {
+      "base_theory_sha256": "c85e203ea53072596cd286a131db5c28ad33e0fec82fca3d3448d6af6309ad43",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + A * c_saturating_gain(d_n, d_l)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, d_n drives saturation, d_l modulates its amplitude, and a domain-specific offset sets the response at zero drive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses converge to the same fitted baseline across modifier levels.",
+          "regime": "Bring d_n toward zero at several fixed d_l values."
+        },
+        {
+          "expected_behavior": "At matched modifier levels, the drive curves agree after removing each domain's baseline and dividing by its fitted amplitude.",
+          "regime": "Compare dom_5 and dom_4 over their overlapping drive range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturating_gain"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6a3c23f3654d577c222f7884ec037faf4f54f8dd97e95cd9e074b4d2d98fd46c",
+  "started_at_utc": "2026-12-01T22:57:44.706182+00:00",
+  "ended_at_utc": "2026-12-01T23:00:30.634236+00:00"
+}

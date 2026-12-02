@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "3322e12218bb40e989f91e8e2a911a5e",
+  "run_id": "c685114e40e21a15",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "58f0d12ece0cd721f6299bced8805fafa331f46533d395c716264520ecb72a08",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c685114e40e21a15_c0001_9_8bmtx6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3322e12218bb40e989f91e8e2a911a5e",
+      "attempt_uuid": "65a22d08412a4d05ba48d6e4aada748a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_07",
+      "base_theory_sha256": "58f0d12ece0cd721f6299bced8805fafa331f46533d395c716264520ecb72a08",
+      "request_sha256": "9e2362d45c0993abcf8471cd1f1fc81f9409eb5a6235e2679950fd231ffc00b9",
+      "known_usage": {
+        "input_tokens": 19025,
+        "cached_input_tokens": 8320,
+        "output_tokens": 10566,
+        "scope1_v2_cost_units": 53801.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 53801.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d1f29697d9a9465f61809f05d8995a996820875e010876637e15779a60ff3887",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4741b374b651cbc7032c5ef43462eaeb7ac3f3c38649b65b0190d8cc08ef7e52",
+  "mode": "live",
+  "prompt_tokens": 19025,
+  "uncached_prompt_tokens": 10705,
+  "cached_tokens": 8320,
+  "completion_tokens": 10566,
+  "total_tokens": 29591,
+  "proxy_v1_u_025c_1o": 23351,
+  "proxy_v2_u_010c_4o": 53801,
+  "scope1_v2_cost_units": 53801.0,
+  "wall_ms": 227472.44,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observational and intervention previews in dom_4 and dom_5 support the same two-input structure: a unimodal driver response whose gain varies with a second feature. Reuse c_01 as the driver profile without changing its validated callers. In dom_6, an additive n_q term and an inverted c_01 profile offer a simpler explanation than transferring the gain interaction or any single-feature donor. The atomic candidate addresses all three unresolved domains together.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "58f0d12ece0cd721f6299bced8805fafa331f46533d395c716264520ecb72a08",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second driver modulates the gain of the established c_01 response in dom_4 and dom_5.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response to a fixed gain change follows the c_01 profile of the first input.",
+          "regime": "Vary the first input while applying the same change in gain."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_01",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * __a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_three_domains"
+    },
+    {
+      "base_theory_sha256": "58f0d12ece0cd721f6299bced8805fafa331f46533d395c716264520ecb72a08",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "C + A * c_gain_01(k1 * r_u, 1 + k2 * r_w)",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          1.5
+        ],
+        "k2": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One smooth gain-modulated law explains both observational and interventional batches in dom_4.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same offset for different r_w values.",
+          "regime": "r_u approaches zero with r_w held finite."
+        },
+        {
+          "expected_behavior": "The response increases linearly with r_w at each fixed r_u, but the slope changes with r_u.",
+          "regime": "Sweep r_w at several fixed positive r_u values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_three_domains"
+    },
+    {
+      "base_theory_sha256": "58f0d12ece0cd721f6299bced8805fafa331f46533d395c716264520ecb72a08",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "C + A * c_gain_01(k1 * s_1, 1 + k2 * s_2)",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          1.5
+        ],
+        "k2": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_5 shares the gain-modulated law with dom_4, using s_1 as the driver and s_2 as the gain input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same change in s_2 has a smaller effect near zero than near the peak of the s_1 response.",
+          "regime": "Compare equal changes in s_2 at low and intermediate s_1."
+        },
+        {
+          "expected_behavior": "No systematic response change is predicted.",
+          "regime": "Vary s_0 while holding s_1 and s_2 fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_three_domains"
+    },
+    {
+      "base_theory_sha256": "58f0d12ece0cd721f6299bced8805fafa331f46533d395c716264520ecb72a08",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "C + A * c_01(n_p) + B * n_q",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, n_q contributes an additive trend, while a negative c_01 term describes the trough in n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in n_q produce equal increases in the response, independently of n_p.",
+          "regime": "Sweep n_q at several fixed n_p values."
+        },
+        {
+          "expected_behavior": "The response falls to an interior minimum and then rises.",
+          "regime": "Sweep n_p across the observed range at fixed n_q."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_three_domains"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9e2362d45c0993abcf8471cd1f1fc81f9409eb5a6235e2679950fd231ffc00b9",
+  "started_at_utc": "2026-12-01T23:32:36.816199+00:00",
+  "ended_at_utc": "2026-12-01T23:36:13.150204+00:00"
+}

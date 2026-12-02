@@ -1,0 +1,265 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "1124b363adac4292ac4b69397791bc62",
+  "run_id": "d8bcb8fae936a5b9",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d8bcb8fae936a5b9_c0002_kys8xhgr",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1124b363adac4292ac4b69397791bc62",
+      "attempt_uuid": "7746d588135045338d3b61cfbb53497c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "09865ee0dcbbcb9c6ebc3a742ea327c21b94643ea690fd8ad5bc1567f509746d",
+      "known_usage": {
+        "input_tokens": 11209,
+        "cached_input_tokens": 0,
+        "output_tokens": 8879,
+        "scope1_v2_cost_units": 46725.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 46725.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5b800353b4a18c41d68e5d4089cc0fe386114b3c3b9c4308f451cea1294259aa",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_04__00_Frozen__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d47d33d9d441d041694970414bf1d21f20f48e831c90c86a984ff6457fc0a02d",
+  "mode": "live",
+  "prompt_tokens": 11209,
+  "uncached_prompt_tokens": 11209,
+  "cached_tokens": 0,
+  "completion_tokens": 8879,
+  "total_tokens": 20088,
+  "proxy_v1_u_025c_1o": 20088,
+  "proxy_v2_u_010c_4o": 46725,
+  "scope1_v2_cost_units": 46725.0,
+  "wall_ms": 215925.42,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current batch rises with diminishing slope as v_a increases, and the historical intervention extends that trend toward a plateau near 2.5. The intervention responses vary little across a wide span of v_b, so the candidates use v_a alone. A single saturation curve should be tested against both batches before introducing a regime split. The smallest observed v_a is compatible with a zero intercept but does not establish it; the portfolio tests an offset and two distinct ways for the approach to the plateau to depart from a simple exponential.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential saturation in v_a can describe both batches without a baseline offset or a v_b term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope.",
+          "regime": "v_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response increases toward a plateau with diminishing slope, and changes in v_b at fixed v_a do not shift its mean.",
+          "regime": "v_a near and beyond the historical intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * v_a))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline tests whether forcing the response through zero biases the estimated saturation curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline c0 rather than being forced to zero.",
+          "regime": "Measurements closer to v_a = 0 than the current batch"
+        },
+        {
+          "expected_behavior": "The gap to the plateau A + c0 decays at a constant exponential rate.",
+          "regime": "Positive v_a across and beyond both batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a - k2 * v_a**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic term in the exponent lets the gap to the plateau close faster at larger v_a while retaining a linear onset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately proportional to v_a with initial slope A times k1.",
+          "regime": "v_a close to zero"
+        },
+        {
+          "expected_behavior": "If k2 is positive, the negative log of the fractional gap to the fitted plateau curves upward rather than following a straight line.",
+          "regime": "A sweep from the current range into and beyond the historical intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - (1 + k2 * v_a) * exp(-(k1 + k2) * v_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear prefactor on the exponential gives a competing saturation law in which the rate of closing the plateau gap increases but remains bounded.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero with initial slope A times k1.",
+          "regime": "v_a close to zero"
+        },
+        {
+          "expected_behavior": "The decay rate of the plateau gap approaches k1 + k2 rather than continuing to increase linearly.",
+          "regime": "v_a well beyond the historical intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "09865ee0dcbbcb9c6ebc3a742ea327c21b94643ea690fd8ad5bc1567f509746d",
+  "started_at_utc": "2026-12-01T21:45:15.052754+00:00",
+  "ended_at_utc": "2026-12-01T21:48:41.193709+00:00"
+}

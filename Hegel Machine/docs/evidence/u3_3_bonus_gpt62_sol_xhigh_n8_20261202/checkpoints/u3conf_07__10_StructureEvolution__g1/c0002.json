@@ -1,0 +1,144 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "46c8c314e5914cab915c1f73a0bf808d",
+  "run_id": "e02ae865cada4e31",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "2a9ffa280cc1bc6fb3c810c2934b7cf198122ec7f3a7cec2fa99836bbfea8141",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e02ae865cada4e31_c0002_b83y5gv7",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "46c8c314e5914cab915c1f73a0bf808d",
+      "attempt_uuid": "17c912013d494a6694a5b75cd3e8be96",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_02",
+      "base_theory_sha256": "2a9ffa280cc1bc6fb3c810c2934b7cf198122ec7f3a7cec2fa99836bbfea8141",
+      "request_sha256": "d9b45be9e98085ccabec7c72025921e5b8f0e9f1cbdefc6a4daa0c07d64597cc",
+      "known_usage": {
+        "input_tokens": 14199,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4063,
+        "scope1_v2_cost_units": 22963.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22963.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "89e2c10dbe768cf51e0bc03a9e4e1a90fa0f869fdeac215a333a15f866ae0ebc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "865676c6c8bac382390e28ef07b031e83ae3fef2914209e9fcf6dc712c625df8",
+  "mode": "live",
+  "prompt_tokens": 14199,
+  "uncached_prompt_tokens": 5879,
+  "cached_tokens": 8320,
+  "completion_tokens": 4063,
+  "total_tokens": 18262,
+  "proxy_v1_u_025c_1o": 12022,
+  "proxy_v2_u_010c_4o": 22963,
+  "scope1_v2_cost_units": 22963.0,
+  "wall_ms": 96472.08,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The main dom_2 batch rises and flattens with n_p, while the active query reveals a negative response near zero and a decline beyond the main batch. The donor transfer diagnostic is just above tolerance, so test direct transfer first and offer explicit domain calibration as a fallback. The calibrated candidate tests one smooth law on both batches without changing the concept already validated in dom_0 and dom_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2a9ffa280cc1bc6fb3c810c2934b7cf198122ec7f3a7cec2fa99836bbfea8141",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the validated dom_0 rise-and-decay mechanism transfers to dom_2 with n_p as its driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After transfer, the same mechanism must fit both dom_2 batches, including the low-input point and the decline at the two largest inputs.",
+          "regime": "Across both dom_2 batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2a9ffa280cc1bc6fb3c810c2934b7cf198122ec7f3a7cec2fa99836bbfea8141",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 unchanged, with a dom_2 input scale, output gain, and baseline. A single input scale changes both exponential rates while preserving their ratio.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted negative baseline rather than zero.",
+          "regime": "As n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks near the upper end of the main batch and is lower at the larger n_p values in the active query.",
+          "regime": "From n_p near 1.2 through the high-input query points"
+        },
+        {
+          "expected_behavior": "Changing n_q does not systematically change the response.",
+          "regime": "At fixed n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d9b45be9e98085ccabec7c72025921e5b8f0e9f1cbdefc6a4daa0c07d64597cc",
+  "started_at_utc": "2026-12-01T23:37:39.922906+00:00",
+  "ended_at_utc": "2026-12-01T23:39:11.601206+00:00"
+}

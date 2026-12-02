@@ -1,0 +1,246 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "854f2e03e6d94ccea25a27795a413065",
+  "run_id": "862e68a5eb1bf8be",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_862e68a5eb1bf8be_c0001_rtox4ddf",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "854f2e03e6d94ccea25a27795a413065",
+      "attempt_uuid": "713bc5c0d9ff4fd7ae26fc733f6c459f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "03c62b79b873324f3c8da612b753191b3e7041534617630952303b457cea00ce",
+      "known_usage": {
+        "input_tokens": 10861,
+        "cached_input_tokens": 0,
+        "output_tokens": 9120,
+        "scope1_v2_cost_units": 47341.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 47341.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3ac42bf0965cf455177c578af314695d55ac22c4e915ebd92cc806c7da6a73c6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "824689e51031341fefd791e629c4ca24f888a829bfb9fa5f38865d0bc8a89d4a",
+  "mode": "live",
+  "prompt_tokens": 10861,
+  "uncached_prompt_tokens": 10861,
+  "cached_tokens": 0,
+  "completion_tokens": 9120,
+  "total_tokens": 19981,
+  "proxy_v1_u_025c_1o": 19981,
+  "proxy_v2_u_010c_4o": 47341,
+  "scope1_v2_cost_units": 47341.0,
+  "wall_ms": 201347.96,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first batch rises smoothly with n_p and levels off even as n_q changes sign. The smallest n_p values extrapolate close to zero response, so the candidates omit an offset. With no earlier batches or donor nodes, the portfolio starts with constant-rate saturation and tests whether smooth changes in the rate improve the fit without introducing a sharp boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential relaxation explains the rise and leveling in n_p without using n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero and approaches A monotonically. Equal increments in n_p multiply the remaining gap A - y by a constant factor.",
+          "regime": "Across the nonnegative driver range"
+        },
+        {
+          "expected_behavior": "Varying n_q does not systematically change the response.",
+          "regime": "Matched n_p values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-n_p * (k1 + k2 * n_p)))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gap to a single plateau may close at a rate that increases linearly with n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If k2 is positive, equal increments in n_p remove a progressively larger fraction of the remaining gap to A.",
+          "regime": "From low to high n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-n_p * (k1 + k3 * n_p ** 2)))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k3": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic correction in the exponent tests whether faster gap closure emerges mainly at larger n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Near zero, the gap-closing rate has no linear dependence on n_p. If k3 is positive, the rate increases quadratically at larger n_p.",
+          "regime": "Near the origin and toward the plateau"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-n_p * (k1 + n_p * (k2 + k3 * n_p))))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ],
+        "k3": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Linear and quadratic changes in the gap-closing rate may both be needed to describe the same smooth approach to a plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If both corrections are supported, the gap-closing rate increases from the origin and bends upward as n_p grows, while y stays below A without overshooting.",
+          "regime": "Across the nonnegative driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "03c62b79b873324f3c8da612b753191b3e7041534617630952303b457cea00ce",
+  "started_at_utc": "2026-12-01T22:12:28.402067+00:00",
+  "ended_at_utc": "2026-12-01T22:15:40.984238+00:00"
+}

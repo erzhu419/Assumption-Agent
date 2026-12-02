@@ -1,0 +1,231 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b5cdeca31e27444cb3a1dab76996ee81",
+  "run_id": "96c2705df6591153",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_96c2705df6591153_c0001_f3ov7w20",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b5cdeca31e27444cb3a1dab76996ee81",
+      "attempt_uuid": "761404a04f214e14bac119b8b9a3256f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9113e40274634739b3c44319df1f7943f90d7df6d31133194c6867bc82d5948b",
+      "known_usage": {
+        "input_tokens": 14740,
+        "cached_input_tokens": 0,
+        "output_tokens": 5520,
+        "scope1_v2_cost_units": 36820.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 36820.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "55cb82e492090f1d8f58d97eb87e72f0260850acd43b25c5db6c4042a6a25ae4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_04__01_PolicyEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7a33e5d00cc28209a59aa75f81da55e747e21e08a1cb5464e2dc9ef832ee417f",
+  "mode": "live",
+  "prompt_tokens": 14740,
+  "uncached_prompt_tokens": 14740,
+  "cached_tokens": 0,
+  "completion_tokens": 5520,
+  "total_tokens": 20260,
+  "proxy_v1_u_025c_1o": 20260,
+  "proxy_v2_u_010c_4o": 36820,
+  "scope1_v2_cost_units": 36820.0,
+  "wall_ms": 124965.81,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, the response rises with c_0 at a diminishing rate, and the effect of c_1 grows with c_0. An affine amplitude multiplying a single saturating curve captures both patterns without a separate offset. Dom_0 is a strong test of reuse because its high-v_a intervention extends beyond the original driver range and the response nearly levels off despite variation in v_b. Dom_1 and dom_2 show compatible sign-reversed trends, and dom_3 may need an output offset; none of those three domains is claimed as covered by these patches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * c_1) * (1 - exp(-k1 * c_0))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, c_0 drives a saturating rise from zero, while c_1 changes its amplitude without changing its saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for every fixed c_1, and higher c_1 increases the initial slope.",
+          "regime": "c_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The response flattens toward an asymptote that is affine in c_1.",
+          "regime": "c_0 increases at fixed c_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_0 and dom_4 may share a normalized exponential saturation curve, with input scales and amplitudes fitted separately in each domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling by the fitted driver rate and response amplitude, both domains follow the same concave curve from zero toward one.",
+          "regime": "Nonnegative rescaled drivers in dom_0 and dom_4"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_increment",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * c_1) * c_exp_increment(k1 * c_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_4 uses the shared saturation curve with an amplitude that varies affinely with c_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Dividing the response by its fitted amplitude at each c_1 collapses the curves onto one function of c_0.",
+          "regime": "Driver sweeps at different fixed c_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_increment(k1 * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One saturating response to v_a accounts for both dom_0 batches without a v_b term or a separate intervention law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The original fit remains accurate in the higher-driver batch, where further changes in v_a have little effect. At fixed v_a, changing v_b does not shift the prediction.",
+          "regime": "The high-v_a intervention range and matched-v_a observations"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9113e40274634739b3c44319df1f7943f90d7df6d31133194c6867bc82d5948b",
+  "started_at_utc": "2026-12-01T23:30:47.757177+00:00",
+  "ended_at_utc": "2026-12-01T23:32:46.326395+00:00"
+}

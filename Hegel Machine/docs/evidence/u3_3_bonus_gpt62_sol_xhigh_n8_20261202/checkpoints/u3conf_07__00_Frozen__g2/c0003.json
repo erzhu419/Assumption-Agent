@@ -1,0 +1,260 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "99834e4193734a659b0e296cc531fa20",
+  "run_id": "332cee3cc179dc55",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "e77c1cd36ce618e7d6d90c07a7c27cd61055fa056a3e107f0663f28bf099dbb4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_332cee3cc179dc55_c0003_ry566ou6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "99834e4193734a659b0e296cc531fa20",
+      "attempt_uuid": "4ff81780a1a747c4a020185f5ce512e6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_06",
+      "base_theory_sha256": "e77c1cd36ce618e7d6d90c07a7c27cd61055fa056a3e107f0663f28bf099dbb4",
+      "request_sha256": "9cb2abaa78c270ab19f170775c6c12e7188916bf93cb000931ee5888dcc950b3",
+      "known_usage": {
+        "input_tokens": 16964,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7756,
+        "scope1_v2_cost_units": 40500.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 40500.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4677d9b8810142ccb10d9f2796b898f461692ca518301a342936ac96276610ae",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_07__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cea7aba89b2292167431d52b6b8568b590574c6a8800fedd17af33f0d31a8588",
+  "mode": "live",
+  "prompt_tokens": 16964,
+  "uncached_prompt_tokens": 8644,
+  "cached_tokens": 8320,
+  "completion_tokens": 7756,
+  "total_tokens": 24720,
+  "proxy_v1_u_025c_1o": 18480,
+  "proxy_v2_u_010c_4o": 40500,
+  "scope1_v2_cost_units": 40500.0,
+  "wall_ms": 173887.41,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, the early rise, the intervention points on the descending side, and the nearly exponential far tail favor one smooth onset-and-decay law. Direct transfer of either validated donor would be monotone at fixed secondary input and would miss the turnover. Subtracting c_01(0, 0) from c_01(0, k1 * driver) isolates the validated concept's saturating onset without changing the concept or its existing callers. The same onset with negative amplitude accounts for dom_3's descent and flattening; dom_1 and dom_2 warrant baseline offsets because their steep early slopes extrapolate below zero. The four branches form one atomic candidate so all unresolved batches can be checked together.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e77c1cd36ce618e7d6d90c07a7c27cd61055fa056a3e107f0663f28bf099dbb4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (c_01(0, k1 * r_u) - c_01(0, 0)) * exp(-k2 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          3.0
+        ],
+        "k2": [
+          0.01,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating onset multiplied by exponential decay explains the rise, the intervention points, and the extended decline with one smooth law in r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly from zero and is unchanged by varying r_w at fixed r_u.",
+          "regime": "Near r_u = 0"
+        },
+        {
+          "expected_behavior": "The response has one smooth maximum before the three intervention points, then decays toward zero. The far-tail log response approaches a straight line.",
+          "regime": "From the turnover through and beyond the observed tail"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_onset_decay"
+    },
+    {
+      "base_theory_sha256": "e77c1cd36ce618e7d6d90c07a7c27cd61055fa056a3e107f0663f28bf099dbb4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * (c_01(0, k1 * q_n) - c_01(0, 0)) * exp(-k2 * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          3.0
+        ],
+        "k2": [
+          0.01,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same onset and decay law with negative amplitude explains the descent and flattening along q_n without using q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero from below as q_n approaches zero.",
+          "regime": "Near q_n = 0"
+        },
+        {
+          "expected_behavior": "Extending q_n beyond the shallow minimum brings the response back toward zero. At fixed q_n, varying q_m does not change the response.",
+          "regime": "Around and beyond the upper end of the observed q_n range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_onset_decay"
+    },
+    {
+      "base_theory_sha256": "e77c1cd36ce618e7d6d90c07a7c27cd61055fa056a3e107f0663f28bf099dbb4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (c_01(0, k1 * w_q) - c_01(0, 0)) * exp(-k2 * w_q)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A baseline-shifted onset and decay law explains the rising w_q response. The observed range may not distinguish slow decay from saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to a negative baseline near zero and is insensitive to w_p at fixed w_q.",
+          "regime": "Near w_q = 0 and under independent variation of w_p"
+        },
+        {
+          "expected_behavior": "Positive fitted decay predicts a maximum followed by decline toward the baseline; zero fitted decay predicts a plateau above it.",
+          "regime": "w_q well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_onset_decay"
+    },
+    {
+      "base_theory_sha256": "e77c1cd36ce618e7d6d90c07a7c27cd61055fa056a3e107f0663f28bf099dbb4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (c_01(0, k1 * n_p) - c_01(0, 0)) * exp(-k2 * n_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A baseline-shifted onset and decay law explains the rise and flattening along n_p without a contribution from n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to a negative baseline near zero and is insensitive to n_q at fixed n_p.",
+          "regime": "Near n_p = 0 and under independent variation of n_q"
+        },
+        {
+          "expected_behavior": "Positive fitted decay predicts a turnover beyond the rising regime; zero fitted decay predicts continued flattening without a decline.",
+          "regime": "n_p beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_onset_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9cb2abaa78c270ab19f170775c6c12e7188916bf93cb000931ee5888dcc950b3",
+  "started_at_utc": "2026-12-01T23:06:28.900831+00:00",
+  "ended_at_utc": "2026-12-01T23:09:15.099813+00:00"
+}

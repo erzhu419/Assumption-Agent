@@ -1,0 +1,258 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "25ba8309728f489ba00d7f92cd2d4c00",
+  "run_id": "f2d447b63b8c403b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f2d447b63b8c403b_c0002_ssb56d44",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "25ba8309728f489ba00d7f92cd2d4c00",
+      "attempt_uuid": "719f037b947449359a3a019839cece83",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c0ab9fc82d8dcd640d95f9ff6d1becc807fdaf21679dcc2144b8130d502563a0",
+      "known_usage": {
+        "input_tokens": 11218,
+        "cached_input_tokens": 0,
+        "output_tokens": 9831,
+        "scope1_v2_cost_units": 50542.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 50542.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b8ebd95de240c7897ae4dc8cc8aa1d3dff5f8b3435935c2fffb8f1dbc22751c3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9b3360ceb03bf75a4010c6c90c761d405b0a47c65bcbf4da1696e098c8d586df",
+  "mode": "live",
+  "prompt_tokens": 11218,
+  "uncached_prompt_tokens": 11218,
+  "cached_tokens": 0,
+  "completion_tokens": 9831,
+  "total_tokens": 21049,
+  "proxy_v1_u_025c_1o": 21049,
+  "proxy_v2_u_010c_4o": 50542,
+  "scope1_v2_cost_units": 50542.0,
+  "wall_ms": 212253.41,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observational batch rises with diminishing slope as f_0 increases, and the intervention points extend that trend to f_0 near 2.28 without a visible break. Variation in f_1 does not require a second driver to explain this pattern. A zero-baseline exponential is the simplest candidate; the alternatives test whether a free baseline or a changing approach rate improves the fit across both batches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential approach to a plateau describes both the observational and interventional ranges of f_0 without using f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with a finite positive initial slope.",
+          "regime": "f_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to rise, but equal increments of f_0 produce progressively smaller gains.",
+          "regime": "f_0 near and beyond the intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * f_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine exponential allows a nonzero baseline, which the observations closest to zero do not directly identify.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements approach c0 rather than being forced to zero.",
+          "regime": "f_0 below the smallest observed value"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A, and the remaining gap shrinks by a constant factor for equal increments of f_0.",
+          "regime": "f_0 beyond the intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0 - k2 * f_0 ** 2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response can retain a zero baseline while closing the gap to its plateau faster at larger f_0 than a constant-rate exponential would.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If k2 is positive, each equal increment of f_0 removes a larger fraction of the remaining plateau gap than the preceding increment.",
+          "regime": "Equal increases of f_0 across the observational and intervention ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * f_0)) / (1 + k2 * exp(-k1 * f_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted logistic response allows curvature to change between the lower range and the intervention range while retaining an exponential tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is monotone and approaches c0 + A. For sufficiently large f_0, equal increments reduce the remaining gap by approximately the same factor.",
+          "regime": "f_0 well beyond the intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c0ab9fc82d8dcd640d95f9ff6d1becc807fdaf21679dcc2144b8130d502563a0",
+  "started_at_utc": "2026-12-01T23:47:48.118760+00:00",
+  "ended_at_utc": "2026-12-01T23:51:09.059857+00:00"
+}

@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "09d07ee846c243fdb27f6f1833a31009",
+  "run_id": "9611ee6bd60149c3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "324d7dfe47d887b7e3c28566de02c310e5ec48a02d11492709317c68f08d810d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9611ee6bd60149c3_c0001_n7fw2bz9",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "09d07ee846c243fdb27f6f1833a31009",
+      "attempt_uuid": "101c97faa52444339d27d35c53af9728",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_02",
+      "base_theory_sha256": "324d7dfe47d887b7e3c28566de02c310e5ec48a02d11492709317c68f08d810d",
+      "request_sha256": "5b2fb90717252b85da23cb7b22162507885d2870f8994a033207fcefecdef05d",
+      "known_usage": {
+        "input_tokens": 13832,
+        "cached_input_tokens": 0,
+        "output_tokens": 4967,
+        "scope1_v2_cost_units": 33700.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 33700.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "da00f1bc8420206885c8b4a1f333441b47c2843cfa550e55baa9fd1d3dfa17c6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a520594f5d14a04b1fa821e2663347603a9fbc1d516bb5864853d44a12e97763",
+  "mode": "live",
+  "prompt_tokens": 13832,
+  "uncached_prompt_tokens": 13832,
+  "cached_tokens": 0,
+  "completion_tokens": 4967,
+  "total_tokens": 18799,
+  "proxy_v1_u_025c_1o": 18799,
+  "proxy_v2_u_010c_4o": 33700,
+  "scope1_v2_cost_units": 33700.0,
+  "wall_ms": 109585.32,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_2 has the same smooth rise and turnover as the validated c_01 callers, but its low-d_m response suggests a positive baseline and its apparent peak near 1.05 is earlier than the unscaled concept's peak near 1.27. The reported donor RMSE of 0.077 exceeds the 0.07 tolerance. The candidates test direct transfer, then output calibration, then input rescaling, while leaving both historical callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "324d7dfe47d887b7e3c28566de02c310e5ec48a02d11492709317c68f08d810d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_0_20"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the validated dom_0 mechanism transfers to dom_2 without changing the shared concept. The reported donor fit is slightly outside tolerance, so this is the simplest test, not an established match.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The donor transfer preserves the rise and turnover shape as d_m varies, without requiring d_n.",
+          "regime": "Additional dom_2 rows spanning and extending the observed d_m range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "324d7dfe47d887b7e3c28566de02c310e5ec48a02d11492709317c68f08d810d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with a domain-specific output scale and baseline. This tests whether output calibration alone accounts for the mismatch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive fitted baseline as d_m approaches zero.",
+          "regime": "Positive d_m below the observed minimum"
+        },
+        {
+          "expected_behavior": "The turnover remains near d_m = 1.27 because output scaling and shifting do not move the peak.",
+          "regime": "A sweep across d_m from 1.0 to 1.4"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "324d7dfe47d887b7e3c28566de02c310e5ec48a02d11492709317c68f08d810d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with a domain-specific input scale and affine output calibration. The input scale can explain the earlier turnover without revising the concept for its validated callers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks near d_m = 1.05 and then declines smoothly toward the fitted baseline.",
+          "regime": "A dense sweep through and beyond the observed turnover"
+        },
+        {
+          "expected_behavior": "Changing d_n does not systematically shift the response at fixed d_m.",
+          "regime": "Matched d_m values with different d_n values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5b2fb90717252b85da23cb7b22162507885d2870f8994a033207fcefecdef05d",
+  "started_at_utc": "2026-12-01T23:14:27.845089+00:00",
+  "ended_at_utc": "2026-12-01T23:16:11.200350+00:00"
+}

@@ -1,0 +1,231 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "ff47423a075c43d7959f4cfc12424026",
+  "run_id": "04aface71443e839",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "34c2b57f99ce57199349ccc55c7e33f8dd325b479a09c28a88e0df5743e01020",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_04aface71443e839_c0002_0kbngolp",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ff47423a075c43d7959f4cfc12424026",
+      "attempt_uuid": "51709e53913648a68ac94b38c450eee3",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_08",
+      "base_theory_sha256": "34c2b57f99ce57199349ccc55c7e33f8dd325b479a09c28a88e0df5743e01020",
+      "request_sha256": "49abdd97690005940e10a462aa0d8b676817e6c87a2b879666fab209590ef141",
+      "known_usage": {
+        "input_tokens": 18162,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7890,
+        "scope1_v2_cost_units": 42234.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 42234.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ab8882e774b6673c9f077cbca6e962e491527224bc71b4d9b97af747b74998d2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__00_Frozen__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a6c553ca5fac2054de416fe7515881e16e439cee111a4aa5492a6b1b80fe5b42",
+  "mode": "live",
+  "prompt_tokens": 18162,
+  "uncached_prompt_tokens": 9842,
+  "cached_tokens": 8320,
+  "completion_tokens": 7890,
+  "total_tokens": 26052,
+  "proxy_v1_u_025c_1o": 19812,
+  "proxy_v2_u_010c_4o": 42234,
+  "scope1_v2_cost_units": 42234.0,
+  "wall_ms": 171638.37,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The five dom_7 responses are nearly proportional to v_a despite nonmonotone changes in v_b. This makes the low-input limit of the dom_6 law plausible, but leaves feature alignment and attenuation unconfirmed. Test donor reuse first. The atomic alternative leaves dom_6 untouched and shares only the symbolic form between dom_7 and dom_0, with separate rates for each. Dom_0's broader history tests both the rising branch and the exponential tail, including at the active-query points.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "34c2b57f99ce57199349ccc55c7e33f8dd325b479a09c28a88e0df5743e01020",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_6_2"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_7 is the low-input regime of the validated dom_6 law. The observed rise follows v_a; the five rows do not establish an independent effect of v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_b, the response initially rises almost proportionally to v_a. If the donor transfers, a sufficiently wide sweep will reveal a peak and then a decline.",
+          "regime": "Sweep v_a from near zero to beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "34c2b57f99ce57199349ccc55c7e33f8dd325b479a09c28a88e0df5743e01020",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the response into a saturating rise and exponential attenuation, with independently scaled arguments so domains need not share a rise-to-decay rate ratio.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is zero at zero activation, rises approximately linearly at small activation, and tends back to zero when both arguments grow in fixed positive proportion.",
+          "regime": "Nonnegative activation and attenuation arguments"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "34c2b57f99ce57199349ccc55c7e33f8dd325b479a09c28a88e0df5743e01020",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * c_rise_decay(k1 * v_a, k2 * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use v_a for both the rise and the eventual decay, with domain-specific rates. The observed near-proportionality does not warrant an offset or a v_b term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as v_a approaches zero and is unchanged by varying v_b alone.",
+          "regime": "Small nonnegative v_a, with v_b varied independently"
+        },
+        {
+          "expected_behavior": "The response reaches one smooth maximum and then decays toward zero. A wide sweep that continues to show proportional growth would disfavor this law.",
+          "regime": "v_a well above the observed interval"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "34c2b57f99ce57199349ccc55c7e33f8dd325b479a09c28a88e0df5743e01020",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(k1 * n_p, k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One smooth n_p response explains the early rise, the turnover, and the late exponential tail, including the active-query points, without a separate n_q term or background.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Near zero the response is nearly proportional to n_p. Repeating a measurement at fixed n_p while changing n_q produces no systematic shift.",
+          "regime": "Low-input and independently varied n_q measurements"
+        },
+        {
+          "expected_behavior": "After the peak, equal increments in n_p produce approximately equal fractional decreases, with no nonzero floor.",
+          "regime": "Large n_p on the descending branch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "49abdd97690005940e10a462aa0d8b676817e6c87a2b879666fab209590ef141",
+  "started_at_utc": "2026-12-02T00:14:14.483712+00:00",
+  "ended_at_utc": "2026-12-02T00:16:57.660985+00:00"
+}

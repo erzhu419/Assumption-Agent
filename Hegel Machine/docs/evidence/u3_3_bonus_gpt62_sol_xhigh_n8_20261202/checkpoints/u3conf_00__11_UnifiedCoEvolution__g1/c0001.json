@@ -1,0 +1,176 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "c7ba1df53ca645a5a072732783a49178",
+  "run_id": "d1ebd46f383093d8",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "4ccd923e0e508661686ef822989ea4dae15a54bc54588283a43e995a822ebffa",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d1ebd46f383093d8_c0001_6bxw1fi4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c7ba1df53ca645a5a072732783a49178",
+      "attempt_uuid": "c95e8934d51b4666a834f7e9e11ebcdf",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_02",
+      "base_theory_sha256": "4ccd923e0e508661686ef822989ea4dae15a54bc54588283a43e995a822ebffa",
+      "request_sha256": "fb9a44ea04a76b28aa328322f8d0a5eb93c1ddd2cb9d94288f910ba196044ad0",
+      "known_usage": {
+        "input_tokens": 13820,
+        "cached_input_tokens": 0,
+        "output_tokens": 3046,
+        "scope1_v2_cost_units": 26004.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26004.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e550288f06db39ca212d1d7248e42a9f2f674a0ce6bd09e98001ae9856aa3c7b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2861e92c613603afee3759e6dd3f11a94ec87ff74152d59c17497ca584e2f231",
+  "mode": "live",
+  "prompt_tokens": 13820,
+  "uncached_prompt_tokens": 13820,
+  "cached_tokens": 0,
+  "completion_tokens": 3046,
+  "total_tokens": 16866,
+  "proxy_v1_u_025c_1o": 16866,
+  "proxy_v2_u_010c_4o": 26004,
+  "scope1_v2_cost_units": 26004.0,
+  "wall_ms": 69888.1,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2, the response falls with k_a and levels off even as k_b changes sign. This is consistent with the established saturation law after a signed affine output transformation. The low-k_a trend supports retaining an offset. Test transfer first, leave the validated historical callers intact, and use a standalone single-rate exponential to test whether the shared quadratic exponent is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4ccd923e0e508661686ef822989ea4dae15a54bc54588283a43e995a822ebffa",
+      "operation": "Unify",
+      "target_node_ids": [
+        "lift_inst_dom_1_16"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the affine-transfer node in dom_1 as a donor. The dom_2 curve has the same qualitative saturation shape after reversing the output orientation; transfer requires a signed output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A signed affine transfer fits the dom_2 observations within tolerance without changing the predictions for dom_0 or dom_1.",
+          "regime": "Historical batches and the current dom_2 batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4ccd923e0e508661686ef822989ea4dae15a54bc54588283a43e995a822ebffa",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 unchanged with a dom_2 input scale, signed output scale, and baseline. The data predict a negative fitted output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline c0 as k_a approaches zero and does not systematically depend on k_b at fixed k_a.",
+          "regime": "Near zero and at matched k_a with varying k_b"
+        },
+        {
+          "expected_behavior": "The response approaches a lower plateau from above. The negative log of the normalized distance to that plateau is quadratic in k_a, with its curvature fixed relative to its initial slope by c_01.",
+          "regime": "k_a extending beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4ccd923e0e508661686ef822989ea4dae15a54bc54588283a43e995a822ebffa",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether a single exponential rate with a nonzero baseline explains dom_2 without the shared concept's quadratic exponent.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases from its fitted baseline toward a lower plateau, and the log distance to that plateau is linear in k_a rather than curved.",
+          "regime": "Dense sampling across and beyond the observed k_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fb9a44ea04a76b28aa328322f8d0a5eb93c1ddd2cb9d94288f910ba196044ad0",
+  "started_at_utc": "2026-12-01T23:36:49.862500+00:00",
+  "ended_at_utc": "2026-12-01T23:37:56.547998+00:00"
+}

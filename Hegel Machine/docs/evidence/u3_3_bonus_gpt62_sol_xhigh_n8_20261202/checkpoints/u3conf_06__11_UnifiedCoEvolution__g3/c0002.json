@@ -1,0 +1,149 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "94d834d00f1f4804938a20f4481f04bd",
+  "run_id": "27ceae0db1029881",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_09",
+  "step_index": 9,
+  "domain": "dom_7",
+  "base_theory_sha256": "6fc987c5ca3d67830b840308e9051a7c8912251295f52d256010d332bbf693f7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_27ceae0db1029881_c0002_odqihix1",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "94d834d00f1f4804938a20f4481f04bd",
+      "attempt_uuid": "e059c95f1be749ccadc7e0cbc8ab2fe6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_09",
+      "base_theory_sha256": "6fc987c5ca3d67830b840308e9051a7c8912251295f52d256010d332bbf693f7",
+      "request_sha256": "59d635a0ed96b19598a72bae5d4cff3a172aba2fcc47bec6102271e3f0b7e2f2",
+      "known_usage": {
+        "input_tokens": 24038,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2041,
+        "scope1_v2_cost_units": 24714.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24714.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "19e4c3cd4f2afa4dc1fb20c8155b857be36c51945d2deacb8bbd8c8594a26a1b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5cd4d8979250a962707c3ce2a07fb55e38437a1c5e1d230bfee2bb1954f88ff7",
+  "mode": "live",
+  "prompt_tokens": 24038,
+  "uncached_prompt_tokens": 15718,
+  "cached_tokens": 8320,
+  "completion_tokens": 2041,
+  "total_tokens": 26079,
+  "proxy_v1_u_025c_1o": 19839,
+  "proxy_v2_u_010c_4o": 24714,
+  "scope1_v2_cost_units": 24714.0,
+  "wall_ms": 48103.88,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended u_x range reveals regularly spaced sign changes and nearly equal positive peaks. The earlier batch sampled only near zero, where a sinusoid is approximately linear. The established saturation curve does not account for the repeated extrema, so revise dom_7 alone rather than promote an unverified donor link or introduce a regime boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6fc987c5ca3d67830b840308e9051a7c8912251295f52d256010d332bbf693f7",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_38"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k * u_x)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          1.8,
+          2.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single zero-baseline sinusoid in u_x explains both the earlier near-linear response and the later oscillations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with initial slope A*k, recovering the earlier near-linear regime.",
+          "regime": "u_x approaches zero"
+        },
+        {
+          "expected_behavior": "The response crosses zero near u_x = 1.41, 2.83, and 4.24, with approximately equal peak heights on successive cycles.",
+          "regime": "Extended u_x range"
+        },
+        {
+          "expected_behavior": "Changing u_y at fixed u_x leaves the predicted response unchanged.",
+          "regime": "Fixed u_x with varying u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6fc987c5ca3d67830b840308e9051a7c8912251295f52d256010d332bbf693f7",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_38"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "c0 + A * sin(k * u_x)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          1.8,
+          2.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sinusoid with a fitted baseline tests whether the apparent zero intercept is only approximate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0, which the earlier near-zero observations should constrain to be small.",
+          "regime": "u_x approaches zero"
+        },
+        {
+          "expected_behavior": "Successive peaks and troughs are equally spaced and symmetric in height about c0.",
+          "regime": "Extended u_x range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "59d635a0ed96b19598a72bae5d4cff3a172aba2fcc47bec6102271e3f0b7e2f2",
+  "started_at_utc": "2026-12-01T23:04:01.423285+00:00",
+  "ended_at_utc": "2026-12-01T23:04:47.965544+00:00"
+}

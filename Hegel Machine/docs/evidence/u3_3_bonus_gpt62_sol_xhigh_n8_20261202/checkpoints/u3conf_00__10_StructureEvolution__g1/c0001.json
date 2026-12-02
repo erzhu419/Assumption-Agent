@@ -1,0 +1,184 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "173ae592e1d64686bcb3c5f3fad61904",
+  "run_id": "2bcd822a4b0823fd",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "a58d1bdb4ac6fa7dbc553c07c01857833eeb212dbbdeee06a1b63f7dd8280d64",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2bcd822a4b0823fd_c0001_7ecm912n",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "173ae592e1d64686bcb3c5f3fad61904",
+      "attempt_uuid": "1ad588509c364b3c9f5ca38d9f2dbd25",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_02",
+      "base_theory_sha256": "a58d1bdb4ac6fa7dbc553c07c01857833eeb212dbbdeee06a1b63f7dd8280d64",
+      "request_sha256": "a5cc15f07d4ad8f55a3ab0582c437206922c38de02199642db4c73f6ca615765",
+      "known_usage": {
+        "input_tokens": 13829,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3762,
+        "scope1_v2_cost_units": 21389.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21389.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a0abe1c0ee26291ffb09fa78092138d7f7f7e4ff2d993ec7491e2e2467c947e2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2861e92c613603afee3759e6dd3f11a94ec87ff74152d59c17497ca584e2f231",
+  "mode": "live",
+  "prompt_tokens": 13829,
+  "uncached_prompt_tokens": 5509,
+  "cached_tokens": 8320,
+  "completion_tokens": 3762,
+  "total_tokens": 17591,
+  "proxy_v1_u_025c_1o": 11351,
+  "proxy_v2_u_010c_4o": 21389,
+  "scope1_v2_cost_units": 21389.0,
+  "wall_ms": 84205.17,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response decreases with k_a and progressively flattens despite changes in the sign of k_b. Its shape is consistent with the validated c_01 saturation law after reversing the output gain and shifting the baseline. Test that transfer first without revising either historical caller. A standalone exponential tests whether dom_2 needs the quadratic exponent at all.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a58d1bdb4ac6fa7dbc553c07c01857833eeb212dbbdeee06a1b63f7dd8280d64",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the saturation law from dom_0 to dom_2, using k_a as the driver and testing whether a negative output gain accounts for the reversed trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A positive input scale and negative output gain align the dom_2 curve with the donor curve within tolerance.",
+          "regime": "Observed k_a range"
+        },
+        {
+          "expected_behavior": "Changing k_b at fixed k_a does not systematically change the response.",
+          "regime": "Matched k_a values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a58d1bdb4ac6fa7dbc553c07c01857833eeb212dbbdeee06a1b63f7dd8280d64",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If automatic transfer does not recover the sign reversal, call c_01 with a domain-specific input scale, output gain, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0, with a negative initial slope.",
+          "regime": "k_a approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to decrease but flattens toward a finite lower asymptote.",
+          "regime": "k_a above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a58d1bdb4ac6fa7dbc553c07c01857833eeb212dbbdeee06a1b63f7dd8280d64",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * k_a)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether a constant-rate approach to saturation is sufficient for dom_2 without the quadratic exponent in c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near c0 and decreases toward the finite limit c0 + A, with A negative.",
+          "regime": "Nonnegative k_a"
+        },
+        {
+          "expected_behavior": "The logarithm of the gap to the lower asymptote is linear in k_a, unlike the quadratic log-gap predicted by the concept transfer.",
+          "regime": "Denser measurements across a wider k_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a5cc15f07d4ad8f55a3ab0582c437206922c38de02199642db4c73f6ca615765",
+  "started_at_utc": "2026-12-01T22:16:54.039419+00:00",
+  "ended_at_utc": "2026-12-01T22:18:13.826883+00:00"
+}

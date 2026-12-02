@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "2f58f89789d3471b8d092c151bbe8731",
+  "run_id": "7171bd13b989910d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7273a4c5b237302e0690b4a948a7ee1afef7382d6b530ee5a235169e6a2961c6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7171bd13b989910d_c0001_q87xguq6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2f58f89789d3471b8d092c151bbe8731",
+      "attempt_uuid": "8324f93c39bc484788a776b986d6e809",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "7273a4c5b237302e0690b4a948a7ee1afef7382d6b530ee5a235169e6a2961c6",
+      "request_sha256": "64fec9bcccc1fa9df561589701cb8c2d5d40eca14af1ed0fe4fcb41ca2d33929",
+      "known_usage": {
+        "input_tokens": 21086,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3616,
+        "scope1_v2_cost_units": 28062.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28062.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cf44910f153df693b34839036aec7a3c2be6ee14d6d030c2e7f20859c23f818c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 21086,
+  "uncached_prompt_tokens": 12766,
+  "cached_tokens": 8320,
+  "completion_tokens": 3616,
+  "total_tokens": 24702,
+  "proxy_v1_u_025c_1o": 18462,
+  "proxy_v2_u_010c_4o": 28062,
+  "scope1_v2_cost_units": 28062.0,
+  "wall_ms": 81293.76,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across all six dom_6 rows, dividing the response by a suitably rescaled c_01(h_0) yields a gain whose reciprocal is nearly affine in h_1. This supports reusing the established driver response while testing a divisive gain rather than transferring the increasing affine gain from dom_4 or dom_5. The largest-h_0 row is consistent with the broad peak of c_01 under weak attenuation; no row directly probes h_0 = 0, so the baseline remains uncertain. Both candidates leave the shared concept and all historical callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7273a4c5b237302e0690b4a948a7ee1afef7382d6b530ee5a235169e6a2961c6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * h_0) / (1 + B * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "B"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          3.0
+        ],
+        "B": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_6 reuses c_01 for the response to h_0, with h_1 reducing the gain through divisive normalization and no additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive h_0, the response decreases with h_1, and its reciprocal is affine in h_1.",
+          "regime": "Vary h_1 while holding h_0 fixed."
+        },
+        {
+          "expected_behavior": "The response approaches zero approximately linearly, with a smaller initial slope at larger h_1.",
+          "regime": "Sweep h_0 toward zero at several fixed h_1 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7273a4c5b237302e0690b4a948a7ee1afef7382d6b530ee5a235169e6a2961c6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * h_0) / (1 + B * h_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "B"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          3.0
+        ],
+        "B": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same divisive gain law allows a constant baseline that the six dom_6 rows do not directly measure.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All response curves converge to the same baseline c0, regardless of h_1.",
+          "regime": "Sweep h_0 toward zero at several fixed h_1 levels."
+        },
+        {
+          "expected_behavior": "The reciprocal of the response above c0 is affine in h_1. The location of the h_0 turnover does not shift with h_1.",
+          "regime": "Sweep both drivers independently, including h_0 near and beyond the response peak."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "64fec9bcccc1fa9df561589701cb8c2d5d40eca14af1ed0fe4fcb41ca2d33929",
+  "started_at_utc": "2026-12-01T23:53:23.636321+00:00",
+  "ended_at_utc": "2026-12-01T23:54:40.059352+00:00"
+}

@@ -1,0 +1,254 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "9bc362fd304b4f4db369d95e573d4753",
+  "run_id": "bc1385ec0bffcad0",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bc1385ec0bffcad0_c0001_t76jwcmu",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9bc362fd304b4f4db369d95e573d4753",
+      "attempt_uuid": "36714c7b6d0f4250b9ca34e66226adf2",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_07",
+      "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+      "request_sha256": "db03593c5fd0cb85b3306e66c7d083a0ed3115bb01cb80cc34103d42eb30c9b0",
+      "known_usage": {
+        "input_tokens": 18109,
+        "cached_input_tokens": 0,
+        "output_tokens": 11712,
+        "scope1_v2_cost_units": 64957.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 64957.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "941b4310d234c7fcf7e4e3b11fb162457e5dce176ee5c47060107949be9ddb54",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7827b3279002d073a5e7e8df9ccc5d96441188c8ead2c432860b38ab47911c45",
+  "mode": "live",
+  "prompt_tokens": 18109,
+  "uncached_prompt_tokens": 18109,
+  "cached_tokens": 0,
+  "completion_tokens": 11712,
+  "total_tokens": 29821,
+  "proxy_v1_u_025c_1o": 29821,
+  "proxy_v2_u_010c_4o": 64957,
+  "scope1_v2_cost_units": 64957.0,
+  "wall_ms": 249900.02,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Reuse c_01 without changing its validated callers. The dom_6 rows do not support a direct one-input transfer: the rise-and-fall response is consistent with a gain that decreases as g_b increases. In dom_4 and dom_5, the second driver instead amplifies a negative excursion, while dom_2 is consistent with a scaled and shifted unary transfer across both batches. This atomic candidate uses all four patch slots and leaves the single dom_3 batch unresolved.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * g_a) / (1 + k2 * g_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.4,
+          2.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, g_a drives the established rise-and-fall response, while g_b attenuates its amplitude without moving the peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted offset at every fixed g_b.",
+          "regime": "g_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "Increasing g_b reduces the height above baseline but leaves the g_a coordinate of the peak unchanged.",
+          "regime": "Sweep g_a at two or more fixed nonnegative g_b levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_kernel_extensions"
+    },
+    {
+      "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(k1 * s_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.4,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An input scale, output gain, and offset adapt c_01 to both dom_2 batches without using s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from a negative baseline, reaches one maximum, then declines at the large-s_0 query points.",
+          "regime": "Sweep s_0 from near zero through the query range"
+        },
+        {
+          "expected_behavior": "Changing s_1 does not systematically change the response.",
+          "regime": "Vary s_1 while holding s_0 fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_kernel_extensions"
+    },
+    {
+      "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * p_1) * c_01(k1 * p_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.4,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, p_1 amplifies the negative excursion through an affine gain on c_01, rather than adding a response independent of p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing p_1 lowers the response approximately linearly. This effect tends to zero as p_0 approaches zero.",
+          "regime": "Vary p_1 at fixed p_0 across several p_0 levels"
+        },
+        {
+          "expected_behavior": "The p_0 coordinate of the response minimum is independent of p_1 over the observed gain range.",
+          "regime": "Sweep p_0 through the minimum at several fixed p_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_kernel_extensions"
+    },
+    {
+      "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * u_z) * c_01(k1 * u_y)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.4,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, u_y drives c_01 and u_z changes its gain; the six observations do not require a direct u_x term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing u_z makes the response more negative, with a larger effect near the u_y minimum than near u_y = 0.",
+          "regime": "Vary u_z at fixed u_y, repeating at small and intermediate u_y"
+        },
+        {
+          "expected_behavior": "Changing u_x does not systematically change the response.",
+          "regime": "Vary u_x while holding u_y and u_z fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_kernel_extensions"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "db03593c5fd0cb85b3306e66c7d083a0ed3115bb01cb80cc34103d42eb30c9b0",
+  "started_at_utc": "2026-12-01T22:00:45.212012+00:00",
+  "ended_at_utc": "2026-12-01T22:04:45.155976+00:00"
+}

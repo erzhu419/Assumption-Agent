@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "b6a4ea7aa4f646a093a18f97f4f82d37",
+  "run_id": "071c9720f7ee4e1a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "c8f7686f4cedcfa780f955b20a2c4beb80c630a9c1f0d72bbc11d87e2a4b44f8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_071c9720f7ee4e1a_c0003_r2h3jxuc",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b6a4ea7aa4f646a093a18f97f4f82d37",
+      "attempt_uuid": "7a1113be750145328fb5d507822a83dd",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_01",
+      "base_theory_sha256": "c8f7686f4cedcfa780f955b20a2c4beb80c630a9c1f0d72bbc11d87e2a4b44f8",
+      "request_sha256": "ec8da7a775c57b1802ea2764ba5a4cb73d9aa366bbdfa5e33bd0db9f7694c5a2",
+      "known_usage": {
+        "input_tokens": 12312,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6395,
+        "scope1_v2_cost_units": 30404.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 30404.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "85daded90f5e0b59370f41a814be561c03a970e06adc7271a82a59a09edcad1a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "12f1e2392737906c8e234a1b7f8d967fd042c90e9f79d82dc3066946cf0bfee3",
+  "mode": "live",
+  "prompt_tokens": 12312,
+  "uncached_prompt_tokens": 3992,
+  "cached_tokens": 8320,
+  "completion_tokens": 6395,
+  "total_tokens": 18707,
+  "proxy_v1_u_025c_1o": 12467,
+  "proxy_v2_u_010c_4o": 30404,
+  "scope1_v2_cost_units": 30404.0,
+  "wall_ms": 152718.02,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1 the response falls smoothly with r_w and flattens as r_w increases, while r_u varies without an evident effect. The low-r_w response and slope favor a free baseline over forcing the curve through zero. Direct transfer of the dom_0 donor would keep its nonnegative response. The standalone candidate leaves dom_0 intact; the atomic candidate tests whether a single normalized exponential, with separate scales and opposite output directions, also preserves both historical dom_0 batches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c8f7686f4cedcfa780f955b20a2c4beb80c630a9c1f0d72bbc11d87e2a4b44f8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * exp(-k1 * r_w)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset exponential in r_w explains the negative response without using r_u or changing the validated dom_0 theory.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 + A with a finite negative slope; it need not pass through zero.",
+          "regime": "r_w approaches zero from above"
+        },
+        {
+          "expected_behavior": "Equal increases in r_w produce progressively smaller decreases in the response as it approaches c0.",
+          "regime": "r_w increases through and beyond its observed upper range"
+        },
+        {
+          "expected_behavior": "The predicted response does not change.",
+          "regime": "r_u varies at fixed r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c8f7686f4cedcfa780f955b20a2c4beb80c630a9c1f0d72bbc11d87e2a4b44f8",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may close a constant fraction of their remaining response gap per unit of scaled driver, despite approaching their plateaus from opposite directions.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A unit increase in scaled driver multiplies the remaining normalized gap by exp(-1), regardless of the starting driver value.",
+          "regime": "Nonnegative scaled driver in either domain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gap_completion",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_gap"
+    },
+    {
+      "base_theory_sha256": "c8f7686f4cedcfa780f955b20a2c4beb80c630a9c1f0d72bbc11d87e2a4b44f8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_gap_completion(k1 * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant gap-decay rate may replace the quadratic exponent in dom_0 while preserving both the low-driver response and the high-driver query results.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near zero and rises approximately linearly.",
+          "regime": "Small positive f_0"
+        },
+        {
+          "expected_behavior": "The response approaches A from below, and the remaining gap shrinks by the same factor for each equal increase in f_0.",
+          "regime": "High f_0, including the historical query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_gap"
+    },
+    {
+      "base_theory_sha256": "c8f7686f4cedcfa780f955b20a2c4beb80c630a9c1f0d72bbc11d87e2a4b44f8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 - A * c_gap_completion(k1 * r_w)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reversing the output direction and fitting a separate baseline and driver scale adapts the shared gap law to dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The scaled response follows the same normalized curve as dom_0, but the unscaled response falls from c0 toward c0 - A.",
+          "regime": "Increasing r_w, after accounting for each domain's fitted scales and baseline"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_gap"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ec8da7a775c57b1802ea2764ba5a4cb73d9aa366bbdfa5e33bd0db9f7694c5a2",
+  "started_at_utc": "2026-12-01T21:48:30.840254+00:00",
+  "ended_at_utc": "2026-12-01T21:50:55.891265+00:00"
+}

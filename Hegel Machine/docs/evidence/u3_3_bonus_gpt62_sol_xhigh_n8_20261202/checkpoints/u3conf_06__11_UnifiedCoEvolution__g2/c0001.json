@@ -1,0 +1,197 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "748571d24cac45fb89a02ddc2f6d63c9",
+  "run_id": "0ef3ccb73cee63d5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "8b7e30bd188625386ea62461c1230efd8bb80c17d0d3b392c009ed0bd5b86b29",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0ef3ccb73cee63d5_c0001_b1t0ndyb",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "748571d24cac45fb89a02ddc2f6d63c9",
+      "attempt_uuid": "7d3746529a154638a048d1e0c3582b01",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_04",
+      "base_theory_sha256": "8b7e30bd188625386ea62461c1230efd8bb80c17d0d3b392c009ed0bd5b86b29",
+      "request_sha256": "105650c91ae38627853cac73c556adb180e09bdb71d38dd5f4b61c947583bae9",
+      "known_usage": {
+        "input_tokens": 15930,
+        "cached_input_tokens": 0,
+        "output_tokens": 5791,
+        "scope1_v2_cost_units": 39094.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 39094.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0f1778df742be4741810235bf6241d7888d7008f0652c21250edf11094885096",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "497d88aadfe849a008a34756f4f853dc31459627b2ab0bb3744c8a1687aa0f34",
+  "mode": "live",
+  "prompt_tokens": 15930,
+  "uncached_prompt_tokens": 15930,
+  "cached_tokens": 0,
+  "completion_tokens": 5791,
+  "total_tokens": 21721,
+  "proxy_v1_u_025c_1o": 21721,
+  "proxy_v2_u_010c_4o": 39094,
+  "scope1_v2_cost_units": 39094.0,
+  "wall_ms": 127542.39,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 rows are consistent with a smooth, separable interaction: accounting for an amplitude that is affine in k_b leaves a saturating curve in k_a. A direct one-input transfer would miss this interaction. The atomic proposal reuses the validated c_01 shape in all three unresolved domains, allows the positive baseline indicated by the dom_2 query rows, and leaves the verified dom_0 and dom_1 callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8b7e30bd188625386ea62461c1230efd8bb80c17d0d3b392c009ed0bd5b86b29",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b) * c_01(s * k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 reuses c_01 as a saturation curve in k_a, with k_b changing the amplitude rather than the input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response and its sensitivity to k_b both tend to zero.",
+          "regime": "k_a approaches zero at fixed k_b"
+        },
+        {
+          "expected_behavior": "The response is affine in k_b. Its slope increases with k_a and approaches a finite limit.",
+          "regime": "Vary k_b at several fixed positive values of k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "8b7e30bd188625386ea62461c1230efd8bb80c17d0d3b392c009ed0bd5b86b29",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(s * m_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 follows a rescaled c_01 curve in m_0 with a nonzero baseline to account for the near-zero query rows.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline rather than zero.",
+          "regime": "m_0 approaches zero"
+        },
+        {
+          "expected_behavior": "Changing m_1 does not systematically change the response.",
+          "regime": "Vary m_1 at fixed m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "8b7e30bd188625386ea62461c1230efd8bb80c17d0d3b392c009ed0bd5b86b29",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_3 is consistent with a zero-baseline c_01 curve driven by p_1. The five observed rows do not require an offset or a p_0 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as p_1 approaches zero and approaches a finite plateau at large p_1.",
+          "regime": "Extend p_1 below and above its observed range"
+        },
+        {
+          "expected_behavior": "Changing p_0 does not systematically change the response.",
+          "regime": "Vary p_0 at fixed p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "105650c91ae38627853cac73c556adb180e09bdb71d38dd5f4b61c947583bae9",
+  "started_at_utc": "2026-12-01T22:54:16.671565+00:00",
+  "ended_at_utc": "2026-12-01T22:56:18.190267+00:00"
+}

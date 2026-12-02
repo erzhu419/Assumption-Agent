@@ -1,0 +1,209 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "50aae267db06435cbb9c12e1394079a8",
+  "run_id": "55cf67c23786a000",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_55cf67c23786a000_c0001_w6z4a72h",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "50aae267db06435cbb9c12e1394079a8",
+      "attempt_uuid": "13e89883b5ba4c7da8f4316a21dfb29a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "619e3bd7217e9f67504418901a620f8c72bd9dbde88d1688db890e4203d46759",
+      "known_usage": {
+        "input_tokens": 10860,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6270,
+        "scope1_v2_cost_units": 28452.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28452.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b19be313dd08352ab2de209cbacd4887ec5663b23a92dd9d121992d1d2a4855d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_07__00_Frozen__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1e010cb0b6a0b7456f857a8ec38e0ed84f233b18b9ff3ded8183423ab7fad1f6",
+  "mode": "live",
+  "prompt_tokens": 10860,
+  "uncached_prompt_tokens": 2540,
+  "cached_tokens": 8320,
+  "completion_tokens": 6270,
+  "total_tokens": 17130,
+  "proxy_v1_u_025c_1o": 10890,
+  "proxy_v2_u_010c_4o": 28452,
+  "scope1_v2_cost_units": 28452.0,
+  "wall_ms": 139667.04,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In the first dom_0 batch, the response rises smoothly while y/r_u falls from about 3.41 to 1.46. The log of that ratio is nearly linear in r_u, with no clear dependence on r_w. The simplest candidate therefore uses exponential gain decay. The alternatives test a nonzero baseline and a small departure from constant-rate gain decay; neither is established by the observed range.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * r_u * exp(-k1 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An origin-constrained response with exponentially decreasing gain explains the rise and flattening using only r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly, with initial slope A.",
+          "regime": "r_u near zero"
+        },
+        {
+          "expected_behavior": "For positive k1, the response peaks at r_u = 1/k1 and then declines.",
+          "regime": "r_u above the observed range"
+        },
+        {
+          "expected_behavior": "Changing r_w does not systematically change the response.",
+          "regime": "Repeated measurements at fixed r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * r_u * exp(-k1 * r_u) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same damped response allows a free baseline because the observations do not reach r_u = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements sufficiently close to zero converge to the fitted baseline c0 rather than being forced to zero.",
+          "regime": "r_u below the observed range"
+        },
+        {
+          "expected_behavior": "After subtracting c0 and dividing by r_u, the gain decreases exponentially with r_u.",
+          "regime": "Positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * exp(-k1 * r_u) * (1 - exp(-k2 * r_u))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          6.0
+        ],
+        "k2": [
+          0.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise with separate exponential damping tests whether the small curvature in log gain is reproducible.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero with slope A times k2.",
+          "regime": "r_u near zero"
+        },
+        {
+          "expected_behavior": "For positive k2, the log of the response divided by r_u curves upward rather than remaining linear.",
+          "regime": "Positive r_u with positive response"
+        },
+        {
+          "expected_behavior": "The response eventually decays toward zero if k1 is positive, or approaches A if k1 is zero.",
+          "regime": "Large positive r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "619e3bd7217e9f67504418901a620f8c72bd9dbde88d1688db890e4203d46759",
+  "started_at_utc": "2026-12-01T22:45:15.041951+00:00",
+  "ended_at_utc": "2026-12-01T22:47:27.168022+00:00"
+}

@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "b975b13173d742019a01c2f056c999ff",
+  "run_id": "11e2e50d3c9f234e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "4ccd923e0e508661686ef822989ea4dae15a54bc54588283a43e995a822ebffa",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_11e2e50d3c9f234e_c0002_wov0ypdn",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b975b13173d742019a01c2f056c999ff",
+      "attempt_uuid": "1764cdaef4444ec5b89d390160ba1a3c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_04",
+      "base_theory_sha256": "4ccd923e0e508661686ef822989ea4dae15a54bc54588283a43e995a822ebffa",
+      "request_sha256": "f6092c7ea803ef23a9028b007d86e50d6ce1f828ce380bd774918216f285c791",
+      "known_usage": {
+        "input_tokens": 16275,
+        "cached_input_tokens": 8320,
+        "output_tokens": 9038,
+        "scope1_v2_cost_units": 44939.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 44939.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9f59f67303567089d6dec08155e40fb8de273bbe9a8e5ae0ea8fbed77e666af0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "30d9a0fda841b50e7e9872126590d6631e6130523437e5a64afb2d6aed3fb5cb",
+  "mode": "live",
+  "prompt_tokens": 16275,
+  "uncached_prompt_tokens": 7955,
+  "cached_tokens": 8320,
+  "completion_tokens": 9038,
+  "total_tokens": 25313,
+  "proxy_v1_u_025c_1o": 19073,
+  "proxy_v2_u_010c_4o": 44939,
+  "scope1_v2_cost_units": 44939.0,
+  "wall_ms": 195443.39,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Keep both validated callers of c_01 unchanged. The declining responses in dom_2 and dom_3 are consistent with sign-reversed adaptations of the same saturating curve. In dom_4, the effect of v_b grows with v_a, but a large v_b yields only a small response when v_a is near zero. This favors a gain on the saturating curve over either a one-input transfer or a constant additive v_b term. The atomic group tests all three transfers against their public histories.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4ccd923e0e508661686ef822989ea4dae15a54bc54588283a43e995a822ebffa",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * v_b) * c_01(s * v_a)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gain on the existing saturating response varies linearly with v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed v_a, equal increments in v_b produce equal increments in y. The slope approaches zero as v_a approaches zero and levels off at large v_a.",
+          "regime": "Vary v_b at several fixed nonnegative values of v_a."
+        },
+        {
+          "expected_behavior": "The near-zero-v_a row remains much lower than the high-v_a rows even when v_b is large.",
+          "regime": "Compare the low- and high-v_a intervention rows."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "c01_transfer_and_gating"
+    },
+    {
+      "base_theory_sha256": "4ccd923e0e508661686ef822989ea4dae15a54bc54588283a43e995a822ebffa",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(s * k_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sign-reversed, rescaled c_01 response with a baseline offset explains both the observational and intervention rows in dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases toward a finite lower plateau as k_a increases, and changing k_b at fixed k_a has no effect.",
+          "regime": "Vary k_a through and beyond the observed intervention range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "c01_transfer_and_gating"
+    },
+    {
+      "base_theory_sha256": "4ccd923e0e508661686ef822989ea4dae15a54bc54588283a43e995a822ebffa",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * g_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 rows are consistent with a sign-reversed, rescaled c_01 response without a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as g_b approaches zero and approaches a finite negative plateau at large g_b.",
+          "regime": "Sample g_b below 0.12 and above 1.15."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "c01_transfer_and_gating"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f6092c7ea803ef23a9028b007d86e50d6ce1f828ce380bd774918216f285c791",
+  "started_at_utc": "2026-12-01T23:43:06.354481+00:00",
+  "ended_at_utc": "2026-12-01T23:46:12.099792+00:00"
+}

@@ -1,0 +1,241 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "2dd959ef04fe48538222767f0f176810",
+  "run_id": "e314085a512da014",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e314085a512da014_c0002_ibtp4ka3",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2dd959ef04fe48538222767f0f176810",
+      "attempt_uuid": "d98461ec917144a88d9097fb9262eb2a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_05",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "526f3d86bd8828c9371743f420ae720ef3cb6de9119ff11903e4c9bab1045ec6",
+      "known_usage": {
+        "input_tokens": 15141,
+        "cached_input_tokens": 8320,
+        "output_tokens": 10873,
+        "scope1_v2_cost_units": 51145.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 51145.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "73679898cdfe10d22392edffb0b27b872c626f7214ea58ea84537d231eba3e3a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_00__00_Frozen__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9abe738570f7cd203032c21578d8be2869628d42c0ff7379011734edcf1d8e38",
+  "mode": "live",
+  "prompt_tokens": 15141,
+  "uncached_prompt_tokens": 6821,
+  "cached_tokens": 8320,
+  "completion_tokens": 10873,
+  "total_tokens": 26014,
+  "proxy_v1_u_025c_1o": 19774,
+  "proxy_v2_u_010c_4o": 51145,
+  "scope1_v2_cost_units": 51145.0,
+  "wall_ms": 252117.37,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 query extends the driver range and shows a flattening response consistent with the earlier batch. In dom_4 and dom_5, the second relevant feature appears to change the size of that rise rather than create a sharp regime boundary. The atomic candidate tests one shared kernel with domain-specific rates, gains, and offsets where warranted. The prior responses in dom_1 through dom_3 are also consistent in shape with signed, rescaled saturation, but this candidate does not instantiate laws for those domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential saturation kernel can represent both the unmodulated response in dom_0 and the gain-modulated responses in dom_4 and dom_5.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response starts at zero, increases with diminishing slope, and approaches one.",
+          "regime": "Nonnegative scaled driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_sat_rise(k1 * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One saturation curve in m_0 explains both the initial observations and the extended-range query. The preview does not require an offset or an m_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues the same curve, with a smaller slope than in the initial low-driver observations.",
+          "regime": "Extended m_0 range in the active query"
+        },
+        {
+          "expected_behavior": "Varying m_1 alone does not shift the response.",
+          "regime": "Fixed m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "D + (A + B * v_b) * c_sat_rise(k1 * v_a)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "v_a drives saturation, while v_b changes the gain without changing the saturation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in v_b, with a positive slope that grows with v_a and approaches a finite limit.",
+          "regime": "Fixed positive v_a, with v_b varied"
+        },
+        {
+          "expected_behavior": "Curves at different v_b converge to the same baseline.",
+          "regime": "v_a approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "D + (A + B * c_2) * c_sat_rise(k1 * c_1)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "c_1 drives saturation, c_2 modulates its amplitude, and c_0 is not needed to explain the six observed rows.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Higher c_2 raises the plateau and initial slope but leaves the driver value at half the rise unchanged.",
+          "regime": "Sweep c_1 at several fixed c_2 levels"
+        },
+        {
+          "expected_behavior": "Varying c_0 alone does not shift the response.",
+          "regime": "Fixed c_1 and c_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "526f3d86bd8828c9371743f420ae720ef3cb6de9119ff11903e4c9bab1045ec6",
+  "started_at_utc": "2026-12-01T21:57:47.607541+00:00",
+  "ended_at_utc": "2026-12-01T22:01:48.316202+00:00"
+}

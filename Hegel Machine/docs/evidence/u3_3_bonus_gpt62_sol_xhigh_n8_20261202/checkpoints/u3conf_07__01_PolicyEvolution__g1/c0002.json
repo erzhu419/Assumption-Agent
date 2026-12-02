@@ -1,0 +1,221 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "5275581142834de8a4b0f593ee2b61f3",
+  "run_id": "a96b745b8d4bf903",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "3a7bc68a6fa07777adf298685ca069427985a677bcbdc236b7f45b6ef4f767c0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a96b745b8d4bf903_c0002_0i_7w1ux",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5275581142834de8a4b0f593ee2b61f3",
+      "attempt_uuid": "d5a105daac42443c90fb46c37d1bbff0",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_03",
+      "base_theory_sha256": "3a7bc68a6fa07777adf298685ca069427985a677bcbdc236b7f45b6ef4f767c0",
+      "request_sha256": "d7552d8713ef680a45c8bd247ba1b8a10d43b1f6b8d1e8391334467217aa8cbc",
+      "known_usage": {
+        "input_tokens": 14197,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7201,
+        "scope1_v2_cost_units": 35513.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 35513.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f7fe1079a65dd063356f4fb4cba2084b5cac5103ff290d8f31ba69d8c09748bb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c7296c9f2a922e9a14bc7b0f025785bb4820182664c07f7c34694ff05660cd0b",
+  "mode": "live",
+  "prompt_tokens": 14197,
+  "uncached_prompt_tokens": 5877,
+  "cached_tokens": 8320,
+  "completion_tokens": 7201,
+  "total_tokens": 21398,
+  "proxy_v1_u_025c_1o": 15158,
+  "proxy_v2_u_010c_4o": 35513,
+  "scope1_v2_cost_units": 35513.0,
+  "wall_ms": 168550.48,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The role-remapped dom_2 quadratic is a parsimonious candidate for the five dom_3 observations; its reported transfer RMSE is below the current tolerance, but the transfer still needs verification. In dom_0 and dom_1, the low-input rise and the decline in the high-input queries support one smooth peaked response rather than separate regime fits. The atomic candidate tests that shared response on both unresolved histories while retaining the verified dom_2 law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "3a7bc68a6fa07777adf298685ca069427985a677bcbdc236b7f45b6ef4f767c0",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_2_2"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the verified dom_2 quadratic form on q_n, with a domain-specific fit that allows the response to reverse sign.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls steeply at low q_n and flattens near the upper end of the observed range, without a q_m term.",
+          "regime": "Observed q_n range from 0.12 to 1.15"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_recover"
+    },
+    {
+      "base_theory_sha256": "3a7bc68a6fa07777adf298685ca069427985a677bcbdc236b7f45b6ef4f767c0",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Define a common smooth response that rises linearly near zero and declines after one peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response is zero at the origin, reaches its only maximum at an input of 1/7, and decreases thereafter.",
+          "regime": "Nonnegative normalized input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_damped_peak",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0)**8",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_recover"
+    },
+    {
+      "base_theory_sha256": "3a7bc68a6fa07777adf298685ca069427985a677bcbdc236b7f45b6ef4f767c0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_damped_peak(k1 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Explain both dom_0 batches with one response to r_u, without an offset or an r_w term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as r_u approaches zero and rises across the low-input observations.",
+          "regime": "Low r_u"
+        },
+        {
+          "expected_behavior": "The same fitted curve is on its declining side and predicts lower responses at larger r_u.",
+          "regime": "Active-query range of r_u above 2.2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_recover"
+    },
+    {
+      "base_theory_sha256": "3a7bc68a6fa07777adf298685ca069427985a677bcbdc236b7f45b6ef4f767c0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_damped_peak(k1 * w_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Explain both dom_1 batches with the same normalized response to w_q and a fitted baseline for the negative response near zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted baseline is negative, and the response rises as w_q increases from near zero.",
+          "regime": "Near-zero w_q, including the active query at 0.02"
+        },
+        {
+          "expected_behavior": "The response at w_q near 2.04 is lower than at 1.80, without requiring a w_p term.",
+          "regime": "High-w_q active queries"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "transfer_and_recover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d7552d8713ef680a45c8bd247ba1b8a10d43b1f6b8d1e8391334467217aa8cbc",
+  "started_at_utc": "2026-12-02T00:28:49.188140+00:00",
+  "ended_at_utc": "2026-12-02T00:31:29.121714+00:00"
+}

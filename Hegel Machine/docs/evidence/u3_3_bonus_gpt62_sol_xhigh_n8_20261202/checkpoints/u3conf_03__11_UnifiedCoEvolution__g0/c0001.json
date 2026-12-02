@@ -1,0 +1,270 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "f3bccb91be4b4190a9fc2d7ad35f46fe",
+  "run_id": "d7e1150b9b5079a6",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d7e1150b9b5079a6_c0001_p60hkotk",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f3bccb91be4b4190a9fc2d7ad35f46fe",
+      "attempt_uuid": "39fa8973791f46cb804a00633b9b2a94",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9929d7ee1097d9c84756ebf2e93a70f0f4b7d62eb71b08e3a66491b5681bd5f1",
+      "known_usage": {
+        "input_tokens": 10863,
+        "cached_input_tokens": 0,
+        "output_tokens": 10160,
+        "scope1_v2_cost_units": 51503.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 51503.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3a3ea2ac76efcd24a9329aa02cdf442a35eb424542e12eb2e1646bc1f392d1c3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_03__11_UnifiedCoEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9ddc8b8bc310400523ece1a546c3354968e41459d079423acc9ec5475f880178",
+  "mode": "live",
+  "prompt_tokens": 10863,
+  "uncached_prompt_tokens": 10863,
+  "cached_tokens": 0,
+  "completion_tokens": 10160,
+  "total_tokens": 21023,
+  "proxy_v1_u_025c_1o": 21023,
+  "proxy_v2_u_010c_4o": 51503,
+  "scope1_v2_cost_units": 51503.0,
+  "wall_ms": 217062.06,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The only observed batch rises smoothly with b_u and flattens near its upper end while b_v varies in sign. There is no observed break or independent evidence for a b_v effect. The lowest-b_u rows are consistent with a zero intercept but do not measure it directly, so the candidates test a simple saturation law first, then distinguish a nonzero baseline from a faster approach to the plateau. No other domain has been observed to support a shared concept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturating exponential in b_u may explain dom_0 within tolerance without an offset or a b_v term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero.",
+          "regime": "b_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A monotonically, with a constant exponential decay rate for the remaining gap.",
+          "regime": "b_u extends above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * b_u))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline tests whether forcing the response through zero explains the residuals better than changing the approach to saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0, which need not be zero.",
+          "regime": "Measurements at or closer to b_u = 0"
+        },
+        {
+          "expected_behavior": "The response tends to A + c0 with a constant exponential decay rate for the remaining gap.",
+          "regime": "b_u extends above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u - k2 * b_u**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response may start at zero and close the gap to saturation at a rate that increases linearly with b_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with initial slope A * k1.",
+          "regime": "b_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "If k2 is positive, equal increments of b_u remove progressively larger fractions of the remaining gap to A.",
+          "regime": "Upper observed range and extrapolation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u - k2 * b_u**2 - k3 * b_u**3))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ],
+        "k3": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic term in the exponent tests whether the gap to saturation closes especially quickly at larger b_u while preserving the same near-zero behavior.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If k3 is positive, the decay rate of the gap to A increases quadratically rather than linearly with b_u, without overshoot.",
+          "regime": "Denser measurements in the upper range or beyond"
+        },
+        {
+          "expected_behavior": "The predicted response is unchanged when b_u is held fixed.",
+          "regime": "b_v varies at fixed b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9929d7ee1097d9c84756ebf2e93a70f0f4b7d62eb71b08e3a66491b5681bd5f1",
+  "started_at_utc": "2026-12-01T21:43:11.298535+00:00",
+  "ended_at_utc": "2026-12-01T21:46:38.573770+00:00"
+}

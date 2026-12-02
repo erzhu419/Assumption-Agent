@@ -1,0 +1,239 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "88467a66da5e46a1a0ba958ba701cf4c",
+  "run_id": "a16ba0f42c119f79",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "ef905714363540c69cc115e6f26c8cf1cb5b55df40c7901bfd940b9cc7676de4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a16ba0f42c119f79_c0003_a2x06x3a",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "88467a66da5e46a1a0ba958ba701cf4c",
+      "attempt_uuid": "ec3d67da38b044ab9c2171ac595ec21d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_01",
+      "base_theory_sha256": "ef905714363540c69cc115e6f26c8cf1cb5b55df40c7901bfd940b9cc7676de4",
+      "request_sha256": "37e9feee907eadbcbadee85654a68c8267319590ed9165ee6a5c65f084a99044",
+      "known_usage": {
+        "input_tokens": 12230,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4365,
+        "scope1_v2_cost_units": 22202.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22202.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7342b9a3fa667f121cd151bd834c6495a36631fada0e74e43db8e858316715c3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7298d65afcaf7532c3f5364b7b48f4ea6edc8017b04652de033ec7c75f30fc1e",
+  "mode": "live",
+  "prompt_tokens": 12230,
+  "uncached_prompt_tokens": 3910,
+  "cached_tokens": 8320,
+  "completion_tokens": 4365,
+  "total_tokens": 16595,
+  "proxy_v1_u_025c_1o": 10355,
+  "proxy_v2_u_010c_4o": 22202,
+  "scope1_v2_cost_units": 22202.0,
+  "wall_ms": 99859.25,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1, the response rises smoothly with k_b despite large changes in k_a, and its slope falls across the observed range. The near-zero response at positive k_b motivates shifting the input rather than transferring the dom_0 law unchanged. The standalone fit preserves the verified dom_0 history. The atomic alternative tests the same curve in both domains; a higher-k_b sweep can distinguish its predicted turnover from monotone saturation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ef905714363540c69cc115e6f26c8cf1cb5b55df40c7901bfd940b9cc7676de4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (k_b - d) / (1 + k1 * (k_b - d))**5",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "d"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          1.0
+        ],
+        "d": [
+          -0.1,
+          0.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The turnover law fits dom_1 when driven by k_b measured relative to a fitted onset. No separate output offset or k_a term is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response crosses zero smoothly at k_b = d and initially rises approximately linearly.",
+          "regime": "Near the fitted onset"
+        },
+        {
+          "expected_behavior": "The response peaks at k_b = d + 1/(4*k1) and then declines rather than approaching a plateau.",
+          "regime": "Above the observed k_b range"
+        },
+        {
+          "expected_behavior": "Varying k_a does not systematically change the response.",
+          "regime": "At fixed k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ef905714363540c69cc115e6f26c8cf1cb5b55df40c7901bfd940b9cc7676de4",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A parameter-free normalized turnover curve can be shared, with driver alignment and amplitude fitted separately in each domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After input and output rescaling and any domain-specific input shift, both responses peak at normalized input 1/4 and share the same declining flank.",
+          "regime": "Both domains sampled across their peaks"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0)**5",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "ef905714363540c69cc115e6f26c8cf1cb5b55df40c7901bfd940b9cc7676de4",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_turnover(k1 * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing dom_0 law is algebraically equivalent to a scaled call to the shared curve; it needs no input shift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reparameterized law preserves the observed turnover and predicts lower responses as p_0 increases further past the peak.",
+          "regime": "Historical observational and intervention ranges, and higher p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "ef905714363540c69cc115e6f26c8cf1cb5b55df40c7901bfd940b9cc7676de4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_turnover(k1 * (k_b - d))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "d"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          1.0
+        ],
+        "d": [
+          -0.1,
+          0.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rising response in dom_1 is consistent with the rising flank of the shared curve after shifting and scaling k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope remains positive up to the fitted peak and becomes negative beyond it.",
+          "regime": "Sweep k_b beyond its current maximum at fixed k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "37e9feee907eadbcbadee85654a68c8267319590ed9165ee6a5c65f084a99044",
+  "started_at_utc": "2026-12-01T21:49:25.839059+00:00",
+  "ended_at_utc": "2026-12-01T21:51:00.852212+00:00"
+}

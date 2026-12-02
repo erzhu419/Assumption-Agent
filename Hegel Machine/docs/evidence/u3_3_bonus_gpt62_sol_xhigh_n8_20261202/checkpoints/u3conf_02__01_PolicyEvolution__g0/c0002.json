@@ -1,0 +1,205 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "fb0a815fb07f435ba465affc8d23f3ad",
+  "run_id": "071c9720f7ee4e1a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_071c9720f7ee4e1a_c0002_tdhxbry4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fb0a815fb07f435ba465affc8d23f3ad",
+      "attempt_uuid": "f0e718cefcb4432aba11ef17efa6616e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c0ab9fc82d8dcd640d95f9ff6d1becc807fdaf21679dcc2144b8130d502563a0",
+      "known_usage": {
+        "input_tokens": 11220,
+        "cached_input_tokens": 0,
+        "output_tokens": 9401,
+        "scope1_v2_cost_units": 48824.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 48824.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b3f45b55e1c197a8531e32455f4149ed2d29b5603831e7492960bf6b7dd0647a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9b3360ceb03bf75a4010c6c90c761d405b0a47c65bcbf4da1696e098c8d586df",
+  "mode": "live",
+  "prompt_tokens": 11220,
+  "uncached_prompt_tokens": 11220,
+  "cached_tokens": 0,
+  "completion_tokens": 9401,
+  "total_tokens": 20621,
+  "proxy_v1_u_025c_1o": 20621,
+  "proxy_v2_u_010c_4o": 48824,
+  "scope1_v2_cost_units": 48824.0,
+  "wall_ms": 201431.12,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both batches show a rising response with diminishing gains as f_0 increases. The intervention extends that trend to f_0 = 2.28, where the response is still rising but is close to 3 despite substantial variation in f_1. This favors a smooth saturation law over a regime split. The simplest candidate assumes a zero baseline; the alternatives separately test whether a baseline offset or a faster approach to the plateau is warranted.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturating exponential in f_0 can explain both batches without an f_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly with f_0.",
+          "regime": "f_0 near zero"
+        },
+        {
+          "expected_behavior": "The response continues to rise, but equal increments in f_0 give progressively smaller gains.",
+          "regime": "The historical intervention range and beyond"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation law can accommodate a nonzero baseline, which the observed range does not directly constrain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 at zero and tends to A + c0 at large f_0.",
+          "regime": "Near-zero and high f_0 measurements"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0 - k2 * f_0**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A driver-dependent decay rate for the remaining gap can account for stronger flattening at high f_0 while retaining a near-linear onset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If k2 is positive, equal steps in f_0 remove a larger fraction of the remaining gap to A at higher f_0. A constant fraction would favor the simpler exponential.",
+          "regime": "Additional equally spaced measurements in the high-f_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c0ab9fc82d8dcd640d95f9ff6d1becc807fdaf21679dcc2144b8130d502563a0",
+  "started_at_utc": "2026-12-01T21:45:17.361217+00:00",
+  "ended_at_utc": "2026-12-01T21:48:30.393788+00:00"
+}

@@ -1,0 +1,191 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "9cdc3de739cb4ff09370ffcceda25c86",
+  "run_id": "b0d23608d9f0f998",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "58f0d12ece0cd721f6299bced8805fafa331f46533d395c716264520ecb72a08",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b0d23608d9f0f998_c0001_r61hkbmp",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9cdc3de739cb4ff09370ffcceda25c86",
+      "attempt_uuid": "4b0aa673b94847ea9063ed6e321af9f4",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_04",
+      "base_theory_sha256": "58f0d12ece0cd721f6299bced8805fafa331f46533d395c716264520ecb72a08",
+      "request_sha256": "ff6841c9a154282682b8dce729e5db3913dcd3276bfa2fd23bd82b543ed38b34",
+      "known_usage": {
+        "input_tokens": 16306,
+        "cached_input_tokens": 8320,
+        "output_tokens": 12763,
+        "scope1_v2_cost_units": 59870.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 59870.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a5bd3153d298fa0f2b0616d211215742a492c6efdd4c0a291f609e03c4f9a942",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "99d0ed921329b405824dba3484807cd9bc8cedc1fdc93250a2b6bfa2712d8897",
+  "mode": "live",
+  "prompt_tokens": 16306,
+  "uncached_prompt_tokens": 7986,
+  "cached_tokens": 8320,
+  "completion_tokens": 12763,
+  "total_tokens": 29069,
+  "proxy_v1_u_025c_1o": 22829,
+  "proxy_v2_u_010c_4o": 59870,
+  "scope1_v2_cost_units": 59870.0,
+  "wall_ms": 273220.34,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At nearly the same r_u (0.912 and 0.920), increasing r_w from 0.151 to 0.711 accompanies a response increase from 3.499 to 4.824. A direct unary transfer cannot explain that contrast. The candidates reuse the validated unary shape as a response whose gain depends on r_w, retain a baseline because the data do not establish a zero intercept, and test fixed, shared fitted, and separate fitted input scales in that order. None changes c_01 or its historical callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "58f0d12ece0cd721f6299bced8805fafa331f46533d395c716264520ecb72a08",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "C + (A + B * r_w) * c_01(r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the established response at its existing input scale, with a baseline and a gain that depends linearly on r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in r_w, with slope proportional to c_01(r_u).",
+          "regime": "Vary r_w at fixed positive r_u."
+        },
+        {
+          "expected_behavior": "All r_w levels approach the same fitted baseline.",
+          "regime": "Approach r_u = 0 at fixed r_w."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "58f0d12ece0cd721f6299bced8805fafa331f46533d395c716264520ecb72a08",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "C + (A + B * r_w) * c_01(k1 * r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the same response shape with a domain-specific input scale. The second driver changes the gain but not the location of the peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the common baseline and normalizing by gain, the curves coincide and peak at the same r_u.",
+          "regime": "Sweep r_u through the turnover at several fixed r_w levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "58f0d12ece0cd721f6299bced8805fafa331f46533d395c716264520ecb72a08",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "C + A * c_01(k1 * r_u) + B * r_w * c_01(k2 * r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ],
+        "k2": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow the baseline response and the r_w-dependent response to use different input scales of the same established concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the scales differ, the slope with respect to r_w peaks at a different r_u than the r_w = 0 response.",
+          "regime": "Measure responses at several fixed r_w levels across the turnover."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ff6841c9a154282682b8dce729e5db3913dcd3276bfa2fd23bd82b543ed38b34",
+  "started_at_utc": "2026-12-01T23:18:17.399765+00:00",
+  "ended_at_utc": "2026-12-01T23:22:38.107320+00:00"
+}

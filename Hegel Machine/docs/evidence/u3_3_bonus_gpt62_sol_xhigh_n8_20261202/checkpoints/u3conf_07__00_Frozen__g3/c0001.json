@@ -1,0 +1,235 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "9e2d279258ad4bfaad67b2367657fb7d",
+  "run_id": "b71debb0b40bf311",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b71debb0b40bf311_c0001_b5k8h0nl",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9e2d279258ad4bfaad67b2367657fb7d",
+      "attempt_uuid": "ee8f7c29c6cf42b8a4ca144f2996aa7f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "6043288e59abb6a7b6a598a8eceb4ca1d71762b25c20c7bda7b151cc335bdbb9",
+      "known_usage": {
+        "input_tokens": 17083,
+        "cached_input_tokens": 0,
+        "output_tokens": 10589,
+        "scope1_v2_cost_units": 59439.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 59439.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "277287cbaad31b4c4310cd6e173cae98feb6cd2c6bf314599ace20a6b62222fc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_07__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0e120db11d34c6fde9ff383fe1f58aaa26bba3ad60042e8f07011815573a172e",
+  "mode": "live",
+  "prompt_tokens": 17083,
+  "uncached_prompt_tokens": 17083,
+  "cached_tokens": 0,
+  "completion_tokens": 10589,
+  "total_tokens": 27672,
+  "proxy_v1_u_025c_1o": 27672,
+  "proxy_v2_u_010c_4o": 59439,
+  "scope1_v2_cost_units": 59439.0,
+  "wall_ms": 233597.77,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_6 rows support a decreasing, flattening response in p_0 after adjustment for p_1, but they do not establish what happens beyond the observed range. The three-parameter reciprocal law is therefore the first candidate. The atomic alternative uses the same rise-and-decay shape in dom_0 and dom_6: dom_0 constrains both the near-zero rise and the long declining tail, while dom_6 tests transfer with a sign reversal, an input scale, and an additive p_1 term. A fixed-p_1 sweep beyond the fitted turning point distinguishes the two hypotheses. The other historical domains are left unmerged because their offsets and feature couplings have not been established.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A / (1 + p_0) + B * p_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reciprocal relaxation in p_0 and an additive p_1 term explain dom_6 without assuming an unobserved turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1, increasing p_0 lowers the response with diminishing slope. The response approaches a baseline affine in p_1 without reversing direction.",
+          "regime": "A matched p_0 sweep from near zero through values above 2.4"
+        },
+        {
+          "expected_behavior": "Equal increments in p_1 produce equal response increments at different p_0 values.",
+          "regime": "Matched p_1 sweeps at low and high p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential rise multiplied by exponential decay supplies one reusable response shape for the resolved rise and fall in dom_0 and a possible sign-reversed branch in dom_6.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero with a finite positive slope, has exactly one maximum, and approaches zero exponentially at large input.",
+          "regime": "Nonnegative concept input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-k_r * __a0)) * exp(-k_d * __a0)",
+        "parameter_names": [
+          "k_r",
+          "k_d"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k_d": [
+            0.04,
+            1.2
+          ],
+          "k_r": [
+            0.2,
+            4.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One unshifted rise-and-decay curve in r_u explains the original and extended dom_0 batches, including their query points, without an r_w term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly as r_u approaches zero and returns toward zero after the peak. Varying r_w at fixed r_u does not systematically shift the response.",
+          "regime": "Matched r_u sweeps at several r_w levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_rise_decay(s * p_0) + B * p_1 + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.15,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sign reversal and an input rescaling of the dom_0 response shape can account for the fall in dom_6 after adjusting for p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1, the response eventually reaches a minimum and rises back toward its p_0 = 0 baseline, unlike the reciprocal model.",
+          "regime": "A p_0 sweep extending past the fitted turning point"
+        },
+        {
+          "expected_behavior": "Changing p_1 shifts the response vertically without shifting the p_0 turning point.",
+          "regime": "Sweeps across the turning point at multiple fixed p_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6043288e59abb6a7b6a598a8eceb4ca1d71762b25c20c7bda7b151cc335bdbb9",
+  "started_at_utc": "2026-12-01T23:12:17.194751+00:00",
+  "ended_at_utc": "2026-12-01T23:15:59.895123+00:00"
+}

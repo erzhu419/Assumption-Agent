@@ -1,0 +1,226 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "2fce9b5c540f4be180089a460f7dcb24",
+  "run_id": "8d32a6a8b6bad39d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "eb48014d04f8a0eb5e676f39e264207d2ae83a271745dca157a1c43f335f0641",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8d32a6a8b6bad39d_c0002_xr16zfo8",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2fce9b5c540f4be180089a460f7dcb24",
+      "attempt_uuid": "ce78e646adbb4efe9a0058481554e176",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_08",
+      "base_theory_sha256": "eb48014d04f8a0eb5e676f39e264207d2ae83a271745dca157a1c43f335f0641",
+      "request_sha256": "25fb6071776aff79a8d2da2428ffbf01b6b0cd0f8b43ecc02a8e4b625e0f3c71",
+      "known_usage": {
+        "input_tokens": 18029,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7416,
+        "scope1_v2_cost_units": 40205.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 40205.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "25643fff792856f56bfdcb7042dc547db53095a4b325bbfeea503e3e7ba78d9f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_05__00_Frozen__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b400e6046f291939bcbd16dab06512a62089fdbd8c2b9b0b63c72b48ed51a17c",
+  "mode": "live",
+  "prompt_tokens": 18029,
+  "uncached_prompt_tokens": 9709,
+  "cached_tokens": 8320,
+  "completion_tokens": 7416,
+  "total_tokens": 25445,
+  "proxy_v1_u_025c_1o": 19205,
+  "proxy_v2_u_010c_4o": 40205,
+  "scope1_v2_cost_units": 40205.0,
+  "wall_ms": 162475.28,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Test direct donor reuse first. If its calibration does not transfer, the compound candidate shares the response form without sharing rates: dom_7 samples only the near-linear onset, while dom_0 spans the rise, turnover, and exponential tail. The latter candidate tests one curve against all four dom_0 batches without altering the validated dom_6 branch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "eb48014d04f8a0eb5e676f39e264207d2ae83a271745dca157a1c43f335f0641",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_6_2"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_6 mechanism transfers to dom_7. The five dom_7 observations are consistent with its small-driver limit, but they do not establish that the dom_6 calibration transfers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed c_1, the response is nearly proportional to c_0 near zero and eventually turns downward if the donor's positive driver attenuation transfers.",
+          "regime": "Extend c_0 beyond the observed interval while holding c_1 fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "eb48014d04f8a0eb5e676f39e264207d2ae83a271745dca157a1c43f335f0641",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Represent the saturating rise and the attenuation as separate inputs to one reusable response factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed attenuation the factor rises from zero toward a plateau; at fixed positive rise input, increasing attenuation suppresses it exponentially.",
+          "regime": "Vary each nonnegative input independently."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_atten",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "rise_attenuation_with_historical_recovery"
+    },
+    {
+      "base_theory_sha256": "eb48014d04f8a0eb5e676f39e264207d2ae83a271745dca157a1c43f335f0641",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * c_rise_atten(k * c_0, 0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Model dom_7 as the rising branch with no attenuation term: the observed response is nearly proportional to c_0, and this batch does not resolve a separate attenuation rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope and does not change with c_1 at fixed c_0.",
+          "regime": "Sample closer to c_0 = 0 and vary c_1 independently."
+        },
+        {
+          "expected_behavior": "The response bends toward a plateau. A reproducible downturn would reject this zero-attenuation specialization.",
+          "regime": "Extend c_0 well above the observed interval."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_attenuation_with_historical_recovery"
+    },
+    {
+      "base_theory_sha256": "eb48014d04f8a0eb5e676f39e264207d2ae83a271745dca157a1c43f335f0641",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_atten(k * p_0, h * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ],
+        "h": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One smooth p_0-driven law can account for the early rise, the turnover, and the late exponential decline in dom_0. It requires neither an offset nor a p_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same fitted curve rises from zero, reaches one smooth maximum, and then declines with a nearly constant logarithmic slope.",
+          "regime": "Sweep p_0 from near zero through the turnover and into the high-driver tail."
+        },
+        {
+          "expected_behavior": "Changing p_1 produces no systematic response shift at fixed p_0.",
+          "regime": "Vary p_1 independently at fixed p_0 on both sides of the peak."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_attenuation_with_historical_recovery"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "25fb6071776aff79a8d2da2428ffbf01b6b0cd0f8b43ecc02a8e4b625e0f3c71",
+  "started_at_utc": "2026-12-02T00:27:40.269277+00:00",
+  "ended_at_utc": "2026-12-02T00:30:14.164678+00:00"
+}

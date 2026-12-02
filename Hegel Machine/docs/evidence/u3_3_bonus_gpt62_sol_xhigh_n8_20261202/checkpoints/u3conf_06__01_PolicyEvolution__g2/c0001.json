@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "49a08b1b3b424dca81f6a01e3275c79e",
+  "run_id": "4ffd29aac0dd348c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4ffd29aac0dd348c_c0001_t5_gvbpb",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "49a08b1b3b424dca81f6a01e3275c79e",
+      "attempt_uuid": "10fee6fb50224ca89fcf3f958a4c55e8",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "68f362ab7b0ef26d37e08fdeb9145e10ecd5ffd0eb87459904d70252f46e438f",
+      "known_usage": {
+        "input_tokens": 15199,
+        "cached_input_tokens": 8320,
+        "output_tokens": 9012,
+        "scope1_v2_cost_units": 43759.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 43759.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "84d16a6212f3ed1df36cf18148f0b8d5a4f0cada4262ee9296e0ef50ade08d0d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "497d88aadfe849a008a34756f4f853dc31459627b2ab0bb3744c8a1687aa0f34",
+  "mode": "live",
+  "prompt_tokens": 15199,
+  "uncached_prompt_tokens": 6879,
+  "cached_tokens": 8320,
+  "completion_tokens": 9012,
+  "total_tokens": 24211,
+  "proxy_v1_u_025c_1o": 17971,
+  "proxy_v2_u_010c_4o": 43759,
+  "scope1_v2_cost_units": 43759.0,
+  "wall_ms": 197829.21,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, the effect of k_b grows with k_a, and the response flattens as k_a increases. This favors amplitude modulation of a saturating curve over an additive k_b term. The low-k_a rows are consistent with a zero intercept, so the standalone candidate comes first. The compound candidate tests the same curve against both dom_0 batches, including the extended query. The dom_1, dom_2, and dom_3 previews are also consistent with saturation on s_1, m_0, and p_1 respectively, with a sign reversal in dom_1 and a likely baseline in dom_2; those transfers remain untested.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b) * (1 - exp(-k1 * k_a))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "k_a drives saturation, while k_b changes the amplitude rather than the saturation rate. No offset is needed in the simplest form.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed k_a, the response is affine in k_b. Its slope increases with k_a and approaches a finite limit.",
+          "regime": "Sweep k_b at several fixed positive values of k_a."
+        },
+        {
+          "expected_behavior": "The response tends to zero at the lower end and flattens toward a k_b-dependent plateau at the upper end.",
+          "regime": "At fixed k_b, extend k_a toward zero and beyond its observed maximum."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single normalized exponential rise can describe domains with different driver scales, response amplitudes, and baselines.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the baseline and dividing by the fitted amplitude, the response approaches the same unit plateau in each caller.",
+          "regime": "Compare the calling domains at matched normalized driver values."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A0 * c_exp_rise(k0 * q_m)",
+      "linear_parameters": [
+        "A0"
+      ],
+      "nonlinear_parameters": [
+        "k0"
+      ],
+      "parameter_constraints": {
+        "k0": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One q_m-driven saturation curve explains both the original batch and the extended q_m query without using q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The original and query batches follow one curve, with diminishing increments at higher q_m and no systematic dependence on q_n.",
+          "regime": "Jointly test the original batch and the query at q_m roughly 2 to 2.3."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c4 + (A4 + B4 * k_b) * c_exp_rise(k4 * k_a)",
+      "linear_parameters": [
+        "A4",
+        "B4",
+        "c4"
+      ],
+      "nonlinear_parameters": [
+        "k4"
+      ],
+      "parameter_constraints": {
+        "k4": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 can use the same saturation operator with a local driver scale, a k_b-dependent amplitude, and an optional common offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves at different k_b converge to a common intercept as k_a approaches zero, even though their upper plateaus differ.",
+          "regime": "Measure near-zero k_a at several k_b values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "68f362ab7b0ef26d37e08fdeb9145e10ecd5ffd0eb87459904d70252f46e438f",
+  "started_at_utc": "2026-12-01T22:24:00.995745+00:00",
+  "ended_at_utc": "2026-12-01T22:27:10.033532+00:00"
+}

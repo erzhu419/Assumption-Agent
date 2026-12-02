@@ -1,0 +1,258 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "1131cf12d21d4e4ba16a92ca7c6cf99d",
+  "run_id": "7d1547c58780aba0",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7d1547c58780aba0_c0002__3exrnfj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1131cf12d21d4e4ba16a92ca7c6cf99d",
+      "attempt_uuid": "28de7017be1d4255984173a7fd7b6580",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+      "known_usage": {
+        "input_tokens": 11208,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7533,
+        "scope1_v2_cost_units": 33852.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 33852.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "98a736c117e28a84614ca98e39df459fd2367ccbcfde3cb751df260bf8807f87",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__00_Frozen__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "824689e51031341fefd791e629c4ca24f888a829bfb9fa5f38865d0bc8a89d4a",
+  "mode": "live",
+  "prompt_tokens": 11208,
+  "uncached_prompt_tokens": 2888,
+  "cached_tokens": 8320,
+  "completion_tokens": 7533,
+  "total_tokens": 18741,
+  "proxy_v1_u_025c_1o": 12501,
+  "proxy_v2_u_010c_4o": 33852,
+  "scope1_v2_cost_units": 33852.0,
+  "wall_ms": 163567.99,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current batch rises steeply near the origin and flattens near n_p = 1.15. The historical intervention extends n_p to 2.16\u20132.23, where responses are lower and decrease as n_p increases. A single smooth turnover can explain both batches without a regime boundary. The smallest inputs are consistent with a zero intercept, and neither batch shows a clear need for n_q. The candidates share that near-origin behavior but make distinct predictions beyond the measured range.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p / (1 + k * n_p)**5",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fixed-power attenuation law gives a two-parameter explanation for both the initial rise and the later decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as n_p approaches zero; changing n_q at fixed n_p does not change the predicted response.",
+          "regime": "Small positive n_p"
+        },
+        {
+          "expected_behavior": "The response has one maximum at n_p = 1/(4*k), followed by a decline that accounts for the lower responses in the historical query.",
+          "regime": "From the observed flattening through the historical query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p / (1 + k * n_p)**r",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "r"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          2.0
+        ],
+        "r": [
+          1.1,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fitted attenuation exponent tests whether the observed curvature and decline require more flexibility than the fixed-power law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a single maximum at n_p = 1/(k*(r - 1)) and declines smoothly thereafter.",
+          "regime": "Between the upper current range and the historical query range"
+        },
+        {
+          "expected_behavior": "Multiplying n_p by a fixed factor eventually multiplies the response by that factor raised to 1 - r.",
+          "regime": "Large positive n_p with k*n_p much greater than one"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p / (1 + k1 * n_p + k2 * n_p**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Quadratic rational attenuation is an alternative that lets the low-input curvature and turnover location vary independently.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response changes from rising to falling at n_p = 1/sqrt(k2).",
+          "regime": "Intermediate positive n_p"
+        },
+        {
+          "expected_behavior": "The product n_p*y approaches a positive constant as the quadratic denominator term becomes dominant.",
+          "regime": "Well above the observed n_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p / (1 + k1 * n_p + k2 * n_p**2 + k3 * n_p**3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.001,
+          10.0
+        ],
+        "k3": [
+          0.001,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic denominator tests whether the post-peak decline needs a steeper tail than the quadratic rational law allows.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises to one smooth maximum and then falls, without a second turning point.",
+          "regime": "Positive n_p spanning the current and historical batches"
+        },
+        {
+          "expected_behavior": "The product n_p**2*y approaches a positive constant as the cubic denominator term becomes dominant.",
+          "regime": "Well above the observed n_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+  "started_at_utc": "2026-12-01T23:48:02.121372+00:00",
+  "ended_at_utc": "2026-12-01T23:50:37.585484+00:00"
+}

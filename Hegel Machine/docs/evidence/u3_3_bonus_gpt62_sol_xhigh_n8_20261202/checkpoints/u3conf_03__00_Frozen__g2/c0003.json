@@ -1,0 +1,236 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "5336ec85f5514a35919311773b9d6ce8",
+  "run_id": "be793478ee5493fe",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "d42fb0cabbcdc0c2664916a4b00f904b0716420fe4cb4573a595f77782ab34e8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_be793478ee5493fe_c0003_6qr9iv6y",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5336ec85f5514a35919311773b9d6ce8",
+      "attempt_uuid": "c4106f232eb94304a6ccf852f04d2c9b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_05",
+      "base_theory_sha256": "d42fb0cabbcdc0c2664916a4b00f904b0716420fe4cb4573a595f77782ab34e8",
+      "request_sha256": "bb84111f194e31e63afec444faac2a10bf7c5a42393ce0937406ef50fe100136",
+      "known_usage": {
+        "input_tokens": 16016,
+        "cached_input_tokens": 8320,
+        "output_tokens": 9182,
+        "scope1_v2_cost_units": 45256.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 45256.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e971dc123df7713780e437c6e869a0fef62cae1e0280e9df81b335f35b788ce1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_03__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c491545d95b594cf97d02945cb73d587d26077829f04ce389203dad79edbf8bb",
+  "mode": "live",
+  "prompt_tokens": 16016,
+  "uncached_prompt_tokens": 7696,
+  "cached_tokens": 8320,
+  "completion_tokens": 9182,
+  "total_tokens": 25198,
+  "proxy_v1_u_025c_1o": 18958,
+  "proxy_v2_u_010c_4o": 45256,
+  "scope1_v2_cost_units": 45256.0,
+  "wall_ms": 219775.42,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Test direct transfer first: the reported dom_4 match is within the dom_5 observational tolerance, and the s_2 intervention batch tests whether amplitude scaling holds beyond the observational range. The atomic alternative shares only the normalized saturation curve, allowing each domain to fit its own baseline, rate, and amplitude. It preserves the validated dom_4 functional form without assuming that the unresolved earlier domains obey the same law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d42fb0cabbcdc0c2664916a4b00f904b0716420fe4cb4573a595f77782ab34e8",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 law transfers to dom_5 with s_1 as the saturation driver and s_2 as the amplitude modulator, without using s_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same transferred law fits both the observational batch and the s_2 intervention batch within their 0.095 tolerances.",
+          "regime": "Observed and intervened dom_5 data"
+        },
+        {
+          "expected_behavior": "Changing s_2 changes the size of the rise, but responses converge to a common baseline as s_1 approaches zero.",
+          "regime": "Small positive s_1 at different s_2 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d42fb0cabbcdc0c2664916a4b00f904b0716420fe4cb4573a595f77782ab34e8",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single normalized exponential rise describes the driver response in dom_4 and dom_5; each domain can calibrate its own rate, baseline, and amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the baseline, dividing by the fitted amplitude, and rescaling the driver by its fitted rate, both domains follow the same concave rise from zero toward one.",
+          "regime": "Normalized responses in dom_4 and dom_5"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_rise"
+    },
+    {
+      "base_theory_sha256": "d42fb0cabbcdc0c2664916a4b00f904b0716420fe4cb4573a595f77782ab34e8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B*s_2)*c_exp_rise(k1*s_1)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.3,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, s_1 determines the fraction of the rise attained and s_2 sets its amplitude. Neither s_2 nor s_0 shifts the baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One set of dom_5 parameters fits both batches within tolerance, including the intervention rows at s_2 above the observational maximum.",
+          "regime": "Observational and s_2 intervention batches"
+        },
+        {
+          "expected_behavior": "At fixed s_2, the response approaches c0 + A + B*s_2 as s_1 increases.",
+          "regime": "Large positive s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_rise"
+    },
+    {
+      "base_theory_sha256": "d42fb0cabbcdc0c2664916a4b00f904b0716420fe4cb4573a595f77782ab34e8",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*r_w)*c_exp_rise(k1*r_u)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.3,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing dom_4 mechanism is algebraically unchanged when written using the shared exponential-rise operator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Rewriting the dom_4 law using the named operator preserves the fit within the historical tolerance.",
+          "regime": "Historical dom_4 batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bb84111f194e31e63afec444faac2a10bf7c5a42393ce0937406ef50fe100136",
+  "started_at_utc": "2026-12-01T22:40:10.354027+00:00",
+  "ended_at_utc": "2026-12-01T22:43:39.493788+00:00"
+}

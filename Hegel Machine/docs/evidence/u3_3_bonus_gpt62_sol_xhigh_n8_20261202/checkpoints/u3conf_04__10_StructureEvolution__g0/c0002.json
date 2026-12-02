@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "68002e952c944ebab0e2bcef800ad3cd",
+  "run_id": "6e7a9711a5d5a4f0",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6e7a9711a5d5a4f0_c0002_vxqaqivv",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "68002e952c944ebab0e2bcef800ad3cd",
+      "attempt_uuid": "04560d118eae4568a8bd8480dd508384",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "09865ee0dcbbcb9c6ebc3a742ea327c21b94643ea690fd8ad5bc1567f509746d",
+      "known_usage": {
+        "input_tokens": 11217,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5200,
+        "scope1_v2_cost_units": 24529.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24529.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ca4b2565960c1a2927d89183a6cdf37edf964026dec89257fb54ddf56a4ef6f1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d47d33d9d441d041694970414bf1d21f20f48e831c90c86a984ff6457fc0a02d",
+  "mode": "live",
+  "prompt_tokens": 11217,
+  "uncached_prompt_tokens": 2897,
+  "cached_tokens": 8320,
+  "completion_tokens": 5200,
+  "total_tokens": 16417,
+  "proxy_v1_u_025c_1o": 10177,
+  "proxy_v2_u_010c_4o": 24529,
+  "scope1_v2_cost_units": 24529.0,
+  "wall_ms": 113999.08,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The main batch rises with a declining slope as v_a increases, and the intervention extends that trend to a nearly flat response around v_a = 2.2 despite substantial variation in v_b. Neither batch indicates a sharp boundary. Start with one exponential saturation over both ranges; the alternatives separately test an unconstrained baseline and a rate that changes with v_a.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential saturation in v_a explains both the initial rise and the flatter response in the high-v_a intervention, without a role for v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive initial slope.",
+          "regime": "v_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "Equal increases in v_a close a constant fraction of the remaining gap to the plateau. Changing v_b at fixed v_a has no effect.",
+          "regime": "Matched measurements spanning the initial and high-v_a ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * v_a))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same exponential saturation holds across both batches, but a fitted baseline allows the response at v_a = 0 to differ from zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Repeated measurements converge to the same fitted baseline c0 regardless of v_b.",
+          "regime": "Measurements at and near v_a = 0"
+        },
+        {
+          "expected_behavior": "The response tends to c0 + A from below, with no jump between the observed ranges.",
+          "regime": "Measurements between the two batches and beyond the high-v_a query"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a - k2 * v_a**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.0,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic term in the exponent tests whether the fractional rate of approach to the plateau increases with v_a, while retaining a single smooth law and a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If k2 is positive, equal increments in v_a remove progressively larger fractions of the remaining gap to the plateau.",
+          "regime": "A sweep from the initial range through the high-v_a intervention range"
+        },
+        {
+          "expected_behavior": "The response continues to approach A from below without a separate branch or a dependence on v_b.",
+          "regime": "Measurements above the intervention range with v_b varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "09865ee0dcbbcb9c6ebc3a742ea327c21b94643ea690fd8ad5bc1567f509746d",
+  "started_at_utc": "2026-12-01T22:35:30.857129+00:00",
+  "ended_at_utc": "2026-12-01T22:37:18.905811+00:00"
+}

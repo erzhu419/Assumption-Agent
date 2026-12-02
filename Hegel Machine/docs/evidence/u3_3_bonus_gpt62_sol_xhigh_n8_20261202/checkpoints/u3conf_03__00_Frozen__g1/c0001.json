@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "3c5bb31ea5104f5aa6e6cd001ffada51",
+  "run_id": "a9cb459055614107",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a9cb459055614107_c0001_7o4mpk6v",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3c5bb31ea5104f5aa6e6cd001ffada51",
+      "attempt_uuid": "3c093687dd624b1fa2b90587b48c26b4",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "49c5ef7f09bdcaab49bbcc5c437a98011a3d2058f6bea669a8b3af1bf6ee19a5",
+      "known_usage": {
+        "input_tokens": 13075,
+        "cached_input_tokens": 8320,
+        "output_tokens": 8135,
+        "scope1_v2_cost_units": 38127.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 38127.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5a8ce777348aa58e4b34d2c9ca66685ac00c8a64edde995e958f5fd75d62a040",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_03__00_Frozen__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a520594f5d14a04b1fa821e2663347603a9fbc1d516bb5864853d44a12e97763",
+  "mode": "live",
+  "prompt_tokens": 13075,
+  "uncached_prompt_tokens": 4755,
+  "cached_tokens": 8320,
+  "completion_tokens": 8135,
+  "total_tokens": 21210,
+  "proxy_v1_u_025c_1o": 14970,
+  "proxy_v2_u_010c_4o": 38127,
+  "scope1_v2_cost_units": 38127.0,
+  "wall_ms": 176743.08,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The high-b_u intervention tests the falling branch directly, dom_2 reaches a shallow maximum, and dom_1 is consistent with a rising branch that has not yet turned over. A saturating rise multiplied by exponential decay explains all three regimes with one shared rate ratio. The low-driver observations support omitting offsets in dom_0 and dom_1 while testing a positive baseline in dom_2. The four patches form one atomic candidate for re-verification against every batch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single rise-and-decay profile can account for all three domains, with one shared decay-to-rise rate ratio and domain-specific input and output scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling the driver and subtracting any baseline, the curves share a nearly linear rise near zero, one smooth maximum, and a declining tail.",
+          "regime": "Nonnegative driver values across the three domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-k1 * __a0)",
+        "parameter_names": [
+          "k1"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.05,
+            0.3
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "three_domain_rise_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(s * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          3.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observational rise and the lower responses at high intervened b_u are parts of the same smooth curve, with no baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero, peaks before the queried range, and decreases as b_u increases through the queried range despite changes in b_v.",
+          "regime": "From small b_u through the intervention at b_u between 2.24 and 2.32"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "three_domain_rise_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_decay(s * c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          3.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observed rise is the ascending branch of the shared profile, with c_1 as the driver and no baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near zero, rises with diminishing slope across the observed range, and turns downward if c_1 is extended past the maximum. Changing c_0 at fixed c_1 does not shift the predicted response.",
+          "regime": "Observed c_1 values and an extension beyond their upper end"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "three_domain_rise_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_rise_decay(s * d_m)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          3.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A positive baseline and a different driver scale account for the steep initial rise and shallow turnover without a separate law or a d_n term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline near zero, peaks near d_m of 1, then starts to decline. Changing d_n at fixed d_m does not shift the predicted response.",
+          "regime": "Near-zero d_m and the upper end of the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "three_domain_rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "49c5ef7f09bdcaab49bbcc5c437a98011a3d2058f6bea669a8b3af1bf6ee19a5",
+  "started_at_utc": "2026-12-01T22:26:35.183388+00:00",
+  "ended_at_utc": "2026-12-01T22:29:24.560117+00:00"
+}

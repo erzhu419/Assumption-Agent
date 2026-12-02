@@ -1,0 +1,161 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "fbdd8c440a4f4b72af3619eae237432e",
+  "run_id": "50bd10217b5d3291",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "9beeacfb16ec09d4dc60932e59b520cb95d79ca9d4c883259e01b520bcbc9828",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_50bd10217b5d3291_c0001_o1nvuc19",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fbdd8c440a4f4b72af3619eae237432e",
+      "attempt_uuid": "55f8c6a0edd641ceb02403bf7be93008",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_04",
+      "base_theory_sha256": "9beeacfb16ec09d4dc60932e59b520cb95d79ca9d4c883259e01b520bcbc9828",
+      "request_sha256": "7ad45a46cebcafb0a4420e12714277401a11d162aa73ade90dc5c9a505b30059",
+      "known_usage": {
+        "input_tokens": 16322,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7952,
+        "scope1_v2_cost_units": 40642.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 40642.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fe412040bc2f7c862088fc138c8206b64343298f6ae92a619e033abf61749043",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_03__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "99d0ed921329b405824dba3484807cd9bc8cedc1fdc93250a2b6bfa2712d8897",
+  "mode": "live",
+  "prompt_tokens": 16322,
+  "uncached_prompt_tokens": 8002,
+  "cached_tokens": 8320,
+  "completion_tokens": 7952,
+  "total_tokens": 24274,
+  "proxy_v1_u_025c_1o": 18034,
+  "proxy_v2_u_010c_4o": 40642,
+  "scope1_v2_cost_units": 40642.0,
+  "wall_ms": 193532.71,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "A one-driver donor misses the dependence on r_w: near r_u = 0.92, the response rises from 3.50 to 4.82 as r_w rises from 0.15 to 0.71. The contrast is consistent with r_w amplifying the activated response rather than adding a constant shift. Reuse c_01 with a domain-owned input scale, gain, and baseline without changing its historical callers. The second candidate tests whether the inherited ratio of rise and decay rates is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9beeacfb16ec09d4dc60932e59b520cb95d79ca9d4c883259e01b520bcbc9828",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "C + (A + B * r_w) * c_01(s * r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_4 reuses the established rise-and-decay curve. The second feature changes its amplitude, not its shape, and the domain has a common baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed r_u, increasing r_w increases the response linearly. The slope goes to zero as r_u approaches zero, where all curves meet at C.",
+          "regime": "Sweep r_w at fixed positive r_u, then repeat near zero."
+        },
+        {
+          "expected_behavior": "The curves peak at the same r_u for every fixed r_w and then decline toward C. Rescaling their amplitudes collapses them onto c_01.",
+          "regime": "Extend the r_u sweep beyond the observed range at several fixed r_w values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "9beeacfb16ec09d4dc60932e59b520cb95d79ca9d4c883259e01b520bcbc9828",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "C + (A + B * r_w) * (1 - exp(-k1 * r_u)) * exp(-k2 * r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same gain model holds, but dom_4 may have a different ratio of rise and decay rates from the inherited curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing r_w changes the peak height but not the baseline or peak location.",
+          "regime": "Run full r_u sweeps at several fixed r_w values."
+        },
+        {
+          "expected_behavior": "If the local rate ratio differs from that of c_01, no single input scale will align both the rising and falling portions with the inherited curve.",
+          "regime": "Measure both sides of the peak at fixed r_w."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7ad45a46cebcafb0a4420e12714277401a11d162aa73ade90dc5c9a505b30059",
+  "started_at_utc": "2026-12-01T21:55:11.726373+00:00",
+  "ended_at_utc": "2026-12-01T21:58:16.778735+00:00"
+}

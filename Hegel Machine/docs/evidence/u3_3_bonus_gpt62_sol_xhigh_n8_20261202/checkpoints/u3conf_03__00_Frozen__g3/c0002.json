@@ -1,0 +1,235 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "7e166819da3e4aae91f84b8a30f6ffe8",
+  "run_id": "eee94a6196a291ba",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "7bafc8726fdbb46812c9a56bd79afc652beffd7725ad00af378e9072e3410668",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_eee94a6196a291ba_c0002_3eraxa0f",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7e166819da3e4aae91f84b8a30f6ffe8",
+      "attempt_uuid": "d5d8549a6df14137b6fd69c01e9e8d8c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_08",
+      "base_theory_sha256": "7bafc8726fdbb46812c9a56bd79afc652beffd7725ad00af378e9072e3410668",
+      "request_sha256": "78ecc762452cd4e89f54088223fd043ef9832306aa1e5f1455db25975bf2c46b",
+      "known_usage": {
+        "input_tokens": 18135,
+        "cached_input_tokens": 0,
+        "output_tokens": 7004,
+        "scope1_v2_cost_units": 46151.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 46151.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b55fa8d14975c24e9d47e18bc02efc26a0e4d04b203e327d6895884352a0b04f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_03__00_Frozen__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "ef31e583f2044e6b87ef407f05da7dcc53b8e7e6beca98641f970920a33741c3",
+  "mode": "live",
+  "prompt_tokens": 18135,
+  "uncached_prompt_tokens": 18135,
+  "cached_tokens": 0,
+  "completion_tokens": 7004,
+  "total_tokens": 25139,
+  "proxy_v1_u_025c_1o": 25139,
+  "proxy_v2_u_010c_4o": 46151,
+  "scope1_v2_cost_units": 46151.0,
+  "wall_ms": 168826.45,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Test donor reuse first: the reported alignment is below tolerance, and dom_7 spans too little of q_m to distinguish a damped curve from a nearly linear onset. The atomic alternative leaves dom_6 unchanged and tests a reusable rise-and-decay law against both dom_7 and all three dom_0 batches. Dom_0's early rise and extended declining tail constrain the shape that dom_7 alone cannot identify.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7bafc8726fdbb46812c9a56bd79afc652beffd7725ad00af378e9072e3410668",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_6_2"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether an affine adaptation of the validated dom_6 mechanism explains dom_7. The reported alignment is within dom_7 tolerance, but its five rows do not identify the response outside the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The host can align the donor mechanism to dom_7 within tolerance without invalidating the dom_6 batch.",
+          "regime": "Joint verification on the two observed domains"
+        },
+        {
+          "expected_behavior": "If q_m maps to the damped driver, expanding its range at fixed q_n should reveal the curvature and turnover predicted by the fitted alignment.",
+          "regime": "A wider q_m sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7bafc8726fdbb46812c9a56bd79afc652beffd7725ad00af378e9072e3410668",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay gives a reusable response with a near-linear onset and a declining tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With both inputs proportional to the same nonnegative driver through positive rates, the response is zero at the origin, rises to one maximum, and then decays.",
+          "regime": "A nonnegative driver swept from zero through the tail"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay_dom_0_dom_7"
+    },
+    {
+      "base_theory_sha256": "7bafc8726fdbb46812c9a56bd79afc652beffd7725ad00af378e9072e3410668",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * c_rise_decay(k1 * q_m, k2 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The narrow dom_7 batch is consistent with the near-linear onset of the shared response. Neither an offset nor a q_n term is needed to explain the observed rise.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed q_n, y approaches zero approximately in proportion to q_m.",
+          "regime": "q_m below its observed minimum"
+        },
+        {
+          "expected_behavior": "Varying q_n has no systematic effect at fixed q_m.",
+          "regime": "Matched q_m values spanning the observed q_n range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay_dom_0_dom_7"
+    },
+    {
+      "base_theory_sha256": "7bafc8726fdbb46812c9a56bd79afc652beffd7725ad00af378e9072e3410668",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(k1 * b_u, k2 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          4.0
+        ],
+        "k2": [
+          0.05,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One smooth rise-and-decay law in b_u can account for the early rise, the intervened rows on the descending side, and the long tail in dom_0 without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One fitted curve meets tolerance on all three dom_0 batches, including the active query.",
+          "regime": "Joint verification across the dom_0 history"
+        },
+        {
+          "expected_behavior": "The response rises from zero, turns over once, and continues to decrease beyond the observed tail. At fixed b_u it has no systematic dependence on b_v.",
+          "regime": "A denser b_u sweep across the peak and beyond the current maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_decay_dom_0_dom_7"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "78ecc762452cd4e89f54088223fd043ef9832306aa1e5f1455db25975bf2c46b",
+  "started_at_utc": "2026-12-01T22:50:59.598437+00:00",
+  "ended_at_utc": "2026-12-01T22:53:41.876843+00:00"
+}

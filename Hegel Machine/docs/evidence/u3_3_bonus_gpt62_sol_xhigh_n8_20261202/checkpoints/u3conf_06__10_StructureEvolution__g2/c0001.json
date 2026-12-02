@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "853ece1b514c490f87780a9257298998",
+  "run_id": "82f8df6ab2f0cf8b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "d9d3f58490f7b0610d9a6fb677e750b19c61e050270b8ffec88188af38e1033c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_82f8df6ab2f0cf8b_c0001_roxuwarv",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "853ece1b514c490f87780a9257298998",
+      "attempt_uuid": "fc846135cfc446849e02b8984ba54c6b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_04",
+      "base_theory_sha256": "d9d3f58490f7b0610d9a6fb677e750b19c61e050270b8ffec88188af38e1033c",
+      "request_sha256": "2101920a4f5179dbd1d22c37c6e49f49cb024835a98ef700e1405b2587f53d06",
+      "known_usage": {
+        "input_tokens": 16249,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6150,
+        "scope1_v2_cost_units": 33361.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 33361.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2a2b51512c9bf149542385ed15f9f45fa2f84c666326f7c02eb95e6c3c2ee24b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "497d88aadfe849a008a34756f4f853dc31459627b2ab0bb3744c8a1687aa0f34",
+  "mode": "live",
+  "prompt_tokens": 16249,
+  "uncached_prompt_tokens": 7929,
+  "cached_tokens": 8320,
+  "completion_tokens": 6150,
+  "total_tokens": 22399,
+  "proxy_v1_u_025c_1o": 16159,
+  "proxy_v2_u_010c_4o": 33361,
+  "scope1_v2_cost_units": 33361.0,
+  "wall_ms": 135130.63,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "A single-input donor cannot explain the large response differences between nearby k_a rows in dom_4. An affine gain in k_b makes those rows consistent with one smooth saturation curve. The first candidate tests that branch alone. The atomic candidate also tests whether the same unchanged c_01 explains both unresolved historical domains, with a baseline shift only in dom_2. Neither candidate alters the validated callers in dom_0 or dom_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d9d3f58490f7b0610d9a6fb677e750b19c61e050270b8ffec88188af38e1033c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b) * c_01(s * k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, k_a drives the established saturation curve, while k_b changes its amplitude rather than acting as a second saturation driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive k_a, the response is affine in k_b. Its slope tends to zero as k_a approaches zero.",
+          "regime": "Vary k_b at several fixed k_a values, including values near zero."
+        },
+        {
+          "expected_behavior": "At fixed k_b, the response approaches a plateau whose height increases with k_b.",
+          "regime": "Extend k_a above its observed range at two fixed k_b values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d9d3f58490f7b0610d9a6fb677e750b19c61e050270b8ffec88188af38e1033c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b) * c_01(s * k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 in dom_4 with a gain that varies linearly with k_b and no additive offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of responses at two fixed k_b settings is independent of k_a, within observation noise.",
+          "regime": "Cross two k_b settings with several positive k_a values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation_transfer"
+    },
+    {
+      "base_theory_sha256": "d9d3f58490f7b0610d9a6fb677e750b19c61e050270b8ffec88188af38e1033c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(s * m_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with dom_2 input and output scales and a positive baseline supported by the low-m_0 query rows.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to a positive baseline independent of m_1.",
+          "regime": "Bring m_0 closer to zero while varying m_1."
+        },
+        {
+          "expected_behavior": "The slope decreases smoothly toward zero as the response approaches its plateau.",
+          "regime": "Extend m_0 above its previous maximum."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation_transfer"
+    },
+    {
+      "base_theory_sha256": "d9d3f58490f7b0610d9a6fb677e750b19c61e050270b8ffec88188af38e1033c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 observations are consistent with a rescaled c_01 driven by p_1, without a baseline shift or a p_0 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as p_1 approaches zero, and varying p_0 at fixed p_1 does not systematically change it.",
+          "regime": "Sample p_1 below its observed minimum and repeat at different p_0 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2101920a4f5179dbd1d22c37c6e49f49cb024835a98ef700e1405b2587f53d06",
+  "started_at_utc": "2026-12-02T00:10:05.484008+00:00",
+  "ended_at_utc": "2026-12-02T00:12:13.934382+00:00"
+}

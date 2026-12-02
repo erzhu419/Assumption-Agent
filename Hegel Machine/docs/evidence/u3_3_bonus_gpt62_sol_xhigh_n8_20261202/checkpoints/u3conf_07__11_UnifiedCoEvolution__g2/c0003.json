@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "c65cffe237cd481d8fec33a40fb2a0e7",
+  "run_id": "0e09439924340beb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "d01f819163681f2a2fa5f7be8732bbcda959e281d8110138b4f9f66b59ccb4b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0e09439924340beb_c0003__0gfm6lw",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c65cffe237cd481d8fec33a40fb2a0e7",
+      "attempt_uuid": "8c060a9b965845eb981e8f9b152c4866",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_05",
+      "base_theory_sha256": "d01f819163681f2a2fa5f7be8732bbcda959e281d8110138b4f9f66b59ccb4b2",
+      "request_sha256": "905ab48e4ecb9c59a3e692be03ded724d7e9c77f1970c276067117cdd77e64cd",
+      "known_usage": {
+        "input_tokens": 18168,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6778,
+        "scope1_v2_cost_units": 37792.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 37792.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9fb48d481f7109f807536dda5eec31ed6c13c0925e4d07e98510cb10fc2ee91d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b19d368bc213582d71b894f123e1de91626a7e330d631b8e3e1b87d835614215",
+  "mode": "live",
+  "prompt_tokens": 18168,
+  "uncached_prompt_tokens": 9848,
+  "cached_tokens": 8320,
+  "completion_tokens": 6778,
+  "total_tokens": 24946,
+  "proxy_v1_u_025c_1o": 18706,
+  "proxy_v2_u_010c_4o": 37792,
+  "scope1_v2_cost_units": 37792.0,
+  "wall_ms": 147097.61,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "All six dom_5 rows are close to the dom_4 law when its baseline and driver scale are retained and both gain coefficients are multiplied by a common factor. That favors g_b as the driver and g_c as the gain modifier; the rows do not require g_a. Try direct transfer first, then an explicit fit if transfer cannot recover the mapping or calibration. The joint candidate tests the stronger claim that both domains share the driver scale and fractional gain slope without revising c_01 or relying on unverified wormholes.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d01f819163681f2a2fa5f7be8732bbcda959e281d8110138b4f9f66b59ccb4b2",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_33"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_4 gain-modulated response, mapping its driver to g_b and its gain modifier to g_c.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing g_c increases y; varying g_a alone does not change the response.",
+          "regime": "Matched positive g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d01f819163681f2a2fa5f7be8732bbcda959e281d8110138b4f9f66b59ccb4b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * g_c) * c_01(k1 * g_b) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If direct transfer cannot recover the feature mapping or calibration, fit the same gain-modulated c_01 law explicitly in dom_5.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a common nonzero baseline regardless of g_c.",
+          "regime": "g_b approaches zero"
+        },
+        {
+          "expected_behavior": "The response is affine in g_c, with slope proportional to c_01 evaluated at the scaled driver.",
+          "regime": "Fixed positive g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d01f819163681f2a2fa5f7be8732bbcda959e281d8110138b4f9f66b59ccb4b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * c_gain01(g_b, g_c) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_4 and dom_5 share both the driver scale and the fractional gain change per unit of the modifier, while retaining separate amplitudes and baselines.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At matched driver and modifier values, the two domains agree after subtracting their fitted baselines and dividing by their fitted amplitudes.",
+          "regime": "Overlapping dom_4 and dom_5 feature ranges"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain01",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + m1 * __a1) * c_01(k1 * __a0)",
+        "parameter_names": [
+          "k1",
+          "m1"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.5,
+            2.0
+          ],
+          "m1": [
+            0.1,
+            2.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_45"
+    },
+    {
+      "base_theory_sha256": "d01f819163681f2a2fa5f7be8732bbcda959e281d8110138b4f9f66b59ccb4b2",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_4_33"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_gain01(s_0, s_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the shared gain operator in dom_4 only if it preserves both the observational and intervention batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing s_1 shifts y in proportion to the driver response, with little effect near zero s_0 and no independent additive contribution.",
+          "regime": "Interventions on s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gain_45"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "905ab48e4ecb9c59a3e692be03ded724d7e9c77f1970c276067117cdd77e64cd",
+  "started_at_utc": "2026-12-01T22:24:13.429981+00:00",
+  "ended_at_utc": "2026-12-01T22:26:33.203276+00:00"
+}

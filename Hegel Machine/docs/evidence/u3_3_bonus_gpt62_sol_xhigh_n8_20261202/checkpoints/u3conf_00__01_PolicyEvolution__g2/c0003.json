@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "17a67343d54d4f38b129acb6a7b9a127",
+  "run_id": "7d8958a122c32609",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "313150ec2cb3db050eacc69aec23f71ef84aba9fa99989d0f28cf80de196f91f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7d8958a122c32609_c0003_3r26f73p",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "17a67343d54d4f38b129acb6a7b9a127",
+      "attempt_uuid": "b1e0a8fb3aa1404bacffc3883836756b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_06",
+      "base_theory_sha256": "313150ec2cb3db050eacc69aec23f71ef84aba9fa99989d0f28cf80de196f91f",
+      "request_sha256": "63472735b3ce5c530b504e67338f8f7f5a9cdf2c3014d50b0c591b5180b78c0c",
+      "known_usage": {
+        "input_tokens": 17089,
+        "cached_input_tokens": 8320,
+        "output_tokens": 9582,
+        "scope1_v2_cost_units": 47929.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 47929.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "279038957d40f44495cc850a920be0a7d8a90f94a04937b94ebe1e188b657e9e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "533200278e1d2210b5ba56b50d5d76bd303b662ecb2d53b01b4744f10e5c2257",
+  "mode": "live",
+  "prompt_tokens": 17089,
+  "uncached_prompt_tokens": 8769,
+  "cached_tokens": 8320,
+  "completion_tokens": 9582,
+  "total_tokens": 26671,
+  "proxy_v1_u_025c_1o": 20431,
+  "proxy_v2_u_010c_4o": 47929,
+  "scope1_v2_cost_units": 47929.0,
+  "wall_ms": 234711.21,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The reported donor match on the latest batch does not account for the full dom_0 history: the response rises and then falls with m_0, with little apparent dependence on m_1. Binding both inputs of c_01 to m_0 lets activation saturate while its amplitude declines, preserving one smooth law through the intervention and extended-range rows. The same atomic candidate addresses dom_1\u2013dom_3 using the constant-amplitude limit over their narrower observed ranges, without assuming those domains cannot turn over later or changing either validated caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "313150ec2cb3db050eacc69aec23f71ef84aba9fa99989d0f28cf80de196f91f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (c_01(s * m_0, k * m_0) - c_01(0, 0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          -0.35,
+          0.0
+        ],
+        "k": [
+          0.15,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with m_0 driving both activation and a decreasing amplitude. This gives one smooth law for the early rise, the intervention rows, and the later decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as m_0 approaches zero, rises through the earlier observations, and turns over near the start of the extended range.",
+          "regime": "Sweep m_0 from near zero through the observed range"
+        },
+        {
+          "expected_behavior": "Changing m_1 does not systematically change the response.",
+          "regime": "Hold m_0 fixed within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation"
+    },
+    {
+      "base_theory_sha256": "313150ec2cb3db050eacc69aec23f71ef84aba9fa99989d0f28cf80de196f91f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_01(0, k * p_1) + C",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.15,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 observations support the constant-amplitude limit of c_01, with p_1 as the driver and a fitted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases with p_1 at a diminishing rate; varying p_0 at fixed p_1 has no systematic effect.",
+          "regime": "Sweep p_1 over its observed range and vary p_0 independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation"
+    },
+    {
+      "base_theory_sha256": "313150ec2cb3db050eacc69aec23f71ef84aba9fa99989d0f28cf80de196f91f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(0, k * k_a) + C",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.15,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 observations support the constant-amplitude limit of c_01 with a negative output scale, a fitted baseline, and k_a as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases with k_a but its slope becomes less negative; varying k_b at fixed k_a has no systematic effect.",
+          "regime": "Sweep k_a over its observed range and vary k_b independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation"
+    },
+    {
+      "base_theory_sha256": "313150ec2cb3db050eacc69aec23f71ef84aba9fa99989d0f28cf80de196f91f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * (c_01(0, k * g_b) - c_01(0, 0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.15,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 observations are consistent with a sign-reversed, constant-amplitude activation driven by g_b, without a separate baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as g_b approaches zero, then decreases with a progressively shallower slope.",
+          "regime": "Measure near g_b = 0 and across the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "63472735b3ce5c530b504e67338f8f7f5a9cdf2c3014d50b0c591b5180b78c0c",
+  "started_at_utc": "2026-12-01T23:10:31.604250+00:00",
+  "ended_at_utc": "2026-12-01T23:14:15.487230+00:00"
+}

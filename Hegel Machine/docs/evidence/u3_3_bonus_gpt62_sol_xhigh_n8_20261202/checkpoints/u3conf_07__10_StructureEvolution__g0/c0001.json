@@ -1,0 +1,249 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "fb9d5d1d18074cd288a08d886a6004e5",
+  "run_id": "78f53938d2189021",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_78f53938d2189021_c0001_tks1fzxj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fb9d5d1d18074cd288a08d886a6004e5",
+      "attempt_uuid": "93fa8da7b69748a4963cf0ace839cf2d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "619e3bd7217e9f67504418901a620f8c72bd9dbde88d1688db890e4203d46759",
+      "known_usage": {
+        "input_tokens": 10858,
+        "cached_input_tokens": 8320,
+        "output_tokens": 11451,
+        "scope1_v2_cost_units": 49174.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 49174.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cc04773cf5bd15430c0e7c14db5054230dd11379fca3099b8caa897ad0207f95",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1e010cb0b6a0b7456f857a8ec38e0ed84f233b18b9ff3ded8183423ab7fad1f6",
+  "mode": "live",
+  "prompt_tokens": 10858,
+  "uncached_prompt_tokens": 2538,
+  "cached_tokens": 8320,
+  "completion_tokens": 11451,
+  "total_tokens": 22309,
+  "proxy_v1_u_025c_1o": 16069,
+  "proxy_v2_u_010c_4o": 49174,
+  "scope1_v2_cost_units": 49174.0,
+  "wall_ms": 249015.41,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In this first batch, y rises as r_u increases, while log(y/r_u) falls nearly linearly. That favors a driver-proportional response with exponential attenuation. The smallest inputs are consistent with a zero intercept but do not establish it, and the largest inputs show flattening without a decline. Saturation, a constant baseline, and weaker attenuation at higher input are therefore distinct hypotheses worth testing. The batch does not establish a separate effect of r_w.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * r_u * exp(-k1 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is proportional to the driver at low input and is progressively attenuated as the driver increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero, and y/r_u tends to a finite positive constant.",
+          "regime": "r_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response reaches a single maximum at r_u = 1/k1 and then declines.",
+          "regime": "r_u extends beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * r_u))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The flattening is an approach to a plateau rather than the onset of a decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero and rises approximately linearly.",
+          "regime": "r_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response continues increasing with diminishing slope and approaches A without turning over.",
+          "regime": "r_u extends beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * r_u * exp(-k1 * r_u)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The attenuated response may sit on a constant baseline that the current batch cannot measure directly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline c0 rather than being constrained to zero.",
+          "regime": "r_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "After subtracting c0, the logarithm of (y - c0)/r_u falls linearly with r_u.",
+          "regime": "positive r_u with y above the baseline"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * r_u * exp(-k1 * r_u + k2 * r_u**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.001,
+          6.0
+        ],
+        "k2": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "r_u",
+          "op": "<=",
+          "value": 3
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The attenuation weakens gradually with increasing driver, producing curvature in the logarithm of the response per unit driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope of the logarithm of y/r_u increases linearly with r_u if k2 is positive.",
+          "regime": "positive r_u within the applicability range"
+        },
+        {
+          "expected_behavior": "Sweeping r_w at fixed r_u does not shift the mean response.",
+          "regime": "matched r_u with varied r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "619e3bd7217e9f67504418901a620f8c72bd9dbde88d1688db890e4203d46759",
+  "started_at_utc": "2026-12-01T23:26:38.481410+00:00",
+  "ended_at_utc": "2026-12-01T23:30:34.774277+00:00"
+}

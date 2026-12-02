@@ -1,0 +1,193 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "4a351cfd6180497dac23490b015219c5",
+  "run_id": "93a27202d819f13a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "22c04b7447a13fc620a08b327ec5eaba9e0ddd133379bab726a5034ad525c22c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_93a27202d819f13a_c0001_xpggy2x9",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4a351cfd6180497dac23490b015219c5",
+      "attempt_uuid": "f6c1fb50ca9e427888aadc2b31f193fe",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_04",
+      "base_theory_sha256": "22c04b7447a13fc620a08b327ec5eaba9e0ddd133379bab726a5034ad525c22c",
+      "request_sha256": "c5628be838f3a537e9c2a55c3507c8fd63d22b121c0c4b0b27214a79f83244a5",
+      "known_usage": {
+        "input_tokens": 15451,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5842,
+        "scope1_v2_cost_units": 31331.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31331.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bc7352128e2481577d3d63a82e0680dc34eeec77dabcfd80e74f863cac41129c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7a33e5d00cc28209a59aa75f81da55e747e21e08a1cb5464e2dc9ef832ee417f",
+  "mode": "live",
+  "prompt_tokens": 15451,
+  "uncached_prompt_tokens": 7131,
+  "cached_tokens": 8320,
+  "completion_tokens": 5842,
+  "total_tokens": 21293,
+  "proxy_v1_u_025c_1o": 15053,
+  "proxy_v2_u_010c_4o": 31331,
+  "scope1_v2_cost_units": 31331.0,
+  "wall_ms": 143736.96,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Near c_0 = 1.15, two observations with nearly identical c_0 differ by more than three response units as c_1 changes, ruling out direct transfer of a one-driver law. Across dom_4, a gain that varies linearly with c_1 is consistent with the response curves, including their near-zero limit. The open dom_2 and dom_3 batches also show smooth saturation; dom_3's lowest-driver point motivates an offset. The three patches test these adaptations together without changing c_01 or its validated callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "22c04b7447a13fc620a08b327ec5eaba9e0ddd133379bab726a5034ad525c22c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * c_1) * c_01(k1 * c_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, c_0 drives the established c_01 saturation curve, while c_1 changes its gain rather than adding a separate baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear in c_1, with a positive slope.",
+          "regime": "Hold c_0 near 1.15 and vary c_1."
+        },
+        {
+          "expected_behavior": "Both the response and its sensitivity to c_1 tend to zero.",
+          "regime": "As c_0 approaches zero at fixed c_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_c01_adaptations"
+    },
+    {
+      "base_theory_sha256": "22c04b7447a13fc620a08b327ec5eaba9e0ddd133379bab726a5034ad525c22c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "D * c_01(k2 * h_0)",
+      "linear_parameters": [
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k2": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, rescaling c_01 on h_0 gives a decreasing response that starts near zero and approaches a negative plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing h_1 alone produces no systematic response.",
+          "regime": "Hold h_0 fixed and vary h_1 within its observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_c01_adaptations"
+    },
+    {
+      "base_theory_sha256": "22c04b7447a13fc620a08b327ec5eaba9e0ddd133379bab726a5034ad525c22c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "E * c_01(k3 * b_v) + c0",
+      "linear_parameters": [
+        "E",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k3": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, a domain-specific offset lets the same saturation curve explain the low-b_v response without forcing the curve through zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a nonzero negative baseline.",
+          "regime": "Sample b_v below the observed minimum of 0.12, approaching zero."
+        },
+        {
+          "expected_behavior": "The response continues to decrease, but by less than it does over an equal increase at low b_v.",
+          "regime": "Increase b_v modestly beyond 1.15 while holding b_u fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_c01_adaptations"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c5628be838f3a537e9c2a55c3507c8fd63d22b121c0c4b0b27214a79f83244a5",
+  "started_at_utc": "2026-12-01T22:40:30.228867+00:00",
+  "ended_at_utc": "2026-12-01T22:42:46.436190+00:00"
+}

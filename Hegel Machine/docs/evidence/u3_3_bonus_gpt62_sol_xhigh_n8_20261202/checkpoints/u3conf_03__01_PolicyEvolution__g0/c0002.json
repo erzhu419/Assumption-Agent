@@ -1,0 +1,167 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "df68827a8a4a4562b00b43d0a55c2232",
+  "run_id": "d8f752acd2d02417",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d8f752acd2d02417_c0002_50_qd3ef",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "df68827a8a4a4562b00b43d0a55c2232",
+      "attempt_uuid": "702440d785e74f719fc53af7f9d6d120",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9493158483017f3f7ec3b2b43fa2819a22ea721418b9b7992f1e4f40ef962c13",
+      "known_usage": {
+        "input_tokens": 11205,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3726,
+        "scope1_v2_cost_units": 18621.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18621.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e33b67b5ad4a6308a93000a976935ee7d4c4ab4c636844edfdcdda9543f9e84e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9ddc8b8bc310400523ece1a546c3354968e41459d079423acc9ec5475f880178",
+  "mode": "live",
+  "prompt_tokens": 11205,
+  "uncached_prompt_tokens": 2885,
+  "cached_tokens": 8320,
+  "completion_tokens": 3726,
+  "total_tokens": 14931,
+  "proxy_v1_u_025c_1o": 8691,
+  "proxy_v2_u_010c_4o": 18621,
+  "scope1_v2_cost_units": 18621.0,
+  "wall_ms": 86563.31,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current batch rises rapidly and flattens near b_u = 1.2, while the historical query points show a decline between b_u = 2.24 and 2.32. Pure saturation cannot explain both regimes. A saturating rise multiplied by exponential decay gives one smooth turnover. The smallest observations are consistent with a zero intercept, so the no-offset law ranks first.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u)) * exp(-k2 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.005,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises and then falls because a saturating rise is multiplied by exponential attenuation. No independent contribution from b_v is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly.",
+          "regime": "b_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks near b_u = 1.3 and then decreases, including across the three historical query points.",
+          "regime": "b_u increases from 1.2 to 2.32"
+        },
+        {
+          "expected_behavior": "Changing b_v does not systematically change the response.",
+          "regime": "b_u is held fixed while b_v varies"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u)) * exp(-k2 * b_u) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.005,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rise-and-decay mechanism acts above a constant background. The offset tests whether the response has a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than being constrained to zero.",
+          "regime": "b_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "After its peak, the response decays toward the same baseline c0.",
+          "regime": "b_u extends well beyond the historical query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9493158483017f3f7ec3b2b43fa2819a22ea721418b9b7992f1e4f40ef962c13",
+  "started_at_utc": "2026-12-01T23:51:06.649524+00:00",
+  "ended_at_utc": "2026-12-01T23:52:28.322146+00:00"
+}

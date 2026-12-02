@@ -1,0 +1,238 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "c9e2bb6767f8452dbfb43c2496015370",
+  "run_id": "b4e6494ee382ccaf",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b4e6494ee382ccaf_c0002_o24hsz9b",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c9e2bb6767f8452dbfb43c2496015370",
+      "attempt_uuid": "2fded7268189454dbbbbe535ef6b27f4",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_03",
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "request_sha256": "548b5e460e27d909780a82a77ba7b2af4810176ad75315e7b5f88a07d5ab8614",
+      "known_usage": {
+        "input_tokens": 13763,
+        "cached_input_tokens": 8320,
+        "output_tokens": 8236,
+        "scope1_v2_cost_units": 39219.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 39219.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "13e50b950ed4210d45aa4751b37e511b78b928d4fe840154e945ae92598e7ab6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__00_Frozen__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f594c3018fd2ba189f041fbefd390697496333b4d07832e104797602ca62db5c",
+  "mode": "live",
+  "prompt_tokens": 13763,
+  "uncached_prompt_tokens": 5443,
+  "cached_tokens": 8320,
+  "completion_tokens": 8236,
+  "total_tokens": 21999,
+  "proxy_v1_u_025c_1o": 15759,
+  "proxy_v2_u_010c_4o": 39219,
+  "scope1_v2_cost_units": 39219.0,
+  "wall_ms": 179403.3,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The high-driver query in dom_0 distinguishes a smooth peak followed by decay from a permanent plateau. The dom_1 plateau and dom_3 trough are consistent with that same shape after input scaling and output calibration. Renaming the dom_2 driver alone would transfer a positive crest, not the negative trough seen in dom_3. This atomic proposal tests the shared shape on all unresolved batches and the current batch while leaving the validated dom_2 quadratic intact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fast saturating rise multiplied by slower exponential decay provides a shared response shape.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, reaches a single peak at input log1p(1 / R), and then decays toward zero.",
+          "regime": "Nonnegative concept input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_damped_activation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-R * __a0)",
+        "parameter_names": [
+          "R"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "R": [
+            0.05,
+            0.4
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_damped_activation(k * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.2,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One zero-offset response in n_p accounts for both the observational rise and the decline in the high-n_p query.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with n_p.",
+          "regime": "n_p near zero"
+        },
+        {
+          "expected_behavior": "The same curve that explains the earlier rise predicts decreasing y across the three high-n_p query points.",
+          "regime": "n_p from 2.15 to 2.23"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_damped_activation(k * q_n)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.2,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The apparent plateau in q_n is the crest of the shared response, with a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Beyond the crest, y declines toward the fitted baseline rather than staying at the observed plateau.",
+          "regime": "q_n above the fitted crest"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c0 + A * c_damped_activation(k * m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.2,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative output scale turns the shared response into a trough in m_1 without requiring m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted amplitude is negative, and y rises smoothly toward the baseline after the trough.",
+          "regime": "m_1 at and beyond the observed trough"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "548b5e460e27d909780a82a77ba7b2af4810176ad75315e7b5f88a07d5ab8614",
+  "started_at_utc": "2026-12-01T23:55:55.750715+00:00",
+  "ended_at_utc": "2026-12-01T23:58:45.257220+00:00"
+}

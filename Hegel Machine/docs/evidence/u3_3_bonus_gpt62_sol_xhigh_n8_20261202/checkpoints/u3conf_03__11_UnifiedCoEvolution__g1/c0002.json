@@ -1,0 +1,225 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "6d25e9401b754538bf1e70b8ae6b6940",
+  "run_id": "4ab8daf2d238a1a6",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "8f8800d6ab951c188b51d2bee6b9e38075109b4d78cf16937410e0698cb70176",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4ab8daf2d238a1a6_c0002_8u1zqgpd",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6d25e9401b754538bf1e70b8ae6b6940",
+      "attempt_uuid": "6c23c41694a74af5a175ca3463a0a65d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_02",
+      "base_theory_sha256": "8f8800d6ab951c188b51d2bee6b9e38075109b4d78cf16937410e0698cb70176",
+      "request_sha256": "5fee76fc0cafb2de71d4022a4dc9e14492eea86a8cb368c9c10b815b84a38c3a",
+      "known_usage": {
+        "input_tokens": 14194,
+        "cached_input_tokens": 0,
+        "output_tokens": 7864,
+        "scope1_v2_cost_units": 45650.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 45650.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0b24bc2a11ef1d63bb60e3ff5b847223345f6ad9d00365527bad9d01c753f101",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_03__11_UnifiedCoEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a520594f5d14a04b1fa821e2663347603a9fbc1d516bb5864853d44a12e97763",
+  "mode": "live",
+  "prompt_tokens": 14194,
+  "uncached_prompt_tokens": 14194,
+  "cached_tokens": 0,
+  "completion_tokens": 7864,
+  "total_tokens": 22058,
+  "proxy_v1_u_025c_1o": 22058,
+  "proxy_v2_u_010c_4o": 45650,
+  "scope1_v2_cost_units": 45650.0,
+  "wall_ms": 168963.11,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_2 rises rapidly, peaks near d_m = 1.05, and declines at both high-input query points. That shape supports reuse of c_01, but the reported donor match misses tolerance and the response at d_m = 0.02 is already positive. The portfolio tests default transfer first, then two explanations for the low-input response, and finally a model that frees the rise-to-decay rate ratio. None changes the validated laws in dom_0 or dom_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8f8800d6ab951c188b51d2bee6b9e38075109b4d78cf16937410e0698cb70176",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_0_19"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the host's default transfer of the dom_0 node can explain dom_2 without changing the donor. The reported transfer error is slightly above tolerance, so the adapted candidates below are stronger.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One donor transfer must reproduce the low-input response, the peak, and the decline at both high-input query points within the batch tolerances.",
+          "regime": "Both dom_2 batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8f8800d6ab951c188b51d2bee6b9e38075109b4d78cf16937410e0698cb70176",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(s * d_m)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.4,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with a dom_2-specific input scale, output gain, and additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline as d_m approaches zero.",
+          "regime": "Near-zero d_m"
+        },
+        {
+          "expected_behavior": "The response has one peak near d_m = 1.05, then declines through both high-input query points and eventually approaches the same baseline.",
+          "regime": "At and beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8f8800d6ab951c188b51d2bee6b9e38075109b4d78cf16937410e0698cb70176",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * d_m + h)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "h"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.4,
+          2.5
+        ],
+        "h": [
+          0.0,
+          0.4
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether an input shift, rather than an additive output baseline, explains the positive response at low d_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The shifted input gives a positive response at d_m = 0, but the high-input tail ultimately decays to zero.",
+          "regime": "Near zero and well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8f8800d6ab951c188b51d2bee6b9e38075109b4d78cf16937410e0698cb70176",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * d_m)) * exp(-k2 * d_m)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          4.0
+        ],
+        "k2": [
+          0.05,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Let dom_2 fit separate rise and decay rates to test whether the rate ratio inherited from c_01 is too restrictive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A distinct dom_2 rate ratio should improve the fit across the early rise and the high-input decline, not merely at the peak.",
+          "regime": "Across both dom_2 batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5fee76fc0cafb2de71d4022a4dc9e14492eea86a8cb368c9c10b815b84a38c3a",
+  "started_at_utc": "2026-12-01T21:52:24.254810+00:00",
+  "ended_at_utc": "2026-12-01T21:55:06.194438+00:00"
+}

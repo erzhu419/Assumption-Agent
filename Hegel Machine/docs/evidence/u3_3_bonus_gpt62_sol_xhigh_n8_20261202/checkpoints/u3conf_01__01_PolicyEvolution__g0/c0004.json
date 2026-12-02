@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "4b3b18debe6540038d3b675e03e2588b",
+  "run_id": "862e68a5eb1bf8be",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "cf76cbff7ae371bf4c5c4f20472f3fb127f07dd451ab5cc6ba85bfb9ceb80101",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_862e68a5eb1bf8be_c0004_xrw2bay0",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4b3b18debe6540038d3b675e03e2588b",
+      "attempt_uuid": "1ac721f3317b4c4e94be8a077f443377",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "cf76cbff7ae371bf4c5c4f20472f3fb127f07dd451ab5cc6ba85bfb9ceb80101",
+      "request_sha256": "86c36e735bec826a22237ef1269f8774ef3c8e59ef01a32e93e3aa908fd87468",
+      "known_usage": {
+        "input_tokens": 12602,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6082,
+        "scope1_v2_cost_units": 29442.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29442.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "56fb06a6e8af6a19857b7c818cb79fd68044c6e35f8861adf50a64e629102ef8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 12602,
+  "uncached_prompt_tokens": 4282,
+  "cached_tokens": 8320,
+  "completion_tokens": 6082,
+  "total_tokens": 18684,
+  "proxy_v1_u_025c_1o": 12444,
+  "proxy_v2_u_010c_4o": 29442,
+  "scope1_v2_cost_units": 29442.0,
+  "wall_ms": 135749.18,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a rapid rise followed by a smooth turnover, but the low-q_n intervention points bracket a zero crossing at positive q_n. An unshifted transplant of the dom_0 law cannot reproduce that sign change. The standalone candidate tests an output offset without revising dom_0. The atomic candidate tests a shared shape with a shifted driver origin in dom_1 and must preserve both dom_0 batches. Higher-q_n measurements distinguish the candidates by their different limiting responses.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cf76cbff7ae371bf4c5c4f20472f3fb127f07dd451ab5cc6ba85bfb9ceb80101",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * q_n)) * exp(-k2 * q_n) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative baseline added to an attenuated saturation accounts for the low-driver sign change and the smooth turnover in dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response crosses from negative to positive as q_n increases, without a systematic dependence on q_m at fixed q_n.",
+          "regime": "q_n between 0.03 and 0.06"
+        },
+        {
+          "expected_behavior": "After a smooth maximum near q_n = 1, the response declines toward the fitted negative baseline.",
+          "regime": "q_n beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cf76cbff7ae371bf4c5c4f20472f3fb127f07dd451ab5cc6ba85bfb9ceb80101",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two domains may share one attenuation-to-saturation rate ratio after affine calibration of their drivers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized curves have the same peak location and the same rise and decay profiles.",
+          "regime": "Both domains plotted against their calibrated driver and divided by their fitted response amplitude"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-r * __a0)",
+        "parameter_names": [
+          "r"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "r": [
+            0.05,
+            0.6
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    },
+    {
+      "base_theory_sha256": "cf76cbff7ae371bf4c5c4f20472f3fb127f07dd451ab5cc6ba85bfb9ceb80101",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_attenuated_rise(k1 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established dom_0 mechanism is the shared attenuated rise with an unshifted driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One calibration preserves the near-origin rise and the declining response in the high-driver intervention batch.",
+          "regime": "The full historical n_p range, including the intervention batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    },
+    {
+      "base_theory_sha256": "cf76cbff7ae371bf4c5c4f20472f3fb127f07dd451ab5cc6ba85bfb9ceb80101",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_attenuated_rise(k1 * q_n + d)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "d"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          6.0
+        ],
+        "d": [
+          -0.5,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted driver origin can explain the dom_1 sign change while preserving the shared response shape and a zero high-driver baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is negative below the fitted driver origin and crosses zero between the negative query points and the positive observations.",
+          "regime": "Low-q_n observations and interventions"
+        },
+        {
+          "expected_behavior": "The response approaches zero from above, rather than declining toward a negative baseline.",
+          "regime": "q_n well beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "86c36e735bec826a22237ef1269f8774ef3c8e59ef01a32e93e3aa908fd87468",
+  "started_at_utc": "2026-12-01T22:22:20.713384+00:00",
+  "ended_at_utc": "2026-12-01T22:24:30.595639+00:00"
+}

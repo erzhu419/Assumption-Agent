@@ -1,0 +1,149 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "ed6a2d18ad174f56b9edae47b61e38e8",
+  "run_id": "ae84f27735ba168a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_09",
+  "step_index": 9,
+  "domain": "dom_7",
+  "base_theory_sha256": "d06d57a7ef0cf0bef1ab62e00a85a301c7448d001140daef24833e4b7136818d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ae84f27735ba168a_c0003_l9zjxam4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ed6a2d18ad174f56b9edae47b61e38e8",
+      "attempt_uuid": "33002c894bf4489f80dd5e40e872c83f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_09",
+      "base_theory_sha256": "d06d57a7ef0cf0bef1ab62e00a85a301c7448d001140daef24833e4b7136818d",
+      "request_sha256": "1c080f1900ed7b9d24fc7ef7ea81a789efbcc9b0328f3fbeb69540836b6b5363",
+      "known_usage": {
+        "input_tokens": 22620,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2239,
+        "scope1_v2_cost_units": 24088.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24088.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0935b3a9cbc797e0178e8e42809d52468371b786d7cb15d5cc048d2aaa353a82",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_03__11_UnifiedCoEvolution__g3/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3159ca2d901142e864b930a78aa6bef62817b0f8b10649cbee94c5af886edece",
+  "mode": "live",
+  "prompt_tokens": 22620,
+  "uncached_prompt_tokens": 14300,
+  "cached_tokens": 8320,
+  "completion_tokens": 2239,
+  "total_tokens": 24859,
+  "proxy_v1_u_025c_1o": 18619,
+  "proxy_v2_u_010c_4o": 24088,
+  "scope1_v2_cost_units": 24088.0,
+  "wall_ms": 56140.52,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first dom_7 batch samples only the near-zero linear part of the response. The extended batch shows three nearly equally spaced sign reversals and alternating peaks and troughs of similar magnitude, favoring one smooth sinusoid over a guarded exception. The established rise-and-decay concepts cannot produce repeated sign reversals along the driver at fixed gain, so the candidate cross-domain links do not justify a merge.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d06d57a7ef0cf0bef1ab62e00a85a301c7448d001140daef24833e4b7136818d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_70"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          2.0,
+          2.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-centered sine in q_m explains both batches. The earlier linear fit is its small-q_m approximation; q_n is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A * k1, matching the earlier narrow-range trend.",
+          "regime": "q_m approaches zero"
+        },
+        {
+          "expected_behavior": "The response crosses zero near q_m = 1.37, 2.74, and 4.10, with alternating crossing directions.",
+          "regime": "Across the extended q_m range"
+        },
+        {
+          "expected_behavior": "Changing q_n does not systematically change the response.",
+          "regime": "Fixed q_m with varying q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d06d57a7ef0cf0bef1ab62e00a85a301c7448d001140daef24833e4b7136818d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_70"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * q_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          2.0,
+          2.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sinusoid with a fitted constant baseline tests whether the oscillation is centered slightly away from zero while retaining a single law for both batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0, which must be close to zero to remain consistent with the earliest measurements.",
+          "regime": "q_m approaches zero"
+        },
+        {
+          "expected_behavior": "Successive crossings of the fitted baseline are equally spaced, and peaks and troughs are equally far from it.",
+          "regime": "Across the extended q_m range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1c080f1900ed7b9d24fc7ef7ea81a789efbcc9b0328f3fbeb69540836b6b5363",
+  "started_at_utc": "2026-12-01T22:08:25.658330+00:00",
+  "ended_at_utc": "2026-12-01T22:09:20.360022+00:00"
+}

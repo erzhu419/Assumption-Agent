@@ -1,0 +1,184 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "9c480de22c3e49df9f478d464a31c6ed",
+  "run_id": "47a21302e4d5a036",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "dec8c25f89521f5dc747bc487eb676515e388f42571183edf773dce1bc150a03",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_47a21302e4d5a036_c0001_t6by28zs",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9c480de22c3e49df9f478d464a31c6ed",
+      "attempt_uuid": "35b8d90af36a41a98b70def64d26b967",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_02",
+      "base_theory_sha256": "dec8c25f89521f5dc747bc487eb676515e388f42571183edf773dce1bc150a03",
+      "request_sha256": "2ae09e5b2a6b4f23c3ae66034f2ac0d93910584f03552d705c03e7bcefa5b721",
+      "known_usage": {
+        "input_tokens": 13791,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3736,
+        "scope1_v2_cost_units": 21247.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21247.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d4117bc160b3b2cbcca8dc17fdd42e5d0f2e76de28932c4442fb048668264064",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7179c22a63b712c90e65b250406fa43d6ad97afe23abd3e64cce91888b3ab905",
+  "mode": "live",
+  "prompt_tokens": 13791,
+  "uncached_prompt_tokens": 5471,
+  "cached_tokens": 8320,
+  "completion_tokens": 3736,
+  "total_tokens": 17527,
+  "proxy_v1_u_025c_1o": 11287,
+  "proxy_v2_u_010c_4o": 21247,
+  "scope1_v2_cost_units": 21247.0,
+  "wall_ms": 88147.54,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response declines smoothly with w_p and flattens at the high end, with no evident break or systematic dependence on w_q. This resembles the validated dom_1 saturation law after recalibration. The low-end slope and response suggest a nonzero baseline, so both explicit candidates retain an offset. Test transfer first, then compare the inherited shape with a single-rate exponential; none of these hypotheses requires revising the historical law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "dec8c25f89521f5dc747bc487eb676515e388f42571183edf773dce1bc150a03",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_1_20"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_1 saturation law to dom_2. Both responses decrease and flatten, and affine input and output calibration can test whether they share the same law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law explains the decrease and flattening across the full observed w_p range within the 0.07 tolerance, while retaining the historical fits.",
+          "regime": "All observed batches"
+        },
+        {
+          "expected_behavior": "Changing w_q at fixed w_p produces no systematic shift in the response.",
+          "regime": "Matched w_p with varied w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "dec8c25f89521f5dc747bc487eb676515e388f42571183edf773dce1bc150a03",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.15,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 unchanged with a dom_2 input scale, output gain, and baseline. This tests the inherited shape without changing either historical caller.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline as w_p approaches zero from above.",
+          "regime": "Nonnegative w_p below the observed range"
+        },
+        {
+          "expected_behavior": "The response continues to decline but approaches a finite plateau with slope tending to zero.",
+          "regime": "w_p above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "dec8c25f89521f5dc747bc487eb676515e388f42571183edf773dce1bc150a03",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (1 - exp(-k1 * w_p)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single-rate exponential with a free baseline is a local comparison that tests whether dom_2 needs the inherited quadratic term in the exponent.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in w_p multiply the remaining gap to the fitted plateau by the same factor.",
+          "regime": "Equally spaced w_p measurements"
+        },
+        {
+          "expected_behavior": "The fitted curve meets the current tolerance without a systematic residual trend in w_p or w_q.",
+          "regime": "Across the observed feature ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2ae09e5b2a6b4f23c3ae66034f2ac0d93910584f03552d705c03e7bcefa5b721",
+  "started_at_utc": "2026-12-01T23:53:35.140527+00:00",
+  "ended_at_utc": "2026-12-01T23:54:58.350850+00:00"
+}

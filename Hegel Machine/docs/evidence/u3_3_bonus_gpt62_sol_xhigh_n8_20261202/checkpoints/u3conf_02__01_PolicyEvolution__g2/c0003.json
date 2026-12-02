@@ -1,0 +1,250 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "3e101c04bcaf40639507bde16c147c97",
+  "run_id": "f589aa47afcdb607",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "eefbca59f96855e9ef2227d5d271623df8eee6ba60e4ec41928aab1095c79e21",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f589aa47afcdb607_c0003_cc0ms2b7",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3e101c04bcaf40639507bde16c147c97",
+      "attempt_uuid": "bdba516539474c5c82be037ac0607d70",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_06",
+      "base_theory_sha256": "eefbca59f96855e9ef2227d5d271623df8eee6ba60e4ec41928aab1095c79e21",
+      "request_sha256": "62439f3db5813d5c0a6aac0e034c7c58876a2af1b649acb7a34ec24b7d243c25",
+      "known_usage": {
+        "input_tokens": 17064,
+        "cached_input_tokens": 8320,
+        "output_tokens": 8481,
+        "scope1_v2_cost_units": 43500.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 43500.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d377997343b4652f2e7c41618e0c35b3f267b8cd3162e64267a598a4f93ed60b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fa34dae7a380e7f380abc834a3564ac07ef50cef60ead209433d12d0c25ccd1c",
+  "mode": "live",
+  "prompt_tokens": 17064,
+  "uncached_prompt_tokens": 8744,
+  "cached_tokens": 8320,
+  "completion_tokens": 8481,
+  "total_tokens": 25545,
+  "proxy_v1_u_025c_1o": 19305,
+  "proxy_v2_u_010c_4o": 43500,
+  "scope1_v2_cost_units": 43500.0,
+  "wall_ms": 185102.73,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor match was measured on the late batch alone. Across all three dom_0 batches, the response rises from near zero, peaks, and declines; an affine rescaling of a monotone saturation cannot explain that reversal at fixed f_1. Fixing the first role of c_01 reuses its exponential saturation without importing the donor's second-feature dependence. Only dom_0 needs damping over the observed ranges. The other three unresolved domains show diminishing slopes consistent with the same saturation shape after domain-specific rescaling and offsets. This atomic repair leaves the validated dom_4 and dom_5 callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "eefbca59f96855e9ef2227d5d271623df8eee6ba60e4ec41928aab1095c79e21",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (c_01(0, s * f_0) - c_01(0, 0)) * exp(-d * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "d"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.2,
+          2.0
+        ],
+        "d": [
+          0.001,
+          0.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a saturating rise in f_0 is damped at larger f_0. The same smooth law covers the early observations, the active query, and the late decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as f_0 approaches zero and rises across the earlier observations and active-query range.",
+          "regime": "Small and intermediate f_0"
+        },
+        {
+          "expected_behavior": "The response has one smooth maximum near f_0 = 3 and then declines. Varying f_1 at fixed f_0 does not shift the predicted mean.",
+          "regime": "Extended f_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_debt_repair"
+    },
+    {
+      "base_theory_sha256": "eefbca59f96855e9ef2227d5d271623df8eee6ba60e4ec41928aab1095c79e21",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_01(0, s * r_w) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "s": [
+          0.2,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the response is a sign-reversed, rescaled saturation in r_w with a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mean decreases with r_w, but its slope approaches zero from below. Changing r_u at fixed r_w leaves the predicted mean unchanged.",
+          "regime": "Observed r_w range and modest extension above it"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_debt_repair"
+    },
+    {
+      "base_theory_sha256": "eefbca59f96855e9ef2227d5d271623df8eee6ba60e4ec41928aab1095c79e21",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(0, s * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "s": [
+          0.2,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, the response is a decreasing saturation in w_p; the offset allows the near-zero response to differ from the observed negative values.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed w_q, lowering w_p toward zero makes the mean rise through zero; increasing w_p makes the mean fall with progressively smaller increments.",
+          "regime": "Near-zero and observed w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_debt_repair"
+    },
+    {
+      "base_theory_sha256": "eefbca59f96855e9ef2227d5d271623df8eee6ba60e4ec41928aab1095c79e21",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(0, s * n_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.2,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, the five observed rows are consistent with an increasing saturation in n_q with a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in n_q produce progressively smaller gains. Replicates that vary n_p at fixed n_q have the same predicted mean.",
+          "regime": "Replicated measurements within and just above the observed n_q range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_debt_repair"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "62439f3db5813d5c0a6aac0e034c7c58876a2af1b649acb7a34ec24b7d243c25",
+  "started_at_utc": "2026-12-01T22:00:09.184767+00:00",
+  "ended_at_utc": "2026-12-01T22:03:07.166053+00:00"
+}

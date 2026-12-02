@@ -1,0 +1,158 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "181ad5b81a2c433cb4c1a7964aaf64a3",
+  "run_id": "93a27202d819f13a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "0da97c51234827cc28156212c8525703ba90cd4c036f68dae66eafc1a0aa55ba",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_93a27202d819f13a_c0003_kycp7wxb",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "181ad5b81a2c433cb4c1a7964aaf64a3",
+      "attempt_uuid": "d0b9ca54d0f64836bbabe1a26cabe32d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_06",
+      "base_theory_sha256": "0da97c51234827cc28156212c8525703ba90cd4c036f68dae66eafc1a0aa55ba",
+      "request_sha256": "a8f9aee9714286919759a0f1070288b08bc9719475070ec5f5fb012a0189e298",
+      "known_usage": {
+        "input_tokens": 19084,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7280,
+        "scope1_v2_cost_units": 40716.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 40716.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "017375e22cb3539b363c815ec9d7a062449ffe99f8d69cbf7f2b97f9ae5f9aac",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "655cecaa973b7d1a20f255387019685fb5277be7c5de735008820a2dbe073840",
+  "mode": "live",
+  "prompt_tokens": 19084,
+  "uncached_prompt_tokens": 10764,
+  "cached_tokens": 8320,
+  "completion_tokens": 7280,
+  "total_tokens": 26364,
+  "proxy_v1_u_025c_1o": 20124,
+  "proxy_v2_u_010c_4o": 40716,
+  "scope1_v2_cost_units": 40716.0,
+  "wall_ms": 179962.1,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The low-v_a history and the earlier intervention show a rising response, while the extended observations resolve a smooth peak followed by a sustained decline. Rescaling a monotone saturation curve cannot produce that turnover. Both candidates fit one smooth law across the full dom_0 history. The second tests whether the mismatch is in the local gain rather than the shared concept; no other domain has been observed far enough along its driver to establish the same downturn.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0da97c51234827cc28156212c8525703ba90cd4c036f68dae66eafc1a0aa55ba",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_21"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (exp(-k2 * v_a) - exp(-k1 * v_a))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          4.0
+        ],
+        "k2": [
+          0.001,
+          0.4
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fast exponential rise and a slower exponential decay explain both the earlier rise and the new downturn in dom_0, without an offset or a dependence on v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly, with positive slope.",
+          "regime": "v_a near zero"
+        },
+        {
+          "expected_behavior": "The response has one smooth maximum near v_a = 2.8 and then declines while remaining positive.",
+          "regime": "v_a from 2.2 through 5.87"
+        },
+        {
+          "expected_behavior": "Changing v_b at fixed v_a does not systematically change the response.",
+          "regime": "Matched v_a across different v_b values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0da97c51234827cc28156212c8525703ba90cd4c036f68dae66eafc1a0aa55ba",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_21"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(k1 * v_a) * exp(-k2 * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.001,
+          0.4
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established c_01 curve can still describe the initial rise if dom_0 applies a gain that decreases smoothly with v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response follows a scaled c_01 curve to leading order and has no additive baseline.",
+          "regime": "Small positive v_a"
+        },
+        {
+          "expected_behavior": "After c_01 nears saturation, the response declines smoothly rather than approaching the positive plateau of the original transfer.",
+          "regime": "Large v_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a8f9aee9714286919759a0f1070288b08bc9719475070ec5f5fb012a0189e298",
+  "started_at_utc": "2026-12-01T22:44:19.136442+00:00",
+  "ended_at_utc": "2026-12-01T22:47:10.071658+00:00"
+}

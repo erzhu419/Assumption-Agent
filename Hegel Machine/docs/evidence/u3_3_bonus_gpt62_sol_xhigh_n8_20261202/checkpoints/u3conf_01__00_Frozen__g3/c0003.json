@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "ee54e67401f745fcbf501c8dea5215a0",
+  "run_id": "04aface71443e839",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_09",
+  "step_index": 9,
+  "domain": "dom_7",
+  "base_theory_sha256": "10e49d42f009f98ee044662e94740a360e61f4c2b0462ce4c4b0dfec9cfe6c9d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_04aface71443e839_c0003_yrhb4bof",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ee54e67401f745fcbf501c8dea5215a0",
+      "attempt_uuid": "23ec52f529fd4d45ba542c7e661ba053",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_09",
+      "base_theory_sha256": "10e49d42f009f98ee044662e94740a360e61f4c2b0462ce4c4b0dfec9cfe6c9d",
+      "request_sha256": "154b4b84a78315217747e1cd6d9fec3db40dacf582b6a54b94eebc46c3ca01bf",
+      "known_usage": {
+        "input_tokens": 19516,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5091,
+        "scope1_v2_cost_units": 32392.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32392.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "48eea485548241c8ccb1d68a5dda618e370a61330ddddf6de452094c4cfe97e9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__00_Frozen__g3/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1fda4c7c5a31eddfc9500dc4dd252d6622dbb2795134cebf4e926e412f17cc45",
+  "mode": "live",
+  "prompt_tokens": 19516,
+  "uncached_prompt_tokens": 11196,
+  "cached_tokens": 8320,
+  "completion_tokens": 5091,
+  "total_tokens": 24607,
+  "proxy_v1_u_025c_1o": 18367,
+  "proxy_v2_u_010c_4o": 32392,
+  "scope1_v2_cost_units": 32392.0,
+  "wall_ms": 113238.94,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_7, the zero crossings near v_a = 1.63 and 3.26 and the nearly equal positive and negative extrema support a sine law. Its small-input limit recovers the earlier linear fit, so the gap between batches does not require a regime boundary. The unverified dom_6 mapping does not explain the sign reversals. A separate atomic candidate also tests whether one smooth rise-and-decay law can explain all four unresolved dom_0 batches without linking them to the oscillation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "10e49d42f009f98ee044662e94740a360e61f4c2b0462ce4c4b0dfec9cfe6c9d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_3"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.6,
+          2.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single sine law in v_a explains both the earlier near-zero linear response and the sign reversals in the expanded range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A * k1, consistent with the earlier slope of about 4.15.",
+          "regime": "v_a near zero"
+        },
+        {
+          "expected_behavior": "Zero crossings recur at intervals of pi / k1, and successive peaks and troughs have equal absolute amplitudes.",
+          "regime": "v_a beyond the observed range"
+        },
+        {
+          "expected_behavior": "Changing v_b does not shift the mean response when v_a is held fixed.",
+          "regime": "Fixed v_a with varied v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "10e49d42f009f98ee044662e94740a360e61f4c2b0462ce4c4b0dfec9cfe6c9d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_3"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * v_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.6,
+          2.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same sinusoidal law may oscillate around a nonzero baseline, although the near-zero data do not require one.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 rather than necessarily approaching zero.",
+          "regime": "v_a approaching zero"
+        },
+        {
+          "expected_behavior": "The midpoint of successive peaks and troughs equals the same c0.",
+          "regime": "One or more complete cycles"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "10e49d42f009f98ee044662e94740a360e61f4c2b0462ce4c4b0dfec9cfe6c9d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_3"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.6,
+          2.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the parsimonious oscillatory explanation for dom_7 in the candidate that also addresses dom_0's historical debt.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same amplitude and frequency recover the earlier near-zero slope and both observed sign reversals.",
+          "regime": "Joint fit across both dom_7 batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "sine_and_historical_pulse"
+    },
+    {
+      "base_theory_sha256": "10e49d42f009f98ee044662e94740a360e61f4c2b0462ce4c4b0dfec9cfe6c9d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          4.0
+        ],
+        "k2": [
+          0.1,
+          0.7
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay accounts for the early increase and late decline in dom_0, including the queried n_p values.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near zero, rises approximately linearly, and passes through a single positive maximum.",
+          "regime": "From n_p near zero through the peak"
+        },
+        {
+          "expected_behavior": "Once the rise saturates, log response declines approximately linearly with n_p, with no systematic shift from n_q.",
+          "regime": "Large n_p in observational and queried rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "sine_and_historical_pulse"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "154b4b84a78315217747e1cd6d9fec3db40dacf582b6a54b94eebc46c3ca01bf",
+  "started_at_utc": "2026-12-02T00:16:56.935057+00:00",
+  "ended_at_utc": "2026-12-02T00:18:45.111663+00:00"
+}

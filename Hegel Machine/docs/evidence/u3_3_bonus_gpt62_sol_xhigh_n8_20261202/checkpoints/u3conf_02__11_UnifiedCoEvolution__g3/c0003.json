@@ -1,0 +1,225 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "54e1d0dc200747f2bc47ee6c59931a4c",
+  "run_id": "937ecf51425536b1",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_09",
+  "step_index": 9,
+  "domain": "dom_7",
+  "base_theory_sha256": "b2d0252029eb9e84206811be573b370eea36d713900aa0b6ff4e815151e5f5a6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_937ecf51425536b1_c0003_tzbrrp_v",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "54e1d0dc200747f2bc47ee6c59931a4c",
+      "attempt_uuid": "2cea8cb780634317b0b9a12e42655571",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_09",
+      "base_theory_sha256": "b2d0252029eb9e84206811be573b370eea36d713900aa0b6ff4e815151e5f5a6",
+      "request_sha256": "3d510e99150f21706514aa34da203b958264b74a9bd9393a2216ae3a7f8bcafc",
+      "known_usage": {
+        "input_tokens": 19879,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6946,
+        "scope1_v2_cost_units": 40175.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 40175.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "55d5b4ea5572236c5cf7b7d987a3cff0453b16cbca2059bdc9def2c493ee00c6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g3/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3e38c4bed032603841b8de4170c781e8e6b353dcee15ba0e2849d4f53bcf1862",
+  "mode": "live",
+  "prompt_tokens": 19879,
+  "uncached_prompt_tokens": 11559,
+  "cached_tokens": 8320,
+  "completion_tokens": 6946,
+  "total_tokens": 26825,
+  "proxy_v1_u_025c_1o": 20585,
+  "proxy_v2_u_010c_4o": 40175,
+  "scope1_v2_cost_units": 40175.0,
+  "wall_ms": 151131.6,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The early dom_7 rows lie close to the origin, where a sinusoid is nearly linear. The extended sweep shows repeated extrema of similar magnitude at regular spacing, favoring one smooth periodic law over a guarded split. Separately, dom_2 flattens as it falls and dom_3 flattens as it rises; both shapes are consistent with affine adaptations of c_01 without changing its validated callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b2d0252029eb9e84206811be573b370eea36d713900aa0b6ff4e815151e5f5a6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_24"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          2.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single sinusoid in p_0 explains both batches. The earlier linear fit is its small-input approximation, not a separate regime.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a positive slope and no systematic dependence on p_1.",
+          "regime": "p_0 near zero"
+        },
+        {
+          "expected_behavior": "Peaks and troughs recur at fixed spacing, including a trough near the largest observed p_0.",
+          "regime": "Extended p_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b2d0252029eb9e84206811be573b370eea36d713900aa0b6ff4e815151e5f5a6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_24"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          2.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a fitted baseline as an alternative to the zero-baseline sinusoid, while testing two historical repairs that reuse c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline, which should be close to zero if the earlier batch is consistent with the same law.",
+          "regime": "p_0 near zero"
+        },
+        {
+          "expected_behavior": "Peaks and troughs remain equally spaced and are symmetric about the fitted baseline.",
+          "regime": "Across successive cycles"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "periodic_with_historical_reuse"
+    },
+    {
+      "base_theory_sha256": "b2d0252029eb9e84206811be573b370eea36d713900aa0b6ff4e815151e5f5a6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.45,
+          1.7
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rescaled, sign-reversed call to c_01 with an output offset can explain both historical dom_2 batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases with w_p and flattens toward the upper observed range, with no systematic dependence on w_q.",
+          "regime": "Historical and active-query w_p ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "periodic_with_historical_reuse"
+    },
+    {
+      "base_theory_sha256": "b2d0252029eb9e84206811be573b370eea36d713900aa0b6ff4e815151e5f5a6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * n_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.45,
+          1.7
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 rows are consistent with a positive, offset call to the same c_01 concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with n_q but its slope decreases, with no systematic dependence on n_p.",
+          "regime": "Observed n_q range and nearby interpolations"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "periodic_with_historical_reuse"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3d510e99150f21706514aa34da203b958264b74a9bd9393a2216ae3a7f8bcafc",
+  "started_at_utc": "2026-12-01T22:41:17.353372+00:00",
+  "ended_at_utc": "2026-12-01T22:43:42.411235+00:00"
+}

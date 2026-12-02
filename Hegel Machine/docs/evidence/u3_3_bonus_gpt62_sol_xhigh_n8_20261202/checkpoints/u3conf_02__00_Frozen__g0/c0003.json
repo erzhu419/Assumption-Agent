@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "c3fce8ba20f348f98ad031f2955171c9",
+  "run_id": "17d9bc5df4b1ede5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "2e89822aca1c45ef361d8e49c2fd4321cae0f2c71af8ff8a14fb855b5c172f73",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_17d9bc5df4b1ede5_c0003_kv8xd53g",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c3fce8ba20f348f98ad031f2955171c9",
+      "attempt_uuid": "e2628a697f0248f5b9cf8d4e7207637a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_01",
+      "base_theory_sha256": "2e89822aca1c45ef361d8e49c2fd4321cae0f2c71af8ff8a14fb855b5c172f73",
+      "request_sha256": "61eb793ccafaaf085d4f1c4bbb644e8eb910fea71677298e68eb15b844f686c1",
+      "known_usage": {
+        "input_tokens": 12306,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6213,
+        "scope1_v2_cost_units": 29670.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29670.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bde0a4867feffd011ab3aa383af996e2e52810db5afb9391f6a28626fdd22295",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_02__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "12f1e2392737906c8e234a1b7f8d967fd042c90e9f79d82dc3066946cf0bfee3",
+  "mode": "live",
+  "prompt_tokens": 12306,
+  "uncached_prompt_tokens": 3986,
+  "cached_tokens": 8320,
+  "completion_tokens": 6213,
+  "total_tokens": 18519,
+  "proxy_v1_u_025c_1o": 12279,
+  "proxy_v2_u_010c_4o": 29670,
+  "scope1_v2_cost_units": 29670.0,
+  "wall_ms": 144913.93,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_1 decreases smoothly with r_w and flattens as r_w grows. The existing dom_0 law rises from zero, so it is not a direct donor. The standalone candidate fits dom_1 without changing dom_0. The atomic alternative shares only the exponential shape, retaining domain-specific drivers, rates, and output calibrations. It tests whether a single rate still meets tolerance on both historical dom_0 batches, including the higher-driver query.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2e89822aca1c45ef361d8e49c2fd4321cae0f2c71af8ff8a14fb855b5c172f73",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * exp(-k * r_w)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the response decreases toward a negative plateau as r_w increases. A free offset allows the response at zero to be nonzero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases toward c0, with progressively smaller changes for equal increments of r_w.",
+          "regime": "Increasing nonnegative r_w"
+        },
+        {
+          "expected_behavior": "The response does not change systematically with r_u.",
+          "regime": "Fixed r_w with varied r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2e89822aca1c45ef361d8e49c2fd4321cae0f2c71af8ff8a14fb855b5c172f73",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A unit exponential decay can describe the remaining distance to a plateau in both domains once each domain sets its own scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After domain-specific rescaling, equal increments of the driver reduce the remaining distance to the plateau by the same fraction.",
+          "regime": "Nonnegative driver values in either domain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_relaxation"
+    },
+    {
+      "base_theory_sha256": "2e89822aca1c45ef361d8e49c2fd4321cae0f2c71af8ff8a14fb855b5c172f73",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - c_exp_decay(k * f_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a single-rate rise from zero may explain both the original observations and the higher-f_0 query without a quadratic exponent.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and initially rises with finite positive slope.",
+          "regime": "f_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to rise toward A without a change in the exponential rate.",
+          "regime": "The higher-f_0 query range and beyond"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_relaxation"
+    },
+    {
+      "base_theory_sha256": "2e89822aca1c45ef361d8e49c2fd4321cae0f2c71af8ff8a14fb855b5c172f73",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_exp_decay(k * r_w)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the same decay kernel describes a response that approaches its own plateau from above, using r_w as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 + A near zero and decreases toward c0 as r_w increases.",
+          "regime": "From near-zero r_w through the upper observed range"
+        },
+        {
+          "expected_behavior": "Changing r_u does not alter the fitted relaxation curve.",
+          "regime": "Fixed r_w with varied r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_relaxation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "61eb793ccafaaf085d4f1c4bbb644e8eb910fea71677298e68eb15b844f686c1",
+  "started_at_utc": "2026-12-01T23:00:49.692569+00:00",
+  "ended_at_utc": "2026-12-01T23:03:08.512491+00:00"
+}

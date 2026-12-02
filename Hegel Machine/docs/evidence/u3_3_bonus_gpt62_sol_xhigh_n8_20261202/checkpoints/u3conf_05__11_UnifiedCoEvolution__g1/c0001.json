@@ -1,0 +1,226 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "8ab2331a875943498aa4deb8e5a40768",
+  "run_id": "fe89d688469443d4",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "e660eb647b96c10e0663ffb0dd1b6cda8810dab81f466a22f82356d341aecf49",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fe89d688469443d4_c0001_ke287tfa",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8ab2331a875943498aa4deb8e5a40768",
+      "attempt_uuid": "578ec0172090479e8946adfcd31a6af2",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_02",
+      "base_theory_sha256": "e660eb647b96c10e0663ffb0dd1b6cda8810dab81f466a22f82356d341aecf49",
+      "request_sha256": "222ab526d7f91f1ce0bad1a45df2c65cdd5f6f0da6e388f9c3a6f9e971907937",
+      "known_usage": {
+        "input_tokens": 13851,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6464,
+        "scope1_v2_cost_units": 32219.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32219.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ded58063dcb648bb54e8c68ebe69cc4b4d2c2d155c225375b6879a22d52bdc1f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81a9499e5c137a8c822a3e5e64985e50f359bc3e54fc875fc7b302760556bc72",
+  "mode": "live",
+  "prompt_tokens": 13851,
+  "uncached_prompt_tokens": 5531,
+  "cached_tokens": 8320,
+  "completion_tokens": 6464,
+  "total_tokens": 20315,
+  "proxy_v1_u_025c_1o": 14075,
+  "proxy_v2_u_010c_4o": 32219,
+  "scope1_v2_cost_units": 32219.0,
+  "wall_ms": 161796.64,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response declines steeply at low g_a and flattens near the upper edge despite sign changes in g_b. This is consistent with a sign-reversed c_01 approaching its turnover, but the reported direct alignment misses tolerance. Test input rescaling with an output offset first, then distinguish an input-origin mismatch from a genuine change in decay shape. None of the candidates changes the validated historical callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e660eb647b96c10e0663ffb0dd1b6cda8810dab81f466a22f82356d341aecf49",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test direct transfer from dom_0 before adding parameters. The reported alignment has RMSE 0.079083, above the 0.07 tolerance, so this transfer is not yet verified.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After alignment, the donor reproduces both the steep initial decline and the flattening at high g_a within the batch tolerance.",
+          "regime": "Observed dom_2 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e660eb647b96c10e0663ffb0dd1b6cda8810dab81f466a22f82356d341aecf49",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 - A * c_01(s * g_a)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 unchanged with a domain-specific input scale and an affine output transformation. Input scaling lets dom_2 approach the turnover earlier than the donor does.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to a finite, nonzero baseline.",
+          "regime": "g_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The decline reaches a shallow minimum near or just beyond the observed upper edge, then reverses. Varying g_b at fixed g_a does not move the minimum.",
+          "regime": "New measurements around and above the largest observed g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e660eb647b96c10e0663ffb0dd1b6cda8810dab81f466a22f82356d341aecf49",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 - A * c_01(s * g_a + h)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "h"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          3.0
+        ],
+        "h": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether an input-origin shift accounts for curvature that input scaling alone misses, without changing c_01 or either historical caller.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The baseline is c0 - A * c_01(h). The same fitted shift must account for both the initial slope and the location of the minimum.",
+          "regime": "Measurements near zero and around the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e660eb647b96c10e0663ffb0dd1b6cda8810dab81f466a22f82356d341aecf49",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 - A * g_a / (1 + k * g_a / (n - 1)) ** n",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "n"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.25,
+          1.8
+        ],
+        "n": [
+          2.0,
+          16.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a domain-local rational law whose decay exponent can differ from the donor's while its turnover location is fitted independently.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The minimum occurs at g_a = 1/k. Farther above it, the response returns toward c0 with a power-law gap proportional to g_a raised to 1 - n.",
+          "regime": "Measurements bracketing the minimum and extending farther above it"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "222ab526d7f91f1ce0bad1a45df2c65cdd5f6f0da6e388f9c3a6f9e971907937",
+  "started_at_utc": "2026-12-01T23:29:40.128653+00:00",
+  "ended_at_utc": "2026-12-01T23:32:13.928585+00:00"
+}

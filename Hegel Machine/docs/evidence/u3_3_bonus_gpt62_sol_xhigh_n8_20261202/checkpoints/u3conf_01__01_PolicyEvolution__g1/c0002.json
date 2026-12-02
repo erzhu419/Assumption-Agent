@@ -1,0 +1,243 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "eec1463645294ffdb71ca9a3d2bcd103",
+  "run_id": "1c56a534c3e551a2",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1c56a534c3e551a2_c0002_y8o7v7uj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "eec1463645294ffdb71ca9a3d2bcd103",
+      "attempt_uuid": "6715a9503d7f4e1d9546197525cedb58",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_03",
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "request_sha256": "6badabc0d199319be7b85f4ad317480929bbf2e6e0d89d6dd899bbd5b36335da",
+      "known_usage": {
+        "input_tokens": 14217,
+        "cached_input_tokens": 0,
+        "output_tokens": 9328,
+        "scope1_v2_cost_units": 51529.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 51529.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0c1290c2c06b9cafaad3031bb8bbe74ceebba91b04d916b65ba237dfe2b9af9c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f594c3018fd2ba189f041fbefd390697496333b4d07832e104797602ca62db5c",
+  "mode": "live",
+  "prompt_tokens": 14217,
+  "uncached_prompt_tokens": 14217,
+  "cached_tokens": 0,
+  "completion_tokens": 9328,
+  "total_tokens": 23545,
+  "proxy_v1_u_025c_1o": 23545,
+  "proxy_v2_u_010c_4o": 51529,
+  "scope1_v2_cost_units": 51529.0,
+  "wall_ms": 203595.25,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "A saturating rise opposed by a linear loss accounts for the decline at large n_p in dom_0, the flattening in dom_1, and the sign-reversed turnover in dom_3. The donor quadratic can approximate dom_3 after refitting, but a feature rename alone cannot reconcile the opposite slopes of dom_2 and dom_3 over their overlapping driver ranges. The atomic proposal tests one shared law with domain-specific scales against the current batch and both unresolved histories, including their intervention queries, while leaving the validated dom_2 node unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating exponential rise opposed by a linear loss can explain both the early curvature and the later turnover. Each domain fits its own input, loss, and output scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "When both inputs increase proportionally with the driver and the rise initially dominates the loss, the response has one turnover and approaches a linear tail.",
+          "regime": "Positive driver extended past the turnover"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rollover",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0) - __a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_rollover"
+    },
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_rollover(k * n_p, h * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.25,
+          6.0
+        ],
+        "h": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same law explains the early rise and the lower responses at the larger queried n_p values. The low-end observations support omitting an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near zero, rises to one maximum, and declines through the high-n_p query range without a systematic dependence on n_q.",
+          "regime": "From n_p near zero through the large-n_p intervention"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_rollover"
+    },
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exp_rollover(k * q_n, h * q_n) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.25,
+          6.0
+        ],
+        "h": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative baseline accounts for the near-zero q_n queries, while the same rise and loss account for the higher-q_n flattening.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline as q_n approaches zero. Observational and interventional rows at the same q_n follow the same curve despite variation in q_m.",
+          "regime": "Near-zero q_n, including the active queries"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_rollover"
+    },
+    {
+      "base_theory_sha256": "12b6180bbc59d8c1e48ee18760be27673f95ecd4a9cc8712550b038cec647a8b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_exp_rollover(k * m_1, h * m_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.25,
+          6.0
+        ],
+        "h": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative output scale reverses the shared curve, producing the observed steep decline, shallow minimum, and recovery as m_1 increases.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has one shallow minimum near the upper end of the sampled range and rises beyond it, with no systematic dependence on m_0 at fixed m_1.",
+          "regime": "Near and beyond the observed high-m_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_rollover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6badabc0d199319be7b85f4ad317480929bbf2e6e0d89d6dd899bbd5b36335da",
+  "started_at_utc": "2026-12-01T22:27:05.718655+00:00",
+  "ended_at_utc": "2026-12-01T22:30:20.465330+00:00"
+}

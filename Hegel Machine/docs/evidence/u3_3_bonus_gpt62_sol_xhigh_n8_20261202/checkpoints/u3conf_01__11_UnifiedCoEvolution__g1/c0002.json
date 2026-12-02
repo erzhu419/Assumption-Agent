@@ -1,0 +1,169 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a5a0b10f2b3c4b6fad46b51647082143",
+  "run_id": "ce63296344128e21",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "734545b2b8f8a5f841a92a26205097b3e806bbd165232c74ca9e6da4c7d81168",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ce63296344128e21_c0002_t659ylcn",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a5a0b10f2b3c4b6fad46b51647082143",
+      "attempt_uuid": "20f024b0588245bba93435803eb520f5",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_02",
+      "base_theory_sha256": "734545b2b8f8a5f841a92a26205097b3e806bbd165232c74ca9e6da4c7d81168",
+      "request_sha256": "67b3c39ea8b621586ad1f5007acd0272a182ef53bf1ecc1a2b1cf97cc1d8ae22",
+      "known_usage": {
+        "input_tokens": 14101,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7770,
+        "scope1_v2_cost_units": 37693.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 37693.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5e4ba6bfda86d2b74816cee37da46f8a10946df766e0fb5efb853b19fbc388ed",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "277ecdf1a2b1a19d120cd4fc323fdf303d7c25711dc6a945577a4839159f1777",
+  "mode": "live",
+  "prompt_tokens": 14101,
+  "uncached_prompt_tokens": 5781,
+  "cached_tokens": 8320,
+  "completion_tokens": 7770,
+  "total_tokens": 21871,
+  "proxy_v1_u_025c_1o": 15631,
+  "proxy_v2_u_010c_4o": 37693,
+  "scope1_v2_cost_units": 37693.0,
+  "wall_ms": 196436.6,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 query rows distinguish turnover from saturation: the response falls from about 2.03 near s_0 = 1.17 to 1.69 at s_0 = 2.25. The negative response at s_0 = 0.02 supports an output offset. Test donor transfer first, then output calibration and input rescaling, without changing the concept already validated in dom_0 and dom_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "734545b2b8f8a5f841a92a26205097b3e806bbd165232c74ca9e6da4c7d81168",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_1_21"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use dom_1 as the transfer donor: it has the same rise and turnover as dom_2, with a negative near-zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A successful transfer predicts a negative response at s_0 = 0.02 and predicts both observations above s_0 = 2 below the peak.",
+          "regime": "Low- and high-driver query rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "734545b2b8f8a5f841a92a26205097b3e806bbd165232c74ca9e6da4c7d81168",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 at its existing input scale, fitting only an output gain and offset for dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative offset at zero and peaks at the same driver value as the reference concept in dom_0.",
+          "regime": "Near zero and around the turnover"
+        },
+        {
+          "expected_behavior": "The response decreases as s_0 increases, with no dependence on s_1 at fixed s_0.",
+          "regime": "Beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "734545b2b8f8a5f841a92a26205097b3e806bbd165232c74ca9e6da4c7d81168",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fit one additional input scale for dom_2 if output calibration alone cannot align the rise and the declining tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same positive input scale must align both the rising branch and the decline above s_0 = 2; it cannot move the peak independently of the tail.",
+          "regime": "Across the full observed s_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "67b3c39ea8b621586ad1f5007acd0272a182ef53bf1ecc1a2b1cf97cc1d8ae22",
+  "started_at_utc": "2026-12-01T23:07:37.844434+00:00",
+  "ended_at_utc": "2026-12-01T23:10:45.085817+00:00"
+}

@@ -1,0 +1,249 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "828d53dd24da4e63a1a51e66ab9ca4c6",
+  "run_id": "a16ba0f42c119f79",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a16ba0f42c119f79_c0001_65_p8u1m",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "828d53dd24da4e63a1a51e66ab9ca4c6",
+      "attempt_uuid": "253ea61f3a5a486986f13ee82e1aadcf",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c53685c5d1ec8b07738b163a3db236ff351244485f3215c786d45559254e8f7e",
+      "known_usage": {
+        "input_tokens": 10868,
+        "cached_input_tokens": 0,
+        "output_tokens": 8796,
+        "scope1_v2_cost_units": 46052.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 46052.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b6180488dd8c42fcf0046682464ccc269ddd0e095d0462785d4e7e319f9ba1d4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f9d13a4262c4ffcb3e6a86e3c81556a1fbb2d9f97096fc9fbcbba917fbc85bd4",
+  "mode": "live",
+  "prompt_tokens": 10868,
+  "uncached_prompt_tokens": 10868,
+  "cached_tokens": 0,
+  "completion_tokens": 8796,
+  "total_tokens": 19664,
+  "proxy_v1_u_025c_1o": 19664,
+  "proxy_v2_u_010c_4o": 46052,
+  "scope1_v2_cost_units": 46052.0,
+  "wall_ms": 188697.26,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In this first batch, the response rises with p_0 and flattens. Rows with nearly identical p_0 have nearly identical responses despite large differences in p_1, so none of the candidates uses p_1. A zero-baseline exponential is the simplest starting point. The alternatives test whether the data support a nonzero baseline or a changing fractional rate of approach to the plateau. No sharp boundary or cross-domain donor is evident.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential saturation in p_0 explains the first batch without a baseline or a p_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as p_0 approaches zero.",
+          "regime": "p_0 near zero"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau, and equal increases in p_0 reduce the remaining gap by the same fraction.",
+          "regime": "p_0 near and beyond the observed upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * p_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An unknown baseline may account for near-origin deviations without changing the exponential approach to saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements near zero approach the fitted baseline c0 rather than being forced through zero.",
+          "regime": "p_0 below the observed range"
+        },
+        {
+          "expected_behavior": "The gap to the plateau A + c0 decays at a constant fractional rate per unit increase in p_0.",
+          "regime": "Upper saturation range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-(k1 * p_0 + k2 * p_0**2)))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic term in the exponent lets the fractional rate of gap closure increase smoothly with p_0 while retaining a zero baseline and a finite plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero with an approximately linear rise.",
+          "regime": "p_0 near zero"
+        },
+        {
+          "expected_behavior": "If k2 is positive, the negative log of the remaining plateau gap continues to steepen linearly with p_0.",
+          "regime": "p_0 above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) / (1 + b1 * exp(-k1 * p_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "b1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          10.0
+        ],
+        "b1": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-anchored logistic saturation allows the fractional rate of gap closure to change across the observed range but approach a constant at high p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero with slope A * k1 / (1 + b1).",
+          "regime": "p_0 near zero"
+        },
+        {
+          "expected_behavior": "The remaining gap approaches a simple exponential tail rather than closing at an ever-increasing fractional rate.",
+          "regime": "p_0 above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c53685c5d1ec8b07738b163a3db236ff351244485f3215c786d45559254e8f7e",
+  "started_at_utc": "2026-12-01T21:43:15.323437+00:00",
+  "ended_at_utc": "2026-12-01T21:46:15.665843+00:00"
+}

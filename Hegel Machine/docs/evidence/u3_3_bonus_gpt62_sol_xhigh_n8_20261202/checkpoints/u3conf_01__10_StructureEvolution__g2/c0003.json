@@ -1,0 +1,231 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "03f52abc34b841fd9058095a327730c2",
+  "run_id": "0aa8417c7f1e7770",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "c840fd0895c0c63894e3f83bb5bc198fd10670e55daefb8a4103eb37e42bc356",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0aa8417c7f1e7770_c0003_d9zv1yrf",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "03f52abc34b841fd9058095a327730c2",
+      "attempt_uuid": "93c8ae43705b4cfead5a339b7139bc4a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_05",
+      "base_theory_sha256": "c840fd0895c0c63894e3f83bb5bc198fd10670e55daefb8a4103eb37e42bc356",
+      "request_sha256": "6970a3633b9c427428cc4d7dd70130e82d9086cf75066cc2c9f5dac845a97992",
+      "known_usage": {
+        "input_tokens": 18216,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5014,
+        "scope1_v2_cost_units": 30784.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 30784.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "483103462fae038464a59774d16844fe8a97ff1d00c1d8f2a28dca48c32bf8f3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d3c669c78d1a507f262b5907881632bd84f77eb588536f56e741ed511ea32d0",
+  "mode": "live",
+  "prompt_tokens": 18216,
+  "uncached_prompt_tokens": 9896,
+  "cached_tokens": 8320,
+  "completion_tokens": 5014,
+  "total_tokens": 23230,
+  "proxy_v1_u_025c_1o": 16990,
+  "proxy_v2_u_010c_4o": 30784,
+  "scope1_v2_cost_units": 30784.0,
+  "wall_ms": 113363.74,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "After allowing a baseline offset and scaling u_y into the established c_01 curve, the six dom_5 observations are consistent with a gain that varies linearly with u_z. This matches the roles of p_0 and p_1 in dom_4, making direct transfer the simplest candidate. The atomic alternative tests a reusable gain operator in both domains without revising c_01 or assuming that the unverified wormholes are valid.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c840fd0895c0c63894e3f83bb5bc198fd10670e55daefb8a4103eb37e42bc356",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_34"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 gain-modulated turnover law transfers to dom_5 with p_0 mapped to u_y and p_1 mapped to u_z. It does not require u_x.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive u_y, the response decreases approximately linearly with u_z; changing u_x has no systematic effect.",
+          "regime": "Independent variation of u_z and u_x"
+        },
+        {
+          "expected_behavior": "The response is least sensitive to u_z near u_y = 0 and most sensitive near the turnover.",
+          "regime": "A sweep of u_y at two fixed u_z levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c840fd0895c0c63894e3f83bb5bc198fd10670e55daefb8a4103eb37e42bc356",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable gain operator separates the established turnover curve from modulation of its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing the modifier rescales the curve without moving its turnover, provided the gain remains positive. All modifier levels give zero operator output at zero driver.",
+          "regime": "Nonnegative driver and positive gain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + __a1) * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "gain_transfer"
+    },
+    {
+      "base_theory_sha256": "c840fd0895c0c63894e3f83bb5bc198fd10670e55daefb8a4103eb37e42bc356",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + A * c_gain_turnover(k1 * u_y, k2 * u_z)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ],
+        "k2": [
+          0.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, u_y drives the turnover and u_z modulates its gain. A fitted offset sets the zero-driver baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different u_z levels converge to the same baseline as u_y approaches zero.",
+          "regime": "Near-zero u_y with varied u_z"
+        },
+        {
+          "expected_behavior": "The response reaches a minimum and then rises toward the baseline. Changing u_z changes the depth but not the location of the minimum.",
+          "regime": "A u_y sweep extending beyond the observed range at several fixed u_z levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "gain_transfer"
+    },
+    {
+      "base_theory_sha256": "c840fd0895c0c63894e3f83bb5bc198fd10670e55daefb8a4103eb37e42bc356",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_4_34"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * c_gain_turnover(k1 * p_0, k2 * p_1)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ],
+        "k2": [
+          0.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same gain operator can express the existing dom_4 mechanism without changing the roles of p_0 and p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The refactored law retains both batches within tolerance. The effect of p_1 weakens as p_0 approaches zero.",
+          "regime": "Historical dom_4 observations and the p_1 intervention batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "gain_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6970a3633b9c427428cc4d7dd70130e82d9086cf75066cc2c9f5dac845a97992",
+  "started_at_utc": "2026-12-01T21:58:54.852883+00:00",
+  "ended_at_utc": "2026-12-01T22:00:42.475569+00:00"
+}

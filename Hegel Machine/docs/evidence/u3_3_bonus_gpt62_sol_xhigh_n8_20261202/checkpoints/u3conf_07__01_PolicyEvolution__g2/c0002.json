@@ -1,0 +1,271 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "932eae36e0374edea8b302a05d6d3a27",
+  "run_id": "a3dd4342d8d1873f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a3dd4342d8d1873f_c0002_ew41c9ah",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "932eae36e0374edea8b302a05d6d3a27",
+      "attempt_uuid": "d58f81bc576e4d9dbc0ececa492c4293",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_05",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ee49d7b95f6ad9fba197f6e3ff9e6389b2c0ee43543490556ca5e69e4da86537",
+      "known_usage": {
+        "input_tokens": 15577,
+        "cached_input_tokens": 8320,
+        "output_tokens": 13446,
+        "scope1_v2_cost_units": 61873.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 61873.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4b244c20aa6b50285ecf9d89cd26e280d0ba2af21f419f32b8ef8d3753afe868",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b19d368bc213582d71b894f123e1de91626a7e330d631b8e3e1b87d835614215",
+  "mode": "live",
+  "prompt_tokens": 15577,
+  "uncached_prompt_tokens": 7257,
+  "cached_tokens": 8320,
+  "completion_tokens": 13446,
+  "total_tokens": 29023,
+  "proxy_v1_u_025c_1o": 22783,
+  "proxy_v2_u_010c_4o": 61873,
+  "scope1_v2_cost_units": 61873.0,
+  "wall_ms": 543147.47,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 passive data rise with r_u, while the high-r_u query shows a decline. A smooth damped response can explain both without a regime boundary. In dom_4, the effect of s_1 appears to grow with s_0; dom_5 is consistent with the same interaction structure using g_b and g_c. The atomic candidate tests a common kernel with domain-specific scales and retains offsets in the two interaction domains. It does not claim to resolve dom_1 through dom_3.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single kernel captures a response that starts linearly, peaks, and then declines.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response has one maximum at input 1 and tends to zero at large positive inputs.",
+          "regime": "Nonnegative normalized input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_damped_response",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 * exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "damped_response_family"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_damped_response(k1 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The passive rise and the decline at the queried values of r_u are two parts of one response curve; r_w is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly.",
+          "regime": "r_u approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response declines with r_u beyond its fitted peak; changing r_w alone has no effect.",
+          "regime": "Independent variation of r_u and r_w beyond the fitted peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "damped_response_family"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * c_damped_response(k1 * s_0) + B * s_1 * c_damped_response(k2 * s_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          2.5
+        ],
+        "k2": [
+          0.1,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "s_0 drives both the baseline response and the sensitivity to s_1, with separately fitted scales for the two responses.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in s_1, and its slope varies with s_0 rather than remaining constant.",
+          "regime": "Vary s_1 at several fixed positive values of s_0"
+        },
+        {
+          "expected_behavior": "The response approaches a common offset regardless of the fixed s_1 value.",
+          "regime": "s_0 approaching zero with s_1 held fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "damped_response_family"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + A * c_damped_response(k1 * g_b) + B * g_c * c_damped_response(k2 * g_b)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          2.5
+        ],
+        "k2": [
+          0.1,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 baseline-plus-interaction form transfers to g_b and g_c with its own calibration and without a separate g_a term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in g_c, and the slope is smaller near g_b = 0 than near the fitted interaction peak.",
+          "regime": "Vary g_c independently at fixed g_b"
+        },
+        {
+          "expected_behavior": "Changing g_a does not systematically change the response.",
+          "regime": "Vary g_a while holding g_b and g_c fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "damped_response_family"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ee49d7b95f6ad9fba197f6e3ff9e6389b2c0ee43543490556ca5e69e4da86537",
+  "started_at_utc": "2026-12-02T00:36:25.016764+00:00",
+  "ended_at_utc": "2026-12-02T00:45:00.343741+00:00"
+}

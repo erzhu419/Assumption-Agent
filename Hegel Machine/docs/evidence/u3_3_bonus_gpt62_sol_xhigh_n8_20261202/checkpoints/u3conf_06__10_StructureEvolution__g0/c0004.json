@@ -1,0 +1,236 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "82982d2be7a54fdea116a480156d6f5a",
+  "run_id": "ce28f8a48b18668c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "e7f6736bea3ed8e0614df3dedb2f65cc90cb275ef36733d379e22295128f90ac",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ce28f8a48b18668c_c0004_jjvk5scc",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "82982d2be7a54fdea116a480156d6f5a",
+      "attempt_uuid": "009cb03536324e30993ee0ff0dc5ef78",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_01",
+      "base_theory_sha256": "e7f6736bea3ed8e0614df3dedb2f65cc90cb275ef36733d379e22295128f90ac",
+      "request_sha256": "411d33475374e3b78059c1795b14a69e1475993931a30e04beb54799c1427f42",
+      "known_usage": {
+        "input_tokens": 12623,
+        "cached_input_tokens": 0,
+        "output_tokens": 7505,
+        "scope1_v2_cost_units": 42643.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 42643.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "eacdfe30215ededf843773a3f2fc2fd7469f0983328648210fe4011e5f3bb784",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "71c3ea59ff0f955c2d158ab0efc69310f2b8c930ce27d091c3622b8a0cfbb6b6",
+  "mode": "live",
+  "prompt_tokens": 12623,
+  "uncached_prompt_tokens": 12623,
+  "cached_tokens": 0,
+  "completion_tokens": 7505,
+  "total_tokens": 20128,
+  "proxy_v1_u_025c_1o": 20128,
+  "proxy_v2_u_010c_4o": 42643,
+  "scope1_v2_cost_units": 42643.0,
+  "wall_ms": 176288.3,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_1 falls smoothly with s_1 and flattens in the extended-range observations, with no evident need for s_0 or a regime boundary. A one-rate exponential is the simplest baseline. The opposite response signs make an unchanged donor predictor unsuitable, but the two curves are consistent with a common saturation shape after input rescaling and amplitude reversal. The atomic alternative tests that stronger hypothesis against both domains' full histories.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e7f6736bea3ed8e0614df3dedb2f65cc90cb275ef36733d379e22295128f90ac",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * s_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A one-rate exponential can explain the decrease in dom_1 using s_1 alone. The low-input trend is compatible with a zero baseline, and the extended-range points show a flattening response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero from below.",
+          "regime": "s_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to decrease toward a finite negative limit, with diminishing changes for equal increments in s_1.",
+          "regime": "s_1 increases beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e7f6736bea3ed8e0614df3dedb2f65cc90cb275ef36733d379e22295128f90ac",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two domains may share one dimensionless saturation curve, with separate input scales and signed amplitudes but a common curvature in the exponent.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After scaling the drivers and dividing the responses by their signed amplitudes, both domains follow the same curve without domain-specific curvature.",
+          "regime": "New measurements at matched scaled driver values"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat_quad",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0 - K * __a0**2)",
+        "parameter_names": [
+          "K"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "K": [
+            0.0,
+            0.2
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "e7f6736bea3ed8e0614df3dedb2f65cc90cb275ef36733d379e22295128f90ac",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_sat_quad(k1 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Re-express the existing dom_0 law as a call to the shared saturation curve and test whether its curvature can be fitted jointly with dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases toward a positive limit, with no systematic dependence on q_n at fixed q_m.",
+          "regime": "q_m varied across the historical and extended ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "e7f6736bea3ed8e0614df3dedb2f65cc90cb275ef36733d379e22295128f90ac",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_sat_quad(k1 * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative amplitude reverses the direction of the shared saturation curve in dom_1 without requiring a different curvature or a contribution from s_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing s_0 at fixed s_1 does not systematically change the response.",
+          "regime": "Independent variation of s_0"
+        },
+        {
+          "expected_behavior": "The response flattens toward a negative limit with the same normalized shape as dom_0.",
+          "regime": "s_1 near and beyond the extended-range observations"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "411d33475374e3b78059c1795b14a69e1475993931a30e04beb54799c1427f42",
+  "started_at_utc": "2026-12-02T00:04:29.406093+00:00",
+  "ended_at_utc": "2026-12-02T00:07:15.666360+00:00"
+}

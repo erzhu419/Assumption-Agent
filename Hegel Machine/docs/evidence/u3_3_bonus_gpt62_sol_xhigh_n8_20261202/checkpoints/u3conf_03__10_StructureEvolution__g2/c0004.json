@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "2e455aea407f4af48db8fc5f3374a408",
+  "run_id": "b0d23608d9f0f998",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "26933bc4eba4c487a8a8d7e475dd3c71effeed7589f45df2216ca53e148346e4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b0d23608d9f0f998_c0004__dgugv92",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2e455aea407f4af48db8fc5f3374a408",
+      "attempt_uuid": "8271aba59cfe4ea186de108dc4f39545",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_05",
+      "base_theory_sha256": "26933bc4eba4c487a8a8d7e475dd3c71effeed7589f45df2216ca53e148346e4",
+      "request_sha256": "d68cb1bd25f9ead0dce9abcb820b39f8304057cb92861745dc393491f5aa0be7",
+      "known_usage": {
+        "input_tokens": 17771,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6127,
+        "scope1_v2_cost_units": 34791.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 34791.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e722372666e13bec8160ede5474ec9b4ec8391d92d3abb94a39b61bc4971b4cf",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c491545d95b594cf97d02945cb73d587d26077829f04ce389203dad79edbf8bb",
+  "mode": "live",
+  "prompt_tokens": 17771,
+  "uncached_prompt_tokens": 9451,
+  "cached_tokens": 8320,
+  "completion_tokens": 6127,
+  "total_tokens": 23898,
+  "proxy_v1_u_025c_1o": 17658,
+  "proxy_v2_u_010c_4o": 34791,
+  "scope1_v2_cost_units": 34791.0,
+  "wall_ms": 134593.24,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 gain-modulation law is consistent with both dom_5 batches: the two high-s_1, high-s_2 query rows favor retaining s_2 as a modulator, while the near-zero-s_1 query row favors a nonzero baseline. Test transfer of the whole mechanism first, then allow local calibration of the same response shape without revising c_01 or its earlier callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "26933bc4eba4c487a8a8d7e475dd3c71effeed7589f45df2216ca53e148346e4",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_56"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_4 mechanism to dom_5, mapping its driver to s_1 and its gain modulator to s_2. The mechanism does not require s_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in s_2 at fixed s_1. Changing s_0 alone leaves it unchanged.",
+          "regime": "Hold s_1 fixed at a positive value and vary s_2 and s_0 independently."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "26933bc4eba4c487a8a8d7e475dd3c71effeed7589f45df2216ca53e148346e4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * s_2) * c_01(k1 * s_1)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with a dom_5-specific driver scale, baseline, and gain that is affine in s_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different s_2 values converge to the same baseline as s_1 approaches zero.",
+          "regime": "Sweep s_2 at small positive s_1."
+        },
+        {
+          "expected_behavior": "At positive gain, changing s_2 changes the peak height above baseline but not the s_1 location of the peak.",
+          "regime": "Sweep s_1 through the peak at several fixed s_2 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d68cb1bd25f9ead0dce9abcb820b39f8304057cb92861745dc393491f5aa0be7",
+  "started_at_utc": "2026-12-01T23:30:27.014461+00:00",
+  "ended_at_utc": "2026-12-01T23:32:33.613870+00:00"
+}

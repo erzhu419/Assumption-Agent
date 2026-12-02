@@ -1,0 +1,212 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "9b868dbded7f43cdb446457ca2833adf",
+  "run_id": "a7dd460b80dcdf9c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "991a8d6458fb1b10f01d3efa7bf785e84d856a216032e249a28dfe93204d7fd7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a7dd460b80dcdf9c_c0003_ome_mv2i",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9b868dbded7f43cdb446457ca2833adf",
+      "attempt_uuid": "6562bb279a3a449ba3f027702792b91c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_01",
+      "base_theory_sha256": "991a8d6458fb1b10f01d3efa7bf785e84d856a216032e249a28dfe93204d7fd7",
+      "request_sha256": "ba18627240e176d53861b2d9824379d978c975daa2e4c804866bbe3d9530b78c",
+      "known_usage": {
+        "input_tokens": 12269,
+        "cached_input_tokens": 0,
+        "output_tokens": 6754,
+        "scope1_v2_cost_units": 39285.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 39285.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d0a65663de42711b05e72bd3664c8318db0cb32b86f93b3e987d6fd17a8116f3",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "71c3ea59ff0f955c2d158ab0efc69310f2b8c930ce27d091c3622b8a0cfbb6b6",
+  "mode": "live",
+  "prompt_tokens": 12269,
+  "uncached_prompt_tokens": 12269,
+  "cached_tokens": 0,
+  "completion_tokens": 6754,
+  "total_tokens": 19023,
+  "proxy_v1_u_025c_1o": 19023,
+  "proxy_v2_u_010c_4o": 39285,
+  "scope1_v2_cost_units": 39285.0,
+  "wall_ms": 148800.64,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response decreases smoothly as s_1 rises and its slope flattens despite large changes in s_0. This resembles dom_0 saturation with the output sign reversed. Try donor transfer first; the atomic alternative tests whether both domains can share a simpler one-rate law. The low-driver observations are consistent with a zero intercept, and the high-q_m active query tests whether removing dom_0's quadratic exponent preserves the approach to the plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "991a8d6458fb1b10f01d3efa7bf785e84d856a216032e249a28dfe93204d7fd7",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 saturation law transfers to dom_1 after aligning q_m with s_1 and allowing the response to reverse sign.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law meets the tolerance of all three batches and predicts no systematic dependence on s_0 at fixed s_1.",
+          "regime": "Current dom_1 observations and both historical dom_0 batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "991a8d6458fb1b10f01d3efa7bf785e84d856a216032e249a28dfe93204d7fd7",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use a single exponential saturation shape with domain-specific rates and signed plateaus.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fraction of the response still remaining to the plateau falls by the same factor for each equal increment of scaled input.",
+          "regime": "Equal increments of nonnegative scaled input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exponential_approach",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_approach"
+    },
+    {
+      "base_theory_sha256": "991a8d6458fb1b10f01d3efa7bf785e84d856a216032e249a28dfe93204d7fd7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exponential_approach(k1 * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_1 response depends on s_1 alone and decreases toward a negative plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero from below, with a finite negative slope.",
+          "regime": "s_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to decrease, but its slope approaches zero as it nears a finite negative plateau.",
+          "regime": "s_1 above the observed range, within the same regime"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_approach"
+    },
+    {
+      "base_theory_sha256": "991a8d6458fb1b10f01d3efa7bf785e84d856a216032e249a28dfe93204d7fd7",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exponential_approach(k1 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the shared one-rate law can replace the quadratic exponent in dom_0 without sacrificing historical coverage.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises toward a positive plateau, and the same fitted law meets tolerance on both the original batch and the higher-q_m active query.",
+          "regime": "Historical observational and interventional q_m ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_approach"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ba18627240e176d53861b2d9824379d978c975daa2e4c804866bbe3d9530b78c",
+  "started_at_utc": "2026-12-01T22:13:22.696851+00:00",
+  "ended_at_utc": "2026-12-01T22:15:44.224974+00:00"
+}

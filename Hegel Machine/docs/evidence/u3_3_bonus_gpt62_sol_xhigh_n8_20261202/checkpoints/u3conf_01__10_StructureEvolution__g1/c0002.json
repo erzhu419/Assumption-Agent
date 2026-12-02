@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "fe3899d2ce484d18a58a83276ddd77cf",
+  "run_id": "c7bc37702a0fb0eb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c7bc37702a0fb0eb_c0002_m8p8tmok",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fe3899d2ce484d18a58a83276ddd77cf",
+      "attempt_uuid": "f106297902334fbabb7bd99f1837ed2a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_02",
+      "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+      "request_sha256": "fffa8e75d29767b7bb8a4f37b44cca2afd055680fdd14c1a4ba72ae52c0d26ac",
+      "known_usage": {
+        "input_tokens": 14124,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5488,
+        "scope1_v2_cost_units": 28588.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28588.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d6ed6517aed48f8676b27872bab054a71cf0bc443141ac4e8c5e62bc40cfe3bd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "277ecdf1a2b1a19d120cd4fc323fdf303d7c25711dc6a945577a4839159f1777",
+  "mode": "live",
+  "prompt_tokens": 14124,
+  "uncached_prompt_tokens": 5804,
+  "cached_tokens": 8320,
+  "completion_tokens": 5488,
+  "total_tokens": 19612,
+  "proxy_v1_u_025c_1o": 13372,
+  "proxy_v2_u_010c_4o": 28588,
+  "scope1_v2_cost_units": 28588.0,
+  "wall_ms": 122824.95,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 main batch rises and flattens with s_0, while the two high-s_0 queries reveal a decline. This is consistent with the established c_01 turnover law and does not require a separate branch. The negative response at s_0 = 0.02 motivates a baseline offset: a positive gain alone cannot make c_01 negative there. Test transfer first, then fit gain and baseline, adding an input scale only if needed to fit the peak and tail together.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+      "operation": "Unify",
+      "target_node_ids": [
+        "lift_inst_dom_1_19"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test transfer from dom_1, where the shared turnover law already has a validated affine adaptation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After mapping the donor's driver to s_0 and calibrating the transfer, the law should explain both the rise in the main batch and the lower responses in the high-s_0 query rows.",
+          "regime": "Main batch and held-out driver extremes"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 on s_0 with a domain-specific output gain and baseline, keeping the peak at the concept's original input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline as s_0 approaches zero from above.",
+          "regime": "Near-zero s_0"
+        },
+        {
+          "expected_behavior": "The response peaks near s_0 = 1.2, then declines; both high-s_0 query responses are below the last main-batch response.",
+          "regime": "Upper main-batch range and high-s_0 query rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow one additional input-scale parameter to move the peak and rescale the declining tail together without revising c_01 or its earlier callers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One positive input scale accounts for both the flattening at the end of the main batch and the subsequent decline, without a regime boundary.",
+          "regime": "From the upper main-batch range through the high-s_0 query rows"
+        },
+        {
+          "expected_behavior": "Changing s_1 at fixed s_0 does not change the predicted response.",
+          "regime": "Matched s_0 with varying s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fffa8e75d29767b7bb8a4f37b44cca2afd055680fdd14c1a4ba72ae52c0d26ac",
+  "started_at_utc": "2026-12-01T21:52:11.810403+00:00",
+  "ended_at_utc": "2026-12-01T21:54:09.046223+00:00"
+}

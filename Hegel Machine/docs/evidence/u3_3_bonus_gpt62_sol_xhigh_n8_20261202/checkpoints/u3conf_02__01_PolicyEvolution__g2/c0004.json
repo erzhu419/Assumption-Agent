@@ -1,0 +1,234 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "bb6375d2a0404dd189e1e6ac65fcd5bd",
+  "run_id": "f589aa47afcdb607",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "eefbca59f96855e9ef2227d5d271623df8eee6ba60e4ec41928aab1095c79e21",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f589aa47afcdb607_c0004_jlx2scfn",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "bb6375d2a0404dd189e1e6ac65fcd5bd",
+      "attempt_uuid": "e280b2ef133146dc95f24780263e9d94",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_06",
+      "base_theory_sha256": "eefbca59f96855e9ef2227d5d271623df8eee6ba60e4ec41928aab1095c79e21",
+      "request_sha256": "109cada49517dbde2ddd90c53e6341affdac69e29e4e9ec17a5f52becef93d30",
+      "known_usage": {
+        "input_tokens": 17398,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4823,
+        "scope1_v2_cost_units": 29202.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29202.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "387e501eca2d0acacddacf4dcb0a879f4e033b97d6c105f249e1205040eb1d45",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fa34dae7a380e7f380abc834a3564ac07ef50cef60ead209433d12d0c25ccd1c",
+  "mode": "live",
+  "prompt_tokens": 17398,
+  "uncached_prompt_tokens": 9078,
+  "cached_tokens": 8320,
+  "completion_tokens": 4823,
+  "total_tokens": 22221,
+  "proxy_v1_u_025c_1o": 15981,
+  "proxy_v2_u_010c_4o": 29202,
+  "scope1_v2_cost_units": 29202.0,
+  "wall_ms": 119629.9,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor match on the latest dom_0 batch does not explain the full driver range: a plain affine transfer of the saturation cannot reproduce both the early rise and the sustained decline. A single rise-and-decay law covers both regimes, and the near-zero intervention rows support omitting an offset. The three other unresolved domains show monotone curvature over narrower ranges, so the transaction tests the existing saturation operator there with domain-specific scales and offsets, leaving its two validated callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "eefbca59f96855e9ef2227d5d271623df8eee6ba60e4ec41928aab1095c79e21",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0)) * exp(-k2 * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          4.0
+        ],
+        "k2": [
+          0.001,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by a slower exponential decay explains the near-zero response, the peak, and the decline with one smooth law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly and is unchanged by varying f_1 at fixed f_0.",
+          "regime": "f_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks near f_0 = 3, then declines smoothly and continues declining beyond the observed range.",
+          "regime": "Around and beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_saturation_family"
+    },
+    {
+      "base_theory_sha256": "eefbca59f96855e9ef2227d5d271623df8eee6ba60e4ec41928aab1095c79e21",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_01(0, s * r_w) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response is a decreasing saturation in r_w. Fixing the first input of c_01 reuses its saturation shape without introducing dependence on r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing r_w lowers the response with a progressively smaller slope magnitude; changing r_u at fixed r_w does not shift it.",
+          "regime": "Across the observed r_w range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_saturation_family"
+    },
+    {
+      "base_theory_sha256": "eefbca59f96855e9ef2227d5d271623df8eee6ba60e4ec41928aab1095c79e21",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(0, s * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rescaled decreasing saturation in w_p explains the observed curvature without a w_q term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases toward a plateau as w_p increases, with no systematic difference between rows at fixed w_p and varying w_q.",
+          "regime": "At the upper end of the observed w_p range and beyond"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_saturation_family"
+    },
+    {
+      "base_theory_sha256": "eefbca59f96855e9ef2227d5d271623df8eee6ba60e4ec41928aab1095c79e21",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(0, s * n_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five observations support an increasing saturation in n_q; they do not require modulation by n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response keeps rising with diminishing increments as n_q increases, and does not shift systematically when n_p varies at fixed n_q.",
+          "regime": "Repeated observations and extensions of the n_q range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_saturation_family"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "109cada49517dbde2ddd90c53e6341affdac69e29e4e9ec17a5f52becef93d30",
+  "started_at_utc": "2026-12-01T22:03:07.845998+00:00",
+  "ended_at_utc": "2026-12-01T22:05:01.784709+00:00"
+}

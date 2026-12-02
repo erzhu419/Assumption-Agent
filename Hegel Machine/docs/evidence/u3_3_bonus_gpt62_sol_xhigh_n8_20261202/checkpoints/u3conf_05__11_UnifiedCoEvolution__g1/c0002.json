@@ -1,0 +1,140 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a430cb9ef9174b77b39f7d93440403ea",
+  "run_id": "fe89d688469443d4",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "e660eb647b96c10e0663ffb0dd1b6cda8810dab81f466a22f82356d341aecf49",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fe89d688469443d4_c0002_3899yzxi",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a430cb9ef9174b77b39f7d93440403ea",
+      "attempt_uuid": "0808100889c74934ab26cafd770729f6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_02",
+      "base_theory_sha256": "e660eb647b96c10e0663ffb0dd1b6cda8810dab81f466a22f82356d341aecf49",
+      "request_sha256": "ae02d7739f9ae8e35a25d81f59efbe715940afb40551f3e8f5f07c22cd7ecf7c",
+      "known_usage": {
+        "input_tokens": 14191,
+        "cached_input_tokens": 0,
+        "output_tokens": 2931,
+        "scope1_v2_cost_units": 25915.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25915.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "49e1359953702468815a5ea696cfeebaeabdea6c8f4622fbcd83e2a6571a3625",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81a9499e5c137a8c822a3e5e64985e50f359bc3e54fc875fc7b302760556bc72",
+  "mode": "live",
+  "prompt_tokens": 14191,
+  "uncached_prompt_tokens": 14191,
+  "cached_tokens": 0,
+  "completion_tokens": 2931,
+  "total_tokens": 17122,
+  "proxy_v1_u_025c_1o": 17122,
+  "proxy_v2_u_010c_4o": 25915,
+  "scope1_v2_cost_units": 25915.0,
+  "wall_ms": 72969.77,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor has the right shape after sign reversal, but the reported affine transfer error of 0.079 exceeds the 0.07 tolerance. A dom_2-specific input scale lets the trough shift while preserving the validated shared concept. The near-zero query supports an output offset, and both large-driver queries show recovery from the trough.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e660eb647b96c10e0663ffb0dd1b6cda8810dab81f466a22f82356d341aecf49",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the validated dom_0 donor can explain dom_2 through the host's transfer mapping without changing c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is less negative at g_a above 2 than near the upper end of the current batch.",
+          "regime": "Current batch and large-g_a query rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e660eb647b96c10e0663ffb0dd1b6cda8810dab81f466a22f82356d341aecf49",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * g_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with dom_2-specific input scaling and an affine output map. A negative output gain produces the trough, and an offset accounts for the nonzero response near zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to a finite negative baseline rather than zero.",
+          "regime": "g_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response reaches a single minimum near g_a = 1.2\u20131.4, then becomes less negative at both query points above 2.",
+          "regime": "From the upper end of the current batch to the large-g_a queries"
+        },
+        {
+          "expected_behavior": "Changing g_b has no systematic effect.",
+          "regime": "Fixed g_a within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ae02d7739f9ae8e35a25d81f59efbe715940afb40551f3e8f5f07c22cd7ecf7c",
+  "started_at_utc": "2026-12-01T23:32:14.881469+00:00",
+  "ended_at_utc": "2026-12-01T23:33:24.688654+00:00"
+}

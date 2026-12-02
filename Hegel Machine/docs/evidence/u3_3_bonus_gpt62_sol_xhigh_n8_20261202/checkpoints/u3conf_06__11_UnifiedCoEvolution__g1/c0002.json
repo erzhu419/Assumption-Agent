@@ -1,0 +1,221 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "c7e3fc4e632748afb08a7b1d3cad4069",
+  "run_id": "43cfc59727ad60cb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "8b7e30bd188625386ea62461c1230efd8bb80c17d0d3b392c009ed0bd5b86b29",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_43cfc59727ad60cb_c0002_rp_h6ffg",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c7e3fc4e632748afb08a7b1d3cad4069",
+      "attempt_uuid": "3b8c3833fd4e4f5c9312fe206b1286ac",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_02",
+      "base_theory_sha256": "8b7e30bd188625386ea62461c1230efd8bb80c17d0d3b392c009ed0bd5b86b29",
+      "request_sha256": "22e37cfab0f6d7d494384ed701eef76b7c1be54e44f78ae942cddf8dcb5840df",
+      "known_usage": {
+        "input_tokens": 14152,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5957,
+        "scope1_v2_cost_units": 30492.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 30492.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "65047571142fbb6b27dd65686e403d6b06d065afad1ea07e2895e03e81f9e937",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "282c02a9bcaf814177dd43f75fe4dec0425f369c343c4fbf6a510ef18ecf0866",
+  "mode": "live",
+  "prompt_tokens": 14152,
+  "uncached_prompt_tokens": 5832,
+  "cached_tokens": 8320,
+  "completion_tokens": 5957,
+  "total_tokens": 20109,
+  "proxy_v1_u_025c_1o": 13869,
+  "proxy_v2_u_010c_4o": 30492,
+  "scope1_v2_cost_units": 30492.0,
+  "wall_ms": 135857.3,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_2 rises smoothly with m_0 and flattens as m_0 increases, consistent with the saturation shape already validated in dom_0 and dom_1. Its near-zero query rows, including y \u2248 0.442 at m_0 = 0.02, favor an adjustable baseline rather than a transfer forced through the origin. The candidates test direct transfer first, then reuse of c_01 with an explicit baseline, then whether a local law needs independently fitted curvature. None revises the historical callers, and the public rows do not show a clear need for m_1 or a regime split.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8b7e30bd188625386ea62461c1230efd8bb80c17d0d3b392c009ed0bd5b86b29",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the increasing saturation law from dom_0 transfers to dom_2 without revising the donor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After transfer, the donor law must reproduce both the elevated response at m_0 = 0.02 and the flattening near the upper end of the observed range.",
+          "regime": "Low-driver query rows and upper-range observations"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8b7e30bd188625386ea62461c1230efd8bb80c17d0d3b392c009ed0bd5b86b29",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(k1 * m_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with a domain-specific driver scale, response amplitude, and nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As m_0 approaches zero, the response approaches c0 rather than zero.",
+          "regime": "Near-zero m_0"
+        },
+        {
+          "expected_behavior": "The response flattens as m_0 increases, with no systematic dependence on m_1 at fixed m_0.",
+          "regime": "Upper observed m_0 range and variation in m_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8b7e30bd188625386ea62461c1230efd8bb80c17d0d3b392c009ed0bd5b86b29",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * m_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether a single exponential rate and a nonzero baseline suffice for dom_2 without importing the donor's curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in m_0 reduce the remaining gap to the plateau by a constant factor.",
+          "regime": "Across the observed m_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8b7e30bd188625386ea62461c1230efd8bb80c17d0d3b392c009ed0bd5b86b29",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * m_0 - k2 * m_0 ** 2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow dom_2 to fit its own exponent curvature if neither the transferred shape nor a constant-rate exponential is adequate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If k2 is positive, the fractional rate at which the remaining gap closes increases with m_0. If k2 is zero, the law reduces to the single-rate baseline model.",
+          "regime": "Equal driver increments at low and high m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "22e37cfab0f6d7d494384ed701eef76b7c1be54e44f78ae942cddf8dcb5840df",
+  "started_at_utc": "2026-12-01T22:52:01.493649+00:00",
+  "ended_at_utc": "2026-12-01T22:54:10.825963+00:00"
+}

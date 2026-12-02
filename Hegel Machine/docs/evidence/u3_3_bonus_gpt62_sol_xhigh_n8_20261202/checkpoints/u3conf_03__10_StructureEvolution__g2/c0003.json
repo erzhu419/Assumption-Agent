@@ -1,0 +1,185 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "a2bd25428a0046499cc85d1ab1827165",
+  "run_id": "b0d23608d9f0f998",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "26933bc4eba4c487a8a8d7e475dd3c71effeed7589f45df2216ca53e148346e4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b0d23608d9f0f998_c0003_qe6xbikg",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a2bd25428a0046499cc85d1ab1827165",
+      "attempt_uuid": "37ac3b915f2a4eabbff54b733d8e23ac",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_05",
+      "base_theory_sha256": "26933bc4eba4c487a8a8d7e475dd3c71effeed7589f45df2216ca53e148346e4",
+      "request_sha256": "7e2feed89d5a9a23677196eb417e8dc0068a96b568112274e61494115ce4fe1a",
+      "known_usage": {
+        "input_tokens": 17388,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4901,
+        "scope1_v2_cost_units": 29504.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29504.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c20712cda9220ec7a06860f718956e78524b904d8187f60556fd70fc3908870a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c491545d95b594cf97d02945cb73d587d26077829f04ce389203dad79edbf8bb",
+  "mode": "live",
+  "prompt_tokens": 17388,
+  "uncached_prompt_tokens": 9068,
+  "cached_tokens": 8320,
+  "completion_tokens": 4901,
+  "total_tokens": 22289,
+  "proxy_v1_u_025c_1o": 16049,
+  "proxy_v2_u_010c_4o": 29504,
+  "scope1_v2_cost_units": 29504.0,
+  "wall_ms": 121275.33,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_5 rows are consistent with the dom_4 mechanism: s_1 drives the curved response and s_2 changes its gain. Test donor transfer first, then test domain-specific calibration with and without a baseline. The lowest observed s_1 is positive, so the zero-driver limit remains untested. No historical fit warrants revising c_01.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "26933bc4eba4c487a8a8d7e475dd3c71effeed7589f45df2216ca53e148346e4",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_56"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_4 mechanism with s_1 as the response driver and s_2 as the gain modulator, leaving s_0 out.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response changes linearly with s_2, with a slope set by the c_01 response to s_1.",
+          "regime": "Vary s_2 while holding s_1 and s_0 fixed."
+        },
+        {
+          "expected_behavior": "The response is unchanged.",
+          "regime": "Vary s_0 while holding s_1 and s_2 fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "26933bc4eba4c487a8a8d7e475dd3c71effeed7589f45df2216ca53e148346e4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * s_2) * c_01(k1 * s_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with a dom_5 input scale and an affine gain in s_2, testing whether a separate baseline is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every fixed s_2.",
+          "regime": "s_1 approaches zero from above."
+        },
+        {
+          "expected_behavior": "The response is linear in s_2 and independent of s_0.",
+          "regime": "Hold s_1 fixed at a positive value."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "26933bc4eba4c487a8a8d7e475dd3c71effeed7589f45df2216ca53e148346e4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * s_2) * c_01(k1 * s_1)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Keep the dom_4 gain-modulation structure and fit dom_5's baseline, gain, and driver scale independently.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different s_2 values converge to the same fitted baseline.",
+          "regime": "s_1 approaches zero from above."
+        },
+        {
+          "expected_behavior": "Changing s_2 changes the peak height but not the s_1 value at which the peak occurs.",
+          "regime": "Sweep s_1 through the response maximum at several fixed s_2 values with positive gain."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7e2feed89d5a9a23677196eb417e8dc0068a96b568112274e61494115ce4fe1a",
+  "started_at_utc": "2026-12-01T23:28:29.041910+00:00",
+  "ended_at_utc": "2026-12-01T23:30:25.531318+00:00"
+}

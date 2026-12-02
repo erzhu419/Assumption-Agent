@@ -1,0 +1,253 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "17f70b019c0346ab837f51887edb7585",
+  "run_id": "ee024f0f6d051123",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ee024f0f6d051123_c0002_uots6o86",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "17f70b019c0346ab837f51887edb7585",
+      "attempt_uuid": "c011476db7f34c4ea2ea00f4744d2099",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "4f2cb4f6caa15104054a0d02a040867e0383efc1326c6686308e56174a510f23",
+      "known_usage": {
+        "input_tokens": 11215,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5288,
+        "scope1_v2_cost_units": 24879.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24879.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d5241cd021f055da89ec14f9a8ab3f3f605a6e04b48be028e770bb369f824395",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f9d13a4262c4ffcb3e6a86e3c81556a1fbb2d9f97096fc9fbcbba917fbc85bd4",
+  "mode": "live",
+  "prompt_tokens": 11215,
+  "uncached_prompt_tokens": 2895,
+  "cached_tokens": 8320,
+  "completion_tokens": 5288,
+  "total_tokens": 16503,
+  "proxy_v1_u_025c_1o": 10263,
+  "proxy_v2_u_010c_4o": 24879,
+  "scope1_v2_cost_units": 24879.0,
+  "wall_ms": 122777.99,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises with p_0 in the initial batch but is slightly lower at the larger p_0 values in the intervention, suggesting a smooth turnover rather than a sharp boundary. Nearby p_0 values give nearly equal responses despite large changes in p_1. The smallest observed p_0 values are consistent with a zero intercept but do not establish it. All candidates cover both batches with one law; measurements near zero and beyond the peak can distinguish the background and tail behavior.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * p_0 / (1 + k1 * p_0)**5",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A two-parameter rational law explains the initial rise and predicts a smooth decline after a single peak.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly from zero.",
+          "regime": "p_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has a single maximum at p_0 = 1/(4*k1), then falls through the intervention range.",
+          "regime": "Sweep p_0 from 1.2 through 2.3 at fixed p_1"
+        },
+        {
+          "expected_behavior": "Changing p_1 does not systematically shift the response.",
+          "regime": "Vary p_1 at fixed p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * p_0 / (1 + k1 * p_0)**5 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same turnover may sit above a constant background that is not identified by the current near-zero measurements.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 rather than being constrained to zero.",
+          "regime": "Measure at or very near p_0 = 0"
+        },
+        {
+          "expected_behavior": "The response declines toward the same background c0.",
+          "regime": "p_0 well beyond the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * p_0 / (1 + k1 * p_0)**n1",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "n1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          2.0
+        ],
+        "n1": [
+          1.1,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free denominator exponent tests whether the observed curvature requires a different power from five while retaining a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "There is exactly one maximum, at p_0 = 1/((n1 - 1)*k1).",
+          "regime": "Sweep p_0 across the turnover"
+        },
+        {
+          "expected_behavior": "The response decays as a power of p_0 with exponent 1 - n1.",
+          "regime": "k1*p_0 much greater than one"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) * exp(-k2 * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation gives a competing smooth turnover with a faster-decaying tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero and rises with initial slope A*k1.",
+          "regime": "p_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "Once the rise factor saturates, the logarithm of the response approaches a straight line with slope -k2.",
+          "regime": "p_0 far above the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4f2cb4f6caa15104054a0d02a040867e0383efc1326c6686308e56174a510f23",
+  "started_at_utc": "2026-12-01T23:24:39.662794+00:00",
+  "ended_at_utc": "2026-12-01T23:26:36.151307+00:00"
+}

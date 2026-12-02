@@ -1,0 +1,231 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "706c7c2088564b22a164e08de0f4b485",
+  "run_id": "ee024f0f6d051123",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "fc12180b66a37ea3a4539135deea2f043392cda9d1f6f4eca2c77519b7f70640",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ee024f0f6d051123_c0003_dep0eogc",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "706c7c2088564b22a164e08de0f4b485",
+      "attempt_uuid": "cb4e7c95d44143e496cc637ea8fcd6b0",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_01",
+      "base_theory_sha256": "fc12180b66a37ea3a4539135deea2f043392cda9d1f6f4eca2c77519b7f70640",
+      "request_sha256": "24176eeb616361693fc0773e752cc513e714e677f9ed670b5c3950d1c86c32bf",
+      "known_usage": {
+        "input_tokens": 12227,
+        "cached_input_tokens": 8320,
+        "output_tokens": 8671,
+        "scope1_v2_cost_units": 39423.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 39423.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3f9c41ab25af349b758db18f87f1b6491433cf1400dcb49d9978ac273c48e291",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7298d65afcaf7532c3f5364b7b48f4ea6edc8017b04652de033ec7c75f30fc1e",
+  "mode": "live",
+  "prompt_tokens": 12227,
+  "uncached_prompt_tokens": 3907,
+  "cached_tokens": 8320,
+  "completion_tokens": 8671,
+  "total_tokens": 20898,
+  "proxy_v1_u_025c_1o": 14658,
+  "proxy_v2_u_010c_4o": 39423,
+  "scope1_v2_cost_units": 39423.0,
+  "wall_ms": 190412.17,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_1 rises smoothly with k_b and flattens at the upper end of the observed range. Its near-zero response at the first positive k_b, followed by a steep rise, argues against directly transferring dom_0's zero-baseline law. The standalone fit leaves dom_0 untouched. The atomic alternative tests whether the two domains share the same curve after rescaling and a baseline adjustment in dom_1; it preserves the functional form already verified on dom_0. Turnover in dom_1 is a prediction, not an observation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "fc12180b66a37ea3a4539135deea2f043392cda9d1f6f4eca2c77519b7f70640",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * k_b / (1 + k1 * k_b)**5 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fifth-power rational rise with a fitted baseline explains dom_1 using k_b alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline rather than being forced through zero.",
+          "regime": "k_b approaches zero from above"
+        },
+        {
+          "expected_behavior": "The rise continues to flatten, reaches a single maximum at k_b = 1/(4*k1), and then reverses smoothly.",
+          "regime": "k_b extends beyond the observed upper end"
+        },
+        {
+          "expected_behavior": "Changing k_a does not systematically change the response.",
+          "regime": "k_b held fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "fc12180b66a37ea3a4539135deea2f043392cda9d1f6f4eca2c77519b7f70640",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may share a single normalized response curve after domain-specific scaling and baseline adjustment.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting any baseline and rescaling inputs and outputs, both domains follow the same curve, with a maximum at normalized input 1/4.",
+          "regime": "Nonnegative inputs in both domains, including measurements around their predicted maxima"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rational_peak",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0)**5",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rational_peak"
+    },
+    {
+      "base_theory_sha256": "fc12180b66a37ea3a4539135deea2f043392cda9d1f6f4eca2c77519b7f70640",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rational_peak(k1 * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The historical dom_0 law is an exact reparameterization of the shared curve and needs no baseline adjustment.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curve approaches zero at p_0 = 0 and remains on its declining branch across the historical high-p_0 query range.",
+          "regime": "Near-zero p_0 and the historical high-p_0 intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rational_peak"
+    },
+    {
+      "base_theory_sha256": "fc12180b66a37ea3a4539135deea2f043392cda9d1f6f4eca2c77519b7f70640",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rational_peak(k1 * k_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_1 uses the same normalized curve with its own input scale, output scale, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting c0, the response turns over at the same normalized input as dom_0 and declines toward zero at large inputs.",
+          "regime": "k_b extends through and beyond the predicted turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rational_peak"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "24176eeb616361693fc0773e752cc513e714e677f9ed670b5c3950d1c86c32bf",
+  "started_at_utc": "2026-12-01T23:26:36.781826+00:00",
+  "ended_at_utc": "2026-12-01T23:29:37.649096+00:00"
+}

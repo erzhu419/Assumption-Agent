@@ -1,0 +1,199 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "42619b212cb54a8e988353e40c111f0c",
+  "run_id": "0aa8417c7f1e7770",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0aa8417c7f1e7770_c0002_iuzp2swj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "42619b212cb54a8e988353e40c111f0c",
+      "attempt_uuid": "5b2ce5161fe646c0b563cb92ee13fef2",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_04",
+      "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+      "request_sha256": "81a4a3712c66f9113ba9b8c07cdf9424759586ba5a02df254dd333cccaac78f3",
+      "known_usage": {
+        "input_tokens": 16249,
+        "cached_input_tokens": 0,
+        "output_tokens": 7862,
+        "scope1_v2_cost_units": 47697.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 47697.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "acc88f92e45e2e30aae5dac6f1d3501ae26dad44e62bcb47e467dcc9413976cb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d425d66138482089f32213c72326465deed1187ee91dbaff2e2a23d9ce5230e5",
+  "mode": "live",
+  "prompt_tokens": 16249,
+  "uncached_prompt_tokens": 16249,
+  "cached_tokens": 0,
+  "completion_tokens": 7862,
+  "total_tokens": 24111,
+  "proxy_v1_u_025c_1o": 24111,
+  "proxy_v2_u_010c_4o": 47697,
+  "scope1_v2_cost_units": 47697.0,
+  "wall_ms": 176151.88,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Reuse the validated turnover curve without changing its existing callers. The near-zero and extended-range queries in dom_2 support a nonzero baseline and a declining tail, while the five dom_3 points are consistent with a sign reversal. In dom_4, the effect of p_1 grows with p_0 over the rising part of the curve, and the high-p_0 queries test whether that sensitivity weakens on the tail. Group the three transfers so the host can test them against the unresolved batches together.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * p_1) * c_01(k1 * p_0)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, p_0 drives the established turnover curve, while p_1 changes its gain rather than shifting its baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing p_1 lowers the response linearly. The slope is steepest near the p_0 turnover peak and weakens on the high-p_0 tail.",
+          "regime": "Hold p_0 fixed and vary p_1"
+        },
+        {
+          "expected_behavior": "The response approaches the same nonzero baseline for every fixed p_1.",
+          "regime": "p_0 approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "turnover_transfer"
+    },
+    {
+      "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(k1 * s_0)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset and a rescaling of c_01 explain both the rise and the extended-range decline in dom_2 without an s_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts below zero, rises to a single maximum, then declines at the extended-range s_0 values.",
+          "regime": "Sweep s_0 from near zero through the extended range"
+        },
+        {
+          "expected_behavior": "There is no systematic response change.",
+          "regime": "Hold s_0 fixed and vary s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "turnover_transfer"
+    },
+    {
+      "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c0 + A * c_01(k1 * m_1)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The sparse dom_3 observations are consistent with a sign-reversed, offset copy of c_01 driven by m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches one minimum and then becomes less negative as m_1 increases further.",
+          "regime": "Sweep m_1 through and beyond the observed trough"
+        },
+        {
+          "expected_behavior": "There is no systematic response change.",
+          "regime": "Hold m_1 fixed and vary m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "turnover_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "81a4a3712c66f9113ba9b8c07cdf9424759586ba5a02df254dd333cccaac78f3",
+  "started_at_utc": "2026-12-01T21:56:04.767503+00:00",
+  "ended_at_utc": "2026-12-01T21:58:53.826960+00:00"
+}

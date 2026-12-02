@@ -1,0 +1,249 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "8da17395570f4faaa6902c04feb2ed3a",
+  "run_id": "78f53938d2189021",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "6bc02b3ac102934a74ac4f835835b6271f1cda05216385a4e1320212a837f552",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_78f53938d2189021_c0003_7ssbhfo7",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8da17395570f4faaa6902c04feb2ed3a",
+      "attempt_uuid": "92d948adaebb4016bdd75bed17d21e95",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_01",
+      "base_theory_sha256": "6bc02b3ac102934a74ac4f835835b6271f1cda05216385a4e1320212a837f552",
+      "request_sha256": "a1a0978401f897910c75f736d61b79a3805e85f5c797d18e26e0c991c37019e3",
+      "known_usage": {
+        "input_tokens": 12255,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6709,
+        "scope1_v2_cost_units": 31603.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31603.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a14f3ce74b24cb0df390e8d2694402d194c52d7f09dcb3700614d30a3a788953",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3d50ef1f798fae071ea729e23dcb32debc4ebffea59d244490db1c5382404eec",
+  "mode": "live",
+  "prompt_tokens": 12255,
+  "uncached_prompt_tokens": 3935,
+  "cached_tokens": 8320,
+  "completion_tokens": 6709,
+  "total_tokens": 18964,
+  "proxy_v1_u_025c_1o": 12724,
+  "proxy_v2_u_010c_4o": 31603,
+  "scope1_v2_cost_units": 31603.0,
+  "wall_ms": 149744.85,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_1 rises smoothly with w_q, starts near zero at a positive driver value, and flattens at the upper end. Dom_0 already shows a rise and a verified decline. Their responses differ at comparable raw driver values, so direct pooling is not supported. The independent candidate leaves dom_0 unchanged; the atomic candidate tests whether a shifted and rescaled driver lets both domains share one kernel without losing the historical fit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6bc02b3ac102934a74ac4f835835b6271f1cda05216385a4e1320212a837f552",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * (w_q - h))) * exp(-k2 * w_q)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "h"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.15,
+          3.0
+        ],
+        "k2": [
+          0.03,
+          1.2
+        ],
+        "h": [
+          -0.2,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A shifted rise followed by attenuation explains the dom_1 response using w_q alone, without forcing the response to vanish at the raw origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response crosses zero near the low end of the sampled range and rises just above that crossing.",
+          "regime": "w_q near the fitted onset h"
+        },
+        {
+          "expected_behavior": "The rise flattens, reaches a single maximum, and then decays toward zero.",
+          "regime": "w_q extended above its observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6bc02b3ac102934a74ac4f835835b6271f1cda05216385a4e1320212a837f552",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single rise-and-attenuation kernel may describe both domains once their driver coordinates and amplitudes are calibrated separately.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After calibration, both domains trace the same curve, with the same peak location in the normalized input coordinate.",
+          "regime": "Overlapping calibrated driver ranges"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-k1 * __a0)) * exp(-k2 * __a0)",
+        "parameter_names": [
+          "k1",
+          "k2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.15,
+            3.0
+          ],
+          "k2": [
+            0.03,
+            1.2
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "6bc02b3ac102934a74ac4f835835b6271f1cda05216385a4e1320212a837f552",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_0 supplies the reference driver coordinate for the shared kernel and retains its own response amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The jointly fitted kernel preserves the initial rise and the decline seen in the high-r_u intervention batch within their original tolerances.",
+          "regime": "Both historical dom_0 batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "6bc02b3ac102934a74ac4f835835b6271f1cda05216385a4e1320212a837f552",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "B * c_rise_decay(s * (w_q - h))",
+      "linear_parameters": [
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "h"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.4,
+          2.5
+        ],
+        "h": [
+          -0.2,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_1 reuses the shared rates after a domain-specific shift and rescaling of w_q and a separate amplitude calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The calibrated kernel reproduces the near-zero onset and upper-range flattening without a systematic residual trend in w_p.",
+          "regime": "Observed w_q range with variation in w_p"
+        },
+        {
+          "expected_behavior": "The response turns over at the same calibrated driver value as dom_0 and subsequently declines.",
+          "regime": "w_q extended beyond the sampled range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a1a0978401f897910c75f736d61b79a3805e85f5c797d18e26e0c991c37019e3",
+  "started_at_utc": "2026-12-01T23:33:41.186161+00:00",
+  "ended_at_utc": "2026-12-01T23:36:04.563243+00:00"
+}

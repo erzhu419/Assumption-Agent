@@ -1,0 +1,214 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "dfb53100dfe841caa88e5d35b6ae94f1",
+  "run_id": "ce007aafc7a40346",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "dc63c9429266d0d8a1ef822085623bdef1b003f9ddfed7e698eee193c3493502",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ce007aafc7a40346_c0003_2oicfqsg",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dfb53100dfe841caa88e5d35b6ae94f1",
+      "attempt_uuid": "28e17244567d4fe1ae2235ae9457c13b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_05",
+      "base_theory_sha256": "dc63c9429266d0d8a1ef822085623bdef1b003f9ddfed7e698eee193c3493502",
+      "request_sha256": "a99be8a72b2a183d044b9b06fa80841967c90fd100b814796492445a4fed4bf4",
+      "known_usage": {
+        "input_tokens": 17080,
+        "cached_input_tokens": 8320,
+        "output_tokens": 12449,
+        "scope1_v2_cost_units": 59388.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 59388.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9f29430e85fd63efb0bf48ac0e80d2ebc0fedd30e021dabc03e34f9f9400c9fa",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bc26cb60f2174f396b0d0f3f545b94eef6b7e869a7b50417fce5813ba1431197",
+  "mode": "live",
+  "prompt_tokens": 17080,
+  "uncached_prompt_tokens": 8760,
+  "cached_tokens": 8320,
+  "completion_tokens": 12449,
+  "total_tokens": 29529,
+  "proxy_v1_u_025c_1o": 23289,
+  "proxy_v2_u_010c_4o": 59388,
+  "scope1_v2_cost_units": 59388.0,
+  "wall_ms": 459368.88,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The validated donors saturate in one driver, but a one-driver transfer misses the response reversals in dom_5 as k_c changes. In dom_4, q_n tracks substantial response differences at nearby q_m values, while the near-zero-q_m query stays low even at high q_n. Both patterns support amplitude modulation rather than an additive moderator effect. The atomic proposal reuses c_01 without revising its validated callers and tests the same mechanism against dom_5 and both unresolved dom_4 batches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "dc63c9429266d0d8a1ef822085623bdef1b003f9ddfed7e698eee193c3493502",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A second input scales the amplitude of the established saturation kernel without changing its baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response difference between two moderator levels vanishes as the primary input approaches zero and approaches a constant as the primary input saturates.",
+          "regime": "Sweep the nonnegative primary input at two fixed moderator levels."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_modulated_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "c_01(__a0) * (1 + __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_saturation_transfer"
+    },
+    {
+      "base_theory_sha256": "dc63c9429266d0d8a1ef822085623bdef1b003f9ddfed7e698eee193c3493502",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * c_modulated_saturation(s * k_b, t * k_c) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "t"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          1000.0
+        ],
+        "s": [
+          0.15,
+          4.0
+        ],
+        "t": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "k_b drives saturation, k_c scales its amplitude, and the six observations do not require k_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises toward a plateau. Larger k_c raises the plateau but leaves the fitted zero-k_b baseline unchanged.",
+          "regime": "Sweep k_b at fixed k_c and repeat at a higher k_c."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_saturation_transfer"
+    },
+    {
+      "base_theory_sha256": "dc63c9429266d0d8a1ef822085623bdef1b003f9ddfed7e698eee193c3493502",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "A * c_modulated_saturation(s * q_m + h * q_m ** 2, t * q_n) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "h",
+        "t"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          1000.0
+        ],
+        "s": [
+          0.15,
+          4.0
+        ],
+        "h": [
+          0.0,
+          1.0
+        ],
+        "t": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same amplitude modulation accounts for both dom_4 batches. A domain-specific quadratic input term allows the saturation rate to vary over the wider q_m range and can fit to zero if unnecessary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing q_n has little effect near q_m = 0 and produces a larger, approximately linear response change at high q_m.",
+          "regime": "Vary q_n at matched low and high q_m values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_saturation_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a99be8a72b2a183d044b9b06fa80841967c90fd100b814796492445a4fed4bf4",
+  "started_at_utc": "2026-12-02T00:04:53.971989+00:00",
+  "ended_at_utc": "2026-12-02T00:12:09.895206+00:00"
+}

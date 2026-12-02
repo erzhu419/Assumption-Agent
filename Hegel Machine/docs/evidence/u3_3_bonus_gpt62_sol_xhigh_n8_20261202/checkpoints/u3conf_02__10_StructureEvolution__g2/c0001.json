@@ -1,0 +1,288 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "4235721adc66404bae135cfd9a0bac52",
+  "run_id": "ce007aafc7a40346",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "dc63c9429266d0d8a1ef822085623bdef1b003f9ddfed7e698eee193c3493502",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ce007aafc7a40346_c0001_zow2o4yz",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4235721adc66404bae135cfd9a0bac52",
+      "attempt_uuid": "3437f180ad704ed8a29bc339eacf0d90",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_04",
+      "base_theory_sha256": "dc63c9429266d0d8a1ef822085623bdef1b003f9ddfed7e698eee193c3493502",
+      "request_sha256": "17946a4f18cad76d60745557030d7260cf794f81f9c84d295447ae2821ce28f1",
+      "known_usage": {
+        "input_tokens": 16335,
+        "cached_input_tokens": 8320,
+        "output_tokens": 10917,
+        "scope1_v2_cost_units": 52515.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 52515.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fb0687f608870f57854b402f452ae30beb34aa728aa0fd0f511cc04bbf1e866f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "06cde3e8e3050e961595289ab34b3d1dbfa78d4d2434f0b9d0068cdf6ab18254",
+  "mode": "live",
+  "prompt_tokens": 16335,
+  "uncached_prompt_tokens": 8015,
+  "cached_tokens": 8320,
+  "completion_tokens": 10917,
+  "total_tokens": 27252,
+  "proxy_v1_u_025c_1o": 21012,
+  "proxy_v2_u_010c_4o": 52515,
+  "scope1_v2_cost_units": 52515.0,
+  "wall_ms": 251410.65,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At comparable q_n, the response rises with q_m and flattens. At comparable q_m, higher q_n raises the response, with larger differences later in the q_m range. This favors a saturating response whose amplitude depends on q_n, not a direct transfer of any one-driver node. The leading candidate reuses c_01 with domain-local adaptations and leaves all historical callers unchanged. The alternatives test whether the inherited curvature is needed and whether q_n also has a direct effect.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "dc63c9429266d0d8a1ef822085623bdef1b003f9ddfed7e698eee193c3493502",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * q_n) * c_01(s * q_m)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          500.0
+        ],
+        "B": [
+          0.0,
+          500.0
+        ],
+        "s": [
+          0.4,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established saturation concept applies to q_m, with q_n modulating its amplitude rather than driving a separate response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different q_n values converge to the same intercept.",
+          "regime": "q_m approaches zero at fixed q_n"
+        },
+        {
+          "expected_behavior": "The response is affine in q_n, with a steeper slope at larger q_m.",
+          "regime": "q_n sweeps at several fixed positive q_m values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "dc63c9429266d0d8a1ef822085623bdef1b003f9ddfed7e698eee193c3493502",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * q_n) * (1 - exp(-k1 * q_m))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          30.0
+        ],
+        "B": [
+          0.0,
+          30.0
+        ],
+        "k1": [
+          0.3,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single-rate exponential may explain the modulated saturation without the quadratic exponent inherited from c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The gap to the plateau decays at a constant fractional rate in q_m, with the same rate for every q_n.",
+          "regime": "q_m sweeps at fixed q_n within its observed range"
+        },
+        {
+          "expected_behavior": "The effect of q_n vanishes at q_m equal to zero.",
+          "regime": "q_m approaches zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "dc63c9429266d0d8a1ef822085623bdef1b003f9ddfed7e698eee193c3493502",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + D * q_n + (A + B * q_n) * c_01(s * q_m)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          500.0
+        ],
+        "B": [
+          0.0,
+          500.0
+        ],
+        "D": [
+          -5.0,
+          5.0
+        ],
+        "s": [
+          0.4,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "q_n may have a direct effect in addition to modulating the established saturation response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the direct effect is real, the slope with respect to q_n remains nonzero as q_m approaches zero.",
+          "regime": "q_n sweeps near q_m equal to zero"
+        },
+        {
+          "expected_behavior": "At each fixed q_m the response remains affine in q_n, and the difference between slopes at two q_m values follows the difference in their saturation responses.",
+          "regime": "q_n sweeps at matched low and high q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "dc63c9429266d0d8a1ef822085623bdef1b003f9ddfed7e698eee193c3493502",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * q_n) * (1 - exp(-k1 * q_m - k2 * q_m ** 2))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          30.0
+        ],
+        "B": [
+          0.0,
+          30.0
+        ],
+        "k1": [
+          0.3,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The modulation is multiplicative, but dom_4 may require its own saturation curvature rather than a rescaling of c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The negative log of the fractional gap to the plateau follows the same quadratic in q_m at every q_n.",
+          "regime": "q_m sweeps at several fixed q_n values"
+        },
+        {
+          "expected_behavior": "The initial slope depends on q_n, but the intercept does not.",
+          "regime": "q_m approaches zero at fixed q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "17946a4f18cad76d60745557030d7260cf794f81f9c84d295447ae2821ce28f1",
+  "started_at_utc": "2026-12-01T23:56:37.916443+00:00",
+  "ended_at_utc": "2026-12-02T00:00:36.100842+00:00"
+}

@@ -1,0 +1,225 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "f302e080508c4ae3b12697df66c2ff5c",
+  "run_id": "c3091056693b7f7a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "1b21e28180feef760aa13092813bc987c73cf3a11a37484257d6fe0a1a34a720",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c3091056693b7f7a_c0002_29nnl4_a",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f302e080508c4ae3b12697df66c2ff5c",
+      "attempt_uuid": "2adab78f836a4d61bb52dc1c4400d716",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_08",
+      "base_theory_sha256": "1b21e28180feef760aa13092813bc987c73cf3a11a37484257d6fe0a1a34a720",
+      "request_sha256": "f35a0b3e95f8f9d07cf8fe24866aa40e4c3790ee0ffe7d0f35702158114b9df6",
+      "known_usage": {
+        "input_tokens": 18164,
+        "cached_input_tokens": 8320,
+        "output_tokens": 8070,
+        "scope1_v2_cost_units": 42956.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 42956.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ecc8ab945be09f6255e1315435a737dc6706fd1fb8cf979736cc79cd36dd46c8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_06__00_Frozen__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "729714c5d297a90af28921ce820b23f22aa100c3978c20560f49c826d36402f4",
+  "mode": "live",
+  "prompt_tokens": 18164,
+  "uncached_prompt_tokens": 9844,
+  "cached_tokens": 8320,
+  "completion_tokens": 8070,
+  "total_tokens": 26234,
+  "proxy_v1_u_025c_1o": 19994,
+  "proxy_v2_u_010c_4o": 42956,
+  "scope1_v2_cost_units": 42956.0,
+  "wall_ms": 176403.41,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The five dom_7 rows are nearly proportional to u_x despite substantial variation in u_y. The suggested dom_6 transfer has a reported RMSE of 0.06399, above the 0.06 tolerance, and its displayed role map puts u_y first. The stronger transfer clue is that dom_0 and dom_7 have similar responses where their small-driver ranges overlap. The atomic alternative tests whether they share a saturating rise while allowing dom_0's extended sweep to identify a decay term. It leaves the validated dom_6 node unchanged and does not assume that the remaining unresolved domains follow the same law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "1b21e28180feef760aa13092813bc987c73cf3a11a37484257d6fe0a1a34a720",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * u_x",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Over the observed range in dom_7, a zero-intercept proportional law explains the response without using u_y.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing u_y at fixed u_x leaves the predicted response unchanged.",
+          "regime": "Fixed u_x within the observed range"
+        },
+        {
+          "expected_behavior": "The response approaches zero in proportion to u_x.",
+          "regime": "u_x approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "1b21e28180feef760aa13092813bc987c73cf3a11a37484257d6fe0a1a34a720",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by a slower exponential decay can describe both an initially proportional response and a smooth turnover. Setting the decay exposure to zero gives an undamped limiting case.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero, reaches one maximum, and then declines toward zero.",
+          "regime": "Both exposures increase proportionally with the same nonnegative driver at positive rates"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_damped_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "rise_and_decay_transfer"
+    },
+    {
+      "base_theory_sha256": "1b21e28180feef760aa13092813bc987c73cf3a11a37484257d6fe0a1a34a720",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_damped_rise(k1 * q_m, k2 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, one smooth law in q_m accounts for the early rise and the extended-range decline. It does not require an offset or a q_n term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response passes through a broad maximum near the start of the extended sweep and then declines without a regime boundary.",
+          "regime": "q_m is swept from the original range into the extended range"
+        },
+        {
+          "expected_behavior": "Changing q_n at fixed q_m does not systematically shift the response.",
+          "regime": "Matched q_m values under changes to q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_and_decay_transfer"
+    },
+    {
+      "base_theory_sha256": "1b21e28180feef760aa13092813bc987c73cf3a11a37484257d6fe0a1a34a720",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * c_damped_rise(u_x, 0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_7, the undamped limit of the shared rise operator is nearly proportional over the observed window. This batch does not identify a decay rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response bends below the extrapolated near-origin tangent as u_x increases, rather than maintaining the same slope.",
+          "regime": "A wider positive u_x sweep at fixed u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rise_and_decay_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f35a0b3e95f8f9d07cf8fe24866aa40e4c3790ee0ffe7d0f35702158114b9df6",
+  "started_at_utc": "2026-12-01T23:51:46.547584+00:00",
+  "ended_at_utc": "2026-12-01T23:54:33.170464+00:00"
+}

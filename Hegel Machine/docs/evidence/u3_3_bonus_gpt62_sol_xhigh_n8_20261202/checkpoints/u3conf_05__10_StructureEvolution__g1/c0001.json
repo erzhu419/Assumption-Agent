@@ -1,0 +1,189 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "010e28c1c33d4de2ab7d2ceeb7c6d95c",
+  "run_id": "6aca7e376d14d5c7",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "eeda833a438bc27ef35d2d10e82c12efcb171773f57dc14808270c810abe795d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6aca7e376d14d5c7_c0001_0xcn7jcm",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "010e28c1c33d4de2ab7d2ceeb7c6d95c",
+      "attempt_uuid": "db92490981054621a07d5a45560a2931",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_02",
+      "base_theory_sha256": "eeda833a438bc27ef35d2d10e82c12efcb171773f57dc14808270c810abe795d",
+      "request_sha256": "324a46135dea9fa5df7ddb905531511e985b70af07127aad4120938a702af065",
+      "known_usage": {
+        "input_tokens": 13861,
+        "cached_input_tokens": 0,
+        "output_tokens": 3558,
+        "scope1_v2_cost_units": 28093.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28093.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "26871cfc51e582f5a7441fb1a255b0e3e4821b5c147463e25f32e65d6b992371",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81a9499e5c137a8c822a3e5e64985e50f359bc3e54fc875fc7b302760556bc72",
+  "mode": "live",
+  "prompt_tokens": 13861,
+  "uncached_prompt_tokens": 13861,
+  "cached_tokens": 0,
+  "completion_tokens": 3558,
+  "total_tokens": 17419,
+  "proxy_v1_u_025c_1o": 17419,
+  "proxy_v2_u_010c_4o": 28093,
+  "scope1_v2_cost_units": 28093.0,
+  "wall_ms": 91240.57,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response falls smoothly with g_a and nearly flattens at the upper end, despite both positive and negative variation in g_b. This is consistent with the rising limb of c_01 under a sign reversal, with an input rescaling to move the turnover and an offset to account for the nonzero near-origin response. The reported donor transfer misses tolerance, so the portfolio tests input adaptation before freeing the exponent. Neither specialization modifies the validated historical callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "eeda833a438bc27ef35d2d10e82c12efcb171773f57dc14808270c810abe795d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test the existing dom_0 donor as the simplest transfer baseline. Its reported affine-transfer error exceeds the dom_2 tolerance, so direct transfer is not yet supported.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A donor transfer that needs no additional input adaptation must bring the dom_2 RMSE to 0.07 or less.",
+          "regime": "Observed dom_2 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "eeda833a438bc27ef35d2d10e82c12efcb171773f57dc14808270c810abe795d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 - A * c_01(s * g_a)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with a dom_2 input scale and an affine output adaptation. The input scale moves the donor's peak, and the sign reversal turns it into a minimum without changing either historical caller.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite intercept as g_a approaches zero and initially decreases approximately linearly.",
+          "regime": "Small positive g_a"
+        },
+        {
+          "expected_behavior": "The response reaches a single smooth minimum and then rises toward the intercept from below.",
+          "regime": "An upward sweep beyond the fitted turnover"
+        },
+        {
+          "expected_behavior": "Changing g_b at fixed g_a does not change the predicted response.",
+          "regime": "Matched g_a with varied g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "eeda833a438bc27ef35d2d10e82c12efcb171773f57dc14808270c810abe795d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 - A * g_a / (1 + k1 * g_a) ** k2",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          0.8
+        ],
+        "k2": [
+          2.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fit a domain-specific exponent as a fallback if input and output adaptation of c_01 leaves systematic curvature error.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A distinct exponent should improve predictions around and beyond the minimum, not merely reduce residuals on the current batch.",
+          "regime": "Held-out g_a values bracketing the turnover"
+        },
+        {
+          "expected_behavior": "The distance below the intercept decreases as a power of g_a with exponent 1 - k2.",
+          "regime": "Positive g_a well beyond the fitted minimum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "324a46135dea9fa5df7ddb905531511e985b70af07127aad4120938a702af065",
+  "started_at_utc": "2026-12-01T21:51:02.164887+00:00",
+  "ended_at_utc": "2026-12-01T21:52:29.209799+00:00"
+}

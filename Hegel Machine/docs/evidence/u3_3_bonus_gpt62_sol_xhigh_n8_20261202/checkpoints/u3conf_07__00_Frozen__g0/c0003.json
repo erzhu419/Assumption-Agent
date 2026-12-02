@@ -1,0 +1,236 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "8196398266ef4c3ebfaaafb99a0b3f08",
+  "run_id": "55cf67c23786a000",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "a5a97c87a4c05b48949ab22d4f3ef9b8ebfbaa2f779739a992f1332a1cc93927",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_55cf67c23786a000_c0003_b2ci7bwl",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8196398266ef4c3ebfaaafb99a0b3f08",
+      "attempt_uuid": "5c892c87eb684c7d940c7f2835ccfa44",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_01",
+      "base_theory_sha256": "a5a97c87a4c05b48949ab22d4f3ef9b8ebfbaa2f779739a992f1332a1cc93927",
+      "request_sha256": "9613713f5a75cd4e6cdc79e2131f752cd0d1f0cb334a8b2427966054dd8276ac",
+      "known_usage": {
+        "input_tokens": 12250,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6920,
+        "scope1_v2_cost_units": 32442.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32442.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "28c89993404e4fcd2105ffc132d5ec152f1300b6f620a63d69589bf7f6a80d5b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_07__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3d50ef1f798fae071ea729e23dcb32debc4ebffea59d244490db1c5382404eec",
+  "mode": "live",
+  "prompt_tokens": 12250,
+  "uncached_prompt_tokens": 3930,
+  "cached_tokens": 8320,
+  "completion_tokens": 6920,
+  "total_tokens": 19170,
+  "proxy_v1_u_025c_1o": 12930,
+  "proxy_v2_u_010c_4o": 32442,
+  "scope1_v2_cost_units": 32442.0,
+  "wall_ms": 152731.57,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises smoothly with decreasing slope as w_q increases. At the low end, y/w_q rises sharply, whereas the unshifted dom_0 law requires that ratio to decrease even after positive rescaling. Both candidates therefore fit a dom_1 baseline. The independent candidate leaves dom_0 intact; the atomic alternative tests whether the power-law shape that fits both dom_0 batches also explains dom_1. A sweep beyond the dom_1 peak would distinguish the proposed tails.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a5a97c87a4c05b48949ab22d4f3ef9b8ebfbaa2f779739a992f1332a1cc93927",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * w_q * exp(-k1 * w_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential turnover with a fitted baseline explains the rising limb in dom_1 without changing dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0.",
+          "regime": "w_q approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks at w_q = 1/k1, then decays exponentially toward c0.",
+          "regime": "A sweep of w_q above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a5a97c87a4c05b48949ab22d4f3ef9b8ebfbaa2f779739a992f1332a1cc93927",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single power-law turnover kernel may govern both domains after calibrating their input and output scales and allowing a baseline in dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After baseline subtraction and rescaling, the two responses follow the same curve and share a tail exponent of 1 - p.",
+          "regime": "Both domains sampled through and beyond their peaks"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_power_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + k1 * __a0)**p",
+        "parameter_names": [
+          "k1",
+          "p"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.06,
+            0.3
+          ],
+          "p": [
+            3.0,
+            13.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "a5a97c87a4c05b48949ab22d4f3ef9b8ebfbaa2f779739a992f1332a1cc93927",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_power_turnover(r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use dom_0 as the reference input scale while retaining the same power-law form for both historical batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The shared kernel reproduces the declining responses in the active query without adding an offset or an r_w term.",
+          "regime": "Historical query at r_u between 2.20 and 2.28"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "a5a97c87a4c05b48949ab22d4f3ef9b8ebfbaa2f779739a992f1332a1cc93927",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_power_turnover(s * w_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.65,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared turnover explains dom_1 with a domain-specific baseline, amplitude, and input scale, without a w_p term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks at w_q = 1/(s * k1 * (p - 1)), then approaches c0 with an algebraic rather than exponential tail.",
+          "regime": "A sweep of w_q extending beyond the fitted peak"
+        },
+        {
+          "expected_behavior": "There is no systematic response change as w_p varies.",
+          "regime": "Fixed w_q with varied w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9613713f5a75cd4e6cdc79e2131f752cd0d1f0cb334a8b2427966054dd8276ac",
+  "started_at_utc": "2026-12-01T22:50:37.256464+00:00",
+  "ended_at_utc": "2026-12-01T22:53:03.424233+00:00"
+}

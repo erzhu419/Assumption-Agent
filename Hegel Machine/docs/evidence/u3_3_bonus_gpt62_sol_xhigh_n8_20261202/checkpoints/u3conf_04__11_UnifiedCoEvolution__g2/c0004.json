@@ -1,0 +1,268 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "c828bb4e542f4691be58f97b51e185a9",
+  "run_id": "82674deca8f3aaa3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "69a88138ffe540ecf3a016e65072843caa85c1c870544910ddc46cd97b1da315",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_82674deca8f3aaa3_c0004_d9u5dfm4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "c828bb4e542f4691be58f97b51e185a9",
+      "attempt_uuid": "7816f5924f2f4431936d8edc11d6de5e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_06",
+      "base_theory_sha256": "69a88138ffe540ecf3a016e65072843caa85c1c870544910ddc46cd97b1da315",
+      "request_sha256": "6415c1db372a5aef2738b6bc64740c1a94bb61d6145edeb8095ceec01d3086f5",
+      "known_usage": {
+        "input_tokens": 19465,
+        "cached_input_tokens": 8320,
+        "output_tokens": 10075,
+        "scope1_v2_cost_units": 52277.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 52277.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a0b7a2a9648b12a08b4c38ff458f3b8da11b8e1378229c93372189e1fedbeab4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_04__11_UnifiedCoEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "655cecaa973b7d1a20f255387019685fb5277be7c5de735008820a2dbe073840",
+  "mode": "live",
+  "prompt_tokens": 19465,
+  "uncached_prompt_tokens": 11145,
+  "cached_tokens": 8320,
+  "completion_tokens": 10075,
+  "total_tokens": 29540,
+  "proxy_v1_u_025c_1o": 23300,
+  "proxy_v2_u_010c_4o": 52277,
+  "scope1_v2_cost_units": 52277.0,
+  "wall_ms": 221105.37,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new dom_0 measurements show a smooth maximum followed by a decline that is consistently shallower than c_01 predicts. The high-input query points extend that trend, while the earliest observations support retaining a near-zero baseline. The candidates first test a correction that preserves the established low-input curve, then test whether one power-law denominator can explain the full range. The shared revision is a separate transfer hypothesis: the other callers have not yet sampled the declining regime, so their historical fits must be reverified rather than taken as evidence for the revised tail.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "69a88138ffe540ecf3a016e65072843caa85c1c870544910ddc46cd97b1da315",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(v_a) + A * v_a ** 3 / (k1 + v_a ** 3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          1.0,
+          2000.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The existing c_01 curve captures the low-input response in dom_0. A smooth, saturating correction accounts for the growing shortfall at higher v_a without changing other domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The correction vanishes cubically, preserving the near-zero slope of c_01.",
+          "regime": "v_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response declines more slowly than c_01 across the observed high-input range. Far beyond that range, the downturn tends toward the fitted positive correction amplitude.",
+          "regime": "High v_a and extrapolation beyond the active-query points"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "69a88138ffe540ecf3a016e65072843caa85c1c870544910ddc46cd97b1da315",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * v_a / (1 + k1 * v_a + k2 * v_a ** (5 / 3))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          2.0
+        ],
+        "k2": [
+          0.001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single zero-baseline law with a five-thirds denominator term can explain both the early rise and the slower decline without adding a separate high-input response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately linear near zero and has a single smooth maximum at intermediate v_a.",
+          "regime": "From low v_a through the observed turnover"
+        },
+        {
+          "expected_behavior": "The response ultimately decays toward zero as v_a raised to the power minus two-thirds, rather than leveling off.",
+          "regime": "v_a well beyond the active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "69a88138ffe540ecf3a016e65072843caa85c1c870544910ddc46cd97b1da315",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * v_a / (1 + k1 * v_a + k2 * v_a ** k3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          2.0
+        ],
+        "k2": [
+          0.001,
+          1.0
+        ],
+        "k3": [
+          1.25,
+          2.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The quadratic denominator was a low-range approximation. A fitted exponent lets the dom_0 history determine the decay rate while retaining the same one-driver, zero-baseline law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted exponent is below two, and the same curve accounts for both the early rise and the high-input query values.",
+          "regime": "Joint fit across all dom_0 batches"
+        },
+        {
+          "expected_behavior": "At fixed v_a, changing v_b does not systematically change the response.",
+          "regime": "Matched-v_a tests across the observed v_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "69a88138ffe540ecf3a016e65072843caa85c1c870544910ddc46cd97b1da315",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The slower decline may belong to the shared c_01 mechanism rather than to dom_0 alone. Revise the exponent without changing the concept signature or rewriting its callers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One revised concept fits the dom_0 turnover and tail while keeping every existing direct caller and the downstream c_02 caller within historical tolerance.",
+          "regime": "Joint verification across all dependent domains"
+        },
+        {
+          "expected_behavior": "After the existing input and output adaptations, other domains exhibit the same normalized turnover and slower decay.",
+          "regime": "New measurements extending narrower-range callers past their adapted peak"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_01",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 * __a0 / (1 + p1 * __a0 + p2 * __a0 ** p3)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2",
+          "p3"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p0": [
+            0.1,
+            10.0
+          ],
+          "p1": [
+            0.0,
+            2.0
+          ],
+          "p2": [
+            0.001,
+            1.0
+          ],
+          "p3": [
+            1.25,
+            2.3
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6415c1db372a5aef2738b6bc64740c1a94bb61d6145edeb8095ceec01d3086f5",
+  "started_at_utc": "2026-12-02T00:07:49.045221+00:00",
+  "ended_at_utc": "2026-12-02T00:11:20.082461+00:00"
+}

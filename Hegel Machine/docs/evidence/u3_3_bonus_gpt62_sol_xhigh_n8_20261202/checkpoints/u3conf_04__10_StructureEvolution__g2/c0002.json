@@ -1,0 +1,140 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "9497fe1080734ae886bc19bb0c6a3b89",
+  "run_id": "93a27202d819f13a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "107e5e8962359be0c5b498a740a8decc0ec95a0fc1a668fa3f3fcd25e2dd2781",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_93a27202d819f13a_c0002_1nyl9pzb",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9497fe1080734ae886bc19bb0c6a3b89",
+      "attempt_uuid": "10a622bdcab848658a4ada3d2a2aaf44",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_05",
+      "base_theory_sha256": "107e5e8962359be0c5b498a740a8decc0ec95a0fc1a668fa3f3fcd25e2dd2781",
+      "request_sha256": "4f60c7f6d1b7bfc0e507f79b3daa9f12ce7b8a753aadf686e3b0b301bc4f8c45",
+      "known_usage": {
+        "input_tokens": 17536,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3866,
+        "scope1_v2_cost_units": 25512.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25512.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "84ff03724a212b7f112d9bcd57ba606e6ff81eeecf390a8be7c4bc559ba40c5f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2c7423354d2f1012260e2cfc6ad28d2450dca0aeb424126c0031c64f35323f06",
+  "mode": "live",
+  "prompt_tokens": 17536,
+  "uncached_prompt_tokens": 9216,
+  "cached_tokens": 8320,
+  "completion_tokens": 3866,
+  "total_tokens": 21402,
+  "proxy_v1_u_025c_1o": 15162,
+  "proxy_v2_u_010c_4o": 25512,
+  "scope1_v2_cost_units": 25512.0,
+  "wall_ms": 93753.5,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 transfer is the simplest candidate, and its reported RMSE of 0.094159 is just below the dom_5 tolerance of 0.095. The small margin makes independent calibration worth testing as a fallback. The low-w_q response is consistent with a zero baseline, so the fallback adds neither an offset nor a w_p term. Neither candidate requires revising c_01 or assuming the unverified historical role-permutation links are valid.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "107e5e8962359be0c5b498a740a8decc0ec95a0fc1a668fa3f3fcd25e2dd2781",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_28"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 mechanism transfers to dom_5 with w_q as the saturation driver and w_r as the gain modulator; w_p is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As w_q increases at fixed w_r, the response rises toward a plateau whose height depends on w_r.",
+          "regime": "Driver sweep at fixed w_r"
+        },
+        {
+          "expected_behavior": "Changing w_p produces no systematic response.",
+          "regime": "Vary w_p while holding w_q and w_r fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "107e5e8962359be0c5b498a740a8decc0ec95a0fc1a668fa3f3fcd25e2dd2781",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * w_r) * c_01(k1 * w_q)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the donor calibration is too restrictive, dom_5 can retain the established c_01 shape while fitting its own input scale and gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero, and differences between gain settings vanish.",
+          "regime": "w_q approaches zero at several fixed values of w_r"
+        },
+        {
+          "expected_behavior": "The response is affine in w_r at each fixed w_q, with a larger slope at larger w_q until saturation.",
+          "regime": "Sweep w_r at several positive values of w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4f60c7f6d1b7bfc0e507f79b3daa9f12ce7b8a753aadf686e3b0b301bc4f8c45",
+  "started_at_utc": "2026-12-01T22:42:47.530051+00:00",
+  "ended_at_utc": "2026-12-01T22:44:18.203849+00:00"
+}

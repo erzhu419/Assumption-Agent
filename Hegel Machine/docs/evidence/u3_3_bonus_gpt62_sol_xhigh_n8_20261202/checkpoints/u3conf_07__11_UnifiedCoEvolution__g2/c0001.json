@@ -1,0 +1,198 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "923942c82567404d8604d81b12e3a197",
+  "run_id": "0e09439924340beb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "9a73a0af730c1d00ffa8104769deed1be0afde5577d8d7d9de16a610161b1259",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0e09439924340beb_c0001_sy20qeu1",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "923942c82567404d8604d81b12e3a197",
+      "attempt_uuid": "3c3a2f1641ec4f05886794d32f7f9d71",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_04",
+      "base_theory_sha256": "9a73a0af730c1d00ffa8104769deed1be0afde5577d8d7d9de16a610161b1259",
+      "request_sha256": "7bde285f1e962ed7fce6051038501e16332c8bdcbb039ce89c33f6cd3db2dda6",
+      "known_usage": {
+        "input_tokens": 15891,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7146,
+        "scope1_v2_cost_units": 36987.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 36987.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dc921a1f8503fdadd3d6e09ab17585302607174bae36f283bdf902293b8a66b0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1bea3269628650629e47a6c75d1c206f53aa8f084008924aa0eac94c7ace1f81",
+  "mode": "live",
+  "prompt_tokens": 15891,
+  "uncached_prompt_tokens": 7571,
+  "cached_tokens": 8320,
+  "completion_tokens": 7146,
+  "total_tokens": 23037,
+  "proxy_v1_u_025c_1o": 16797,
+  "proxy_v2_u_010c_4o": 36987,
+  "scope1_v2_cost_units": 36987.0,
+  "wall_ms": 154517.74,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Test the existing c_01 curve in one atomic candidate without changing either validated caller. Dom_2's near-zero and high-input queries distinguish a shifted curve with a peak from simple saturation. Dom_3's flattening negative response is consistent with the same curve under a negative gain. Dom_4 cannot be explained by direct transfer of a one-input donor: at nearby s_0 values the response changes with s_1, and that effect grows as s_0 rises. Letting s_1 modulate the amplitude tests this interaction while retaining the shared curve.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9a73a0af730c1d00ffa8104769deed1be0afde5577d8d7d9de16a610161b1259",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * s_1) * c_01(k1 * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_4 reuses c_01 with a rescaled s_0 input, a baseline offset, and a response amplitude that varies linearly with s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different s_1 levels converge to the same baseline as s_0 approaches zero.",
+          "regime": "s_0 near zero, with s_1 varied independently"
+        },
+        {
+          "expected_behavior": "At fixed s_0, the response is affine in s_1. Its slope is positive and increases across the observed s_0 range.",
+          "regime": "Matched s_1 sweeps at low and high observed s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_c01_debt_repair"
+    },
+    {
+      "base_theory_sha256": "9a73a0af730c1d00ffa8104769deed1be0afde5577d8d7d9de16a610161b1259",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One rescaled and shifted c_01 curve in n_p accounts for both dom_2 batches, including the low-input query and the decline at high input.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline near zero, rises to a single maximum, and is lower at the large n_p query values.",
+          "regime": "An n_p sweep spanning the near-zero and high-input queries"
+        },
+        {
+          "expected_behavior": "Changing n_q produces no systematic response difference.",
+          "regime": "Fixed n_p with varied n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_c01_debt_repair"
+    },
+    {
+      "base_theory_sha256": "9a73a0af730c1d00ffa8104769deed1be0afde5577d8d7d9de16a610161b1259",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_3 is consistent with a rescaled c_01 response in q_n and a negative output gain, without a separate offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero from below, independently of q_m.",
+          "regime": "q_n approaching zero"
+        },
+        {
+          "expected_behavior": "The response reaches a minimum and then becomes less negative rather than settling at a negative plateau.",
+          "regime": "A q_n sweep extending beyond the upper observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_c01_debt_repair"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7bde285f1e962ed7fce6051038501e16332c8bdcbb039ce89c33f6cd3db2dda6",
+  "started_at_utc": "2026-12-01T22:19:40.061427+00:00",
+  "ended_at_utc": "2026-12-01T22:22:07.278732+00:00"
+}

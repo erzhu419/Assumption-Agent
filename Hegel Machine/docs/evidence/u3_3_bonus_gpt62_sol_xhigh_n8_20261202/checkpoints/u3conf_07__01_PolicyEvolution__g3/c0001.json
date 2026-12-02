@@ -1,0 +1,270 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "33edcd2a09a146e8ba6a69bbd42279a1",
+  "run_id": "e5f830b97943e55e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e5f830b97943e55e_c0001_17sksabk",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "33edcd2a09a146e8ba6a69bbd42279a1",
+      "attempt_uuid": "8db6a4cdb7c24525add2854440765a7b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "2c0a22b8e8a994908f9024770a9640cc784513c2afe9e29085d082738f1ccb95",
+      "known_usage": {
+        "input_tokens": 17529,
+        "cached_input_tokens": 8320,
+        "output_tokens": 12740,
+        "scope1_v2_cost_units": 61001.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 61001.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b71be37c67d698034697ae8304a9ed7f808cffcf99c78917eb0c8acb4295437f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0e120db11d34c6fde9ff383fe1f58aaa26bba3ad60042e8f07011815573a172e",
+  "mode": "live",
+  "prompt_tokens": 17529,
+  "uncached_prompt_tokens": 9209,
+  "cached_tokens": 8320,
+  "completion_tokens": 12740,
+  "total_tokens": 30269,
+  "proxy_v1_u_025c_1o": 24029,
+  "proxy_v2_u_010c_4o": 61001,
+  "scope1_v2_cost_units": 61001.0,
+  "wall_ms": 277326.25,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended dom_0 history distinguishes a smooth turnover from a plateau, while dom_1 tests the same shape with a nonzero baseline. The six dom_6 rows support a modifier-dependent gain but do not establish a turnover, so its caller uses the zero-attenuation limit. The atomic group tests all three callers against their available batches, including the historical queries; it does not claim to resolve the other domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation provides a single response law that can either level off or turn over.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A positive rise rate with zero attenuation gives a monotone approach to a plateau. Positive rise and attenuation rates give exactly one peak followed by decay.",
+          "regime": "Both inputs are nonnegative linear functions of the same driver, starting at zero."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_damped_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A + B * p_1) * c_damped_rise(k1 * p_0, 0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, p_0 drives a saturating negative response, and p_1 weakens its magnitude. The six rows do not establish a downturn or a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero, and differences between p_1 settings shrink to zero.",
+          "regime": "p_0 approaches zero at fixed p_1 within the observed range."
+        },
+        {
+          "expected_behavior": "The response approaches a plateau. At a matched positive p_0, increasing p_1 makes the response less negative.",
+          "regime": "Matched-driver measurements across p_1, including p_0 above the sampled range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_damped_rise(k1 * r_u, k2 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, one smooth rise-and-decay curve accounts for the early rise, the turnover, and the extended declining branch without an r_w term or a regime split.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately proportional to r_u.",
+          "regime": "Small positive r_u."
+        },
+        {
+          "expected_behavior": "The response falls toward zero with an approximately constant slope on a log-response scale, independent of r_w.",
+          "regime": "r_u well beyond the peak."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_damped_rise(k1 * w_q, k2 * w_q)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "c0": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the same response shape with a fitted baseline can account for the negative near-zero query, the early rise, and the lower response at the largest queried w_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline rather than zero.",
+          "regime": "w_q approaches zero."
+        },
+        {
+          "expected_behavior": "The response declines smoothly toward the fitted baseline, and changing w_p at fixed w_q has no systematic effect.",
+          "regime": "w_q beyond the fitted peak."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2c0a22b8e8a994908f9024770a9640cc784513c2afe9e29085d082738f1ccb95",
+  "started_at_utc": "2026-12-02T00:50:46.523409+00:00",
+  "ended_at_utc": "2026-12-02T00:55:09.750169+00:00"
+}

@@ -1,0 +1,248 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "0331be7a91714830bb82cf379ac7934e",
+  "run_id": "6b13a33e4181ae40",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "16aa080ba3a57b33cb57008e50975ae15f9bd69e1916b2c137d9400e615f051e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6b13a33e4181ae40_c0003_3ni39mh_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0331be7a91714830bb82cf379ac7934e",
+      "attempt_uuid": "07b67ee4433a46e597c5caf5cdaa6714",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_01",
+      "base_theory_sha256": "16aa080ba3a57b33cb57008e50975ae15f9bd69e1916b2c137d9400e615f051e",
+      "request_sha256": "5148774f160c54e1f773dc24c3e041fff72bfebf44de2df86cf2debad92483ac",
+      "known_usage": {
+        "input_tokens": 12265,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6779,
+        "scope1_v2_cost_units": 31893.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31893.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4015c732d4c841dcd08ac942a4fd03c0a6032fc425b0982f3bd253a64343df78",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_04__01_PolicyEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c4b1707758522bcf525dd2fb5cf0f7af236a776fd8cc8f00b760b0859c71f8ff",
+  "mode": "live",
+  "prompt_tokens": 12265,
+  "uncached_prompt_tokens": 3945,
+  "cached_tokens": 8320,
+  "completion_tokens": 6779,
+  "total_tokens": 19044,
+  "proxy_v1_u_025c_1o": 12804,
+  "proxy_v2_u_010c_4o": 31893,
+  "scope1_v2_cost_units": 31893.0,
+  "wall_ms": 147839.12,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response falls with u_y and flattens at the upper end of the observed range. Its low-u_y values are consistent with a zero-origin curve, although zero was not sampled. The constrained dom_0 donor cannot reproduce the opposite curvature without reversing its output sign, so direct unification is not appropriate. The first candidate leaves the validated dom_0 model unchanged. The atomic alternative tests whether a sign reversal and domain-specific scales suffice to share dom_0's weak opposing drift while preserving both historical batches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "16aa080ba3a57b33cb57008e50975ae15f9bd69e1916b2c137d9400e615f051e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "-A * (1 - exp(-k1 * u_y))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sign-reversed exponential saturation in u_y explains the new batch without an offset or a u_x term, while leaving the validated dom_0 law intact.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite negative slope.",
+          "regime": "u_y approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to fall but flattens toward a negative plateau, with no reversal.",
+          "regime": "u_y extends beyond the observed range"
+        },
+        {
+          "expected_behavior": "Changing u_x does not systematically change the response.",
+          "regime": "u_x varies at fixed u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "16aa080ba3a57b33cb57008e50975ae15f9bd69e1916b2c137d9400e615f051e",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may share a normalized exponential response with the same weak opposing drift, after rescaling their drivers and correcting for the opposite output signs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling the drivers and correcting the output scales and signs, both domains follow the same curve. If the fitted drift is nonzero, they turn at the same normalized driver value.",
+          "regime": "Both domains are sampled across overlapping normalized driver values"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_drift_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0) - r * __a0",
+        "parameter_names": [
+          "r"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "r": [
+            0.0,
+            0.1
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_drift_curve"
+    },
+    {
+      "base_theory_sha256": "16aa080ba3a57b33cb57008e50975ae15f9bd69e1916b2c137d9400e615f051e",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_drift_saturation(k1 * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Express the existing dom_0 exponential-plus-drift law through the shared concept, retaining v_a as its only driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response still rises and flattens, and the joint fit preserves both historical batches within tolerance.",
+          "regime": "The historical v_a range, including the high-v_a intervention"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_drift_curve"
+    },
+    {
+      "base_theory_sha256": "16aa080ba3a57b33cb57008e50975ae15f9bd69e1916b2c137d9400e615f051e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "-A * c_drift_saturation(k1 * u_y)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_1 follows the same normalized drift law as dom_0, with its own input scale and a reversed output sign.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response turns upward beyond the minimum predicted by the joint fit, unlike the simple exponential candidate.",
+          "regime": "u_y is extended past the predicted minimum and the fitted shared drift is nonzero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_drift_curve"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5148774f160c54e1f773dc24c3e041fff72bfebf44de2df86cf2debad92483ac",
+  "started_at_utc": "2026-12-01T23:24:01.861181+00:00",
+  "ended_at_utc": "2026-12-01T23:26:21.829865+00:00"
+}

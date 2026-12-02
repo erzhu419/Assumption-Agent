@@ -1,0 +1,248 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "47096ba354054f62a24b03b47d0d3c92",
+  "run_id": "332cee3cc179dc55",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "e77c1cd36ce618e7d6d90c07a7c27cd61055fa056a3e107f0663f28bf099dbb4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_332cee3cc179dc55_c0004_uccpzyco",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "47096ba354054f62a24b03b47d0d3c92",
+      "attempt_uuid": "19a08433ce0f40a09e5e7acff228b245",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_06",
+      "base_theory_sha256": "e77c1cd36ce618e7d6d90c07a7c27cd61055fa056a3e107f0663f28bf099dbb4",
+      "request_sha256": "6441987bcae3e0dcef1e95fe6f680fc35795043a577dd29fb592b217ef8b801b",
+      "known_usage": {
+        "input_tokens": 17302,
+        "cached_input_tokens": 8320,
+        "output_tokens": 8635,
+        "scope1_v2_cost_units": 44354.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 44354.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fb5cce5df700ce5e6fe68d64b9f1e0fdcae538f4d0d43d7b29eb25f2590f99f7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_07__00_Frozen__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cea7aba89b2292167431d52b6b8568b590574c6a8800fedd17af33f0d31a8588",
+  "mode": "live",
+  "prompt_tokens": 17302,
+  "uncached_prompt_tokens": 8982,
+  "cached_tokens": 8320,
+  "completion_tokens": 8635,
+  "total_tokens": 25937,
+  "proxy_v1_u_025c_1o": 19697,
+  "proxy_v2_u_010c_4o": 44354,
+  "scope1_v2_cost_units": 44354.0,
+  "wall_ms": 189741.26,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The early dom_0 rise, intermediate turnover, and nearly exponential tail favor a single damped rise rather than a regime boundary. Subtracting two calls to c_01 at different driver scales cancels its baseline and yields a difference of exponentials, reusing the validated saturation mechanism without changing its existing callers. The dom_1 and dom_2 histories are consistent with rising limbs of that shape, while dom_3 is consistent with a sign-reversed response near its minimum. The four patches form one atomic candidate so the host can test all unresolved domains together without requiring identical fitted rates.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e77c1cd36ce618e7d6d90c07a7c27cd61055fa056a3e107f0663f28bf099dbb4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (c_01(0, (k1 + k2) * r_u) - c_01(0, k2 * r_u))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ],
+        "k2": [
+          0.01,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single rise-and-decay law in r_u explains the early rise, the turnover, and the extended declining tail without an offset or an r_w term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at r_u = 0, rises to one maximum, then declines toward zero.",
+          "regime": "From near-zero r_u through and beyond the extended range"
+        },
+        {
+          "expected_behavior": "Changing r_w alone leaves the response unchanged.",
+          "regime": "Matched r_u with different r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "e77c1cd36ce618e7d6d90c07a7c27cd61055fa056a3e107f0663f28bf099dbb4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * (c_01(0, (k1 + k2) * q_n) - c_01(0, k2 * q_n))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ],
+        "k2": [
+          0.01,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The sparse dom_3 series is consistent with the same transient at negative amplitude and needs no offset in the parsimonious model.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response begins near zero, reaches one negative minimum, and then recovers toward zero.",
+          "regime": "A q_n sweep spanning both sides of the apparent flattening"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "e77c1cd36ce618e7d6d90c07a7c27cd61055fa056a3e107f0663f28bf099dbb4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (c_01(0, (k1 + k2) * w_q) - c_01(0, k2 * w_q)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ],
+        "k2": [
+          0.01,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rising dom_1 series is consistent with the ascending limb of the same transient, with a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response eventually peaks and declines toward its near-zero-driver baseline rather than settling at its observed high value.",
+          "regime": "w_q extended beyond the historical range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "e77c1cd36ce618e7d6d90c07a7c27cd61055fa056a3e107f0663f28bf099dbb4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * (c_01(0, (k1 + k2) * n_p) - c_01(0, k2 * n_p)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ],
+        "k2": [
+          0.01,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 response follows the same transient with its own baseline and driver scales; n_q is not needed in this candidate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The apparent flattening gives way to a smooth decline toward the baseline, independent of n_q at fixed n_p.",
+          "regime": "n_p extended beyond the historical range, with n_q varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6441987bcae3e0dcef1e95fe6f680fc35795043a577dd29fb592b217ef8b801b",
+  "started_at_utc": "2026-12-01T23:09:16.056046+00:00",
+  "ended_at_utc": "2026-12-01T23:12:16.542416+00:00"
+}

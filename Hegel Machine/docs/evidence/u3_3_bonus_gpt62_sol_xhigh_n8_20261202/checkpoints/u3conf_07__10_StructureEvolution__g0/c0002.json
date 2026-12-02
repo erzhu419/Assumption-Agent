@@ -1,0 +1,254 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "e1c97f708d7e4b0c904cdf172f76102d",
+  "run_id": "78f53938d2189021",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_78f53938d2189021_c0002_obzg08ok",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e1c97f708d7e4b0c904cdf172f76102d",
+      "attempt_uuid": "8cc5dced7c79485f84d6d05e74119edd",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "59e049a4f75df6ee5dbf89ab1c5f011a8deb4fda632ceb17336bbb817aeba233",
+      "known_usage": {
+        "input_tokens": 11202,
+        "cached_input_tokens": 8320,
+        "output_tokens": 8506,
+        "scope1_v2_cost_units": 37738.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 37738.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d630fb28d7597a9b6ea12b6add0ec9eb6a05137bf1ee13653ed2c4a8740000fa",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1e010cb0b6a0b7456f857a8ec38e0ed84f233b18b9ff3ded8183423ab7fad1f6",
+  "mode": "live",
+  "prompt_tokens": 11202,
+  "uncached_prompt_tokens": 2882,
+  "cached_tokens": 8320,
+  "completion_tokens": 8506,
+  "total_tokens": 19708,
+  "proxy_v1_u_025c_1o": 13468,
+  "proxy_v2_u_010c_4o": 37738,
+  "scope1_v2_cost_units": 37738.0,
+  "wall_ms": 195208.98,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observational response rises with r_u but flattens near 1.19. The historical intervention points around 2.20\u20132.28 are lower and decline as r_u increases, favoring a smooth turnover over monotone saturation. No sharp boundary or systematic r_w effect is evident. With no active node or donor, each candidate establishes one law for both batches and makes distinct predictions about the unmeasured tail or baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * r_u * exp(-k1 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear response damped by one exponential is the simplest candidate for both branches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, rises approximately linearly, and peaks at r_u = 1/k1.",
+          "regime": "Near zero through the turnover"
+        },
+        {
+          "expected_behavior": "The response continues to decline beyond the intervention range, approaching zero.",
+          "regime": "r_u above 2.28"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * r_u / (1 + k1 * r_u + k2 * r_u**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Quadratic attenuation produces a smooth turnover and tests a slower tail than exponential damping.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has a single peak at r_u = 1/sqrt(k2).",
+          "regime": "Between the rising and falling branches"
+        },
+        {
+          "expected_behavior": "The response approaches zero in proportion to 1/r_u rather than exponentially.",
+          "regime": "Far above the observed driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * r_u)) * exp(-k2 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Separate rise and decay rates allow the initial rise to saturate before attenuation dominates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same smooth curve connects the observational rise and the interventional decline through a single maximum.",
+          "regime": "Additional measurements with r_u between 1.19 and 2.20"
+        },
+        {
+          "expected_behavior": "Varying r_w does not systematically change the response.",
+          "regime": "Matched r_u with different r_w"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * r_u)) * exp(-k2 * r_u)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ],
+        "k2": [
+          0.02,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline tests whether the response must return to zero; neither endpoint is directly observed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The zero-driver response is c0.",
+          "regime": "r_u near zero"
+        },
+        {
+          "expected_behavior": "The response tends to the same c0 as the driver increases far beyond the intervention range.",
+          "regime": "Large r_u beyond the falling branch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "59e049a4f75df6ee5dbf89ab1c5f011a8deb4fda632ceb17336bbb817aeba233",
+  "started_at_utc": "2026-12-01T23:30:34.961494+00:00",
+  "ended_at_utc": "2026-12-01T23:33:40.598424+00:00"
+}

@@ -1,0 +1,253 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "2872371cf4b7415b82c0b6e81a5a3c20",
+  "run_id": "42d336d1e43236c3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_42d336d1e43236c3_c0002_ga3z737q",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2872371cf4b7415b82c0b6e81a5a3c20",
+      "attempt_uuid": "577260b9f02e4bd1bc219a14b43c0cca",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+      "known_usage": {
+        "input_tokens": 11208,
+        "cached_input_tokens": 8320,
+        "output_tokens": 9187,
+        "scope1_v2_cost_units": 40468.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 40468.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "41c1778d3fc4dcc262eda3f292472233896e158db87e5f920f306d76eb6c24b8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "824689e51031341fefd791e629c4ca24f888a829bfb9fa5f38865d0bc8a89d4a",
+  "mode": "live",
+  "prompt_tokens": 11208,
+  "uncached_prompt_tokens": 2888,
+  "cached_tokens": 8320,
+  "completion_tokens": 9187,
+  "total_tokens": 20395,
+  "proxy_v1_u_025c_1o": 14155,
+  "proxy_v2_u_010c_4o": 40468,
+  "scope1_v2_cost_units": 40468.0,
+  "wall_ms": 211525.88,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current batch rises and flattens near 1.95, but the historical intervention rows fall from about 1.68 to 1.66 as n_p increases. A monotone saturation law misses that decline; a smooth turnover can explain both bands without a regime split. The near-zero trend supports testing a zero intercept, and the rows show no clear need for n_q. The candidates start with a two-parameter law, then test whether the data warrant a different shoulder or tail.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p / (1 + k1 * n_p)**5",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A two-parameter turnover law explains the initial rise, the flattening near n_p = 1.15, and the lower responses in the intervention band.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as n_p approaches zero, then peaks at n_p = 1/(4*k1) before declining.",
+          "regime": "From near zero through the gap between the two observed bands"
+        },
+        {
+          "expected_behavior": "Responses are lower than at the upper edge of the current batch and decrease as n_p increases. At fixed n_p, varying n_q does not shift the prediction.",
+          "regime": "Intervention band, n_p from 2.156 to 2.230"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p / (1 + k1 * n_p)**k2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          0.75
+        ],
+        "k2": [
+          2.0,
+          9.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fitted exponent tests whether the shoulder and intervention band require a different rate of decline than the fixed fifth-power denominator permits.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "There is one smooth maximum at n_p = 1/(k1*(k2 - 1)), with no threshold or jump between bands.",
+          "regime": "Between the rising and declining bands"
+        },
+        {
+          "expected_behavior": "The response decays as a power with exponent 1 - k2.",
+          "regime": "Far above the intervention band"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          4.0
+        ],
+        "k2": [
+          0.05,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation provides a smooth turnover with a distinct high-driver prediction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero with finite positive slope and turns over smoothly before the intervention band.",
+          "regime": "Near zero through the gap between bands"
+        },
+        {
+          "expected_behavior": "Once the rise factor saturates, equal increments in n_p produce approximately equal fractional decreases in response.",
+          "regime": "Above the intervention band"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p / (1 + k1 * n_p + k2 * n_p**2)**2",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.15,
+          1.0
+        ],
+        "k2": [
+          0.02,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A squared quadratic denominator lets the shoulder curvature vary independently while retaining a single smooth peak and a fixed inverse-cubic tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive n_p and positive response, sqrt(n_p/y) is quadratic in n_p across both observed bands.",
+          "regime": "Current and intervention bands"
+        },
+        {
+          "expected_behavior": "The response falls in proportion to n_p**(-3) once the quadratic term dominates the denominator.",
+          "regime": "Far above the intervention band"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+  "started_at_utc": "2026-12-01T21:46:23.436327+00:00",
+  "ended_at_utc": "2026-12-01T21:49:45.116292+00:00"
+}

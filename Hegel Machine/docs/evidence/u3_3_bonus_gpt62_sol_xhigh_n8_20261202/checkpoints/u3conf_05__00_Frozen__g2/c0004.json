@@ -1,0 +1,226 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "cf59f7d785e845a08c2244a6e340ffa9",
+  "run_id": "9d299c91aa4c4c34",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "26cd685d5b1cb4661267e5d2b3e2f2f7f2cefca682f1616c643f8aed301cbb5f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9d299c91aa4c4c34_c0004_717pgudt",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cf59f7d785e845a08c2244a6e340ffa9",
+      "attempt_uuid": "83816de5028f47f59e78d25c8178564a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_06",
+      "base_theory_sha256": "26cd685d5b1cb4661267e5d2b3e2f2f7f2cefca682f1616c643f8aed301cbb5f",
+      "request_sha256": "2dc5dde658e33a414a6a3d837b5af27ecb9c79161c81fb3e9d36ea4860147ac1",
+      "known_usage": {
+        "input_tokens": 17349,
+        "cached_input_tokens": 8320,
+        "output_tokens": 8616,
+        "scope1_v2_cost_units": 44325.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 44325.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3f3c42aceaffac301d3ea756c0a2f75fab34e15a77da68749ee58b086626ce3d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_05__00_Frozen__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "59f58c97e5bec5b51e9f4f43d3637af5dfa6757d52d34aece789f8595f4f5cdd",
+  "mode": "live",
+  "prompt_tokens": 17349,
+  "uncached_prompt_tokens": 9029,
+  "cached_tokens": 8320,
+  "completion_tokens": 8616,
+  "total_tokens": 25965,
+  "proxy_v1_u_025c_1o": 19725,
+  "proxy_v2_u_010c_4o": 44325,
+  "scope1_v2_cost_units": 44325.0,
+  "wall_ms": 187625.2,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current dom_0 batch samples only the declining branch; earlier observations and active queries show a rise from near zero and a long positive tail. A single damped saturation law accounts for both branches without a regime boundary. Neither monotone donor is compatible with that full trajectory. The previews for dom_1 through dom_3 instead support monotone saturation along one driver, so the atomic candidate tests reuse of the driver-only slice of c_01 while leaving its validated callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "26cd685d5b1cb4661267e5d2b3e2f2f7f2cefca682f1616c643f8aed301cbb5f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) * exp(-k2 * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.02,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay explains the early rise and late decline in dom_0 with one smooth law. The near-zero observations support a zero intercept, and p_1 is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as p_0 approaches zero, reaches a single maximum, and then decays exponentially toward zero.",
+          "regime": "A sweep of nonnegative p_0 spanning the rising and declining branches"
+        },
+        {
+          "expected_behavior": "Changing p_1 does not systematically change the response.",
+          "regime": "Fixed p_0 with independently varied p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_open_domains"
+    },
+    {
+      "base_theory_sha256": "26cd685d5b1cb4661267e5d2b3e2f2f7f2cefca682f1616c643f8aed301cbb5f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_01(0, s * k_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The increasing, saturating response in dom_1 is consistent with the driver-only slice of c_01 after rescaling input and output. The inherited intercept permits the observed near-zero response at the low end without an extra offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases toward a finite plateau with diminishing slope and does not depend on k_a.",
+          "regime": "Increasing nonnegative k_b at independently varied k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_open_domains"
+    },
+    {
+      "base_theory_sha256": "26cd685d5b1cb4661267e5d2b3e2f2f7f2cefca682f1616c643f8aed301cbb5f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(0, g_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The decreasing response in dom_2 is consistent with the driver-only slice of c_01 at its existing input scale, with a domain-specific output scale and offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases toward a finite negative plateau with diminishing slope magnitude and does not depend on g_b.",
+          "regime": "Increasing nonnegative g_a at independently varied g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_open_domains"
+    },
+    {
+      "base_theory_sha256": "26cd685d5b1cb4661267e5d2b3e2f2f7f2cefca682f1616c643f8aed301cbb5f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(0, s * v_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 observations are consistent with the same driver-only saturation kernel, with a domain-specific input scale, output scale, and offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to increase with diminishing slope toward a finite plateau, without a systematic effect of v_a.",
+          "regime": "A denser sweep of v_b within and above the observed range, with v_a varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_open_domains"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2dc5dde658e33a414a6a3d837b5af27ecb9c79161c81fb3e9d36ea4860147ac1",
+  "started_at_utc": "2026-12-02T00:21:37.732265+00:00",
+  "ended_at_utc": "2026-12-02T00:24:36.815844+00:00"
+}

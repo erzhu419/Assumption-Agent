@@ -1,0 +1,229 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "98849f8efb2e413288d5d19e1578b989",
+  "run_id": "e9b10fc6c47927e5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "38abee213d45b38d60d4c825028e19fecf9f4e171a749db75fd7beb0beb4ee16",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e9b10fc6c47927e5_c0003_js8dtkqh",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "98849f8efb2e413288d5d19e1578b989",
+      "attempt_uuid": "6e5491cbb88b43f2a28736f4890b2480",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_01",
+      "base_theory_sha256": "38abee213d45b38d60d4c825028e19fecf9f4e171a749db75fd7beb0beb4ee16",
+      "request_sha256": "516a39dbdea6ab816dc800adc12d7644498cd7b869fec5169add89f8dc81b3fb",
+      "known_usage": {
+        "input_tokens": 12255,
+        "cached_input_tokens": 0,
+        "output_tokens": 9712,
+        "scope1_v2_cost_units": 51103.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 51103.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3056ab1b871495df0f53f12b02c0912d9641f59e2492ce98e22972a2957271fe",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3d50ef1f798fae071ea729e23dcb32debc4ebffea59d244490db1c5382404eec",
+  "mode": "live",
+  "prompt_tokens": 12255,
+  "uncached_prompt_tokens": 12255,
+  "cached_tokens": 0,
+  "completion_tokens": 9712,
+  "total_tokens": 21967,
+  "proxy_v1_u_025c_1o": 21967,
+  "proxy_v2_u_010c_4o": 51103,
+  "scope1_v2_cost_units": 51103.0,
+  "wall_ms": 242481.86,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response tracks w_q, with no evident dependence on w_p. Its response per unit w_q initially rises, whereas the donor's zero-baseline response per unit driver decreases; direct unification would miss this low-end behavior. A gain and baseline adjustment bring the donor curve close to dom_1 across the measured range. The independent exponential tests a simpler attenuation law, while the atomic candidate tests a shared power-law shape against both domains, including the high-r_u query.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "38abee213d45b38d60d4c825028e19fecf9f4e171a749db75fd7beb0beb4ee16",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * w_q * exp(-k1 * w_q)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          0.9
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset exponential attenuation law explains the rise and flattening in dom_1 using w_q alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with a decreasing slope and extrapolates to a negative baseline at w_q = 0.",
+          "regime": "Near zero through the measured w_q range"
+        },
+        {
+          "expected_behavior": "The response reaches one maximum and then approaches the baseline from above.",
+          "regime": "Beyond the measured range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "38abee213d45b38d60d4c825028e19fecf9f4e171a749db75fd7beb0beb4ee16",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two domains may share the donor's attenuation rate and exponent while differing in response gain and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting each baseline and rescaling each response, both curves turn over at the same driver value and decay with the same power.",
+          "regime": "Matched driver values through and beyond the turnover"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_power_attenuation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + k1 * __a0)**p",
+        "parameter_names": [
+          "k1",
+          "p"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.03,
+            0.8
+          ],
+          "p": [
+            2.0,
+            14.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    },
+    {
+      "base_theory_sha256": "38abee213d45b38d60d4c825028e19fecf9f4e171a749db75fd7beb0beb4ee16",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_power_attenuation(r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the shared attenuation curve without an additive baseline in dom_0, retaining its existing functional form.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains approximately proportional to r_u near zero and decreases across the high-r_u query interval.",
+          "regime": "Low r_u and the historical high-r_u query"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    },
+    {
+      "base_theory_sha256": "38abee213d45b38d60d4c825028e19fecf9f4e171a749db75fd7beb0beb4ee16",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_power_attenuation(w_q)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A domain-specific gain and baseline adapt the donor curve to dom_1 without shifting or rescaling the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted baseline is negative, and the response crosses zero below the smallest observed w_q.",
+          "regime": "w_q approaching zero"
+        },
+        {
+          "expected_behavior": "The response peaks at the same numerical driver value as dom_0, then approaches its own baseline with a power-law tail.",
+          "regime": "w_q beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "516a39dbdea6ab816dc800adc12d7644498cd7b869fec5169add89f8dc81b3fb",
+  "started_at_utc": "2026-12-01T22:13:22.954696+00:00",
+  "ended_at_utc": "2026-12-01T22:17:13.813009+00:00"
+}

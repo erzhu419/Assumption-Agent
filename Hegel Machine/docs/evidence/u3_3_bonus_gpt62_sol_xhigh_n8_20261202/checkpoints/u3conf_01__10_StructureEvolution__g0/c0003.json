@@ -1,0 +1,231 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "b7647aee645d4f19b5e32fcd53901f48",
+  "run_id": "42d336d1e43236c3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "f49bdb44149ee9ab134005d959cc59699c3b3a042f07eb66fa25ddcca1d6ae46",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_42d336d1e43236c3_c0003_ctbp_gvy",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b7647aee645d4f19b5e32fcd53901f48",
+      "attempt_uuid": "fa4a8551c63a457b83ced1c8f876a26c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "f49bdb44149ee9ab134005d959cc59699c3b3a042f07eb66fa25ddcca1d6ae46",
+      "request_sha256": "7d62fa7cb00b1e493cd6a61045f62502fcd09b28554399e9ffb63d32998d6a9f",
+      "known_usage": {
+        "input_tokens": 12219,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3992,
+        "scope1_v2_cost_units": 20699.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20699.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9bd1a734fe0a233937222dd4055913c9b427139e64af4088dfadfada21bfee3a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 12219,
+  "uncached_prompt_tokens": 3899,
+  "cached_tokens": 8320,
+  "completion_tokens": 3992,
+  "total_tokens": 16211,
+  "proxy_v1_u_025c_1o": 9971,
+  "proxy_v2_u_010c_4o": 20699,
+  "scope1_v2_cost_units": 20699.0,
+  "wall_ms": 87976.29,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises smoothly with q_n, peaks near the top of the sampled range, and then declines slightly. Its first two inputs nearly double, but the response increases almost sixfold; a zero-offset donor law with positive turnover scale cannot reproduce that pattern. The standalone candidate adds a baseline while leaving the verified dom_0 law untouched. The atomic alternative tests whether both domains can share the turnover shape after domain-specific scaling, while preserving the original dom_0 function family.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f49bdb44149ee9ab134005d959cc59699c3b3a042f07eb66fa25ddcca1d6ae46",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * q_n / (1 + k1 * q_n)**5 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fit dom_1 with the donor's smooth turnover shape but allow an output offset. Without an offset, the donor law rises too slowly between the first two observations relative to the level of the first response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a fitted negative intercept as q_n approaches zero.",
+          "regime": "Low positive q_n"
+        },
+        {
+          "expected_behavior": "The response has a single maximum at q_n = 1/(4*k1) and then declines smoothly.",
+          "regime": "Near and beyond the observed plateau"
+        },
+        {
+          "expected_behavior": "Changing q_m alone does not systematically change the response.",
+          "regime": "Fixed q_n within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f49bdb44149ee9ab134005d959cc59699c3b3a042f07eb66fa25ddcca1d6ae46",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Represent the turnover shape once, with each domain fitting its own input scale, amplitude, and offset only where needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After input and output rescaling and baseline subtraction, both domains peak at scaled input 1/4 and follow the same normalized curve.",
+          "regime": "Matched scaled inputs in dom_0 and dom_1"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_turnover_5",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0)**5",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "f49bdb44149ee9ab134005d959cc59699c3b3a042f07eb66fa25ddcca1d6ae46",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_turnover_5(k1 * q_n) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the shared turnover operator in dom_1 with domain-specific input scaling, amplitude, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses below the low end of the observed range continue toward the fitted baseline; responses beyond the peak decline without a second maximum.",
+          "regime": "New low- and high-q_n measurements"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "f49bdb44149ee9ab134005d959cc59699c3b3a042f07eb66fa25ddcca1d6ae46",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_turnover_5(k1 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Express the existing dom_0 law through the shared operator without changing its function family or adding an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reparameterized law reproduces both batches within their historical tolerance, including the decline in the high-n_p intervention band.",
+          "regime": "Historical observational and interventional batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "7d62fa7cb00b1e493cd6a61045f62502fcd09b28554399e9ffb63d32998d6a9f",
+  "started_at_utc": "2026-12-01T21:49:45.654353+00:00",
+  "ended_at_utc": "2026-12-01T21:51:10.190677+00:00"
+}

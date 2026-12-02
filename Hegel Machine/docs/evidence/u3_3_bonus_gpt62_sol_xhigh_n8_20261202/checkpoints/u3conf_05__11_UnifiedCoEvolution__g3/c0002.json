@@ -1,0 +1,230 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "983d873e64f143bda590ae0af3eeee09",
+  "run_id": "31e9c806bee08428",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "12b0261102086362aeaf58c2d275a18997899bb76f66d80af8ab8a159ea00a29",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_31e9c806bee08428_c0002_8g53yykj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "983d873e64f143bda590ae0af3eeee09",
+      "attempt_uuid": "e2cb71d60ddf4ec283590e2eda7a6216",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_07",
+      "base_theory_sha256": "12b0261102086362aeaf58c2d275a18997899bb76f66d80af8ab8a159ea00a29",
+      "request_sha256": "2f55de377b6856aa0e2cc20ced52eef1f7b56a3f9182e7828046ec6e875a3829",
+      "known_usage": {
+        "input_tokens": 20346,
+        "cached_input_tokens": 8320,
+        "output_tokens": 8873,
+        "scope1_v2_cost_units": 48350.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 48350.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0e41990fd823ac9cca01f8e3b1119e3aac2f849319b2de1b4d198c677105ec73",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4caf4e18d05527dd34a927a80dd7c005864cbcdc32887f7836dfdd5d1f7396db",
+  "mode": "live",
+  "prompt_tokens": 20346,
+  "uncached_prompt_tokens": 12026,
+  "cached_tokens": 8320,
+  "completion_tokens": 8873,
+  "total_tokens": 29219,
+  "proxy_v1_u_025c_1o": 22979,
+  "proxy_v2_u_010c_4o": 48350,
+  "scope1_v2_cost_units": 48350.0,
+  "wall_ms": 206842.8,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The nine dom_6 rows are consistent with a peaked response in b_u and a gain that decreases with b_v. The high-b_v query points favor testing a gain that levels off rather than transferring the affine gain of the two-input donors unchanged. The low-b_u point supports retaining a baseline. The first candidate reuses the established peak; the alternatives test whether any remaining error comes from the gain or the peak shape, without disturbing historical explanations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "12b0261102086362aeaf58c2d275a18997899bb76f66d80af8ab8a159ea00a29",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * b_u) / (1 + k2 * b_v)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.4,
+          2.5
+        ],
+        "k2": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rescaled c_01 with reciprocal attenuation in b_v and a constant baseline explains both dom_6 batches without changing any historical mechanism.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises to a single peak and then declines. Increasing b_v lowers the peak but does not move it.",
+          "regime": "Sweep b_u at several fixed nonnegative b_v values."
+        },
+        {
+          "expected_behavior": "The response approaches the same baseline in both limits.",
+          "regime": "Take b_u toward zero at fixed b_v, or increase b_v at fixed positive b_u."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "12b0261102086362aeaf58c2d275a18997899bb76f66d80af8ab8a159ea00a29",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * b_u) / (1 + k2 * b_v) ** k3",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.4,
+          2.5
+        ],
+        "k2": [
+          0.05,
+          3.0
+        ],
+        "k3": [
+          0.4,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same transferred peak may fit better if the decay exponent of the b_v attenuation is fitted rather than fixed at one.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response above baseline decays as b_v to the power -k3; the simpler reciprocal law predicts an exponent of -1.",
+          "regime": "Extend b_v beyond the active-query range while holding b_u positive and fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "12b0261102086362aeaf58c2d275a18997899bb76f66d80af8ab8a159ea00a29",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * b_u / ((1 + k1 * b_u + k2 * b_u ** 2) ** 2 * (1 + k3 * b_v))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.15,
+          1.4
+        ],
+        "k2": [
+          0.005,
+          0.35
+        ],
+        "k3": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If rescaling c_01 leaves systematic error on the declining branch, a domain-local rational peak can change that branch while preserving reciprocal attenuation in b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response above baseline eventually decays as b_u to the power -3, rather than the power -4 predicted by a rescaled c_01.",
+          "regime": "Extend b_u well beyond the observed range at fixed b_v."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2f55de377b6856aa0e2cc20ced52eef1f7b56a3f9182e7828046ec6e875a3829",
+  "started_at_utc": "2026-12-01T23:43:52.898035+00:00",
+  "ended_at_utc": "2026-12-01T23:47:09.932063+00:00"
+}

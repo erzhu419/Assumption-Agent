@@ -1,0 +1,263 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "64bb9fb363d440dfb4b0263504ada57e",
+  "run_id": "2e3b174cb5acbdc0",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2e3b174cb5acbdc0_c0001_cav1orqp",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "64bb9fb363d440dfb4b0263504ada57e",
+      "attempt_uuid": "b8ffc4b416e14844af224d868e66f323",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "dd76d5f3a50c038196391a537fac570f8801dcc60feef34fc9304af65a5d5b27",
+      "known_usage": {
+        "input_tokens": 16659,
+        "cached_input_tokens": 8320,
+        "output_tokens": 9667,
+        "scope1_v2_cost_units": 47839.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 47839.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "db833e4d4ed743d239ff3da637404e11369ff84f56b495c1845ad2aee39b24e6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_00__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 16659,
+  "uncached_prompt_tokens": 8339,
+  "cached_tokens": 8320,
+  "completion_tokens": 9667,
+  "total_tokens": 26326,
+  "proxy_v1_u_025c_1o": 20086,
+  "proxy_v2_u_010c_4o": 47839,
+  "scope1_v2_cost_units": 47839.0,
+  "wall_ms": 237206.96,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_6 rows are consistent with a saturating drive and a separate inhibitory gain: higher h_0 does not always yield higher output when h_1 also rises. Dom_0 provides a stronger test of the saturation hypothesis because its three batches span the initial rise, the shoulder sampled by the active query, and a smooth decline. The joint candidate shares the rising component but fits attenuation separately. Dom_1 through dom_3 show possible signed or shifted versions of the rise, and dom_4 and dom_5 suggest positive rather than inhibitory modulation; those links remain untested.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * h_0)) / (1 + k2 * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          6.0
+        ],
+        "k2": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, h_0 drives a saturating rise and h_1 attenuates its amplitude. The simplest form predicts zero response at zero drive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero and approaches a plateau.",
+          "regime": "Increase h_0 while holding h_1 fixed."
+        },
+        {
+          "expected_behavior": "The reciprocal of the response is affine in h_1.",
+          "regime": "Vary h_1 while holding h_0 positive and fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The early rise in dom_0 and the driven response in dom_6 can share a normalized exponential saturation, with different attenuation mechanisms.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removing domain-specific baselines and attenuation, the normalized response is linear near zero and approaches one from below.",
+          "regime": "Sweep the scaled driver from near zero to large positive values."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_exp_rise(k1 * h_0) / (1 + k2 * h_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          6.0
+        ],
+        "k2": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, reciprocal attenuation acts on the driven response, not on the baseline. The observed h_0 range does not identify that baseline independently.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All h_1 settings converge to the same baseline.",
+          "regime": "Approach h_0 = 0 at several fixed h_1 values."
+        },
+        {
+          "expected_behavior": "The reciprocal of the baseline-subtracted response is affine in h_1.",
+          "regime": "Sweep h_1 at fixed positive h_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_rise(k1 * m_0) * exp(-k2 * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          5.0
+        ],
+        "k2": [
+          0.001,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise with slow exponential attenuation in m_0 explains the rise and subsequent decline in dom_0 without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a single smooth maximum near the transition to the extended range and then declines.",
+          "regime": "Sweep m_0 across the early and extended ranges."
+        },
+        {
+          "expected_behavior": "Changing m_1 does not systematically shift the response at fixed m_0.",
+          "regime": "Vary m_1 at fixed m_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "dd76d5f3a50c038196391a537fac570f8801dcc60feef34fc9304af65a5d5b27",
+  "started_at_utc": "2026-12-01T22:06:00.248698+00:00",
+  "ended_at_utc": "2026-12-01T22:09:47.395360+00:00"
+}

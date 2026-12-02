@@ -1,0 +1,254 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "29b01a2478f7420c9980423f3481e253",
+  "run_id": "f2d447b63b8c403b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "c0935a475ee74e2f2aa904114dc596c507d91beea36626e19623b439d5bf8b97",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_f2d447b63b8c403b_c0003_990uvxuo",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "29b01a2478f7420c9980423f3481e253",
+      "attempt_uuid": "668c0a8caf5345dd8e73277104fe2686",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_01",
+      "base_theory_sha256": "c0935a475ee74e2f2aa904114dc596c507d91beea36626e19623b439d5bf8b97",
+      "request_sha256": "0eba6b0c7df5bb4c59c9c9133ffa433b8a3aa84763379d50d763e44c7fed11a1",
+      "known_usage": {
+        "input_tokens": 12301,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6961,
+        "scope1_v2_cost_units": 32657.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32657.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5aa7115243d8576a8e0b269156ebedb82c4396370d03bca5ee0d619a4a28734c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "12f1e2392737906c8e234a1b7f8d967fd042c90e9f79d82dc3066946cf0bfee3",
+  "mode": "live",
+  "prompt_tokens": 12301,
+  "uncached_prompt_tokens": 3981,
+  "cached_tokens": 8320,
+  "completion_tokens": 6961,
+  "total_tokens": 19262,
+  "proxy_v1_u_025c_1o": 13022,
+  "proxy_v2_u_010c_4o": 32657,
+  "scope1_v2_cost_units": 32657.0,
+  "wall_ms": 152291.69,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new response decreases smoothly and flattens as r_w increases, despite changes in the sign of r_u. The historical donor rises from zero with a constrained positive amplitude, so direct unification would not account for the sign and baseline of the new response. The standalone offset exponential leaves the validated history untouched. The atomic alternative tests whether domain-specific scaling and offsets suffice to share one curvature parameter while preserving the historical fit, including the high-f_0 intervention points.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c0935a475ee74e2f2aa904114dc596c507d91beea36626e19623b439d5bf8b97",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * r_w))",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset and a single exponential rate explain the decreasing, flattening response to r_w without using r_u.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted intercept c0, rather than being forced through zero.",
+          "regime": "r_w approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A from above with a constant exponential rate.",
+          "regime": "r_w extends beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c0935a475ee74e2f2aa904114dc596c507d91beea36626e19623b439d5bf8b97",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may share a saturating response whose normalized gap to the plateau decays at a rate that increases with input. The input scale is domain-specific; the normalized curvature is shared.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling the input and normalizing by the signed response amplitude, both domains have the same log plateau gap, -z - q * z ** 2. Systematic differences in curvature would falsify the shared law.",
+          "regime": "Both domains at matched nonnegative scaled inputs z"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat_gap",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0 - q * __a0 ** 2)",
+        "parameter_names": [
+          "q"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "q": [
+            0.0,
+            0.25
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "c0935a475ee74e2f2aa904114dc596c507d91beea36626e19623b439d5bf8b97",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_sat_gap(k1 * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The historical response is the positive, zero-baseline instance of the shared law, driven by f_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same smooth curve covers the original batch and the higher-f_0 intervention points.",
+          "regime": "The historical range, including the high-f_0 active query"
+        },
+        {
+          "expected_behavior": "Changing f_1 at fixed f_0 does not systematically change the response.",
+          "regime": "Fixed f_0 and varied f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "c0935a475ee74e2f2aa904114dc596c507d91beea36626e19623b439d5bf8b97",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_sat_gap(k1 * r_w)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The new domain can share the historical curve shape while having its own input scale, negative amplitude, and nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For positive fitted curvature q, the log gap to the plateau steepens with r_w rather than remaining linear as in the constant-rate model.",
+          "regime": "r_w extends beyond the observed range"
+        },
+        {
+          "expected_behavior": "Changing r_u at fixed r_w does not systematically change the response.",
+          "regime": "Fixed r_w and varied r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0eba6b0c7df5bb4c59c9c9133ffa433b8a3aa84763379d50d763e44c7fed11a1",
+  "started_at_utc": "2026-12-01T23:51:09.643828+00:00",
+  "ended_at_utc": "2026-12-01T23:53:33.806657+00:00"
+}

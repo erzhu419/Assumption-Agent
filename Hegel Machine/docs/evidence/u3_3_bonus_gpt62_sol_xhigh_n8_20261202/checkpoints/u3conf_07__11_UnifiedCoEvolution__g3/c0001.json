@@ -1,0 +1,254 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b7a4ee23d5a040f0ab31b00c5156d874",
+  "run_id": "455466f26add0fe3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "9a73a0af730c1d00ffa8104769deed1be0afde5577d8d7d9de16a610161b1259",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_455466f26add0fe3_c0001_1qlugroo",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b7a4ee23d5a040f0ab31b00c5156d874",
+      "attempt_uuid": "6fe4ea7611544bfebc95647f0635e3fe",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_07",
+      "base_theory_sha256": "9a73a0af730c1d00ffa8104769deed1be0afde5577d8d7d9de16a610161b1259",
+      "request_sha256": "5ed48ab946038da12755dffd69e7c74dd4e978c75c1c3a684eeaca0c0ecd0501",
+      "known_usage": {
+        "input_tokens": 18600,
+        "cached_input_tokens": 8320,
+        "output_tokens": 9515,
+        "scope1_v2_cost_units": 49172.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 49172.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "73ca2c482e376a7689174ba885f668bc48a54bb57fb8c88d8a4db4e9d31c252a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0e120db11d34c6fde9ff383fe1f58aaa26bba3ad60042e8f07011815573a172e",
+  "mode": "live",
+  "prompt_tokens": 18600,
+  "uncached_prompt_tokens": 10280,
+  "cached_tokens": 8320,
+  "completion_tokens": 9515,
+  "total_tokens": 28115,
+  "proxy_v1_u_025c_1o": 21875,
+  "proxy_v2_u_010c_4o": 49172,
+  "scope1_v2_cost_units": 49172.0,
+  "wall_ms": 207585.22,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Test one atomic transfer candidate that preserves c_01 and its validated callers. Neither input alone gives a convincing donor match in dom_6: the response reverses direction more than once when ordered by p_0, while reciprocal attenuation by p_1 can account for those reversals without changing the kernel. In dom_4 and dom_5, the second input instead amplifies the kernel, including in the high-driver query rows. Dom_2 tests whether input rescaling and an output offset suffice across both batches. Dom_3 remains open under the four-patch limit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9a73a0af730c1d00ffa8104769deed1be0afde5577d8d7d9de16a610161b1259",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * p_0) / (1 + k * p_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          2.0
+        ],
+        "k": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two inputs act differently: p_0 drives the shared response kernel, while p_1 attenuates its negative contribution through a reciprocal gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing p_1 moves the response toward its baseline, with diminishing effect.",
+          "regime": "Fixed positive p_0 and increasing nonnegative p_1"
+        },
+        {
+          "expected_behavior": "Responses at different p_1 values converge to the same baseline.",
+          "regime": "p_0 approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_kernel_transfer"
+    },
+    {
+      "base_theory_sha256": "9a73a0af730c1d00ffa8104769deed1be0afde5577d8d7d9de16a610161b1259",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(s * n_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rescaled and shifted instance of c_01 accounts for both the initial rise and the downturn measured in the active query, without an n_q term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response turns over and declines rather than continuing to rise or leveling off.",
+          "regime": "n_p increases from the intermediate peak region to the high end of the observed range"
+        },
+        {
+          "expected_behavior": "The mean response does not change systematically.",
+          "regime": "n_q varies at fixed n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_kernel_transfer"
+    },
+    {
+      "base_theory_sha256": "9a73a0af730c1d00ffa8104769deed1be0afde5577d8d7d9de16a610161b1259",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * s_1) * c_01(s * s_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "s_1 changes the gain of the s_0 response, rather than adding a separate response that persists at zero s_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases approximately linearly with s_1.",
+          "regime": "Fixed positive s_0 and variation in s_1 across its observed range"
+        },
+        {
+          "expected_behavior": "The slope with respect to s_1 tends to zero and the response approaches a common baseline.",
+          "regime": "s_0 approaches zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_kernel_transfer"
+    },
+    {
+      "base_theory_sha256": "9a73a0af730c1d00ffa8104769deed1be0afde5577d8d7d9de16a610161b1259",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * g_c) * c_01(s * g_b)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The affine gain law proposed for dom_4 transfers to g_b and g_c with independently fitted parameters; g_a is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in g_c produce equal positive increments in the mean response even where the response to g_b has begun to turn over.",
+          "regime": "Fixed g_b near the high end of its observed range"
+        },
+        {
+          "expected_behavior": "The mean response remains unchanged.",
+          "regime": "g_a varies at fixed g_b and g_c"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_kernel_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5ed48ab946038da12755dffd69e7c74dd4e978c75c1c3a684eeaca0c0ecd0501",
+  "started_at_utc": "2026-12-01T22:28:22.463447+00:00",
+  "ended_at_utc": "2026-12-01T22:31:39.728980+00:00"
+}

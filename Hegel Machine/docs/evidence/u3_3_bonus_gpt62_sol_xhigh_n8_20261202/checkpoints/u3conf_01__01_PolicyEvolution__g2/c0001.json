@@ -1,0 +1,253 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d19eae4590d94844b6442c74b09b36f1",
+  "run_id": "7d2a593b026d3a47",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7d2a593b026d3a47_c0001_hn324ko6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d19eae4590d94844b6442c74b09b36f1",
+      "attempt_uuid": "91ef21515cab455db2e20b3f2a5422d7",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ff12970a09235b0ea8c494d78d2cc568f433be1268f3522ae25f1f1138cb459b",
+      "known_usage": {
+        "input_tokens": 15200,
+        "cached_input_tokens": 0,
+        "output_tokens": 15672,
+        "scope1_v2_cost_units": 77888.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 77888.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5579c5dc525a0ba724672db72ebf13530f5c5ef3cd94c42b0446e658ae6c0eae",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d425d66138482089f32213c72326465deed1187ee91dbaff2e2a23d9ce5230e5",
+  "mode": "live",
+  "prompt_tokens": 15200,
+  "uncached_prompt_tokens": 15200,
+  "cached_tokens": 0,
+  "completion_tokens": 15672,
+  "total_tokens": 30872,
+  "proxy_v1_u_025c_1o": 30872,
+  "proxy_v2_u_010c_4o": 77888,
+  "scope1_v2_cost_units": 77888.0,
+  "wall_ms": 336074.07,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, p_1 has little effect at low p_0 and a much larger effect as p_0 rises. A shared response curve with an affine amplitude captures that pattern and retains an offset for the low-driver regime. The atomic alternative tests the same curve against dom_0, where the intervention extends the driver beyond the initial range and reveals a decline. Dom_1 through dom_3 show flattening or a possible turnover, but this proposal does not resolve their historical observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 - (A + B * p_1) * (1 - exp(-k1 * p_0) - k2 * p_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.75,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          0.65
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, p_0 drives a saturating rise opposed by a linear decline. The second feature changes the amplitude of that response, not the location of its turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same fitted offset at every p_1.",
+          "regime": "p_0 approaches zero at fixed p_1"
+        },
+        {
+          "expected_behavior": "The response reaches its most negative value at the same p_0 for different p_1 values, then becomes less negative.",
+          "regime": "A sweep of p_0 through and beyond the upper observed range at fixed p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable response curve subtracts a linear loss from saturating activation. Each caller can set its own activation and loss scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If activation initially outpaces loss, the curve has one maximum, where the activation slope equals the loss slope.",
+          "regime": "Both inputs increase in fixed positive proportion to a single driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_activation_drag",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0) - __a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation_drag"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 - (A + B * p_1) * c_activation_drag(k1 * p_0, k2 * p_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.75,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          0.65
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_4 uses the shared curve with a signed amplitude that varies affinely with p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_0, equal increments in p_1 produce equal changes in the response. That increment vanishes as p_0 approaches zero.",
+          "regime": "Vary p_1 at several fixed p_0 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation_drag"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_activation_drag(k1 * n_p, k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.75,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          0.65
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same curve can account for both the early rise in dom_0 and the lower responses at the larger n_p values in the intervention batch, without using n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from near zero, peaks before the large-n_p intervention points, and is declining across those points.",
+          "regime": "A sweep from the low observational n_p values through the intervention range"
+        },
+        {
+          "expected_behavior": "Changing n_q at fixed n_p does not systematically change the response.",
+          "regime": "Matched n_p values with varied n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation_drag"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ff12970a09235b0ea8c494d78d2cc568f433be1268f3522ae25f1f1138cb459b",
+  "started_at_utc": "2026-12-01T22:30:21.107954+00:00",
+  "ended_at_utc": "2026-12-01T22:35:40.871414+00:00"
+}

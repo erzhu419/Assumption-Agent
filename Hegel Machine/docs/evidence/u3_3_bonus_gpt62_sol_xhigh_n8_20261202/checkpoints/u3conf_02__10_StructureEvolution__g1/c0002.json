@@ -1,0 +1,192 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "9a6b0b2a0583413ea15bf945b9ad26d3",
+  "run_id": "47a21302e4d5a036",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "dec8c25f89521f5dc747bc487eb676515e388f42571183edf773dce1bc150a03",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_47a21302e4d5a036_c0002_jo6f5_ip",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9a6b0b2a0583413ea15bf945b9ad26d3",
+      "attempt_uuid": "3a1cebf345524c0199c9553ec138ddb2",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_02",
+      "base_theory_sha256": "dec8c25f89521f5dc747bc487eb676515e388f42571183edf773dce1bc150a03",
+      "request_sha256": "13e920eecd9fa68db6295be771bdd7287e4b23e5237b836f32a27d51f856e57d",
+      "known_usage": {
+        "input_tokens": 14137,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4473,
+        "scope1_v2_cost_units": 24541.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24541.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "20d241316f95f25c7c79706b6171198506b6b4bd52dbc352a00c94c7faaec579",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7179c22a63b712c90e65b250406fa43d6ad97afe23abd3e64cce91888b3ab905",
+  "mode": "live",
+  "prompt_tokens": 14137,
+  "uncached_prompt_tokens": 5817,
+  "cached_tokens": 8320,
+  "completion_tokens": 4473,
+  "total_tokens": 18610,
+  "proxy_v1_u_025c_1o": 12370,
+  "proxy_v2_u_010c_4o": 24541,
+  "scope1_v2_cost_units": 24541.0,
+  "wall_ms": 100044.61,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Across both dom_2 batches, the response falls smoothly with w_p and flattens as w_p increases, with no clear contribution from w_q. The near-zero query rows support a positive baseline, so a zero-offset transfer is inappropriate. The validated dom_1 branch is the closest donor. The alternatives test explicit reuse of c_01 and a simpler local exponential without revising either historical branch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "dec8c25f89521f5dc747bc487eb676515e388f42571183edf773dce1bc150a03",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_1_20"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the validated dom_1 saturation law transfers to dom_2 with w_p as the driver and domain-specific scales and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One adapted curve should explain both batches within tolerance, including the positive response near w_p = 0.021 and the response near -2.95 at w_p = 1.19.",
+          "regime": "Both dom_2 batches"
+        },
+        {
+          "expected_behavior": "Changing w_q alone should not systematically change the response.",
+          "regime": "Fixed w_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "dec8c25f89521f5dc747bc487eb676515e388f42571183edf773dce1bc150a03",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * w_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          -1000.0,
+          0.0
+        ],
+        "s": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 without revising it, fitting only dom_2's input scale, output scale, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline as w_p approaches zero; the same curve explains both dom_2 batches.",
+          "regime": "Near-zero w_p and the observed range"
+        },
+        {
+          "expected_behavior": "The response continues decreasing, with its slope tending to zero as it approaches a finite lower plateau.",
+          "regime": "w_p above the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "dec8c25f89521f5dc747bc487eb676515e388f42571183edf773dce1bc150a03",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k * w_p))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          -50.0,
+          0.0
+        ],
+        "k": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_2 needs only a single exponential rate, without the quadratic exponent term inherited from c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Each equal increment of w_p reduces the remaining gap to the lower plateau by the same fraction.",
+          "regime": "Equal positive increments in w_p"
+        },
+        {
+          "expected_behavior": "A single positive intercept and decay rate should account for both batches without a w_q term.",
+          "regime": "Observed range, including the near-zero query rows"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "13e920eecd9fa68db6295be771bdd7287e4b23e5237b836f32a27d51f856e57d",
+  "started_at_utc": "2026-12-01T23:54:59.041420+00:00",
+  "ended_at_utc": "2026-12-01T23:56:34.196542+00:00"
+}

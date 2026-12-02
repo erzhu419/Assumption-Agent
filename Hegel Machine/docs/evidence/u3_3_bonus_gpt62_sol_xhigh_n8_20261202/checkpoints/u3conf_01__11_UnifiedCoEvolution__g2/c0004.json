@@ -1,0 +1,241 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "4d85eac7238a497e9a9befa4e12877e7",
+  "run_id": "83856a6671a35bf3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "6494a92e00421f2ddbae19aabcf33977b58056c94101446699eb3ef09210af03",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_83856a6671a35bf3_c0004_xco7gmf8",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4d85eac7238a497e9a9befa4e12877e7",
+      "attempt_uuid": "7ebe0aa400684401a8b103c5d514bc25",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_05",
+      "base_theory_sha256": "6494a92e00421f2ddbae19aabcf33977b58056c94101446699eb3ef09210af03",
+      "request_sha256": "0d31b31c2ce9ea125a461d502c219e154db64c812daf4bcee70c7924de60ff9c",
+      "known_usage": {
+        "input_tokens": 18563,
+        "cached_input_tokens": 8320,
+        "output_tokens": 11594,
+        "scope1_v2_cost_units": 57451.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 57451.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8e0fd3d9e2f717054593346ea6a1307911b5dbeef724bf63480302050c09b601",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d3c669c78d1a507f262b5907881632bd84f77eb588536f56e741ed511ea32d0",
+  "mode": "live",
+  "prompt_tokens": 18563,
+  "uncached_prompt_tokens": 10243,
+  "cached_tokens": 8320,
+  "completion_tokens": 11594,
+  "total_tokens": 30157,
+  "proxy_v1_u_025c_1o": 23917,
+  "proxy_v2_u_010c_4o": 57451,
+  "scope1_v2_cost_units": 57451.0,
+  "wall_ms": 248985.75,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both dom_5 batches support the dom_4 pattern: u_y controls the rollover, u_z modulates its depth, and u_x is not needed. The near-zero query constrains the baseline; the two high-u_y queries test the tail, where the fifth-power law already slightly understates magnitudes in earlier domains. The portfolio tests transfer first, then local recalibration and two smooth tail alternatives, without treating the unverified role mappings as established or changing historical callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6494a92e00421f2ddbae19aabcf33977b58056c94101446699eb3ef09210af03",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_34"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_4 mechanism: u_y corresponds to its rollover driver p_0, and u_z corresponds to its gain modulator p_1. The transfer does not require u_x.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing u_z deepens the response without shifting the u_y value at the trough.",
+          "regime": "Matched u_y near the trough, with varied u_z"
+        },
+        {
+          "expected_behavior": "The response approaches a common baseline as u_y approaches zero, even when u_z differs.",
+          "regime": "Near-zero u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6494a92e00421f2ddbae19aabcf33977b58056c94101446699eb3ef09210af03",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * u_z) * c_01(s * u_y) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the established c_01 curve with a dom_5 input scale, an affine gain in u_z, and a separate baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing u_z changes the slope away from zero but leaves the limiting response at c0.",
+          "regime": "u_y approaching zero"
+        },
+        {
+          "expected_behavior": "At fixed u_z, the response rises back toward c0 after its trough, with the decline in magnitude set by c_01.",
+          "regime": "u_y beyond the trough"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6494a92e00421f2ddbae19aabcf33977b58056c94101446699eb3ef09210af03",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * u_z) * u_y / (1 + k1 * u_y) ** n + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "n"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.12,
+          0.45
+        ],
+        "n": [
+          4.6,
+          4.9
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether a slightly shallower rollover explains both dom_5 batches without changing the affine gain law or revising c_01 for historical callers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The magnitude relative to baseline stays larger than predicted by a fifth-power curve calibrated on the lower range.",
+          "regime": "High-u_y query rows"
+        },
+        {
+          "expected_behavior": "The u_y location of the trough is invariant under changes in u_z within the observed range.",
+          "regime": "A sweep of u_y at several fixed u_z values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6494a92e00421f2ddbae19aabcf33977b58056c94101446699eb3ef09210af03",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * u_z) * c_01(s * u_y) * (1 + k2 * u_y ** 2) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.5,
+          2.0
+        ],
+        "k2": [
+          0.001,
+          0.007
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a dom_5 correction that retains c_01 and increases the magnitude smoothly at high u_y without changing the near-zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At a fixed input scale the correction leaves the intercept and initial slope unchanged and first affects the response at cubic order in u_y.",
+          "regime": "u_y approaching zero"
+        },
+        {
+          "expected_behavior": "At fixed u_z, the response eventually approaches the baseline more slowly than the shallower-power candidate does.",
+          "regime": "u_y well beyond the observed upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0d31b31c2ce9ea125a461d502c219e154db64c812daf4bcee70c7924de60ff9c",
+  "started_at_utc": "2026-12-01T23:16:44.134302+00:00",
+  "ended_at_utc": "2026-12-01T23:20:42.188437+00:00"
+}

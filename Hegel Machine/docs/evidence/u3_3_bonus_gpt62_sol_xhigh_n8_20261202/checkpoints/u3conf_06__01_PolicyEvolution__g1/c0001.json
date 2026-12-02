@@ -1,0 +1,238 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d772f659794840de878d02c3d8731c02",
+  "run_id": "ebf2aca702cbbe6c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ebf2aca702cbbe6c_c0001_09dmkdp8",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d772f659794840de878d02c3d8731c02",
+      "attempt_uuid": "fe6dcb83eb274ee5aed0316ce1aa4170",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "3b31848725682ce64eb541f75d785290568f8c45abd94724ba8e4d01e976837a",
+      "known_usage": {
+        "input_tokens": 13537,
+        "cached_input_tokens": 0,
+        "output_tokens": 7681,
+        "scope1_v2_cost_units": 44261.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 44261.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7c3dcc13b01f330f668e1b4add0dee1e4e489a3620c5bd35eb038404b8f9a4a5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "282c02a9bcaf814177dd43f75fe4dec0425f369c343c4fbf6a510ef18ecf0866",
+  "mode": "live",
+  "prompt_tokens": 13537,
+  "uncached_prompt_tokens": 13537,
+  "cached_tokens": 0,
+  "completion_tokens": 7681,
+  "total_tokens": 21218,
+  "proxy_v1_u_025c_1o": 21218,
+  "proxy_v2_u_010c_4o": 44261,
+  "scope1_v2_cost_units": 44261.0,
+  "wall_ms": 168872.17,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In all three domains, response magnitude rises steeply at low driver values and then flattens. The historical intervention batches extend the same trends into the flatter regime. A single exponential saturation law can therefore be tested jointly across all five batches, using a sign reversal for dom_1 and a baseline only for dom_2, whose low-end trend extrapolates above zero.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The three domains can share a single exponential saturation curve with domain-specific scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removing any baseline and normalizing by the signed plateau amplitude, all three domains follow the same curve against their scaled drivers.",
+          "regime": "Across all three domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A0 * c_exp_saturation(k0 * q_m)",
+      "linear_parameters": [
+        "A0"
+      ],
+      "nonlinear_parameters": [
+        "k0"
+      ],
+      "parameter_constraints": {
+        "k0": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One rising saturation curve in q_m explains both the observational batch and the high-q_m intervention batch; q_n is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with q_m and rises approximately linearly at first.",
+          "regime": "q_m near zero"
+        },
+        {
+          "expected_behavior": "The response continues to rise but flattens toward a positive plateau. At fixed q_m, changing q_n does not shift the predicted response.",
+          "regime": "High q_m, including the historical intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "-A1 * c_exp_saturation(k1 * s_1)",
+      "linear_parameters": [
+        "A1"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sign-reversed saturation curve in s_1 explains both historical batches without a term in s_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero from below as s_1 approaches zero.",
+          "regime": "s_1 near zero"
+        },
+        {
+          "expected_behavior": "Increasing s_1 makes the response more negative, but the increments shrink toward a negative plateau.",
+          "regime": "High s_1, including the historical intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A2 * c_exp_saturation(k2 * m_0) + c0",
+      "linear_parameters": [
+        "A2",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k2": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same rising saturation curve in m_0 fits dom_2 with a positive baseline and no term in m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline rather than zero.",
+          "regime": "m_0 near zero"
+        },
+        {
+          "expected_behavior": "The response keeps rising with diminishing slope toward a finite plateau, with no systematic dependence on m_1 at fixed m_0.",
+          "regime": "Upper observed m_0 range and beyond"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3b31848725682ce64eb541f75d785290568f8c45abd94724ba8e4d01e976837a",
+  "started_at_utc": "2026-12-01T22:18:33.102805+00:00",
+  "ended_at_utc": "2026-12-01T22:21:13.247490+00:00"
+}

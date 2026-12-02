@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "05d1085c1de5487b9e89b93292fe1b2d",
+  "run_id": "7d8958a122c32609",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "313150ec2cb3db050eacc69aec23f71ef84aba9fa99989d0f28cf80de196f91f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7d8958a122c32609_c0004_9wligpks",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "05d1085c1de5487b9e89b93292fe1b2d",
+      "attempt_uuid": "c16fb8c5fdbc4266a675f0d828e554e4",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_06",
+      "base_theory_sha256": "313150ec2cb3db050eacc69aec23f71ef84aba9fa99989d0f28cf80de196f91f",
+      "request_sha256": "d4a7d4cc28a7452cb94323c0dffa4c92ad85e7728896c708b676745dfbba7ced",
+      "known_usage": {
+        "input_tokens": 17424,
+        "cached_input_tokens": 8320,
+        "output_tokens": 8620,
+        "scope1_v2_cost_units": 44416.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 44416.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "55cccbb949ce40af7e0cdab9ea7dad4d8a89dabd0e811cffbac8c670a2500c01",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "533200278e1d2210b5ba56b50d5d76bd303b662ecb2d53b01b4744f10e5c2257",
+  "mode": "live",
+  "prompt_tokens": 17424,
+  "uncached_prompt_tokens": 9104,
+  "cached_tokens": 8320,
+  "completion_tokens": 8620,
+  "total_tokens": 26044,
+  "proxy_v1_u_025c_1o": 19804,
+  "proxy_v2_u_010c_4o": 44416,
+  "scope1_v2_cost_units": 44416.0,
+  "wall_ms": 189289.06,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor match scores well on the late dom_0 batch alone, but a fixed-amplitude monotone saturation cannot explain both the earlier rise from near zero and the later decline. The existing c_01 already separates saturating activation from an affine amplitude. Using m_0 in both roles allows a smooth turnover without revising the validated concept. The other unresolved domains show only a flattening rise or fall, so the same activation with constant amplitude is the simpler test there. The four additions form one candidate that addresses the open explanation debt while leaving dom_4 and dom_5 unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "313150ec2cb3db050eacc69aec23f71ef84aba9fa99989d0f28cf80de196f91f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (c_01(-s * m_0, k * m_0) - c_01(0, 0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.2,
+          4.0
+        ],
+        "s": [
+          0.0,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with an amplitude that decreases as m_0 increases. One smooth curve accounts for the early rise and the later decline without using m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as m_0 approaches zero. Changing m_1 at fixed m_0 does not change the prediction.",
+          "regime": "Near-zero m_0, including the two intervention rows at m_0 = 0.02"
+        },
+        {
+          "expected_behavior": "The response peaks near the transition between batches and declines smoothly through the upper observed range.",
+          "regime": "From the earlier intervention points near m_0 = 2 through the new batch ending near m_0 = 6"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation"
+    },
+    {
+      "base_theory_sha256": "313150ec2cb3db050eacc69aec23f71ef84aba9fa99989d0f28cf80de196f91f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "C + A * (c_01(0, k * p_1) - c_01(0, 0))",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the c_01 activation in p_1 with constant amplitude and a fitted baseline. The preview gives no clear evidence that p_0 modulates the response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with diminishing slope as p_1 increases. Varying p_0 at fixed p_1 leaves the prediction unchanged.",
+          "regime": "The observed p_1 range and nearby values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation"
+    },
+    {
+      "base_theory_sha256": "313150ec2cb3db050eacc69aec23f71ef84aba9fa99989d0f28cf80de196f91f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "C + A * (c_01(0, k * k_a) - c_01(0, 0))",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the c_01 activation in k_a with a sign-reversed response and a fitted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response becomes more negative as k_a increases, but the decline slows. Changing k_b at fixed k_a leaves the prediction unchanged.",
+          "regime": "The observed k_a range and nearby values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation"
+    },
+    {
+      "base_theory_sha256": "313150ec2cb3db050eacc69aec23f71ef84aba9fa99989d0f28cf80de196f91f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * (c_01(0, k * g_b) - c_01(0, 0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five observations are consistent with a sign-reversed c_01 activation driven by g_b, without a separate baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as g_b approaches zero, then falls with diminishing slope as g_b increases. Changing g_a at fixed g_b leaves the prediction unchanged.",
+          "regime": "Near-zero g_b through the observed upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d4a7d4cc28a7452cb94323c0dffa4c92ad85e7728896c708b676745dfbba7ced",
+  "started_at_utc": "2026-12-01T23:14:16.304287+00:00",
+  "ended_at_utc": "2026-12-01T23:17:16.260005+00:00"
+}

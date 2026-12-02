@@ -1,0 +1,228 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "1149e563c875429b906d12e9cf63f7b5",
+  "run_id": "ae84f27735ba168a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "d902a00d7cddc2f12f53cca1f382537e93c0fcad433a254fffe7020439e3a88c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ae84f27735ba168a_c0001__j6848w9",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1149e563c875429b906d12e9cf63f7b5",
+      "attempt_uuid": "6b322b02b4db4d529c89e4e873464bac",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_07",
+      "base_theory_sha256": "d902a00d7cddc2f12f53cca1f382537e93c0fcad433a254fffe7020439e3a88c",
+      "request_sha256": "9261c4b648e069a726eb94aba7d0d7c2dd29da97f0a6fb3e1a7f35ccec3578f3",
+      "known_usage": {
+        "input_tokens": 19270,
+        "cached_input_tokens": 8320,
+        "output_tokens": 12530,
+        "scope1_v2_cost_units": 61902.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 61902.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dc2d3164d4f4fce1da85d972ca0b6419b88fcd1e100e6e781921c34e54f0f4ce",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_03__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4741b374b651cbc7032c5ef43462eaeb7ac3f3c38649b65b0190d8cc08ef7e52",
+  "mode": "live",
+  "prompt_tokens": 19270,
+  "uncached_prompt_tokens": 10950,
+  "cached_tokens": 8320,
+  "completion_tokens": 12530,
+  "total_tokens": 31800,
+  "proxy_v1_u_025c_1o": 25560,
+  "proxy_v2_u_010c_4o": 61902,
+  "scope1_v2_cost_units": 61902.0,
+  "wall_ms": 327041.96,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_6 rows are consistent with a trough along n_p and an upward shift with n_q. They do not provide a clear basis for transferring a donor law in which the second feature only changes gain. The candidates reuse c_01 for the trough without changing any historical explanation, then test whether a free baseline, input rescaling, or saturation is needed. Fixed-feature sweeps would distinguish these hypotheses because both features vary across the current rows.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d902a00d7cddc2f12f53cca1f382537e93c0fcad433a254fffe7020439e3a88c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(n_p) + B * (n_q - 1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative rise-and-decay contribution from n_p and a separate linear contribution from n_q may explain the new domain. This parsimonious form tests whether the baseline crosses zero at unit n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as n_p approaches zero.",
+          "regime": "n_q = 1 and n_p near zero"
+        },
+        {
+          "expected_behavior": "Equal increments of n_q produce equal upward shifts in the response, regardless of n_p.",
+          "regime": "Vary n_q at two fixed values of n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d902a00d7cddc2f12f53cca1f382537e93c0fcad433a254fffe7020439e3a88c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(n_p) + B * n_q + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same additive law can hold without a zero crossing at unit n_q. A free intercept separates the baseline from the effect of n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches an affine function of n_q, with no requirement that it vanish at n_q = 1.",
+          "regime": "n_p near zero"
+        },
+        {
+          "expected_behavior": "Changing n_q shifts the response vertically without moving its minimum along n_p.",
+          "regime": "Sweep n_p at two fixed values of n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d902a00d7cddc2f12f53cca1f382537e93c0fcad433a254fffe7020439e3a88c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * n_p) + B * n_q + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established rise-and-decay shape may apply on a different input scale in dom_6, while n_q still contributes additively.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curves share a single minimum at a domain-specific n_p value and recover toward their respective baselines at larger n_p.",
+          "regime": "Sweep n_p through and beyond the observed range at fixed n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d902a00d7cddc2f12f53cca1f382537e93c0fcad433a254fffe7020439e3a88c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(k1 * n_p) + B * (1 - exp(-k2 * n_q)) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The direct contribution of n_q may saturate rather than continuing to increase linearly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of n_q produce smaller upward shifts at higher n_q, while the n_p minimum remains fixed.",
+          "regime": "Extend n_q above the observed range at several fixed values of n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9261c4b648e069a726eb94aba7d0d7c2dd29da97f0a6fb3e1a7f35ccec3578f3",
+  "started_at_utc": "2026-12-01T22:00:27.751571+00:00",
+  "ended_at_utc": "2026-12-01T22:05:40.513778+00:00"
+}

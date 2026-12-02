@@ -1,0 +1,221 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "1353aad0c87b41ec893b5cb143c1e0f7",
+  "run_id": "c6a6762b6b07dfeb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "8dac754a3f1d56fb6cac5a4eb88bdc0d2907cf11f258595a979c2934495a927b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c6a6762b6b07dfeb_c0002_vuitm3rp",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1353aad0c87b41ec893b5cb143c1e0f7",
+      "attempt_uuid": "71aa34d5917d4049be784b0065256433",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_05",
+      "base_theory_sha256": "8dac754a3f1d56fb6cac5a4eb88bdc0d2907cf11f258595a979c2934495a927b",
+      "request_sha256": "b1d5d39dcc0ba4e3feea0aa0bc87ee36939a316d3fa69798cfc0ba50602e6c9d",
+      "known_usage": {
+        "input_tokens": 15588,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6155,
+        "scope1_v2_cost_units": 32720.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32720.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "af338ed17e9b568918630213bb10d913f10946a7b36a3135f253b0ce9a746abd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_06__00_Frozen__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b1bf5a1c24824c8bd8e5ce00cb2b9946fcba9942a8768542ab8ebd25028289d0",
+  "mode": "live",
+  "prompt_tokens": 15588,
+  "uncached_prompt_tokens": 7268,
+  "cached_tokens": 8320,
+  "completion_tokens": 6155,
+  "total_tokens": 21743,
+  "proxy_v1_u_025c_1o": 15503,
+  "proxy_v2_u_010c_4o": 32720,
+  "scope1_v2_cost_units": 32720.0,
+  "wall_ms": 141281.23,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "At the dom_4 saturation rate, dividing the dom_5 responses by the saturation factor makes them nearly affine in h_2. This supports testing direct transfer first, but the reported transfer error exceeds tolerance, so the second candidate allows dom_5 to fit its own rate and amplitude. The same kernel also tests whether one smooth curve explains both dom_0 batches, leaving the validated dom_4 node unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8dac754a3f1d56fb6cac5a4eb88bdc0d2907cf11f258595a979c2934495a927b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 law transfers to dom_5 with h_1 as the saturation driver and h_2 as the amplitude modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises toward a plateau. Increasing h_2 raises the plateau without changing the saturation rate.",
+          "regime": "Vary h_1 at fixed h_2, then repeat at a second h_2 level."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8dac754a3f1d56fb6cac5a4eb88bdc0d2907cf11f258595a979c2934495a927b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential relaxation kernel can represent both constant and feature-dependent saturation amplitudes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response starts at zero, rises approximately linearly at small input, and approaches one from below.",
+          "regime": "Nonnegative scaled driver, from near zero to well beyond the saturation scale."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "8dac754a3f1d56fb6cac5a4eb88bdc0d2907cf11f258595a979c2934495a927b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * h_2) * c_exp_saturation(s * h_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, h_1 drives saturation and h_2 changes the amplitude affinely; h_0 is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As h_1 approaches zero, both the response and the effect of h_2 approach zero.",
+          "regime": "Near-zero h_1 at several fixed h_2 values."
+        },
+        {
+          "expected_behavior": "Changing h_0 alone leaves the response unchanged.",
+          "regime": "Vary h_0 while holding h_1 and h_2 fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "8dac754a3f1d56fb6cac5a4eb88bdc0d2907cf11f258595a979c2934495a927b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_saturation(s * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, the same saturation kernel with constant amplitude explains the observational rise and the near-plateau response in the active query.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in q_m produce progressively smaller increases in response, without a regime boundary between the two batches.",
+          "regime": "Increase q_m from the observational range into the high-q_m active-query range."
+        },
+        {
+          "expected_behavior": "The response does not change systematically with q_n.",
+          "regime": "Compare rows at matched q_m and different q_n."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b1d5d39dcc0ba4e3feea0aa0bc87ee36939a316d3fa69798cfc0ba50602e6c9d",
+  "started_at_utc": "2026-12-01T23:39:05.321465+00:00",
+  "ended_at_utc": "2026-12-01T23:41:18.599720+00:00"
+}

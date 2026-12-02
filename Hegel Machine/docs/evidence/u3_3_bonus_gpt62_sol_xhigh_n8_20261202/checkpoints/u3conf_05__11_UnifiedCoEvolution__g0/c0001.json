@@ -1,0 +1,265 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "5a9947fefd8c42e381fc04639a5e0700",
+  "run_id": "ee024f0f6d051123",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ee024f0f6d051123_c0001_t_i2ger4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5a9947fefd8c42e381fc04639a5e0700",
+      "attempt_uuid": "b91c5f4dec4048009c2dadfd9d11db7b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c53685c5d1ec8b07738b163a3db236ff351244485f3215c786d45559254e8f7e",
+      "known_usage": {
+        "input_tokens": 10864,
+        "cached_input_tokens": 8320,
+        "output_tokens": 10616,
+        "scope1_v2_cost_units": 45840.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 45840.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d0eeff43f857ab2a0078fe492ca07f774f42dd290fa4ff54f4db56ff72472e7b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f9d13a4262c4ffcb3e6a86e3c81556a1fbb2d9f97096fc9fbcbba917fbc85bd4",
+  "mode": "live",
+  "prompt_tokens": 10864,
+  "uncached_prompt_tokens": 2544,
+  "cached_tokens": 8320,
+  "completion_tokens": 10616,
+  "total_tokens": 21480,
+  "proxy_v1_u_025c_1o": 15240,
+  "proxy_v2_u_010c_4o": 45840,
+  "scope1_v2_cost_units": 45840.0,
+  "wall_ms": 231877.95,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This is the first batch in dom_0. The response rises rapidly at small p_0 and flattens smoothly, with no clear threshold. The observed variation in p_1 does not require a second driver at the stated tolerance. The candidates test a zero-baseline exponential first, then a free baseline, a faster approach to saturation, and a broad peak that can be distinguished from saturation by extending the p_0 sweep.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * p_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise in dom_0 is consistent with a single exponential approach to a plateau. The small-p_0 observations are compatible with a zero intercept, and this candidate requires no dependence on p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and is approximately proportional to p_0.",
+          "regime": "p_0 near zero"
+        },
+        {
+          "expected_behavior": "The response continues to increase toward A, with a constant fractional decay rate in the gap to the plateau.",
+          "regime": "p_0 beyond the observed upper limit"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k * p_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free baseline tests whether the apparent zero intercept is a consequence of having no observations at p_0 equal to zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response equals the same fitted baseline c0 regardless of p_1.",
+          "regime": "p_0 equal to zero"
+        },
+        {
+          "expected_behavior": "The response tends to A + c0 from below, with an exponentially shrinking gap.",
+          "regime": "p_0 above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0 - k2 * p_0**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response may flatten faster at large p_0 than a constant-rate exponential predicts. A quadratic term in the exponent tests that curvature without introducing a threshold or an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The leading response is linear in p_0 with slope A*k1.",
+          "regime": "p_0 near zero"
+        },
+        {
+          "expected_behavior": "If k2 is positive, equal increments in p_0 close an increasingly large fraction of the remaining gap to A. If k2 is zero, the constant-rate law is recovered.",
+          "regime": "upper observed range and beyond"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * p_0 / (1 + k * p_0)**s",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.01,
+          4.0
+        ],
+        "s": [
+          1.01,
+          16.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observed flattening could be the approach to a broad maximum rather than to a plateau. The batch contains no points on a declining branch, so this is a competing extrapolation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts from zero with slope A.",
+          "regime": "p_0 near zero"
+        },
+        {
+          "expected_behavior": "The response peaks at 1/(k*(s-1)) and then decreases, unlike the plateau candidates.",
+          "regime": "p_0 swept past the fitted peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c53685c5d1ec8b07738b163a3db236ff351244485f3215c786d45559254e8f7e",
+  "started_at_utc": "2026-12-01T23:20:58.264403+00:00",
+  "ended_at_utc": "2026-12-01T23:24:39.117806+00:00"
+}

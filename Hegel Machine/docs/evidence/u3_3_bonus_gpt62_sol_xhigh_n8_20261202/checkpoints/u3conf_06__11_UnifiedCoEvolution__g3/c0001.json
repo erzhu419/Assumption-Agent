@@ -1,0 +1,124 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "9a5315593150401da0cb24a4c07604c3",
+  "run_id": "27ceae0db1029881",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "c65e4923a5fdf72ba3cc3b28dc54b3436adbb85ee1b8f002bfb532b86e92d86f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_27ceae0db1029881_c0001_m8e3g07t",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9a5315593150401da0cb24a4c07604c3",
+      "attempt_uuid": "62c0979a541c4678bf89705c67cadebc",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_07",
+      "base_theory_sha256": "c65e4923a5fdf72ba3cc3b28dc54b3436adbb85ee1b8f002bfb532b86e92d86f",
+      "request_sha256": "92885e350a810e5c033156ae640e21f296a596874fb694a8586c525d728afa4f",
+      "known_usage": {
+        "input_tokens": 19763,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5951,
+        "scope1_v2_cost_units": 36079.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 36079.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5fc7d328024ad8508ded3b4b757c0d46ce2dfea5e9ee52de3229af1411c11615",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2464fd3820ac3b02472a9218f01d1097d48b2ca2d6c7089fbc71bf77f99250e4",
+  "mode": "live",
+  "prompt_tokens": 19763,
+  "uncached_prompt_tokens": 11443,
+  "cached_tokens": 8320,
+  "completion_tokens": 5951,
+  "total_tokens": 25714,
+  "proxy_v1_u_025c_1o": 19474,
+  "proxy_v2_u_010c_4o": 36079,
+  "scope1_v2_cost_units": 36079.0,
+  "wall_ms": 130304.61,
+  "raw_patches_returned": 1,
+  "valid_patches_parsed": 1,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_6 rows are consistent with the established c_01 curve after input rescaling, sign reversal, reciprocal attenuation, and a baseline shift. The baseline accounts for the weak response at the smallest v_a while preserving the larger responses near saturation. The univariate donors omit the v_b effect, and the two-input donors use affine amplification rather than reciprocal attenuation. This proposal reuses c_01 without changing any historical caller or assuming that the unverified links are valid.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c65e4923a5fdf72ba3cc3b28dc54b3436adbb85ee1b8f002bfb532b86e92d86f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * v_a) / (1 + k * v_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ],
+        "k": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_6 reuses c_01 as a response curve in v_a. The response is negative relative to a positive baseline, and increasing v_b attenuates its magnitude through a reciprocal factor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same positive baseline at every fixed v_b.",
+          "regime": "v_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response rises toward the baseline, with progressively smaller changes for equal increases in v_b.",
+          "regime": "v_a is held fixed within its observed range and v_b increases"
+        },
+        {
+          "expected_behavior": "Changing v_b changes the depth of the response minimum but not its location in v_a.",
+          "regime": "v_a is swept through the turnover at several fixed v_b values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "92885e350a810e5c033156ae640e21f296a596874fb694a8586c525d728afa4f",
+  "started_at_utc": "2026-12-01T23:01:55.333570+00:00",
+  "ended_at_utc": "2026-12-01T23:03:59.604263+00:00"
+}

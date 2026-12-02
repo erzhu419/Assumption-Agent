@@ -1,0 +1,239 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "f8b54d898d8a45ccb19b7dcd2ac2cfac",
+  "run_id": "fa935b461180fe5d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "ca19eef132b2a6d6a2874635dc51fb8a0db84bfda5e37da422580a928c8e6ede",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fa935b461180fe5d_c0003_oll_9etq",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f8b54d898d8a45ccb19b7dcd2ac2cfac",
+      "attempt_uuid": "f4315663f1a74d22be3e6022981871d2",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_01",
+      "base_theory_sha256": "ca19eef132b2a6d6a2874635dc51fb8a0db84bfda5e37da422580a928c8e6ede",
+      "request_sha256": "e63a1d5aa2a06db73e61ec0a7c8873665682d5595ada2642740b70d858ec077a",
+      "known_usage": {
+        "input_tokens": 12318,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5903,
+        "scope1_v2_cost_units": 28442.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28442.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fcb856f96a509674de7a69cb3249457b868eed9bb9c6bf96f3177262e8acef09",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_04__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c4b1707758522bcf525dd2fb5cf0f7af236a776fd8cc8f00b760b0859c71f8ff",
+  "mode": "live",
+  "prompt_tokens": 12318,
+  "uncached_prompt_tokens": 3998,
+  "cached_tokens": 8320,
+  "completion_tokens": 5903,
+  "total_tokens": 18221,
+  "proxy_v1_u_025c_1o": 11981,
+  "proxy_v2_u_010c_4o": 28442,
+  "scope1_v2_cost_units": 28442.0,
+  "wall_ms": 132146.79,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response becomes increasingly negative and flattens as u_y increases, while u_x varies irregularly. The ratio u_y / (-y) is approximately quadratic, as the dom_0 rational law predicts after rescaling the driver and reversing the output sign. Both curves are consistent with a zero intercept. Donor transfer is the simplest test; the independent fit and shared-curvature candidate distinguish a reusable shape from a merely similar local fit. The observed flattening does not by itself establish a turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ca19eef132b2a6d6a2874635dc51fb8a0db84bfda5e37da422580a928c8e6ede",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 law is a plausible donor: u_y plays the role of v_a, with a different driver scale and a sign-reversing output gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling the driver and reversing the output sign, both domains follow the same response curve within their respective tolerances, including the dom_0 high-driver query.",
+          "regime": "Observed ranges in both domains"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ca19eef132b2a6d6a2874635dc51fb8a0db84bfda5e37da422580a928c8e6ede",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * u_y / (1 + k1 * u_y + k2 * u_y**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If donor transfer fails, fit the same rational family independently in dom_1. The response depends on u_y without requiring an offset or a u_x term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as u_y approaches zero and is unchanged by varying u_x at fixed u_y.",
+          "regime": "Near-zero and fixed-driver tests"
+        },
+        {
+          "expected_behavior": "If the fitted quadratic denominator coefficient is positive, the response magnitude peaks at u_y = 1 / sqrt(k2) and then decreases.",
+          "regime": "Extension to larger positive u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ca19eef132b2a6d6a2874635dc51fb8a0db84bfda5e37da422580a928c8e6ede",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rational_response(s * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Represent the dom_0 response using a scale-normalized rational operator whose dimensionless curvature can be shared across domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same shared q explains both the original batch and the high-driver query using one dom_0 gain and driver scale.",
+          "regime": "All historical dom_0 batches"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rational_response",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0 + q * __a0**2)",
+        "parameter_names": [
+          "q"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "q": [
+            0.0,
+            1.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rational_response"
+    },
+    {
+      "base_theory_sha256": "ca19eef132b2a6d6a2874635dc51fb8a0db84bfda5e37da422580a928c8e6ede",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rational_response(s * u_y)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.01,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the shared curvature in dom_1 while fitting its own driver scale and signed gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A negative gain fits dom_1 within tolerance without changing the dimensionless curvature fitted jointly with dom_0.",
+          "regime": "Observed positive u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rational_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e63a1d5aa2a06db73e61ec0a7c8873665682d5595ada2642740b70d858ec077a",
+  "started_at_utc": "2026-12-01T23:56:56.251036+00:00",
+  "ended_at_utc": "2026-12-01T23:59:01.782078+00:00"
+}

@@ -1,0 +1,253 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6612fb54259a4cb7bb5c1705996848ce",
+  "run_id": "dff6ec510df22dee",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_dff6ec510df22dee_c0001_usgr4o1_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6612fb54259a4cb7bb5c1705996848ce",
+      "attempt_uuid": "66f8f03341d846d2a383d95c93c412d4",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "73df8cd511c951e06fd7411c0dfe14d068178bc083b332e2149dd692b26880e4",
+      "known_usage": {
+        "input_tokens": 14748,
+        "cached_input_tokens": 8320,
+        "output_tokens": 11281,
+        "scope1_v2_cost_units": 52384.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 52384.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9f7ba76d34efe9639af72f1fdd1f00dc4fede134279ce38adfde3e1b4e90c077",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__00_Frozen__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d425d66138482089f32213c72326465deed1187ee91dbaff2e2a23d9ce5230e5",
+  "mode": "live",
+  "prompt_tokens": 14748,
+  "uncached_prompt_tokens": 6428,
+  "cached_tokens": 8320,
+  "completion_tokens": 11281,
+  "total_tokens": 26029,
+  "proxy_v1_u_025c_1o": 19789,
+  "proxy_v2_u_010c_4o": 52384,
+  "scope1_v2_cost_units": 52384.0,
+  "wall_ms": 242875.76,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_4 shows smooth flattening with p_0 and a p_1 effect that grows with the response magnitude. Dom_0's high-n_p query distinguishes a turnover from a monotone saturation law. The standalone candidate fits dom_4 without assuming transfer; the atomic candidate tests a shared shape on dom_4 and both dom_0 batches. The previews for dom_1, dom_2, and dom_3 suggest further tests using q_n, s_0, and m_1 respectively, but those domains remain unresolved by these patches.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * p_1) * (1 - exp(-k1 * p_0)) * exp(-k2 * p_0)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          5.0
+        ],
+        "k2": [
+          0.03,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, p_0 drives a smooth rise and turnover, while p_1 scales the response amplitude. A separate baseline accounts for the low-p_0 observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in p_1, with a more negative slope near the broad trough than at small p_0.",
+          "regime": "Vary p_1 at fixed p_0"
+        },
+        {
+          "expected_behavior": "The response approaches the same baseline for all p_1 as p_0 approaches zero. Beyond the trough it returns toward that baseline.",
+          "regime": "Sweep p_0 at fixed p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Exponential buildup followed by exponential decay defines one turnover curve whose decay-to-buildup rate ratio can be shared across domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removing baselines and rescaling input and amplitude, the two domains agree on both the rise and the decline, not just the location of the extremum.",
+          "regime": "Compare dom_0 and dom_4 on normalized axes"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-r * __a0)",
+        "parameter_names": [
+          "r"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "r": [
+            0.03,
+            0.6
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_turnover(s * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared turnover curve explains both dom_0 batches using n_p alone. The high-n_p query samples the declining side rather than a separate regime.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as n_p approaches zero.",
+          "regime": "Small n_p"
+        },
+        {
+          "expected_behavior": "The response declines as n_p increases, and changing n_q at fixed n_p has no effect.",
+          "regime": "High-n_p query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * p_1) * c_turnover(s * p_0)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_4 uses the same normalized turnover as dom_0, with its own driver scale, baseline, and p_1-dependent amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing p_1 changes the depth of the trough but not its location in p_0.",
+          "regime": "Compare p_0 sweeps at several fixed p_1 values"
+        },
+        {
+          "expected_behavior": "The dom_4 curve meets its tolerance using the decay-to-buildup rate ratio fitted jointly with both dom_0 batches.",
+          "regime": "Joint historical verification"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "73df8cd511c951e06fd7411c0dfe14d068178bc083b332e2149dd692b26880e4",
+  "started_at_utc": "2026-12-01T23:58:45.358616+00:00",
+  "ended_at_utc": "2026-12-02T00:02:36.675272+00:00"
+}

@@ -1,0 +1,228 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "47f80e29b23d45578160bcae4724d640",
+  "run_id": "862e68a5eb1bf8be",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "cf76cbff7ae371bf4c5c4f20472f3fb127f07dd451ab5cc6ba85bfb9ceb80101",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_862e68a5eb1bf8be_c0003_55u88nqq",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "47f80e29b23d45578160bcae4724d640",
+      "attempt_uuid": "a5e784e469ca4fe3a7c29438a2531aa3",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "cf76cbff7ae371bf4c5c4f20472f3fb127f07dd451ab5cc6ba85bfb9ceb80101",
+      "request_sha256": "1d4c005782667f09c793bc51b2862d9a6f1d44740ce3d619c01d1683d9ffa199",
+      "known_usage": {
+        "input_tokens": 12264,
+        "cached_input_tokens": 8320,
+        "output_tokens": 8157,
+        "scope1_v2_cost_units": 37404.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 37404.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dc556b02011fef19fffc7ba3af6b0f07fa9d482154aceec4e64d7ea5430d920a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 12264,
+  "uncached_prompt_tokens": 3944,
+  "cached_tokens": 8320,
+  "completion_tokens": 8157,
+  "total_tokens": 20421,
+  "proxy_v1_u_025c_1o": 14181,
+  "proxy_v2_u_010c_4o": 37404,
+  "scope1_v2_cost_units": 37404.0,
+  "wall_ms": 178193.61,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a smooth rise and turnover: dom_0 declines in the historical high-n_p interventions, while dom_1 begins declining near the upper end of its q_n range. Direct transfer is the simplest test. The atomic alternative preserves the historical law exactly in form while letting dom_1 fit its own rates and a shifted onset to account for the small first response. A zero long-range baseline remains an extrapolation to test.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "cf76cbff7ae371bf4c5c4f20472f3fb127f07dd451ab5cc6ba85bfb9ceb80101",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 turnover law transfers to dom_1 with q_n as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law reproduces the early rise and the shallow decline after the maximum in dom_1, while preserving both historical dom_0 fits within tolerance.",
+          "regime": "Joint verification over both domains"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "cf76cbff7ae371bf4c5c4f20472f3fb127f07dd451ab5cc6ba85bfb9ceb80101",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation provides a shared turnover mechanism without requiring the two domains to have identical rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "When both inputs increase linearly from zero with positive slopes, the output rises from zero, reaches a single maximum, and decays toward zero.",
+          "regime": "Positive driver measured from onset"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "cf76cbff7ae371bf4c5c4f20472f3fb127f07dd451ab5cc6ba85bfb9ceb80101",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_turnover(k1 * n_p, k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Express the existing dom_0 law through the shared operator without changing its functional form.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly as n_p approaches zero from above and decreases through the high-n_p intervention range, independently of n_q.",
+          "regime": "Low n_p and historical high-n_p interventions"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "cf76cbff7ae371bf4c5c4f20472f3fb127f07dd451ab5cc6ba85bfb9ceb80101",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exp_turnover(k1 * (q_n - d), k2 * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "d"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          1.5
+        ],
+        "d": [
+          -0.15,
+          0.15
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, q_n drives the same turnover with a fitted onset shift and domain-specific rates. No additive baseline is needed if the shift explains the low response at the smallest q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Response crosses zero smoothly at the fitted onset d; if d is positive, extrapolation below it predicts a negative response.",
+          "regime": "Near and below the lowest observed q_n"
+        },
+        {
+          "expected_behavior": "After a single maximum, the response continues to decline toward zero. Varying q_m at fixed q_n does not change the prediction.",
+          "regime": "Beyond the observed turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "1d4c005782667f09c793bc51b2862d9a6f1d44740ce3d619c01d1683d9ffa199",
+  "started_at_utc": "2026-12-01T22:19:30.808687+00:00",
+  "ended_at_utc": "2026-12-01T22:22:20.257007+00:00"
+}

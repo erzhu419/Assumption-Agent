@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "347384b7e9c84e0fb44c566f8206bee5",
+  "run_id": "9d299c91aa4c4c34",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9d299c91aa4c4c34_c0001_tlusze9q",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "347384b7e9c84e0fb44c566f8206bee5",
+      "attempt_uuid": "946e648cfa224615a34c9e2142e1aa04",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a4a06f9d4dc456f03a58c9eb7a57fd03797c4834fa5bf901ebbcc546612c40a8",
+      "known_usage": {
+        "input_tokens": 14745,
+        "cached_input_tokens": 8320,
+        "output_tokens": 12995,
+        "scope1_v2_cost_units": 59237.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 59237.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cd8282a6f31b464999e193f4717bb68b32685670c15a1e84c9c85d874feb9fee",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_05__00_Frozen__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a184c8d8584b7c7ce4371ab7d66b097bed1fea2beff0fd75b4879f9085dd734",
+  "mode": "live",
+  "prompt_tokens": 14745,
+  "uncached_prompt_tokens": 6425,
+  "cached_tokens": 8320,
+  "completion_tokens": 12995,
+  "total_tokens": 27740,
+  "proxy_v1_u_025c_1o": 21500,
+  "proxy_v2_u_010c_4o": 59237,
+  "scope1_v2_cost_units": 59237.0,
+  "wall_ms": 279263.88,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 rows are consistent with a smooth saturation in u_x and an approximately affine amplitude dependence on u_y. Dom_0 independently shows a rise that flattens in its high-driver intervention, making it a useful test of the same normalized curve. The atomic alternative tests that transfer without assuming the other unresolved domains obey it.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*u_y)*(1 - exp(1 - (1 + k1*u_x)**2))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, u_x drives a smooth saturation, while u_y changes the amplitude of the response. A baseline offset allows the modulated response to vanish at u_x = 0 without forcing the output itself to vanish.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Outputs at different u_y values converge to the same intercept as u_x approaches zero.",
+          "regime": "Small positive u_x with u_y varied independently"
+        },
+        {
+          "expected_behavior": "At fixed u_y, the output decreases toward a plateau; higher u_y produces a more negative plateau.",
+          "regime": "u_x extended above the observed range at several fixed u_y values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rising response in dom_0 and the modulated decreasing response in dom_4 may share a normalized saturation curve with different input scales and output amplitudes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The two domains follow the same rise from zero to one after accounting for their input scales, baselines, and amplitudes.",
+          "regime": "Rescaled driver sweeps in dom_0 and dom_4, holding u_y fixed within each dom_4 sweep"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_square_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(1 - (1 + __a0)**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*u_y)*c_square_saturation(k1*u_x)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, the shared saturation curve describes the effect of u_x, with u_y modulating its amplitude rather than its input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The output difference per unit change in u_y depends on u_x but not on the starting value of u_y.",
+          "regime": "Matched u_y sweeps at fixed u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_square_saturation(k1*p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One saturating response to p_0 can explain both the rise in the original dom_0 batch and the plateau in its high-p_0 intervention batch, without a p_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing p_0 produces progressively smaller gains, and varying p_1 at fixed p_0 produces no systematic shift.",
+          "regime": "Observational and interventional sweeps spanning the rise and plateau"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a4a06f9d4dc456f03a58c9eb7a57fd03797c4834fa5bf901ebbcc546612c40a8",
+  "started_at_utc": "2026-12-02T00:11:41.413656+00:00",
+  "ended_at_utc": "2026-12-02T00:16:05.489283+00:00"
+}

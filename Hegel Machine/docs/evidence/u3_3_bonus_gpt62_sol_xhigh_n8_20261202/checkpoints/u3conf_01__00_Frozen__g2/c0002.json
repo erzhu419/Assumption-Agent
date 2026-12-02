@@ -1,0 +1,229 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "efc20e0c6f3c462ba1768b35039bfce8",
+  "run_id": "dff6ec510df22dee",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "68439ad3de9923415265a55033822a0616d5b1695692a3df92b3e753c27a424e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_dff6ec510df22dee_c0002_i3e9qmf5",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "efc20e0c6f3c462ba1768b35039bfce8",
+      "attempt_uuid": "bb71959689c74e31a36c82ce855dd9c6",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_05",
+      "base_theory_sha256": "68439ad3de9923415265a55033822a0616d5b1695692a3df92b3e753c27a424e",
+      "request_sha256": "b013029bdc1c6507af186026982dae0e8a31f41a6942705cdf59596799405df3",
+      "known_usage": {
+        "input_tokens": 15582,
+        "cached_input_tokens": 0,
+        "output_tokens": 7321,
+        "scope1_v2_cost_units": 44866.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 44866.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "57ed4e5fe7bb0d190f5af3754d6b62aedf35effde6adf0206905048480551550",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__00_Frozen__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d3c669c78d1a507f262b5907881632bd84f77eb588536f56e741ed511ea32d0",
+  "mode": "live",
+  "prompt_tokens": 15582,
+  "uncached_prompt_tokens": 15582,
+  "cached_tokens": 0,
+  "completion_tokens": 7321,
+  "total_tokens": 22903,
+  "proxy_v1_u_025c_1o": 22903,
+  "proxy_v2_u_010c_4o": 44866,
+  "scope1_v2_cost_units": 44866.0,
+  "wall_ms": 159605.35,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_5 rows are consistent with the validated dom_4 rise-and-turnover shape after aligning the driver and amplitude modifier, but their larger response magnitude makes an uncalibrated transfer doubtful. The compound alternative leaves dom_4 intact and tests a shared dimensionless shape on dom_5 and both dom_0 batches. The high-n_p intervention observations test the declining tail that the initial dom_0 batch does not establish on its own.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "68439ad3de9923415265a55033822a0616d5b1695692a3df92b3e753c27a424e",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 mechanism transfers to dom_5 after aligning p_0 with u_y and p_1 with u_z and allowing for the difference in response amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed u_z, the response becomes more negative as u_y rises from zero, then flattens and eventually turns back toward the baseline. Varying u_x at fixed u_y and u_z does not systematically change the response.",
+          "regime": "Independent variation of the three dom_5 features"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "68439ad3de9923415265a55033822a0616d5b1695692a3df92b3e753c27a424e",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation gives a reusable response shape with a shared dimensionless attenuation ratio.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling the driver and removing domain-specific gain and baseline, both callers have the same peak location and tail shape.",
+          "regime": "Nonnegative drivers spanning the rise and turnover in dom_0 and dom_5"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-r * __a0)",
+        "parameter_names": [
+          "r"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "r": [
+            0.05,
+            0.6
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "turnover_dom0_dom5"
+    },
+    {
+      "base_theory_sha256": "68439ad3de9923415265a55033822a0616d5b1695692a3df92b3e753c27a424e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * u_z) * c_rise_decay(k5 * u_y)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k5"
+      ],
+      "parameter_constraints": {
+        "k5": [
+          0.25,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, u_y drives the turnover, u_z modulates its amplitude, and a separate baseline accounts for the low-u_y response. No u_x term is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different u_z values converge to the same baseline as u_y approaches zero.",
+          "regime": "Small positive u_y with u_z varied independently"
+        },
+        {
+          "expected_behavior": "Changing u_z changes the depth of the minimum but not its location along u_y.",
+          "regime": "Fixed-u_z sweeps through the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "turnover_dom0_dom5"
+    },
+    {
+      "base_theory_sha256": "68439ad3de9923415265a55033822a0616d5b1695692a3df92b3e753c27a424e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(k0 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k0"
+      ],
+      "parameter_constraints": {
+        "k0": [
+          0.25,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One response curve driven by n_p accounts for both the initial rise and the lower values in the high-n_p intervention batch, without an n_q term or a separate baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same smooth curve fits both batches within tolerance, and response continues to fall as n_p increases beyond the intervention range.",
+          "regime": "The original rise, the high-n_p intervention, and further increases in n_p"
+        },
+        {
+          "expected_behavior": "Response approaches zero as n_p approaches zero, with no systematic dependence on n_q at fixed n_p.",
+          "regime": "Near-zero n_p with n_q varied independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "turnover_dom0_dom5"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b013029bdc1c6507af186026982dae0e8a31f41a6942705cdf59596799405df3",
+  "started_at_utc": "2026-12-02T00:02:37.898537+00:00",
+  "ended_at_utc": "2026-12-02T00:05:09.202109+00:00"
+}

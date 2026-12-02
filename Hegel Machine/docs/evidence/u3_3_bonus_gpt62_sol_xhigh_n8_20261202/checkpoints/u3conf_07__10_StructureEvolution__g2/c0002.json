@@ -1,0 +1,190 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "2ebd21e61fe041a68fc75bba3d8a3233",
+  "run_id": "47646c4aed2254e7",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "2a9ffa280cc1bc6fb3c810c2934b7cf198122ec7f3a7cec2fa99836bbfea8141",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_47646c4aed2254e7_c0002__kpii71o",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2ebd21e61fe041a68fc75bba3d8a3233",
+      "attempt_uuid": "0522f49c5a534b02b4b42baa9c4b904a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_04",
+      "base_theory_sha256": "2a9ffa280cc1bc6fb3c810c2934b7cf198122ec7f3a7cec2fa99836bbfea8141",
+      "request_sha256": "8f0a86368a410bba97a4eb9c6d1fe69852cfab4fcd9ff9babbbbfd6b914c55e8",
+      "known_usage": {
+        "input_tokens": 16241,
+        "cached_input_tokens": 0,
+        "output_tokens": 8005,
+        "scope1_v2_cost_units": 48261.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 48261.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e3378d5fc2f1f0ccfc89aca672cf124504df0084d791ff1c0dacce2915fdd14d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1bea3269628650629e47a6c75d1c206f53aa8f084008924aa0eac94c7ace1f81",
+  "mode": "live",
+  "prompt_tokens": 16241,
+  "uncached_prompt_tokens": 16241,
+  "cached_tokens": 0,
+  "completion_tokens": 8005,
+  "total_tokens": 24246,
+  "proxy_v1_u_025c_1o": 24246,
+  "proxy_v2_u_010c_4o": 48261,
+  "scope1_v2_cost_units": 48261.0,
+  "wall_ms": 177196.97,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Reuse the validated rise-and-decay concept without changing its dom_0 and dom_1 callers. The dom_2 query reveals a downturn beyond the initial rising range, and the five dom_3 points are consistent with a sign reversal of the same profile. In dom_4, the low response at near-zero s_0 despite high s_1, together with the much larger responses when both features are high, favors a gain interaction over an additive s_1 term. The three instantiations form one atomic candidate so the host can test them jointly against the open observations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2a9ffa280cc1bc6fb3c810c2934b7cf198122ec7f3a7cec2fa99836bbfea8141",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response in dom_3 is a sign-reversed, horizontally rescaled instance of c_01, with no additive offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as q_n approaches zero, falls to a single minimum, and then returns toward zero from below.",
+          "regime": "A q_n sweep at fixed q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse_debt"
+    },
+    {
+      "base_theory_sha256": "2a9ffa280cc1bc6fb3c810c2934b7cf198122ec7f3a7cec2fa99836bbfea8141",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rescaled and offset c_01 accounts for both the initial rise and the decline seen in the dom_2 query, without a contribution from n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near a negative baseline, rises to one maximum, and then declines toward that baseline. At fixed n_p, changing n_q leaves the prediction unchanged.",
+          "regime": "A sweep from near-zero n_p through and beyond the queried range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse_debt"
+    },
+    {
+      "base_theory_sha256": "2a9ffa280cc1bc6fb3c810c2934b7cf198122ec7f3a7cec2fa99836bbfea8141",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * s_1) * c_01(k1 * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, s_0 sets the rise-and-decay profile and s_1 changes its amplitude rather than adding an independent response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive s_0, the response increases linearly with s_1. That slope tends to zero as s_0 tends to zero, leaving a common nonzero baseline.",
+          "regime": "Matched s_1 sweeps at several s_0 values, including near zero"
+        },
+        {
+          "expected_behavior": "Changing s_1 changes the peak height but not its location along s_0.",
+          "regime": "Sweeps of s_0 through the peak at distinct nonnegative s_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse_debt"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8f0a86368a410bba97a4eb9c6d1fe69852cfab4fcd9ff9babbbbfd6b914c55e8",
+  "started_at_utc": "2026-12-01T23:42:29.819328+00:00",
+  "ended_at_utc": "2026-12-01T23:45:17.326617+00:00"
+}

@@ -1,0 +1,235 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "36ff393f27b84c63aa42f96949884732",
+  "run_id": "27a195ac3eda7aa9",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_27a195ac3eda7aa9_c0002_d7qoaqo7",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "36ff393f27b84c63aa42f96949884732",
+      "attempt_uuid": "5a525f08228e4d33aaf5a399280204bc",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_03",
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "request_sha256": "43d769a06c5088b7047aaa5bc9f7bb39b3aef9e7e8f6181a41784bb49cf36b15",
+      "known_usage": {
+        "input_tokens": 13760,
+        "cached_input_tokens": 8320,
+        "output_tokens": 8228,
+        "scope1_v2_cost_units": 39184.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 39184.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e4ae2805df043f3e0ae0c006218475e287cd00a4d869e169812ba7a278a32fa6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "603847f4d8e097c1283e044ad3f423cf9a58fab7949ef3e113497f81202b8bb4",
+  "mode": "live",
+  "prompt_tokens": 13760,
+  "uncached_prompt_tokens": 5440,
+  "cached_tokens": 8320,
+  "completion_tokens": 8228,
+  "total_tokens": 21988,
+  "proxy_v1_u_025c_1o": 15748,
+  "proxy_v2_u_010c_4o": 39184,
+  "scope1_v2_cost_units": 39184.0,
+  "wall_ms": 181636.31,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The high-b_u query distinguishes a smooth turnover from a simple plateau, while dom_1 shows the same diminishing slope without clearly reaching a decline. A shared saturation-minus-loss operator tests both histories without imposing identical scales. For the five dom_3 rows, test the reported quadratic role match before introducing another law; the match score alone does not establish that the transfer preserves dom_2.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating gain minus a linear loss can explain both the flattening at intermediate inputs and the decline seen at larger inputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "When both inputs are positive multiples of the same driver and the initial net slope is positive, the response has one smooth maximum followed by a decline.",
+          "regime": "Increasing a single driver with fixed positive input and output scales"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_saturation_rolloff",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0) - __a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "historical_rolloff_and_current_transfer"
+    },
+    {
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_saturation_rolloff(k * b_u, s * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.5,
+          5.0
+        ],
+        "s": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One smooth response to b_u accounts for the early rise and the decline in the high-b_u intervention without requiring a b_v term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same fitted curve explains both batches and predicts a negative slope across the high-input query range despite variation in b_v.",
+          "regime": "Original observations and the high-b_u intervention"
+        },
+        {
+          "expected_behavior": "The response approaches zero without a separate intercept.",
+          "regime": "b_u approaching zero from above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "historical_rolloff_and_current_transfer"
+    },
+    {
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_saturation_rolloff(k * c_1, s * c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.5,
+          5.0
+        ],
+        "s": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise and progressive flattening in dom_1 follow the same response form with independently fitted scales on c_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The gain per unit increase in c_1 diminishes smoothly, and changing c_0 at fixed c_1 does not systematically shift the response.",
+          "regime": "Across the observed c_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "historical_rolloff_and_current_transfer"
+    },
+    {
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_2_2"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 quadratic is a plausible finite-range approximation for dom_3 after mapping its driver to f_1. The transfer must preserve the donor fit as well as explain the five new observations.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred curve captures the early rise and upper-range flattening without an f_0 term, while both domains remain within their respective tolerances.",
+          "regime": "Observed driver ranges in dom_2 and dom_3"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "historical_rolloff_and_current_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "43d769a06c5088b7047aaa5bc9f7bb39b3aef9e7e8f6181a41784bb49cf36b15",
+  "started_at_utc": "2026-12-01T23:57:33.150169+00:00",
+  "ended_at_utc": "2026-12-02T00:00:26.589396+00:00"
+}

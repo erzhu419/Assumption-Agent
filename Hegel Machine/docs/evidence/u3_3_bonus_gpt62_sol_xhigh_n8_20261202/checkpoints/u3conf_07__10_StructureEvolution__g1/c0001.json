@@ -1,0 +1,169 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "2ad44d9d51b144f495b00a5d0c91ff24",
+  "run_id": "e02ae865cada4e31",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "2a9ffa280cc1bc6fb3c810c2934b7cf198122ec7f3a7cec2fa99836bbfea8141",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e02ae865cada4e31_c0001_ngs18jfr",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2ad44d9d51b144f495b00a5d0c91ff24",
+      "attempt_uuid": "1a7556d385f14649a38ad1688a536eae",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_02",
+      "base_theory_sha256": "2a9ffa280cc1bc6fb3c810c2934b7cf198122ec7f3a7cec2fa99836bbfea8141",
+      "request_sha256": "3226d5c768e37c4ae52ed1bc5ac1780cd455b380001a141b1a61780145f2ce27",
+      "known_usage": {
+        "input_tokens": 13858,
+        "cached_input_tokens": 0,
+        "output_tokens": 4283,
+        "scope1_v2_cost_units": 30990.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 30990.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5897c78b0163fa4af2ce8983d2ea4cad517abc521cb56f6aa5e0563c5be35250",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "865676c6c8bac382390e28ef07b031e83ae3fef2914209e9fcf6dc712c625df8",
+  "mode": "live",
+  "prompt_tokens": 13858,
+  "uncached_prompt_tokens": 13858,
+  "cached_tokens": 0,
+  "completion_tokens": 4283,
+  "total_tokens": 18141,
+  "proxy_v1_u_025c_1o": 18141,
+  "proxy_v2_u_010c_4o": 30990,
+  "scope1_v2_cost_units": 30990.0,
+  "wall_ms": 99908.59,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response rises and flattens with n_p, with no clear need for n_q. The reported direct-transfer RMSE of 0.071735 narrowly exceeds the 0.07 tolerance, so direct reuse is the simplest test, not an established result. The next candidates test whether an output calibration suffices and whether a driver gain is needed to capture the earlier flattening. Neither changes c_01 or its historical callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2a9ffa280cc1bc6fb3c810c2934b7cf198122ec7f3a7cec2fa99836bbfea8141",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the validated dom_0 branch transfers directly to dom_2 by mapping its driver to n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred curve rises with n_p and flattens toward the upper end of the sampled range. Changing n_q at fixed n_p leaves the predicted response unchanged.",
+          "regime": "Observed dom_2 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2a9ffa280cc1bc6fb3c810c2934b7cf198122ec7f3a7cec2fa99836bbfea8141",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with a dom_2-specific amplitude and baseline while retaining its driver scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0 rather than being forced through zero.",
+          "regime": "n_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "The output adaptation changes peak height but leaves the peak at the unscaled donor's driver value.",
+          "regime": "Extending n_p beyond the sampled range through the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2a9ffa280cc1bc6fb3c810c2934b7cf198122ec7f3a7cec2fa99836bbfea8141",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with a positive dom_2-specific driver gain to account for the earlier flattening without changing the shared curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fit favors s greater than one, placing the peak at the donor peak divided by s. Beyond the peak the response declines toward c0 rather than remaining at a plateau.",
+          "regime": "Extending n_p beyond the sampled range through and past the peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3226d5c768e37c4ae52ed1bc5ac1780cd455b380001a141b1a61780145f2ce27",
+  "started_at_utc": "2026-12-01T23:36:04.250026+00:00",
+  "ended_at_utc": "2026-12-01T23:37:39.375674+00:00"
+}

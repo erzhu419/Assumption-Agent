@@ -1,0 +1,263 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "1cd8f46d2d1d43c3b06598c4ec7b425f",
+  "run_id": "4ffd29aac0dd348c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "571e8457ca4a1c71c15e9ee9a215777959c176fe53e9d330817b2709b388aac3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4ffd29aac0dd348c_c0003_8n11psts",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1cd8f46d2d1d43c3b06598c4ec7b425f",
+      "attempt_uuid": "b72caa829fd342f88783a1fc578536fe",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_06",
+      "base_theory_sha256": "571e8457ca4a1c71c15e9ee9a215777959c176fe53e9d330817b2709b388aac3",
+      "request_sha256": "32aaf1eea6201013f148c247a9b382c9c945ff050f3b8f7bdb21abd56b1936e8",
+      "known_usage": {
+        "input_tokens": 17515,
+        "cached_input_tokens": 0,
+        "output_tokens": 8862,
+        "scope1_v2_cost_units": 52963.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 52963.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1c12dc29188981b5f186fb3f7a6d2a35f5accfbc6675adaa05a2466a1cea2c2e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9f7a2b888ac565e8c62c755f9ad4253deb44bdd0872e836383fbc7f60f013667",
+  "mode": "live",
+  "prompt_tokens": 17515,
+  "uncached_prompt_tokens": 17515,
+  "cached_tokens": 0,
+  "completion_tokens": 8862,
+  "total_tokens": 26377,
+  "proxy_v1_u_025c_1o": 26377,
+  "proxy_v2_u_010c_4o": 52963,
+  "scope1_v2_cost_units": 52963.0,
+  "wall_ms": 196382.18,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The direct donor mapping would make q_n control amplitude and predict saturation rather than the decline observed at large q_m. Reusing c_01 with both inputs tied to the measured driver gives one smooth law: saturation drives the early rise, and a weakening amplitude permits the later decline. The earlier dom_0 rows and query constrain the rise and approach to the maximum. The same input adaptation is testable in dom_1 through dom_3, with a signed output scale and an offset only for dom_2. The atomic group addresses all four unresolved domains without changing either validated caller of c_01.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "571e8457ca4a1c71c15e9ee9a215777959c176fe53e9d330817b2709b388aac3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(-d * q_m, s * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "d",
+        "s"
+      ],
+      "parameter_constraints": {
+        "d": [
+          0.0,
+          0.15
+        ],
+        "s": [
+          0.4,
+          2.4
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both inputs of c_01 are driven by q_m: one produces a rising saturating response, and the other reduces its amplitude. This explains the early rise and later decline without a q_n effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero and initially rises approximately linearly.",
+          "regime": "q_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has a broad maximum near the low end of the newest batch, then declines smoothly.",
+          "regime": "q_m spans the historical query and the newest batch"
+        },
+        {
+          "expected_behavior": "The response does not change systematically.",
+          "regime": "q_n varies at fixed q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "driver_tied_transfer"
+    },
+    {
+      "base_theory_sha256": "571e8457ca4a1c71c15e9ee9a215777959c176fe53e9d330817b2709b388aac3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_01(-d * s_1, s * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "d",
+        "s"
+      ],
+      "parameter_constraints": {
+        "d": [
+          0.0,
+          0.15
+        ],
+        "s": [
+          0.4,
+          2.4
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same driver-tied response accounts for dom_1 with a negative output scale. The response depends on s_1, not s_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near zero, becomes more negative, and flattens toward the historical query range.",
+          "regime": "s_1 increases from near zero through about 2"
+        },
+        {
+          "expected_behavior": "The response remains unchanged apart from scatter.",
+          "regime": "s_0 varies at fixed s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "driver_tied_transfer"
+    },
+    {
+      "base_theory_sha256": "571e8457ca4a1c71c15e9ee9a215777959c176fe53e9d330817b2709b388aac3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(-d * p_1, s * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "d",
+        "s"
+      ],
+      "parameter_constraints": {
+        "d": [
+          0.0,
+          0.15
+        ],
+        "s": [
+          0.4,
+          2.4
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The sparse dom_3 observations are consistent with the rising portion of the same response, driven by p_1 alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero at the origin and rises with diminishing slope across the observed range.",
+          "regime": "p_1 increases from near zero through 1.15"
+        },
+        {
+          "expected_behavior": "The response does not change systematically.",
+          "regime": "p_0 varies at fixed p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "driver_tied_transfer"
+    },
+    {
+      "base_theory_sha256": "571e8457ca4a1c71c15e9ee9a215777959c176fe53e9d330817b2709b388aac3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(-d * m_0, s * m_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "d",
+        "s"
+      ],
+      "parameter_constraints": {
+        "d": [
+          0.0,
+          0.15
+        ],
+        "s": [
+          0.4,
+          2.4
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_2 follows the same driver-tied response with a positive baseline, as suggested by the low-m_0 rows.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to a nonzero positive baseline and rises above it with diminishing slope over the observed range.",
+          "regime": "m_0 increases from near zero through about 1.15"
+        },
+        {
+          "expected_behavior": "The response does not change systematically.",
+          "regime": "m_1 varies at fixed m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "driver_tied_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "32aaf1eea6201013f148c247a9b382c9c945ff050f3b8f7bdb21abd56b1936e8",
+  "started_at_utc": "2026-12-01T22:29:22.324224+00:00",
+  "ended_at_utc": "2026-12-01T22:32:29.830568+00:00"
+}

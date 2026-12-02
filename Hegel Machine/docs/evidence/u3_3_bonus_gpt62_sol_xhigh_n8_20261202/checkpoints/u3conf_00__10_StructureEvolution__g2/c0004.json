@@ -1,0 +1,141 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "7f6cc54a27234890b87b161d9858c10c",
+  "run_id": "df7c5e0a70c8a4ac",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "0e7ab89bdcdb1d3346ec5a9a5bc0669a4f77a8db8b82539906ec562bb759ddf7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_df7c5e0a70c8a4ac_c0004_sqdlhg_p",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "7f6cc54a27234890b87b161d9858c10c",
+      "attempt_uuid": "b20da270c47a48ab830b855c62661e25",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_05",
+      "base_theory_sha256": "0e7ab89bdcdb1d3346ec5a9a5bc0669a4f77a8db8b82539906ec562bb759ddf7",
+      "request_sha256": "0ba6d1dafdcf99ce7a8b051449d186642254cf61abda0c398b9faa3e18bc728f",
+      "known_usage": {
+        "input_tokens": 18570,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3209,
+        "scope1_v2_cost_units": 23918.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23918.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ad32f185467ba445a515548ecd255d7b3786f163429d62e9077dcb25ef0de446",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9abe738570f7cd203032c21578d8be2869628d42c0ff7379011734edcf1d8e38",
+  "mode": "live",
+  "prompt_tokens": 18570,
+  "uncached_prompt_tokens": 10250,
+  "cached_tokens": 8320,
+  "completion_tokens": 3209,
+  "total_tokens": 21779,
+  "proxy_v1_u_025c_1o": 15539,
+  "proxy_v2_u_010c_4o": 23918,
+  "scope1_v2_cost_units": 23918.0,
+  "wall_ms": 76474.64,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response stays low in the query with near-zero c_1 despite substantial c_2, but is much larger when both features are high. This supports testing dom_4's amplitude modulation before adding a separate c_2 effect. Direct transfer comes first; the fallback recalibrates the same saturation law in dom_5 without revising c_01 or its earlier callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0e7ab89bdcdb1d3346ec5a9a5bc0669a4f77a8db8b82539906ec562bb759ddf7",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_31"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_4 mechanism by mapping v_a to c_1 and v_b to c_2. The driver c_1 controls saturation, while c_2 changes its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Differences in c_2 have little effect as c_1 approaches zero.",
+          "regime": "Near-zero c_1"
+        },
+        {
+          "expected_behavior": "At fixed c_1, the response increases approximately linearly with c_2 and does not depend on c_0.",
+          "regime": "Upper observed c_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0e7ab89bdcdb1d3346ec5a9a5bc0669a4f77a8db8b82539906ec562bb759ddf7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "C + (A + B * c_2) * c_01(s * c_1)",
+      "linear_parameters": [
+        "C",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.35,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If direct transfer is too restrictive, retain c_01 and fit a dom_5 baseline, input scale, and affine amplitude in c_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline across c_2 levels.",
+          "regime": "c_1 approaches zero"
+        },
+        {
+          "expected_behavior": "At fixed c_2 in the observed range, the response bends toward a plateau. Higher c_2 raises the plateau without changing the input scale.",
+          "regime": "Increasing c_1 at fixed c_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0ba6d1dafdcf99ce7a8b051449d186642254cf61abda0c398b9faa3e18bc728f",
+  "started_at_utc": "2026-12-01T22:27:27.604958+00:00",
+  "ended_at_utc": "2026-12-01T22:28:41.117456+00:00"
+}

@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "331f729a37ff40728690da081ff17d6f",
+  "run_id": "c7bc37702a0fb0eb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c7bc37702a0fb0eb_c0001__iyk5ael",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "331f729a37ff40728690da081ff17d6f",
+      "attempt_uuid": "4eea3e82a1fe47c39ddc5e649788161f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_02",
+      "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+      "request_sha256": "2942f319d463049d9938d32334a9a0d9b1ea2dab923ac4719bbb74d836d16881",
+      "known_usage": {
+        "input_tokens": 13787,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2590,
+        "scope1_v2_cost_units": 16659.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16659.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "033454291f0be6942092dbebccca955f8ac36f54f09756495200549e92b3e5c0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "277ecdf1a2b1a19d120cd4fc323fdf303d7c25711dc6a945577a4839159f1777",
+  "mode": "live",
+  "prompt_tokens": 13787,
+  "uncached_prompt_tokens": 5467,
+  "cached_tokens": 8320,
+  "completion_tokens": 2590,
+  "total_tokens": 16377,
+  "proxy_v1_u_025c_1o": 10137,
+  "proxy_v2_u_010c_4o": 16659,
+  "scope1_v2_cost_units": 16659.0,
+  "wall_ms": 62434.9,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response rises steeply and then flattens as s_0 increases, despite s_1 varying in sign. That shape makes dom_1 the closest validated donor. The low-end observations suggest retaining an output offset rather than forcing the curve through the origin. The explicit reuse candidates test whether output calibration suffices before adding an input scale, while leaving the historical explanations intact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+      "operation": "Unify",
+      "target_node_ids": [
+        "lift_inst_dom_1_19"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the validated dom_1 mechanism to dom_2, with s_0 as the candidate driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises rapidly at small s_0 and flattens near the upper end of the observed range.",
+          "regime": "Across the observed s_0 range"
+        },
+        {
+          "expected_behavior": "Changing s_1 at fixed s_0 does not systematically change the response.",
+          "regime": "Matched s_0 with varying s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 at its established input scale, fitting only a domain-specific output gain and offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted offset rather than being forced to zero.",
+          "regime": "s_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response turns over near s_0 = 1.2; output gain and offset do not move the peak.",
+          "regime": "s_0 extends beyond the current maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "5dd24354a79e7f1619288b32ecde9e9e9087fcbaa40f3c8451b598d96c714762",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with a domain-specific input scale as well as output gain and offset, without changing either historical caller.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Rescaling s_0 by the fitted input scale aligns the turnover with the established c_01 peak.",
+          "regime": "Measurements on both sides of the fitted peak"
+        },
+        {
+          "expected_behavior": "The response declines toward the same fitted offset approached at zero, rather than remaining at a plateau.",
+          "regime": "s_0 well beyond the fitted peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2942f319d463049d9938d32334a9a0d9b1ea2dab923ac4719bbb74d836d16881",
+  "started_at_utc": "2026-12-01T21:51:11.549269+00:00",
+  "ended_at_utc": "2026-12-01T21:52:11.188057+00:00"
+}

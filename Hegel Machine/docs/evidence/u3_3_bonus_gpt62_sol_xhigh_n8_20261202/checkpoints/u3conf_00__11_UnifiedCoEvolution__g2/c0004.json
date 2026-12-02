@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "dd9ade73937148fba6d3d39d87661f80",
+  "run_id": "11e2e50d3c9f234e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "d974d838aac5322215042f01934d4e41833cc1e76d61d2178be70624f790e95a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_11e2e50d3c9f234e_c0004_nqg6f8ga",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dd9ade73937148fba6d3d39d87661f80",
+      "attempt_uuid": "65b1c65fd7ab40daba6ef8a301793671",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_05",
+      "base_theory_sha256": "d974d838aac5322215042f01934d4e41833cc1e76d61d2178be70624f790e95a",
+      "request_sha256": "8e41bdc578b0f398803297527369244a31013d37f5b3f6adceb0f912dc206ccf",
+      "known_usage": {
+        "input_tokens": 18563,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7118,
+        "scope1_v2_cost_units": 39547.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 39547.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "37280e1572abfe7865592911e9a2ef13e29e2f6fde89fb5a479d3249e804737e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9abe738570f7cd203032c21578d8be2869628d42c0ff7379011734edcf1d8e38",
+  "mode": "live",
+  "prompt_tokens": 18563,
+  "uncached_prompt_tokens": 10243,
+  "cached_tokens": 8320,
+  "completion_tokens": 7118,
+  "total_tokens": 25681,
+  "proxy_v1_u_025c_1o": 19441,
+  "proxy_v2_u_010c_4o": 39547,
+  "scope1_v2_cost_units": 39547.0,
+  "wall_ms": 158265.5,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_5, the response stays low near c_1 = 0 even when c_2 is appreciable, and is much larger when both inputs are high. This supports the dom_4 pattern in which the second input modulates the gain of a saturating response rather than adding an independent response. Test direct transfer first, then local calibration of c_01, then an explicit reusable gain operator. None of these candidates requires revising the historical callers of c_01 or treating the unverified wormhole mappings as established.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d974d838aac5322215042f01934d4e41833cc1e76d61d2178be70624f790e95a",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_31"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 mechanism is the closest donor: map its saturating driver to c_1 and its gain modulator to c_2, leaving c_0 unused.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive c_1, the response increases approximately linearly with c_2. That dependence weakens as c_1 approaches zero.",
+          "regime": "Vary c_2 at fixed low and high c_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d974d838aac5322215042f01934d4e41833cc1e76d61d2178be70624f790e95a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "d0 + (A + B * c_2) * c_01(s * c_1)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "d0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with a dom_5-specific input scale, baseline, and gain that is affine in c_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a common nonzero baseline across c_2 settings.",
+          "regime": "c_1 approaches zero."
+        },
+        {
+          "expected_behavior": "Changing c_2 changes the plateau height but not the c_1 value needed to reach half of the baseline-subtracted plateau.",
+          "regime": "Sweep c_1 at several fixed c_2 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d974d838aac5322215042f01934d4e41833cc1e76d61d2178be70624f790e95a",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable gain-modulated response composes c_01 with a multiplier that is neutral at zero modulation. Constant-gain branches are the zero-modulation limit after output adaptation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the baseline and dividing by the gain, response curves at different modulation levels coincide.",
+          "regime": "Compare driver sweeps at several fixed modulation levels with nonzero gain."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_sat",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + __a1) * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "gain_transfer"
+    },
+    {
+      "base_theory_sha256": "d974d838aac5322215042f01934d4e41833cc1e76d61d2178be70624f790e95a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "d0 + A * c_gain_sat(s * c_1, q * c_2)",
+      "linear_parameters": [
+        "A",
+        "d0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "q"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          3.0
+        ],
+        "q": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Instantiate the gain-modulated response in dom_5 with local driver and modulator scales and an affine output adaptation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For a fixed increment in c_2, the response increment grows with c_1 and then levels off.",
+          "regime": "Apply the same c_2 increment at several nonnegative c_1 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "gain_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8e41bdc578b0f398803297527369244a31013d37f5b3f6adceb0f912dc206ccf",
+  "started_at_utc": "2026-12-01T23:47:28.447666+00:00",
+  "ended_at_utc": "2026-12-01T23:49:58.631336+00:00"
+}

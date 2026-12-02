@@ -1,0 +1,238 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "e03d5805bdfb453da200fef3e3ce1a85",
+  "run_id": "9d299c91aa4c4c34",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "26cd685d5b1cb4661267e5d2b3e2f2f7f2cefca682f1616c643f8aed301cbb5f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9d299c91aa4c4c34_c0003_lann667c",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "xhigh",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e03d5805bdfb453da200fef3e3ce1a85",
+      "attempt_uuid": "2a157a6ecda64074bb59ee9ca2be521e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_06",
+      "base_theory_sha256": "26cd685d5b1cb4661267e5d2b3e2f2f7f2cefca682f1616c643f8aed301cbb5f",
+      "request_sha256": "928ebf53a668d9893bbda3a3192b8981db0fc4e1f28b64df787472ec93aa7971",
+      "known_usage": {
+        "input_tokens": 17006,
+        "cached_input_tokens": 8320,
+        "output_tokens": 9095,
+        "scope1_v2_cost_units": 45898.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 45898.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dc56810f488495d9fd999ccc9539c9cb1bed092fac926a48b4f3da8ec15d8a90",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_xhigh_n8_20261202/raw_events/u3conf_05__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "59f58c97e5bec5b51e9f4f43d3637af5dfa6757d52d34aece789f8595f4f5cdd",
+  "mode": "live",
+  "prompt_tokens": 17006,
+  "uncached_prompt_tokens": 8686,
+  "cached_tokens": 8320,
+  "completion_tokens": 9095,
+  "total_tokens": 26101,
+  "proxy_v1_u_025c_1o": 19861,
+  "proxy_v2_u_010c_4o": 45898,
+  "scope1_v2_cost_units": 45898.0,
+  "wall_ms": 203424.95,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The low-input rise, active-query values, and extended decline in dom_0 favor a smooth turnover law over a local linear fit or direct transfer from a monotone donor. Dom_1 through dom_3 instead show monotone flattening, so the candidate reuses the established c_01 shape with domain-specific calibration. The atomic group addresses all unresolved domains without changing the validated callers in dom_4 and dom_5.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "26cd685d5b1cb4661267e5d2b3e2f2f7f2cefca682f1616c643f8aed301cbb5f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) * exp(-k2 * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          4.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth law explains the early rise and later decline in dom_0: p_0 drives a saturating rise multiplied by exponential attenuation. The low-input trend is consistent with a zero intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly with p_0 and tends to zero as p_0 tends to zero.",
+          "regime": "Near-zero p_0"
+        },
+        {
+          "expected_behavior": "The response has one smooth maximum between the early rising branch and the extended declining branch, with no systematic change under variation in p_1 at fixed p_0.",
+          "regime": "Intermediate p_0, including the region before the active query"
+        },
+        {
+          "expected_behavior": "The response continues to fall, with its fractional decay rate tending to a constant.",
+          "regime": "Beyond the largest observed p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_history"
+    },
+    {
+      "base_theory_sha256": "26cd685d5b1cb4661267e5d2b3e2f2f7f2cefca682f1616c643f8aed301cbb5f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_01(0, s * k_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rising saturation in dom_1 is consistent with an affine output adaptation of c_01 driven by k_b alone. Holding the first role at zero removes a dependence on k_a that the preview does not require.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases toward a finite plateau as k_b increases and shows no systematic dependence on k_a at fixed k_b.",
+          "regime": "Upper observed and extended k_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_history"
+    },
+    {
+      "base_theory_sha256": "26cd685d5b1cb4661267e5d2b3e2f2f7f2cefca682f1616c643f8aed301cbb5f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(0, s * g_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The falling saturation in dom_2 is consistent with the same c_01 response shape as dom_1, with a different output orientation and scale. The preview does not require g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite lower plateau, and changing g_b at fixed g_a does not systematically move it.",
+          "regime": "Upper observed and extended g_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_history"
+    },
+    {
+      "base_theory_sha256": "26cd685d5b1cb4661267e5d2b3e2f2f7f2cefca682f1616c643f8aed301cbb5f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c0 + A * c_01(0, s * v_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 rows support testing the same rising saturation as dom_1, with domain-specific calibration and no added dependence on v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response keeps increasing but flattens as v_b grows; repeated measurements at fixed v_b show no systematic response to v_a.",
+          "regime": "Matched v_b measurements and extension above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_history"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "928ebf53a668d9893bbda3a3192b8981db0fc4e1f28b64df787472ec93aa7971",
+  "started_at_utc": "2026-12-02T00:18:25.560567+00:00",
+  "ended_at_utc": "2026-12-02T00:21:37.071465+00:00"
+}
