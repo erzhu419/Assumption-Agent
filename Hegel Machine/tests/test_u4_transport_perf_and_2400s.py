@@ -529,3 +529,54 @@ def test_u4_hegel_compact_json_and_selective_concept_revision_prompt():
     assert "\n" in b3["ctx_json"] and "\n" in b3["schema_json"]
     assert len(b4["ctx_json"]) < len(json.dumps(b4["public_context"], indent=2, sort_keys=True, ensure_ascii=False))
     assert "selectively propagating `c_id`" in b4["instructions_txt"]
+    assert "reference-gauge sign flips" in b4["instructions_txt"]
+
+
+def test_u4_strict_box_check_expands_signed_axis_for_log1p():
+    ok = transport.strict_expression_valid_on_box(
+        "b - a * log1p(k * x0) + c * x1",
+        ("x0", "x1"),
+        ((-0.15, 0.2), (0.15, 0.5)),
+        {"b": 1.0, "a": 1.0, "k": 1.2, "c": 0.5},
+    )
+    assert ok is False
+    ok_pos = transport.strict_expression_valid_on_box(
+        "b - a * log1p(k * x0) + c * x1",
+        ("x0", "x1"),
+        ((0.2, -0.15), (0.5, 0.15)),
+        {"b": 1.0, "a": 1.0, "k": 1.2, "c": 0.5},
+    )
+    assert ok_pos is True
+
+
+def test_u4_wormhole_repair_guards_nonfinite_lipschitz_with_concepts():
+    from hegel_machine.cognition.m11_contracts import ConceptContract, GeneralizedWormhole, SymbolicMechanism, TheoryNode, WorldObservation
+    from hegel_machine.cognition.m11_dialectical_engine import DialecticalRevisionEngine
+    from hegel_machine.cognition.m11_theory_state import GlobalTheoryState
+
+    th = GlobalTheoryState()
+    th.register_concept_node(ConceptContract(
+        concept_id="c_lip", version=1, input_roles=("__a0",), output_role="y",
+        body_ir="tanh(p0 * __a0)", parameter_names=("p0",), parameter_values={"p0": 1.0},
+        epistemic_status="active", scope_tier="global",
+    ))
+    donor = TheoryNode(
+        node_id="src_c", domain="d_src", layer_role="mid_mechanism", claim="c_lip",
+        metadata={"symbolic_mechanism": SymbolicMechanism("a * c_lip(x0)", ("a",), (), {}, {"a": 2.0}).to_dict(), "bound_concept_versions": {"c_lip": 1}},
+    )
+    tgt = TheoryNode(
+        node_id="tgt_c", domain="d_tgt", layer_role="mid_mechanism", claim="c_lip_tgt",
+        metadata={"symbolic_mechanism": SymbolicMechanism("a * c_lip(x0)", ("a",), (), {}, {"a": 2.0}).to_dict(), "bound_concept_versions": {"c_lip": 1}, "bound_wormhole_id": "wh_c", "wormhole_sync_donor": True},
+    )
+    th.upsert_node(donor)
+    th.upsert_node(tgt)
+    th.register_wormhole(GeneralizedWormhole(
+        wormhole_id="wh_c", source_node_id="src_c", target_node_id="tgt_c",
+        input_mapping={"role_map": {"__r0": "x0"}}, output_mapping={"scale": 1.0, "shift": 0.0},
+        epistemic_status="validated",
+    ))
+    obs = WorldObservation("ev_wh", 1, "d_tgt", ("x0",), ((0.5,), (1.0,), (2.0,), (3.0,)), (1.4, 2.3, 2.9, 3.0), 0.05)
+    eng = DialecticalRevisionEngine(arm="FullHegel", u4_empowered_mode=True)
+    # Must never crash with ValueError("preservation_contract numeric bounds must be finite and valid").
+    props = eng._propose_unify(th, obs, initial_rmse=1.0)
+    assert isinstance(props, list)

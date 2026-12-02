@@ -3727,6 +3727,8 @@ class DialecticalRevisionEngine:
                     best_rep = l3_fit
             if best_rep is not None:
                 _, rep_in, rep_out, rep_kind, rep_k_free, rep_rmse = best_rep
+                if not math.isfinite(float(rep_rmse)) or float(rep_rmse) < 0.0:
+                    continue
                 donor_rows, donor_eids = self._donor_support_info(theory, donor_nd)
                 rep_th = theory.clone()
                 live_tgt = rep_th.nodes[dom_nd.node_id]
@@ -3735,9 +3737,11 @@ class DialecticalRevisionEngine:
                 live_tgt.metadata["wormhole_output_mapping"] = deepcopy(rep_out)
                 live_tgt.metadata["wormhole_sync_donor"] = True
                 live_tgt.version += 1
-                live_tgt.lipschitz_bound = estimate_node_lipschitz_bound(
-                    live_tgt, np.asarray(obs.x_rows, dtype=float), obs.feature_names
+                est_rep_lip = estimate_node_lipschitz_bound(
+                    live_tgt, np.asarray(obs.x_rows, dtype=float), obs.feature_names,
+                    concept_registry=theory.active_concept_index(),
                 )
+                live_tgt.lipschitz_bound = est_rep_lip if (math.isfinite(est_rep_lip) and est_rep_lip > 0.0) else 1.0
                 rep_th.upsert_node(live_tgt)
                 repaired_wh = replace(
                     wh_old,
@@ -4351,12 +4355,14 @@ class DialecticalRevisionEngine:
                 )
                 if win_symbolic is not None:
                     abs_node.metadata["symbolic_mechanism"] = win_symbolic.to_dict()
-                abs_node.lipschitz_bound = estimate_node_lipschitz_bound(
+                est_abs_lip = estimate_node_lipschitz_bound(
                     abs_node,
                     np.asarray(obs.x_rows, dtype=float),
                     obs.feature_names,
                     role_map=win_role_map,
+                    concept_registry=theory.active_concept_index(),
                 )
+                abs_node.lipschitz_bound = est_abs_lip if (math.isfinite(est_abs_lip) and est_abs_lip > 0.0) else 1.0
                 cand_th.upsert_node(abs_node)
                 cand_th.register_wormhole(
                     GeneralizedWormhole(
@@ -4421,11 +4427,13 @@ class DialecticalRevisionEngine:
                     target_node.metadata.update(
                         symbolic_mechanism=win_symbolic.to_dict(), transferred_from=src_nd.node_id,
                     )
-                target_node.lipschitz_bound = estimate_node_lipschitz_bound(
+                est_tgt_lip = estimate_node_lipschitz_bound(
                     target_node,
                     np.asarray(obs.x_rows, dtype=float),
                     obs.feature_names,
+                    concept_registry=theory.active_concept_index(),
                 )
+                target_node.lipschitz_bound = est_tgt_lip if (math.isfinite(est_tgt_lip) and est_tgt_lip > 0.0) else 1.0
                 cand_th.upsert_node(target_node)
 
                 if src_nd.node_id in cand_th.nodes:

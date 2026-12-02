@@ -34,7 +34,10 @@ def strict_expression_valid_on_box(
         if arr.size == 0:
             return True
         d = arr.shape[1]
-        lo, hi = np.min(arr, axis=0), np.max(arr, axis=0)
+        lo, hi = np.min(arr, axis=0).copy(), np.max(arr, axis=0).copy()
+        for j in range(d):
+            if lo[j] < 0.0:
+                lo[j], hi[j] = min(float(lo[j]), -1.25), max(float(hi[j]), 1.25)
         if d <= 4:
             corners = np.asarray(list(product(*((float(lo[j]), float(hi[j])) for j in range(d)))), dtype=float)
         else:
