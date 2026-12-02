@@ -1,0 +1,197 @@
+{
+  "receipt": {
+    "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+    "call_count": 1,
+    "call_seq": 1,
+    "call_uuid": "aae3623092c64494ad613b3a00a36bcf",
+    "run_id": "53e09e0551059ea7",
+    "arm": "Bare_GPT_SelfRefine",
+    "evidence_id": "u3conf_06__sr__g0__r0",
+    "step_index": 1,
+    "domain": "gen_0",
+    "base_theory_sha256": "71ae6df9cd9c7ac6b43b97330307232c0cac45a523397353cce43d0f755be8f4",
+    "sandbox_dir": "/tmp/hegel_u3_bare_sandbox_53e09e0551059ea7_c0001_rzsgsj7l",
+    "model": "gpt-6.2-astra",
+    "reasoning_effort": "xhigh",
+    "status": "ok",
+    "attempt_count": 1,
+    "usage_unknown_attempt_count": 0,
+    "usage_known": true,
+    "attempt_receipts": [
+      {
+        "call_seq": 1,
+        "call_uuid": "aae3623092c64494ad613b3a00a36bcf",
+        "attempt_uuid": "eddb29fd9c4b4d5fbb4eebad33db5b69",
+        "attempt_index": 1,
+        "evidence_id": "u3conf_06__sr__g0__r0",
+        "step_index": 1,
+        "domain": "gen_0",
+        "base_theory_sha256": "71ae6df9cd9c7ac6b43b97330307232c0cac45a523397353cce43d0f755be8f4",
+        "request_sha256": "97c06d133477633de69058b6673f4d3c73d71cc58a321536111d121695fe22af",
+        "known_usage": {
+          "input_tokens": 21415,
+          "cached_input_tokens": 10752,
+          "output_tokens": 1760,
+          "scope1_v2_cost_units": 18778.2
+        },
+        "usage_known": true,
+        "scope1_v2_cost_units": 18778.2,
+        "returncode": 0,
+        "timed_out": false,
+        "bwrap_kernel_isolated": true,
+        "raw_event_sha256": "364fee2d675aeaa8d5e78a59b96604488949d0b481d42b46f2755b7553d4c00c",
+        "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bare_gpt_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_06__Bare_GPT_SelfRefine/364fee2d675aeaa8d5e78a59b96604488949d0b481d42b46f2755b7553d4c00c.json",
+        "status": "ok",
+        "error_message": ""
+      }
+    ],
+    "observation_digest": "71ae6df9cd9c7ac6b43b97330307232c0cac45a523397353cce43d0f755be8f4",
+    "mode": "live",
+    "prompt_tokens": 21415,
+    "uncached_prompt_tokens": 10663,
+    "cached_tokens": 10752,
+    "completion_tokens": 1760,
+    "total_tokens": 23175,
+    "proxy_v1_u_025c_1o": 15111,
+    "proxy_v2_u_010c_4o": 18778,
+    "scope1_v2_cost_units": 18778.2,
+    "wall_ms": 55497.58,
+    "raw_patches_returned": 2,
+    "valid_patches_parsed": 2,
+    "rejected_patches_count": 0,
+    "scientific_rationale": "Both responses flatten as the active input increases: dom_0 rises with q_m, while dom_1 falls with s_1. A saturating exponential captures both trends by changing the sign of the plateau p0 while keeping the rate p1 positive. The transfer candidates allow a nonzero baseline p2 and account for the active input appearing in either feature position.",
+    "proposed_patches": [],
+    "bwrap_kernel_isolated": true,
+    "error_message": "",
+    "request_sha256": "97c06d133477633de69058b6673f4d3c73d71cc58a321536111d121695fe22af",
+    "started_at_utc": "2026-12-02T01:52:25.483884+00:00",
+    "ended_at_utc": "2026-12-02T01:53:17.261554+00:00"
+  },
+  "parsed_response": {
+    "domain_expressions": [
+      {
+        "domain": "dom_0",
+        "expression": "p0*(1-exp(-p1*q_m))",
+        "param_bounds": [
+          {
+            "high": null,
+            "low": null,
+            "param": "p0"
+          },
+          {
+            "high": 20,
+            "low": 0,
+            "param": "p1"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 2.96
+          },
+          {
+            "param": "p1",
+            "value": 1.57
+          }
+        ]
+      },
+      {
+        "domain": "dom_1",
+        "expression": "p0*(1-exp(-p1*s_1))",
+        "param_bounds": [
+          {
+            "high": null,
+            "low": null,
+            "param": "p0"
+          },
+          {
+            "high": 20,
+            "low": 0,
+            "param": "p1"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": -3.5
+          },
+          {
+            "param": "p1",
+            "value": 1.65
+          }
+        ]
+      }
+    ],
+    "scientific_rationale": "Both responses flatten as the active input increases: dom_0 rises with q_m, while dom_1 falls with s_1. A saturating exponential captures both trends by changing the sign of the plateau p0 while keeping the rate p1 positive. The transfer candidates allow a nonzero baseline p2 and account for the active input appearing in either feature position.",
+    "transfer_expressions": [
+      {
+        "expression": "p0*(1-exp(-p1*v0))+p2",
+        "param_bounds": [
+          {
+            "high": null,
+            "low": null,
+            "param": "p0"
+          },
+          {
+            "high": 20,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": null,
+            "low": null,
+            "param": "p2"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 3
+          },
+          {
+            "param": "p1",
+            "value": 1.6
+          },
+          {
+            "param": "p2",
+            "value": 0
+          }
+        ]
+      },
+      {
+        "expression": "p0*(1-exp(-p1*v1))+p2",
+        "param_bounds": [
+          {
+            "high": null,
+            "low": null,
+            "param": "p0"
+          },
+          {
+            "high": 20,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": null,
+            "low": null,
+            "param": "p2"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": -3
+          },
+          {
+            "param": "p1",
+            "value": 1.6
+          },
+          {
+            "param": "p2",
+            "value": 0
+          }
+        ]
+      }
+    ]
+  }
+}

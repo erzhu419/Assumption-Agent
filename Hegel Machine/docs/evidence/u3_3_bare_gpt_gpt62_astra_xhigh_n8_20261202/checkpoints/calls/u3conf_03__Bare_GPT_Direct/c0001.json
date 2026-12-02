@@ -1,0 +1,583 @@
+{
+  "receipt": {
+    "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+    "call_count": 1,
+    "call_seq": 1,
+    "call_uuid": "ef55ce56cba14170b79f5a92d0842b37",
+    "run_id": "700fe6fbf5f4a471",
+    "arm": "Bare_GPT_Direct",
+    "evidence_id": "u3conf_03__direct__all",
+    "step_index": 9,
+    "domain": "all_explore",
+    "base_theory_sha256": "f8b9ffb4581bae38f1fd154f5525efcf5d6ec319698f2846a9dcbeb03a3f5ac9",
+    "sandbox_dir": "/tmp/hegel_u3_bare_sandbox_700fe6fbf5f4a471_c0001_lhdnpy_t",
+    "model": "gpt-6.2-astra",
+    "reasoning_effort": "xhigh",
+    "status": "ok",
+    "attempt_count": 1,
+    "usage_unknown_attempt_count": 0,
+    "usage_known": true,
+    "attempt_receipts": [
+      {
+        "call_seq": 1,
+        "call_uuid": "ef55ce56cba14170b79f5a92d0842b37",
+        "attempt_uuid": "0099f8aa415e4afd8bdef24baca37641",
+        "attempt_index": 1,
+        "evidence_id": "u3conf_03__direct__all",
+        "step_index": 9,
+        "domain": "all_explore",
+        "base_theory_sha256": "f8b9ffb4581bae38f1fd154f5525efcf5d6ec319698f2846a9dcbeb03a3f5ac9",
+        "request_sha256": "99208d668cb79c98fd0ba88bf2bb4994527ab8198df158a9f523457c9abf9234",
+        "known_usage": {
+          "input_tokens": 61215,
+          "cached_input_tokens": 38912,
+          "output_tokens": 19969,
+          "scope1_v2_cost_units": 106070.2
+        },
+        "usage_known": true,
+        "scope1_v2_cost_units": 106070.2,
+        "returncode": 0,
+        "timed_out": false,
+        "bwrap_kernel_isolated": true,
+        "raw_event_sha256": "1f8fc9acc2dfc1dba0f2c87fd6ce492c7a98bde55e6e74836c92de8f39abfde2",
+        "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bare_gpt_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_03__Bare_GPT_Direct/1f8fc9acc2dfc1dba0f2c87fd6ce492c7a98bde55e6e74836c92de8f39abfde2.json",
+        "status": "ok",
+        "error_message": ""
+      }
+    ],
+    "observation_digest": "f8b9ffb4581bae38f1fd154f5525efcf5d6ec319698f2846a9dcbeb03a3f5ac9",
+    "mode": "live",
+    "prompt_tokens": 61215,
+    "uncached_prompt_tokens": 22303,
+    "cached_tokens": 38912,
+    "completion_tokens": 19969,
+    "total_tokens": 81184,
+    "proxy_v1_u_025c_1o": 52000,
+    "proxy_v2_u_010c_4o": 106070,
+    "scope1_v2_cost_units": 106070.2,
+    "wall_ms": 677000.41,
+    "raw_patches_returned": 8,
+    "valid_patches_parsed": 8,
+    "rejected_patches_count": 0,
+    "scientific_rationale": "The two dom_0 batches distinguish a transient peak from a plateau: the response rises to about 1.93 near b_u=1.2, then falls to 0.68 near b_u=6. A saturating rise multiplied by exponential decay captures both regimes. The shorter dom_1\u2013dom_3 records are consistent with the same shape; dom_2 also indicates a positive baseline. In dom_4 and dom_5, a second input changes the amplitude of the rise. The six dom_6 points are consistent with a negative transient attenuated by a reciprocal factor in n_q. Dom_7 warrants a different model: its later batch shows zero crossings spaced about 1.37 units apart, and the resulting sine also explains the nearly linear small-input batch.",
+    "proposed_patches": [],
+    "bwrap_kernel_isolated": true,
+    "error_message": "",
+    "request_sha256": "99208d668cb79c98fd0ba88bf2bb4994527ab8198df158a9f523457c9abf9234",
+    "started_at_utc": "2026-12-02T01:43:04.420171+00:00",
+    "ended_at_utc": "2026-12-02T01:53:42.523797+00:00"
+  },
+  "parsed_response": {
+    "domain_expressions": [
+      {
+        "domain": "dom_0",
+        "expression": "p0*(1-exp(-p1*b_u))*exp(-p2*b_u)",
+        "param_bounds": [
+          {
+            "high": 20,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": 8,
+            "low": 0.01,
+            "param": "p1"
+          },
+          {
+            "high": 2,
+            "low": 0,
+            "param": "p2"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 3.1
+          },
+          {
+            "param": "p1",
+            "value": 1.55
+          },
+          {
+            "param": "p2",
+            "value": 0.255
+          }
+        ]
+      },
+      {
+        "domain": "dom_1",
+        "expression": "p0*(1-exp(-p1*c_1))*exp(-p2*c_1)",
+        "param_bounds": [
+          {
+            "high": 20,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": 8,
+            "low": 0.01,
+            "param": "p1"
+          },
+          {
+            "high": 2,
+            "low": 0,
+            "param": "p2"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 4.95
+          },
+          {
+            "param": "p1",
+            "value": 1.45
+          },
+          {
+            "param": "p2",
+            "value": 0.275
+          }
+        ]
+      },
+      {
+        "domain": "dom_2",
+        "expression": "p3+p0*(1-exp(-p1*d_m))*exp(-p2*d_m)",
+        "param_bounds": [
+          {
+            "high": 20,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": 8,
+            "low": 0.01,
+            "param": "p1"
+          },
+          {
+            "high": 2,
+            "low": 0,
+            "param": "p2"
+          },
+          {
+            "high": 3,
+            "low": -3,
+            "param": "p3"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 3.65
+          },
+          {
+            "param": "p1",
+            "value": 2
+          },
+          {
+            "param": "p2",
+            "value": 0.285
+          },
+          {
+            "param": "p3",
+            "value": 0.29
+          }
+        ]
+      },
+      {
+        "domain": "dom_3",
+        "expression": "p0*(1-exp(-p1*f_1))*exp(-p2*f_1)",
+        "param_bounds": [
+          {
+            "high": 20,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": 8,
+            "low": 0.01,
+            "param": "p1"
+          },
+          {
+            "high": 2,
+            "low": 0,
+            "param": "p2"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 4.17
+          },
+          {
+            "param": "p1",
+            "value": 1.95
+          },
+          {
+            "param": "p2",
+            "value": 0.3
+          }
+        ]
+      },
+      {
+        "domain": "dom_4",
+        "expression": "p3+(p0+p4*r_w)*(1-exp(-p1*r_u))*exp(-p2*r_u)",
+        "param_bounds": [
+          {
+            "high": 25,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": 8,
+            "low": 0.01,
+            "param": "p1"
+          },
+          {
+            "high": 2,
+            "low": 0,
+            "param": "p2"
+          },
+          {
+            "high": 3,
+            "low": -3,
+            "param": "p3"
+          },
+          {
+            "high": 25,
+            "low": 0,
+            "param": "p4"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 5.15
+          },
+          {
+            "param": "p1",
+            "value": 1.32
+          },
+          {
+            "param": "p2",
+            "value": 0.27
+          },
+          {
+            "param": "p3",
+            "value": 0.3
+          },
+          {
+            "param": "p4",
+            "value": 4.24
+          }
+        ]
+      },
+      {
+        "domain": "dom_5",
+        "expression": "p3+(p0+p4*s_2)*(1-exp(-p1*s_1))*exp(-p2*s_1)",
+        "param_bounds": [
+          {
+            "high": 25,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": 8,
+            "low": 0.01,
+            "param": "p1"
+          },
+          {
+            "high": 2,
+            "low": 0,
+            "param": "p2"
+          },
+          {
+            "high": 3,
+            "low": -3,
+            "param": "p3"
+          },
+          {
+            "high": 25,
+            "low": 0,
+            "param": "p4"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 5.23
+          },
+          {
+            "param": "p1",
+            "value": 1.45
+          },
+          {
+            "param": "p2",
+            "value": 0.205
+          },
+          {
+            "param": "p3",
+            "value": 0.3
+          },
+          {
+            "param": "p4",
+            "value": 4.3
+          }
+        ]
+      },
+      {
+        "domain": "dom_6",
+        "expression": "p3+p0*(1-exp(-p1*n_p))*exp(-p2*n_p)/(1+p4*n_q)",
+        "param_bounds": [
+          {
+            "high": 0,
+            "low": -25,
+            "param": "p0"
+          },
+          {
+            "high": 8,
+            "low": 0.01,
+            "param": "p1"
+          },
+          {
+            "high": 2,
+            "low": 0,
+            "param": "p2"
+          },
+          {
+            "high": 4,
+            "low": -4,
+            "param": "p3"
+          },
+          {
+            "high": 8,
+            "low": 0,
+            "param": "p4"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": -4.07
+          },
+          {
+            "param": "p1",
+            "value": 1.56
+          },
+          {
+            "param": "p2",
+            "value": 0.2685
+          },
+          {
+            "param": "p3",
+            "value": 0.295
+          },
+          {
+            "param": "p4",
+            "value": 0.965
+          }
+        ]
+      },
+      {
+        "domain": "dom_7",
+        "expression": "p0*sin(p1*q_m)",
+        "param_bounds": [
+          {
+            "high": 10,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": 5,
+            "low": 0.1,
+            "param": "p1"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 1.94
+          },
+          {
+            "param": "p1",
+            "value": 2.296
+          }
+        ]
+      }
+    ],
+    "scientific_rationale": "The two dom_0 batches distinguish a transient peak from a plateau: the response rises to about 1.93 near b_u=1.2, then falls to 0.68 near b_u=6. A saturating rise multiplied by exponential decay captures both regimes. The shorter dom_1\u2013dom_3 records are consistent with the same shape; dom_2 also indicates a positive baseline. In dom_4 and dom_5, a second input changes the amplitude of the rise. The six dom_6 points are consistent with a negative transient attenuated by a reciprocal factor in n_q. Dom_7 warrants a different model: its later batch shows zero crossings spaced about 1.37 units apart, and the resulting sine also explains the nearly linear small-input batch.",
+    "transfer_expressions": [
+      {
+        "expression": "p3+p0*(1-exp(-p1*v0))*exp(-p2*v0)",
+        "param_bounds": [
+          {
+            "high": 30,
+            "low": -30,
+            "param": "p0"
+          },
+          {
+            "high": 10,
+            "low": 0.01,
+            "param": "p1"
+          },
+          {
+            "high": 3,
+            "low": 0,
+            "param": "p2"
+          },
+          {
+            "high": 10,
+            "low": -10,
+            "param": "p3"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 4
+          },
+          {
+            "param": "p1",
+            "value": 1.6
+          },
+          {
+            "param": "p2",
+            "value": 0.26
+          },
+          {
+            "param": "p3",
+            "value": 0
+          }
+        ]
+      },
+      {
+        "expression": "p3+(p0+p4*v1)*(1-exp(-p1*v0))*exp(-p2*v0)",
+        "param_bounds": [
+          {
+            "high": 30,
+            "low": -30,
+            "param": "p0"
+          },
+          {
+            "high": 10,
+            "low": 0.01,
+            "param": "p1"
+          },
+          {
+            "high": 3,
+            "low": 0,
+            "param": "p2"
+          },
+          {
+            "high": 10,
+            "low": -10,
+            "param": "p3"
+          },
+          {
+            "high": 30,
+            "low": -30,
+            "param": "p4"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 5
+          },
+          {
+            "param": "p1",
+            "value": 1.45
+          },
+          {
+            "param": "p2",
+            "value": 0.24
+          },
+          {
+            "param": "p3",
+            "value": 0.3
+          },
+          {
+            "param": "p4",
+            "value": 4
+          }
+        ]
+      },
+      {
+        "expression": "p3+p0*(1-exp(-p1*v0))*exp(-p2*v0)/(1+p4*abs(v1))",
+        "param_bounds": [
+          {
+            "high": 30,
+            "low": -30,
+            "param": "p0"
+          },
+          {
+            "high": 10,
+            "low": 0.01,
+            "param": "p1"
+          },
+          {
+            "high": 3,
+            "low": 0,
+            "param": "p2"
+          },
+          {
+            "high": 10,
+            "low": -10,
+            "param": "p3"
+          },
+          {
+            "high": 10,
+            "low": 0,
+            "param": "p4"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": -4
+          },
+          {
+            "param": "p1",
+            "value": 1.56
+          },
+          {
+            "param": "p2",
+            "value": 0.27
+          },
+          {
+            "param": "p3",
+            "value": 0.3
+          },
+          {
+            "param": "p4",
+            "value": 0.96
+          }
+        ]
+      },
+      {
+        "expression": "p0*sin(p1*v0)",
+        "param_bounds": [
+          {
+            "high": 20,
+            "low": -20,
+            "param": "p0"
+          },
+          {
+            "high": 8,
+            "low": 0.05,
+            "param": "p1"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 1.94
+          },
+          {
+            "param": "p1",
+            "value": 2.296
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,158 @@
+{
+  "round_record": {
+    "generation_index": 0,
+    "refine_round": 0,
+    "n_batches": 2,
+    "n_passed": 2,
+    "pass_rate": 1.0,
+    "forgetting_events_delta": 0,
+    "state_digest": "38a688d7bf22389719d37e90e781f59fb33f7b580494372702caca273429cbaf"
+  },
+  "state": {
+    "domain_models": {
+      "dom_0": {
+        "domain": "dom_0",
+        "feature_names": [
+          "q_m",
+          "q_n"
+        ],
+        "expression": "p0*(1-exp(-p1*q_m))",
+        "params": {
+          "p0": 2.95727875,
+          "p1": 1.57393486
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": null,
+            "param": "p0"
+          },
+          {
+            "high": 20,
+            "low": 0,
+            "param": "p1"
+          }
+        ]
+      },
+      "dom_1": {
+        "domain": "dom_1",
+        "feature_names": [
+          "s_0",
+          "s_1"
+        ],
+        "expression": "p0*(1-exp(-p1*s_1))",
+        "params": {
+          "p0": -3.4918778,
+          "p1": 1.65782462
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": null,
+            "param": "p0"
+          },
+          {
+            "high": 20,
+            "low": 0,
+            "param": "p1"
+          }
+        ]
+      }
+    },
+    "transfer_templates": [
+      {
+        "expression": "p0*(1-exp(-p1*v0))+p2",
+        "param_init": {
+          "p0": 3.0,
+          "p1": 1.6,
+          "p2": 0.0
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": null,
+            "param": "p0"
+          },
+          {
+            "high": 20,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": null,
+            "low": null,
+            "param": "p2"
+          }
+        ],
+        "source": "explicit"
+      },
+      {
+        "expression": "p0*(1-exp(-p1*v1))+p2",
+        "param_init": {
+          "p0": -3.0,
+          "p1": 1.6,
+          "p2": 0.0
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": null,
+            "param": "p0"
+          },
+          {
+            "high": 20,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": null,
+            "low": null,
+            "param": "p2"
+          }
+        ],
+        "source": "explicit"
+      },
+      {
+        "expression": "p0 * (1 - exp(-p1 * v0))",
+        "param_init": {
+          "p0": 2.95727875,
+          "p1": 1.57393486
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": null,
+            "param": "p0"
+          },
+          {
+            "high": 20,
+            "low": 0,
+            "param": "p1"
+          }
+        ],
+        "source": "canonicalized:dom_0"
+      },
+      {
+        "expression": "p0 * (1 - exp(-p1 * v1))",
+        "param_init": {
+          "p0": -3.4918778,
+          "p1": 1.65782462
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": null,
+            "param": "p0"
+          },
+          {
+            "high": 20,
+            "low": 0,
+            "param": "p1"
+          }
+        ],
+        "source": "canonicalized:dom_1"
+      }
+    ],
+    "state_digest": "38a688d7bf22389719d37e90e781f59fb33f7b580494372702caca273429cbaf"
+  }
+}

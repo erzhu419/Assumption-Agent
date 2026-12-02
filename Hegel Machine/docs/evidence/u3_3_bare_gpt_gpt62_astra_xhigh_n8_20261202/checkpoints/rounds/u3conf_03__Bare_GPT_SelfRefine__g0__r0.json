@@ -1,0 +1,189 @@
+{
+  "round_record": {
+    "generation_index": 0,
+    "refine_round": 0,
+    "n_batches": 2,
+    "n_passed": 2,
+    "pass_rate": 1.0,
+    "forgetting_events_delta": 0,
+    "state_digest": "89dadd26ccac35101193294d1b7ecd007ec3cfffe8d995d1b55e709ac2a9b66c"
+  },
+  "state": {
+    "domain_models": {
+      "dom_0": {
+        "domain": "dom_0",
+        "feature_names": [
+          "b_u",
+          "b_v"
+        ],
+        "expression": "p0*(1-exp(-p1*b_u))+p2*b_u",
+        "params": {
+          "p0": 2.82502346,
+          "p1": 1.87841925,
+          "p2": -0.49802105
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          }
+        ]
+      },
+      "dom_1": {
+        "domain": "dom_1",
+        "feature_names": [
+          "c_0",
+          "c_1"
+        ],
+        "expression": "p0*(1-exp(-p1*c_1))+p2*c_1",
+        "params": {
+          "p0": 4.3428667,
+          "p1": 1.84972145,
+          "p2": -0.77339905
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          }
+        ]
+      }
+    },
+    "transfer_templates": [
+      {
+        "expression": "p0*(1-exp(-p1*v0))+p2*v0",
+        "param_init": {
+          "p0": 3.5,
+          "p1": 1.8,
+          "p2": -0.7
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          }
+        ],
+        "source": "explicit"
+      },
+      {
+        "expression": "p0*(1-exp(-p1*v0-p2*v0**2))",
+        "param_init": {
+          "p0": 2.5,
+          "p1": 2.4,
+          "p2": 0.7
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p2"
+          }
+        ],
+        "source": "explicit"
+      },
+      {
+        "expression": "p0*(1-exp(-p1*v0))*exp(-p2*v0)",
+        "param_init": {
+          "p0": 4.0,
+          "p1": 1.5,
+          "p2": 0.25
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p2"
+          }
+        ],
+        "source": "explicit"
+      },
+      {
+        "expression": "p0*(1-exp(-p1*v0))+p2*sin(p3*v0)",
+        "param_init": {
+          "p0": 2.5,
+          "p1": 2.25,
+          "p2": 0.18,
+          "p3": 2.2
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": 8,
+            "low": 0,
+            "param": "p3"
+          }
+        ],
+        "source": "explicit"
+      },
+      {
+        "expression": "p0 * (1 - exp(-p1 * v0)) + p2 * v0",
+        "param_init": {
+          "p0": 2.82502346,
+          "p1": 1.87841925,
+          "p2": -0.49802105
+        },
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          }
+        ],
+        "source": "canonicalized:dom_0"
+      }
+    ],
+    "state_digest": "89dadd26ccac35101193294d1b7ecd007ec3cfffe8d995d1b55e709ac2a9b66c"
+  }
+}

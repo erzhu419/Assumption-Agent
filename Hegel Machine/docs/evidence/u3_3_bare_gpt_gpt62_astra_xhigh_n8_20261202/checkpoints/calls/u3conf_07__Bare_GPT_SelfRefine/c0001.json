@@ -1,0 +1,346 @@
+{
+  "receipt": {
+    "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+    "call_count": 1,
+    "call_seq": 1,
+    "call_uuid": "63ab46b38efa4ebc8c6f85068ce6ec8a",
+    "run_id": "d4899e630c36692d",
+    "arm": "Bare_GPT_SelfRefine",
+    "evidence_id": "u3conf_07__sr__g0__r0",
+    "step_index": 1,
+    "domain": "gen_0",
+    "base_theory_sha256": "3ca0084fdf1063f2bb28ed7e5b107a24056fd9287a6b86236366176d83eab529",
+    "sandbox_dir": "/tmp/hegel_u3_bare_sandbox_d4899e630c36692d_c0001_793xkjka",
+    "model": "gpt-6.2-astra",
+    "reasoning_effort": "xhigh",
+    "status": "ok",
+    "attempt_count": 1,
+    "usage_unknown_attempt_count": 0,
+    "usage_known": true,
+    "attempt_receipts": [
+      {
+        "call_seq": 1,
+        "call_uuid": "63ab46b38efa4ebc8c6f85068ce6ec8a",
+        "attempt_uuid": "96514302d5cc42909caee464f5b09dcb",
+        "attempt_index": 1,
+        "evidence_id": "u3conf_07__sr__g0__r0",
+        "step_index": 1,
+        "domain": "gen_0",
+        "base_theory_sha256": "3ca0084fdf1063f2bb28ed7e5b107a24056fd9287a6b86236366176d83eab529",
+        "request_sha256": "f8fb3474e657a3049b46b5d1be23989f2b17e80c456a2cc6f3d5902eaca59f1a",
+        "known_usage": {
+          "input_tokens": 33846,
+          "cached_input_tokens": 23040,
+          "output_tokens": 6893,
+          "scope1_v2_cost_units": 40682.0
+        },
+        "usage_known": true,
+        "scope1_v2_cost_units": 40682.0,
+        "returncode": 0,
+        "timed_out": false,
+        "bwrap_kernel_isolated": true,
+        "raw_event_sha256": "2781770550c58ec89db362b798438386825ddfb585838dd8aa33bc9aeec8f5f3",
+        "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bare_gpt_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_07__Bare_GPT_SelfRefine/2781770550c58ec89db362b798438386825ddfb585838dd8aa33bc9aeec8f5f3.json",
+        "status": "ok",
+        "error_message": ""
+      }
+    ],
+    "observation_digest": "3ca0084fdf1063f2bb28ed7e5b107a24056fd9287a6b86236366176d83eab529",
+    "mode": "live",
+    "prompt_tokens": 33846,
+    "uncached_prompt_tokens": 10806,
+    "cached_tokens": 23040,
+    "completion_tokens": 6893,
+    "total_tokens": 40739,
+    "proxy_v1_u_025c_1o": 23459,
+    "proxy_v2_u_010c_4o": 40682,
+    "scope1_v2_cost_units": 40682.0,
+    "wall_ms": 240488.3,
+    "raw_patches_returned": 2,
+    "valid_patches_parsed": 2,
+    "rejected_patches_count": 0,
+    "scientific_rationale": "The response rises smoothly with r_u in dom_0 and w_q in dom_1 despite fluctuations in the companion feature. In dom_0, successive quarter-unit input increments starting at 0.25 give output gains of about 0.48, 0.29, and 0.16. The gains do not have a constant ratio, but their differences shrink by a factor near 0.7. An exponential rise plus a linear term has exactly this property, with rate about -log(0.7)/0.25. The same form fits dom_1 with a different baseline and scale. The linear term describes the observed flattening; a decline beyond the sampled range is not established, so the transfer alternatives include other tail shapes.",
+    "proposed_patches": [],
+    "bwrap_kernel_isolated": true,
+    "error_message": "",
+    "request_sha256": "f8fb3474e657a3049b46b5d1be23989f2b17e80c456a2cc6f3d5902eaca59f1a",
+    "started_at_utc": "2026-12-02T01:34:02.248963+00:00",
+    "ended_at_utc": "2026-12-02T01:37:48.035757+00:00"
+  },
+  "parsed_response": {
+    "domain_expressions": [
+      {
+        "domain": "dom_0",
+        "expression": "p0 + p1*(1-exp(-p2*r_u)) + p3*r_u",
+        "param_bounds": [
+          {
+            "high": 10,
+            "low": -10,
+            "param": "p0"
+          },
+          {
+            "high": 30,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": 15,
+            "low": 0.01,
+            "param": "p2"
+          },
+          {
+            "high": 10,
+            "low": -10,
+            "param": "p3"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 0
+          },
+          {
+            "param": "p1",
+            "value": 2.9
+          },
+          {
+            "param": "p2",
+            "value": 1.45
+          },
+          {
+            "param": "p3",
+            "value": -0.55
+          }
+        ]
+      },
+      {
+        "domain": "dom_1",
+        "expression": "p0 + p1*(1-exp(-p2*w_q)) + p3*w_q",
+        "param_bounds": [
+          {
+            "high": 10,
+            "low": -10,
+            "param": "p0"
+          },
+          {
+            "high": 30,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": 15,
+            "low": 0.01,
+            "param": "p2"
+          },
+          {
+            "high": 10,
+            "low": -10,
+            "param": "p3"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": -0.3
+          },
+          {
+            "param": "p1",
+            "value": 4.1
+          },
+          {
+            "param": "p2",
+            "value": 1.44
+          },
+          {
+            "param": "p3",
+            "value": -0.82
+          }
+        ]
+      }
+    ],
+    "scientific_rationale": "The response rises smoothly with r_u in dom_0 and w_q in dom_1 despite fluctuations in the companion feature. In dom_0, successive quarter-unit input increments starting at 0.25 give output gains of about 0.48, 0.29, and 0.16. The gains do not have a constant ratio, but their differences shrink by a factor near 0.7. An exponential rise plus a linear term has exactly this property, with rate about -log(0.7)/0.25. The same form fits dom_1 with a different baseline and scale. The linear term describes the observed flattening; a decline beyond the sampled range is not established, so the transfer alternatives include other tail shapes.",
+    "transfer_expressions": [
+      {
+        "expression": "p0 + p1*(1-exp(-p2*v0)) + p3*v0",
+        "param_bounds": [
+          {
+            "high": 10,
+            "low": -10,
+            "param": "p0"
+          },
+          {
+            "high": 30,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": 15,
+            "low": 0.01,
+            "param": "p2"
+          },
+          {
+            "high": 10,
+            "low": -10,
+            "param": "p3"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": -0.1
+          },
+          {
+            "param": "p1",
+            "value": 3.4
+          },
+          {
+            "param": "p2",
+            "value": 1.45
+          },
+          {
+            "param": "p3",
+            "value": -0.65
+          }
+        ]
+      },
+      {
+        "expression": "p0 + p1*(1-exp(-p2*v1)) + p3*v1",
+        "param_bounds": [
+          {
+            "high": 10,
+            "low": -10,
+            "param": "p0"
+          },
+          {
+            "high": 30,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": 15,
+            "low": 0.01,
+            "param": "p2"
+          },
+          {
+            "high": 10,
+            "low": -10,
+            "param": "p3"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": -0.1
+          },
+          {
+            "param": "p1",
+            "value": 3.4
+          },
+          {
+            "param": "p2",
+            "value": 1.45
+          },
+          {
+            "param": "p3",
+            "value": -0.65
+          }
+        ]
+      },
+      {
+        "expression": "p0 + p1*(1-exp(-p2*(v0-p4)))*exp(-p3*(v0-p4))",
+        "param_bounds": [
+          {
+            "high": 10,
+            "low": -10,
+            "param": "p0"
+          },
+          {
+            "high": 30,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": 15,
+            "low": 0.01,
+            "param": "p2"
+          },
+          {
+            "high": 5,
+            "low": 0,
+            "param": "p3"
+          },
+          {
+            "high": 2,
+            "low": -2,
+            "param": "p4"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 0
+          },
+          {
+            "param": "p1",
+            "value": 3.5
+          },
+          {
+            "param": "p2",
+            "value": 1.15
+          },
+          {
+            "param": "p3",
+            "value": 0.24
+          },
+          {
+            "param": "p4",
+            "value": 0.03
+          }
+        ]
+      },
+      {
+        "expression": "p0 + p1*(1-exp(-p2*v0)) + p3*v0**2",
+        "param_bounds": [
+          {
+            "high": 10,
+            "low": -10,
+            "param": "p0"
+          },
+          {
+            "high": 30,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": 15,
+            "low": 0.01,
+            "param": "p2"
+          },
+          {
+            "high": 10,
+            "low": -10,
+            "param": "p3"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": -0.1
+          },
+          {
+            "param": "p1",
+            "value": 2.4
+          },
+          {
+            "param": "p2",
+            "value": 1.75
+          },
+          {
+            "param": "p3",
+            "value": -0.1
+          }
+        ]
+      }
+    ]
+  }
+}

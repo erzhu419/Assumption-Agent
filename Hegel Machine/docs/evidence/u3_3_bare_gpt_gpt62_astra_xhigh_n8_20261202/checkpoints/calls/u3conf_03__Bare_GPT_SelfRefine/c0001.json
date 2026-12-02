@@ -1,0 +1,272 @@
+{
+  "receipt": {
+    "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+    "call_count": 1,
+    "call_seq": 1,
+    "call_uuid": "997fca8a5f4446ccbcb350bb43af0c57",
+    "run_id": "a7caf3f65acaa6eb",
+    "arm": "Bare_GPT_SelfRefine",
+    "evidence_id": "u3conf_03__sr__g0__r0",
+    "step_index": 1,
+    "domain": "gen_0",
+    "base_theory_sha256": "526c6337f394e5123716ee8baef0ddb6e92195c213f0a37bf850811c63bd7ef3",
+    "sandbox_dir": "/tmp/hegel_u3_bare_sandbox_a7caf3f65acaa6eb_c0001_0ckplb3o",
+    "model": "gpt-6.2-astra",
+    "reasoning_effort": "xhigh",
+    "status": "ok",
+    "attempt_count": 1,
+    "usage_unknown_attempt_count": 0,
+    "usage_known": true,
+    "attempt_receipts": [
+      {
+        "call_seq": 1,
+        "call_uuid": "997fca8a5f4446ccbcb350bb43af0c57",
+        "attempt_uuid": "d3871138240f49d581ce7fcce9e5fb98",
+        "attempt_index": 1,
+        "evidence_id": "u3conf_03__sr__g0__r0",
+        "step_index": 1,
+        "domain": "gen_0",
+        "base_theory_sha256": "526c6337f394e5123716ee8baef0ddb6e92195c213f0a37bf850811c63bd7ef3",
+        "request_sha256": "9ca93f25b1e0d94be7eda7b830e11f11782b53d55c77ffad0c2080b3609af679",
+        "known_usage": {
+          "input_tokens": 32139,
+          "cached_input_tokens": 21376,
+          "output_tokens": 9026,
+          "scope1_v2_cost_units": 49004.6
+        },
+        "usage_known": true,
+        "scope1_v2_cost_units": 49004.6,
+        "returncode": 0,
+        "timed_out": false,
+        "bwrap_kernel_isolated": true,
+        "raw_event_sha256": "4dd736fcc512c6393b7454ffc1ae7e20a94aea2ab3fbb04b6134861ace1c8f2d",
+        "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bare_gpt_gpt62_astra_xhigh_n8_20261202/raw_events/u3conf_03__Bare_GPT_SelfRefine/4dd736fcc512c6393b7454ffc1ae7e20a94aea2ab3fbb04b6134861ace1c8f2d.json",
+        "status": "ok",
+        "error_message": ""
+      }
+    ],
+    "observation_digest": "526c6337f394e5123716ee8baef0ddb6e92195c213f0a37bf850811c63bd7ef3",
+    "mode": "live",
+    "prompt_tokens": 32139,
+    "uncached_prompt_tokens": 10763,
+    "cached_tokens": 21376,
+    "completion_tokens": 9026,
+    "total_tokens": 41165,
+    "proxy_v1_u_025c_1o": 25133,
+    "proxy_v2_u_010c_4o": 49004,
+    "scope1_v2_cost_units": 49004.6,
+    "wall_ms": 274313.09,
+    "raw_patches_returned": 2,
+    "valid_patches_parsed": 2,
+    "rejected_patches_count": 0,
+    "scientific_rationale": "The response rises with b_u in dom_0 and with c_1 in dom_1. In both domains, a saturating exponential with a small negative linear term captures the steep initial rise and nearly flat last observations. For example, the initial parameters predict 1.440 at b_u=0.4795 and 2.265 at c_1=0.5123, versus 1.438 and 2.263 observed. Neither table establishes whether the response eventually declines or approaches a plateau, so the transfer candidates retain both possibilities.",
+    "proposed_patches": [],
+    "bwrap_kernel_isolated": true,
+    "error_message": "",
+    "request_sha256": "9ca93f25b1e0d94be7eda7b830e11f11782b53d55c77ffad0c2080b3609af679",
+    "started_at_utc": "2026-12-02T01:17:11.821518+00:00",
+    "ended_at_utc": "2026-12-02T01:21:29.974674+00:00"
+  },
+  "parsed_response": {
+    "domain_expressions": [
+      {
+        "domain": "dom_0",
+        "expression": "p0*(1-exp(-p1*b_u))+p2*b_u",
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 2.98
+          },
+          {
+            "param": "p1",
+            "value": 1.8
+          },
+          {
+            "param": "p2",
+            "value": -0.59
+          }
+        ]
+      },
+      {
+        "domain": "dom_1",
+        "expression": "p0*(1-exp(-p1*c_1))+p2*c_1",
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 4.5
+          },
+          {
+            "param": "p1",
+            "value": 1.8
+          },
+          {
+            "param": "p2",
+            "value": -0.87
+          }
+        ]
+      }
+    ],
+    "scientific_rationale": "The response rises with b_u in dom_0 and with c_1 in dom_1. In both domains, a saturating exponential with a small negative linear term captures the steep initial rise and nearly flat last observations. For example, the initial parameters predict 1.440 at b_u=0.4795 and 2.265 at c_1=0.5123, versus 1.438 and 2.263 observed. Neither table establishes whether the response eventually declines or approaches a plateau, so the transfer candidates retain both possibilities.",
+    "transfer_expressions": [
+      {
+        "expression": "p0*(1-exp(-p1*v0))+p2*v0",
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 3.5
+          },
+          {
+            "param": "p1",
+            "value": 1.8
+          },
+          {
+            "param": "p2",
+            "value": -0.7
+          }
+        ]
+      },
+      {
+        "expression": "p0*(1-exp(-p1*v0-p2*v0**2))",
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p2"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 2.5
+          },
+          {
+            "param": "p1",
+            "value": 2.4
+          },
+          {
+            "param": "p2",
+            "value": 0.7
+          }
+        ]
+      },
+      {
+        "expression": "p0*(1-exp(-p1*v0))*exp(-p2*v0)",
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p2"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 4
+          },
+          {
+            "param": "p1",
+            "value": 1.5
+          },
+          {
+            "param": "p2",
+            "value": 0.25
+          }
+        ]
+      },
+      {
+        "expression": "p0*(1-exp(-p1*v0))+p2*sin(p3*v0)",
+        "param_bounds": [
+          {
+            "high": null,
+            "low": 0,
+            "param": "p0"
+          },
+          {
+            "high": null,
+            "low": 0,
+            "param": "p1"
+          },
+          {
+            "high": 8,
+            "low": 0,
+            "param": "p3"
+          }
+        ],
+        "param_init": [
+          {
+            "param": "p0",
+            "value": 2.5
+          },
+          {
+            "param": "p1",
+            "value": 2.25
+          },
+          {
+            "param": "p2",
+            "value": 0.18
+          },
+          {
+            "param": "p3",
+            "value": 2.2
+          }
+        ]
+      }
+    ]
+  }
+}
