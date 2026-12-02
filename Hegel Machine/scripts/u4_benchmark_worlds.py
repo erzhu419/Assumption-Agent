@@ -273,7 +273,7 @@ class U4LineageSpec:
     def scoring_truth_digest(self) -> str:
         groups = [probes for ep in self.episodes for probes in (ep.eval_probes, ep.retention_probes)]
         groups.extend([self.terminal_probes, *(t.probes for t in self.nested_calibration_tasks)])
-        return canonical_json_hash({"probes": [[vars(p) for p in group] for group in groups], "nested_task_roles": self.private_truth.nested_task_roles, "domain_roles": self.private_truth.domain_roles}, length=64)
+        return canonical_json_hash({"probes": [[vars(p) for p in group] for group in groups], "nested_task_roles": self.private_truth.nested_task_roles, "domain_roles": self.private_truth.domain_roles, "sentinel_episode_index": self.private_truth.sentinel_episode_index}, length=64)
     def public_metadata(self) -> dict[str, Any]:
         obs = self.public_observations()
         return {"lineage_id": self.lineage_id, "suite": self.suite, "scale": self.scale, "generations": int(self.generations), "n_episodes": len(self.episodes), "public_domains": sorted({o.domain for o in obs}), "public_prefix_digest": public_prefix_digest(obs), "serialized_tokens": estimate_serialized_prefix_tokens(obs)}
@@ -885,7 +885,8 @@ def verify_u4_timeline_causality(row: Mapping[str, Any]) -> list[str]:
         if sv < 0 or sv < prev_ver:
             issues.append(f"non_monotonic_state_version:{sv}<{prev_ver}")
         prev_ver, prev_score_t = sv, ts
-    return issues if row.get("episode_timeline") else [*issues, "empty_online_timeline"]
+    if (tl := row.get("episode_timeline") or ()) and isinstance((sd := (row.get("state_snapshot") or {}).get("theory_sha256")), str) and tl[-1].get("producing_state_digest") != sd: issues.append("missing_prediction_provenance")
+    return issues if tl else [*issues, "empty_online_timeline"]
 
 __all__ = [
     "NestedCalibrationTask", "U4ActiveQueryOracle", "U4EpisodeSpec", "U4LatentMechanism",

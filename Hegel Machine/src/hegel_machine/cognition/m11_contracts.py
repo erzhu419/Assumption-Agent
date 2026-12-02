@@ -1745,6 +1745,10 @@ def is_certificate_currently_valid(theory: GlobalTheoryState, cert: Conservative
             donor = theory.nodes.get(src_id)
             if donor is None or donor.version != wh.source_node_version:
                 return False
+            if src_id in cert.bound_node_digests:
+                if theory.node_semantic_digest(src_id) != cert.bound_node_digests[src_id]:
+                    return False
+                continue
             for dep_id, dep_node, _ in theory.iter_semantic_inputs(src_id, follow_wormholes=False):
                 if dep_node is None:
                     return False

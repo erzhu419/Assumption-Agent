@@ -8258,6 +8258,7 @@ class DialecticalRevisionEngine:
                 obl.observation
                 for obl in theory.obligations.values()
                 if obl.domain == eff_dom and obl.observation.x_rows and obl.ever_validated
+                and int(obl.observation.step_index) <= int(obs.step_index)
             ]
             if not batches:
                 raise ValueError(f"Historical domain {eff_dom!r} has no validated batches to refit")

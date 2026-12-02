@@ -304,14 +304,14 @@ def _calibrate_theory_slice_readonly(theory: GlobalTheoryState, cal_obs: WorldOb
             for ord_f in orders:
                 args_s = ", ".join(f"loc_s * maximum({f}, 0.0)" if idx == 0 else f for idx, f in enumerate(ord_f))
                 expr, c_p, loc_p = f"loc_a * {cid}({args_s}) + loc_c", tuple(c_obj.parameter_names), ("loc_s", "loc_a", "loc_c")
-                bnds = {**c_obj.parameter_constraints, "loc_s": (0.35, 2.5), "loc_a": external._DEFAULT_BOUNDS["loc_a"], "loc_c": (-10.0, 10.0)}
+                bnds = {**c_obj.parameter_constraints, "loc_s": (0.35, 2.5), "loc_a": external._DEFAULT_BOUNDS["loc_a"], "loc_c": external._DEFAULT_BOUNDS["loc_c"]}
                 a0, c0 = 1.0, 0.0
                 try:
                     env0 = {f: x_mat[:, idx] for idx, f in enumerate(fnames)}
                     g0 = np.asarray(np.broadcast_to(evaluate_basis_term(f"{cid}({args_s})", {**env0, **c_obj.parameter_values, "loc_s": 1.0}, strict=True, concept_registry=c_idx), y_vec.shape), dtype=float)
                     if np.all(np.isfinite(g0)) and float(np.std(g0)) > 1e-8:
                         sol0 = np.linalg.lstsq(np.column_stack([g0, np.ones_like(g0)]), y_vec, rcond=None)[0]
-                        a0, c0 = float(np.clip(sol0[0], *bnds["loc_a"])), float(np.clip(sol0[1], -8.0, 8.0))
+                        a0, c0 = float(np.clip(sol0[0], *bnds["loc_a"])), float(np.clip(sol0[1], *bnds["loc_c"]))
                 except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError, np.linalg.LinAlgError):
                     pass
                 init = {**c_obj.parameter_values, "loc_s": 1.0, "loc_a": a0, "loc_c": c0}
@@ -616,7 +616,7 @@ def run_u4_scale_diagnostics(scale_specs: dict[str, U4LineageSpec] | None = None
                               "terminal_utility": res["terminal_utility"], "llm_calls": res["call_ledger"]["call_count"], "final_state_digest": res["final_state_digest"]}
     return {"mode": "zero_token", "paid_llm_calls": 0, "scales": per_scale}
 def _usage_vector(r):
-    return tuple(r.get(k) for k in ("call_uuid", "prompt_tokens", "cached_tokens", "completion_tokens", "scope1_v2_cost_units", "usage_known"))
+    return tuple(r.get(k) for k in ("call_uuid", "status", "bwrap_kernel_isolated", "prompt_tokens", "cached_tokens", "completion_tokens", "scope1_v2_cost_units", "usage_known"))
 def _isolation_failed(receipt, mode):
     live = mode == "live" or receipt.get("mode") == "live"
     failed = {"isolation_failure", "isolation_error"}
