@@ -1830,6 +1830,7 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
         self.last_sandbox_dir = sandbox_dir
 
         call_attempts: list[dict[str, Any]] = []
+        dispatched_attempt_uuids: list[str] = []
         call_error: Exception | None = None
         status = "ok"
         err_msg = ""
@@ -1873,7 +1874,6 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
             )
 
             # Persist durable pre-dispatch intent BEFORE any external/mock call runs
-            dispatched_attempt_uuids: list[str] = []
             self.journal.save_intent(call_seq, intent_payload)
 
             max_total_attempts = 1 + self.max_retries
@@ -2032,6 +2032,14 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
                 err_msg = f"{type(exc).__name__}: {exc}"
         finally:
             known = [att["known_usage"] for att in call_attempts if att["usage_known"]]
+            recorded_att_uuids = {str(att.get("attempt_uuid", "")) for att in call_attempts}
+            missing_dispatched = [au for au in dispatched_attempt_uuids if au not in recorded_att_uuids]
+            unknown_att_count = (len(call_attempts) - len(known)) + len(missing_dispatched)
+            if missing_dispatched:
+                status = "unknown_usage"
+                err_msg = err_msg or (
+                    f"Interrupted in-flight attempt(s) with unknown usage: {missing_dispatched}"
+                )
             prompt_tok = sum(u["input_tokens"] for u in known)
             cached_tok = sum(u["cached_input_tokens"] for u in known)
             comp_tok = sum(u["output_tokens"] for u in known)
@@ -2049,6 +2057,7 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
                 completion_tokens=scored["completion_tokens"],
             )
             dom_exprs = parsed_resp.get("domain_expressions") or []
+            total_att_count = len(call_attempts) + len(missing_dispatched)
             receipt = ProposerCallReceipt(
                 call_seq=call_seq,
                 call_uuid=call_uuid,
@@ -2062,9 +2071,9 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
                 model=self.model,
                 reasoning_effort=self.reasoning_effort,
                 status=status,
-                attempt_count=len(call_attempts),
-                usage_known=bool(known) and (len(call_attempts) == len(known)),
-                usage_unknown_attempt_count=len(call_attempts) - len(known),
+                attempt_count=total_att_count,
+                usage_known=bool(known) and (unknown_att_count == 0),
+                usage_unknown_attempt_count=unknown_att_count,
                 attempt_receipts=call_attempts,
                 observation_digest=ctx_sha,
                 mode=self.mode,
@@ -2082,7 +2091,11 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
                 rejected_patches_count=0,
                 scientific_rationale=str(parsed_resp.get("scientific_rationale", "")),
                 proposed_patches=(),
-                bwrap_kernel_isolated=all(a["bwrap_kernel_isolated"] is True for a in call_attempts) if call_attempts else False,
+                bwrap_kernel_isolated=(
+                    all(a["bwrap_kernel_isolated"] is True for a in call_attempts)
+                    if (call_attempts and not missing_dispatched)
+                    else False
+                ),
                 error_message=err_msg,
                 request_sha256=req_sha,
                 started_at_utc=started_utc,
@@ -2100,7 +2113,9 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
                 call_seq,
                 {
                     **intent_payload,
-                    "status": "committed",
+                    "dispatched_attempt_uuids": list(dispatched_attempt_uuids),
+                    "missing_dispatched_attempt_uuids": list(missing_dispatched),
+                    "status": "committed" if unknown_att_count == 0 else "paused_unknown_usage",
                     "ended_at_utc": ended_utc,
                 },
             )

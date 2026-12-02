@@ -1274,3 +1274,52 @@ def test_codex_round2_all_six_edge_cases(tmp_path: Path, monkeypatch: pytest.Mon
             cli.invoke_bare_call(call_tag=tag, step_index=10, domain_tag="all_explore", public_context=pub_ctx)
         assert cli.call_receipts[0].status == "isolation_error"
         assert cli.call_receipts[0].attempt_count == 1
+
+    # 7. P0 KeyboardInterrupt during retry attempt 2 -> finally MUST record unknown_usage and block re-dispatch on resume!
+    kb_dir = tmp_path / "kb_interrupt_retry"
+    j_kb = bare.BareCallJournal(kb_dir, stream_key)
+    cli_kb = bare.IsolatedBareGPTClient(
+        arm="Bare_GPT_Direct",
+        model="gpt-6.2-sol",
+        reasoning_effort="high",
+        mode="live",
+        run_id="kb_retry",
+        journal=j_kb,
+        forbidden_strings=bare.lineage_forbidden_strings(spec0),
+        max_retries=1,
+    )
+    kb_calls = {"n": 0}
+
+    def _kb_on_second(**_: Any) -> bare.bridge._CliAttemptOutput:
+        kb_calls["n"] += 1
+        if kb_calls["n"] == 1:
+            return bare.bridge._CliAttemptOutput(
+                returncode=0, stdout=usage_jsonl, stderr="", response="NOT JSON {{{", bwrap_kernel_isolated=True
+            )
+        raise KeyboardInterrupt("simulated Ctrl-C during retry attempt 2")
+
+    monkeypatch.setattr(cli_kb, "_invoke_codex_sandbox", _kb_on_second)
+    with pytest.raises(KeyboardInterrupt):
+        cli_kb.invoke_bare_call(call_tag="kb_retry", step_index=10, domain_tag="all_explore", public_context=pub_ctx)
+    assert cli_kb.call_receipts[0].status == "unknown_usage"
+    assert cli_kb.call_receipts[0].usage_known is False
+    assert cli_kb.call_receipts[0].usage_unknown_attempt_count == 1
+    assert cli_kb.call_receipts[0].attempt_count == 2
+    orig_kb_uuid = cli_kb.call_receipts[0].call_uuid
+
+    # Resume after KeyboardInterrupt MUST pause with conserved=False and ZERO redispatches!
+    sum_kb = bare.run_bare_gpt_suite(
+        out_dir=kb_dir,
+        transport="mock",
+        suite="confirmation",
+        lineage_indices=[0],
+        generations=4,
+        arms=("Bare_GPT_Direct",),
+        workers=1,
+    )
+    assert sum_kb["status"] == "paused_unknown_usage"
+    assert sum_kb["cost"]["conservation"]["conserved"] is False
+    assert sum_kb["cost"]["total"]["call_count"] == 1
+    assert sum_kb["cost"]["total"]["usage_unknown_attempt_count"] == 1
+    saved_kb_rec = j_kb.load_calls()[0]["receipt"]
+    assert saved_kb_rec["call_uuid"] == orig_kb_uuid
