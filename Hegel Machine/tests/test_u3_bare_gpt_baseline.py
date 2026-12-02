@@ -19,6 +19,7 @@ Covers all contract, anti-leakage, scoring parity, conservation, concurrency, an
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from dataclasses import replace
 import hashlib
 import json
@@ -518,10 +519,19 @@ def test_partial_call_journal_resume_replays_without_extra_calls(tmp_path: Path)
     assert total_calls >= 2
     first_uuid = client_full.call_receipts[0].call_uuid
 
-    # Simulate mid-stream interruption after call 1 by deleting calls c0002+
-    calls_dir = tmp_path / "checkpoints" / "calls" / f"{spec.lineage_id}__Bare_GPT_SelfRefine"
+    # Simulate clean mid-stream stop after call 1 (before call 2 was dispatched) by removing calls/intents/raw for c0002+
+    stream_key = f"{spec.lineage_id}__Bare_GPT_SelfRefine"
+    calls_dir = tmp_path / "checkpoints" / "calls" / stream_key
+    intents_dir = tmp_path / "checkpoints" / "intents" / stream_key
+    raw_dir = tmp_path / "raw_events" / stream_key
     for p in sorted(calls_dir.glob("c*.json"))[1:]:
         p.unlink()
+    for p in sorted(intents_dir.glob("i*.json"))[1:]:
+        p.unlink()
+    for p in sorted(raw_dir.glob("*.json")):
+        ev = json.loads(p.read_text(encoding="utf-8"))
+        if ev.get("call_uuid") != first_uuid:
+            p.unlink()
 
     row_resumed, client_resumed = bare.execute_bare_stream(
         spec, "Bare_GPT_SelfRefine", protocol=proto, out_dir=tmp_path, use_bwrap_isolation=False
@@ -586,3 +596,458 @@ def test_per_account_concurrency_semaphore_and_u3_digest_invariance(monkeypatch:
         assert observed_peaks[acc] <= 2
         assert scheduler_peaks[acc] <= 2
     assert observed_total_peak <= 6
+
+
+# ============================================================================
+# 5. Codex Pre-Live Audit Regression Suite (P0 + P1 #1-#5 + P2 #1-#2)
+# ============================================================================
+
+
+def test_p0_crash_between_raw_attempt_and_receipt_and_unresolved_in_flight_intent(tmp_path: Path) -> None:
+    spec = bare.build_lineage_specs("confirmation", generations=4, lineage_indices=[0])[0]
+    proto = {
+        **bare.build_bare_protocol_manifest(
+            [spec],
+            suite="confirmation",
+            transport="mock",
+            model="gpt-6.2-sol",
+            reasoning_effort="high",
+            workers=1,
+            max_workers_per_account=8,
+            codex_accounts=None,
+            worker_stagger_sec=0.0,
+            timeout_seconds=1200.0,
+            self_refine_rounds=1,
+            max_calls_per_lineage=4,
+        ),
+        "run_nonce": "p0_recovery_nonce",
+    }
+
+    # (a) Crash after raw attempt persisted, before call receipt committed -> resume recovers original UUID with 0 re-dispatch
+    dir_a = tmp_path / "case_raw_recovery"
+    row_full, client_full = bare.execute_bare_stream(
+        spec, "Bare_GPT_Direct", protocol=proto, out_dir=dir_a, use_bwrap_isolation=False
+    )
+    orig_uuid = client_full.call_receipts[0].call_uuid
+    orig_tokens = client_full.call_receipts[0].total_tokens
+
+    stream_key = f"{spec.lineage_id}__Bare_GPT_Direct"
+    (dir_a / "checkpoints" / "calls" / stream_key / "c0001.json").unlink()
+    intent_p = dir_a / "checkpoints" / "intents" / stream_key / "i0001.json"
+    intent_obj = json.loads(intent_p.read_text(encoding="utf-8"))
+    intent_obj["status"] = "in_flight"
+    intent_p.write_text(json.dumps(intent_obj), encoding="utf-8")
+
+    dispatch_counter = {"n": 0}
+    base_mock = bare.make_bare_gpt_mock_response_fn()
+
+    def _counting_mock(sb: Path, ctx: dict[str, Any]) -> dict[str, Any]:
+        dispatch_counter["n"] += 1
+        return base_mock(sb, ctx)
+
+    row_rec, client_rec = bare.execute_bare_stream(
+        spec,
+        "Bare_GPT_Direct",
+        protocol=proto,
+        out_dir=dir_a,
+        mock_response_fn=_counting_mock,
+        use_bwrap_isolation=False,
+    )
+    assert row_rec["status"] == "completed"
+    assert dispatch_counter["n"] == 0
+    assert len(client_rec.call_receipts) == 1
+    assert client_rec.call_receipts[0].call_uuid == orig_uuid
+    assert client_rec.call_receipts[0].total_tokens == orig_tokens
+    assert row_rec["Y_terminal"] == row_full["Y_terminal"]
+
+    # (b) Unresolved pre-dispatch in_flight intent with ZERO raw attempts -> fails closed as paused_unknown_usage
+    dir_b = tmp_path / "case_unresolved_intent"
+    journal_b = bare.BareCallJournal(dir_b, stream_key)
+    orphan_uuid = "deadbeef" * 4
+    journal_b.save_intent(
+        1,
+        {
+            "call_seq": 1,
+            "call_uuid": orphan_uuid,
+            "request_sha256": "abc123",
+            "base_theory_sha256": "def456",
+            "call_tag": f"{spec.lineage_id}__direct__all",
+            "step_index": 0,
+            "domain_tag": "all_explore",
+            "started_at_utc": "2026-12-02T00:00:00+00:00",
+            "status": "in_flight",
+        },
+    )
+    row_b, client_b = bare.execute_bare_stream(
+        spec,
+        "Bare_GPT_Direct",
+        protocol=proto,
+        out_dir=dir_b,
+        mock_response_fn=_counting_mock,
+        use_bwrap_isolation=False,
+    )
+    assert dispatch_counter["n"] == 0
+    assert row_b["status"] == "paused_unknown_usage"
+    assert len(client_b.call_receipts) == 1
+    assert client_b.call_receipts[0].call_uuid == orphan_uuid
+    assert client_b.call_receipts[0].usage_known is False
+
+
+def test_p1_1_u3_matched_self_refine_call_budget_and_evidence_disclosure(tmp_path: Path) -> None:
+    specs = bare.build_lineage_specs("confirmation", generations=4, lineage_indices="0,1")
+    u3_path = tmp_path / "u3_budget_summary.json"
+    u3_payload = _make_synthetic_u3_summary(specs, u3_path)
+    u3_payload["protocol"]["budget_vector"] = {"active_query_points_per_call": 3}
+    for s in u3_payload["streams"]:
+        if s["arm"] == "11_UnifiedCoEvolution":
+            n_calls = 14 if s["lineage_id"] == "u3conf_00" else 11
+            n_aq = 4 if s["lineage_id"] == "u3conf_00" else 2
+            s["costs"] = [{"generation_index": 0, "call_ledger": {"call_count": n_calls}}]
+            s["query_telemetry"] = {"succeeded": n_aq}
+        elif s["arm"] == "10_StructureEvolution":
+            s["costs"] = [{"generation_index": 0, "call_ledger": {"call_count": 10}}]
+    u3_path.write_text(json.dumps(u3_payload, indent=2), encoding="utf-8")
+
+    # Verify default budget mode auto-selects match_u3_per_lineage when --compare-to-u3-summary is provided
+    out_dir = tmp_path / "bare_matched_budget"
+    summary = bare.run_bare_gpt_suite(
+        out_dir=out_dir,
+        transport="mock",
+        suite="confirmation",
+        lineage_indices=[0, 1],
+        generations=4,
+        workers=2,
+        compare_to_u3_summary=u3_path,
+    )
+    assert summary["protocol"]["call_budget_mode"] == "match_u3_per_lineage"
+    assert summary["protocol"]["per_lineage_max_calls"] == {"u3conf_00": 14, "u3conf_01": 11}
+    disc = summary["fairness_and_evidence_disclosure"]
+    assert disc["u3_11_calls_per_lineage"] == {"u3conf_00": 14, "u3conf_01": 11}
+    assert disc["u3_11_active_query_rows_per_lineage"] == {"u3conf_00": 12, "u3conf_01": 6}
+    assert disc["bare_scheduled_explore_rows_per_lineage"]["u3conf_00"] > 0
+    assert (
+        disc["u3_11_total_explore_rows_per_lineage"]["u3conf_00"]
+        == disc["bare_scheduled_explore_rows_per_lineage"]["u3conf_00"] + 12
+    )
+
+    # Verify SelfRefine actually utilizes >12 calls (up to 14) on u3conf_00 when batches keep needing refinement
+    spec0 = specs[0]
+    proto_match = {**summary["protocol"], "run_nonce": "test_14_calls_nonce"}
+
+    def _never_passing_mock(_sb: Path, ctx: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "response": {
+                "scientific_rationale": f"iter {ctx['refine_round']}",
+                "domain_expressions": [
+                    {
+                        "domain": d["domain"],
+                        "expression": "p0",
+                        "param_init": [{"param": "p0", "value": 0.0}],
+                        "param_bounds": [{"param": "p0", "low": -1.0, "high": 1.0}],
+                    }
+                    for d in ctx["observed_domains"]
+                ],
+                "transfer_expressions": [],
+            },
+            "usage": {"prompt_tokens": 200, "cached_tokens": 0, "completion_tokens": 40},
+        }
+
+    row14, client14 = bare.execute_bare_stream(
+        spec0,
+        "Bare_GPT_SelfRefine",
+        protocol=proto_match,
+        out_dir=tmp_path / "bare_14_calls",
+        mock_response_fn=_never_passing_mock,
+        use_bwrap_isolation=False,
+    )
+    assert row14["status"] == "completed"
+    assert row14["effective_max_calls_lineage"] == 14
+    assert len(client14.call_receipts) == 14
+
+
+def test_p1_2_compare_to_u3_strict_validation_and_arm_scoping(tmp_path: Path) -> None:
+    specs = bare.build_lineage_specs("confirmation", generations=4, lineage_indices="0,1")
+    u3_path = tmp_path / "u3_valid.json"
+    u3_base = _make_synthetic_u3_summary(specs, u3_path)
+    out_dir = tmp_path / "bare_base"
+    bare_sum = bare.run_bare_gpt_suite(
+        out_dir=out_dir,
+        transport="mock",
+        suite="confirmation",
+        lineage_indices=[0, 1],
+        generations=4,
+        workers=2,
+    )
+
+    # (a) Mismatched panel digest -> invalid_panel_mismatch
+    u3_bad_panel = deepcopy(u3_base)
+    u3_bad_panel["protocol"]["panel_protocol_digest"] = "0" * 64
+    cmp_panel = bare.compare_bare_to_u3_summary(bare_sum, u3_bad_panel)
+    assert cmp_panel["protocol_parity_ok"] is False
+    assert cmp_panel["contrasts"]["11_UnifiedCoEvolution_minus_Bare_GPT_Direct"]["status"] == "invalid_panel_mismatch"
+    assert cmp_panel["contrasts"]["11_UnifiedCoEvolution_minus_Bare_GPT_Direct"]["complete_pairs_valid"] is False
+
+    # (b) Duplicate (lineage_id, arm) row -> invalid_duplicate_rows
+    u3_dup = deepcopy(u3_base)
+    s11_copy = deepcopy([s for s in u3_dup["streams"] if s["arm"] == "11_UnifiedCoEvolution"][0])
+    u3_dup["streams"].append(s11_copy)
+    cmp_dup = bare.compare_bare_to_u3_summary(bare_sum, u3_dup)
+    assert cmp_dup["contrasts"]["11_UnifiedCoEvolution_minus_Bare_GPT_Direct"]["status"] == "invalid_duplicate_rows"
+    assert cmp_dup["contrasts"]["11_UnifiedCoEvolution_minus_Bare_GPT_Direct"]["complete_pairs_valid"] is False
+
+    # (c) Cross-grid engine error -> cross-grid contrast MUST be invalid_cross_grid_engine_error (never valid!)
+    u3_bad_cg = deepcopy(u3_base)
+    for s in u3_bad_cg["streams"]:
+        if s["arm"] == "11_UnifiedCoEvolution" and s["lineage_id"] == "u3conf_00":
+            s["secondary_cross_grid_details"] = {"status": "engine_contract_error", "engine_error_count": 1}
+        else:
+            s["secondary_cross_grid_details"] = {"status": "ok", "engine_error_count": 0}
+    cmp_cg = bare.compare_bare_to_u3_summary(bare_sum, u3_bad_cg)
+    cg_entry = cmp_cg["secondary_cross_grid_contrasts"]["11_UnifiedCoEvolution_minus_Bare_GPT_Direct"]
+    assert cg_entry["status"] == "invalid_cross_grid_engine_error"
+    assert cg_entry["complete_pairs_valid"] is False
+
+    # (d) Unrelated paused U3 arm (01_PolicyEvolution) does NOT invalidate complete 11_UnifiedCoEvolution contrast
+    u3_paused_01 = deepcopy(u3_base)
+    u3_paused_01["status"] = "paused_unknown_usage"
+    for s in u3_paused_01["streams"]:
+        if s["arm"] == "01_PolicyEvolution" and s["lineage_id"] == "u3conf_00":
+            s["status"] = "paused_unknown_usage"
+            s["Y_terminal"] = None
+    cmp_scoped = bare.compare_bare_to_u3_summary(bare_sum, u3_paused_01)
+    assert cmp_scoped["contrasts"]["11_UnifiedCoEvolution_minus_Bare_GPT_Direct"]["status"] == "valid"
+    assert cmp_scoped["contrasts"]["11_UnifiedCoEvolution_minus_Bare_GPT_Direct"]["complete_pairs_valid"] is True
+    assert len(cmp_scoped["unrelated_u3_invalid_streams"]) == 1
+
+
+def test_p1_3_calibration_fit_failure_records_scientific_abstention_not_engine_error() -> None:
+    spec = bare.build_lineage_specs("confirmation", generations=4, lineage_indices=[0])[0]
+    # Allowed AST formula that always produces NaN on calibration inputs (`log(-1.0 - abs(v0))`)
+    bad_tmpl = bare.BareTransferTemplate(
+        expression="log(-1.0 - abs(v0))",
+        param_init={},
+        param_bounds=(),
+    )
+    state = bare.BareModelState(domain_models={}, transfer_templates=[bad_tmpl])
+    ev = bare.evaluate_bare_panel(state, spec.holdout)
+    assert ev["status"] == "ok"
+    assert ev["engine_error_count"] == 0
+    assert ev["utility"] == 0.0
+    assert ev["scientific_abstention_count"] == len(ev["per_task_loss"]) > 0
+    assert len(ev["calibration_fit_failures"]) == len(ev["per_task_loss"])
+
+
+def test_p1_4_and_p2_1_live_parser_markdown_fence_format_retry_and_bwrap_attestation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = bare.build_lineage_specs("confirmation", generations=4, lineage_indices=[0])[0]
+    pub_ctx = bare.build_bare_public_context(
+        arm="Bare_GPT_Direct",
+        lineage_id=spec.lineage_id,
+        observations_by_gen=spec.explore,
+        generation_index=3,
+        refine_round=0,
+        remaining_calls=1,
+    )
+    valid_obj = {
+        "scientific_rationale": "Fenced valid JSON response.",
+        "domain_expressions": [
+            {
+                "domain": d["domain"],
+                "expression": "p0",
+                "param_init": [{"param": "p0", "value": 0.0}],
+                "param_bounds": [{"param": "p0", "low": -5.0, "high": 5.0}],
+            }
+            for d in pub_ctx["observed_domains"]
+        ],
+        "transfer_expressions": [],
+    }
+    fenced_text = "Here is the JSON result:\n```json\n" + json.dumps(valid_obj) + "\n```\n"
+    usage_jsonl = json.dumps(
+        {"type": "turn.completed", "usage": {"input_tokens": 500, "cached_input_tokens": 100, "output_tokens": 80}}
+    )
+
+    # (a) Fenced JSON parses cleanly on attempt 1 when bwrap_kernel_isolated=True
+    j_a = bare.BareCallJournal(tmp_path / "live_fence", "s0")
+    client_a = bare.IsolatedBareGPTClient(
+        arm="Bare_GPT_Direct",
+        model="gpt-6.2-sol",
+        reasoning_effort="high",
+        mode="live",
+        run_id="live_fence",
+        journal=j_a,
+        forbidden_strings=bare.lineage_forbidden_strings(spec),
+        max_retries=1,
+    )
+    monkeypatch.setattr(
+        client_a,
+        "_invoke_codex_sandbox",
+        lambda **_: bare.bridge._CliAttemptOutput(
+            returncode=0, stdout=usage_jsonl, stderr="", response=fenced_text, bwrap_kernel_isolated=True
+        ),
+    )
+    parsed_a = client_a.invoke_bare_call(
+        call_tag="fence_ok", step_index=10, domain_tag="all_explore", public_context=pub_ctx
+    )
+    assert parsed_a["scientific_rationale"] == "Fenced valid JSON response."
+    assert len(client_a.call_receipts) == 1
+    assert client_a.call_receipts[0].attempt_count == 1
+    assert client_a.call_receipts[0].status == "ok"
+
+    # (b) Known-usage malformed JSON on attempt 1 retries and succeeds on attempt 2, conserving BOTH attempts' tokens
+    j_b = bare.BareCallJournal(tmp_path / "live_retry", "s1")
+    client_b = bare.IsolatedBareGPTClient(
+        arm="Bare_GPT_Direct",
+        model="gpt-6.2-sol",
+        reasoning_effort="high",
+        mode="live",
+        run_id="live_retry",
+        journal=j_b,
+        forbidden_strings=bare.lineage_forbidden_strings(spec),
+        max_retries=1,
+    )
+    responses_b = iter(
+        [
+            bare.bridge._CliAttemptOutput(
+                returncode=0, stdout=usage_jsonl, stderr="", response="NOT VALID JSON {{{", bwrap_kernel_isolated=True
+            ),
+            bare.bridge._CliAttemptOutput(
+                returncode=0, stdout=usage_jsonl, stderr="", response=fenced_text, bwrap_kernel_isolated=True
+            ),
+        ]
+    )
+    monkeypatch.setattr(client_b, "_invoke_codex_sandbox", lambda **_: next(responses_b))
+    parsed_b = client_b.invoke_bare_call(
+        call_tag="retry_ok", step_index=10, domain_tag="all_explore", public_context=pub_ctx
+    )
+    assert parsed_b["scientific_rationale"] == "Fenced valid JSON response."
+    assert client_b.call_receipts[0].attempt_count == 2
+    assert client_b.call_receipts[0].prompt_tokens == 1000
+    assert client_b.call_receipts[0].completion_tokens == 160
+
+    # (c) Live response with bwrap_kernel_isolated=False fails closed (never accepted!)
+    j_c = bare.BareCallJournal(tmp_path / "live_no_bwrap", "s2")
+    client_c = bare.IsolatedBareGPTClient(
+        arm="Bare_GPT_Direct",
+        model="gpt-6.2-sol",
+        reasoning_effort="high",
+        mode="live",
+        run_id="live_no_bwrap",
+        journal=j_c,
+        forbidden_strings=bare.lineage_forbidden_strings(spec),
+        max_retries=1,
+    )
+    monkeypatch.setattr(
+        client_c,
+        "_invoke_codex_sandbox",
+        lambda **_: bare.bridge._CliAttemptOutput(
+            returncode=0, stdout=usage_jsonl, stderr="", response=json.dumps(valid_obj), bwrap_kernel_isolated=False
+        ),
+    )
+    with pytest.raises(bare.InfraExecutionPausedError, match="bwrap_kernel_isolated=False"):
+        client_c.invoke_bare_call(
+            call_tag="no_bwrap", step_index=10, domain_tag="all_explore", public_context=pub_ctx
+        )
+    assert client_c.call_receipts[0].status == "isolation_error"
+    assert client_c.call_receipts[0].attempt_count == 1
+
+
+def test_p1_5_sealed_bundle_protects_against_comparison_output_mutation(tmp_path: Path) -> None:
+    specs = bare.build_lineage_specs("confirmation", generations=4, lineage_indices="0,1")
+    u3_path = tmp_path / "u3_sum.json"
+    _make_synthetic_u3_summary(specs, u3_path)
+
+    # (a) Writing --comparison-output inside UNSEALED out_dir during initial run seals it cleanly
+    out_dir = tmp_path / "sealed_run"
+    inside_cmp = out_dir / "u3_comparison.json"
+    bare.main(
+        [
+            "--mode",
+            "mock",
+            "--suite",
+            "confirmation",
+            "--lineage-indices",
+            "0,1",
+            "--generations",
+            "4",
+            "--workers",
+            "2",
+            "--output-dir",
+            str(out_dir),
+            "--compare-to-u3-summary",
+            str(u3_path),
+            "--comparison-output",
+            str(inside_cmp),
+        ]
+    )
+    assert inside_cmp.is_file()
+    sums_before = (out_dir / "SHA256SUMS.txt").read_text(encoding="utf-8")
+    assert "u3_comparison.json" in sums_before
+    u3._verify_sealed_sha256_manifest(out_dir)
+
+    # (b) Re-running `--resume` trying to write `--comparison-output` INSIDE sealed out_dir MUST fail closed
+    with pytest.raises(u3.U3ProtocolError, match="Refusing to write"):
+        bare.main(
+            [
+                "--mode",
+                "mock",
+                "--suite",
+                "confirmation",
+                "--lineage-indices",
+                "0,1",
+                "--generations",
+                "4",
+                "--workers",
+                "2",
+                "--output-dir",
+                str(out_dir),
+                "--compare-to-u3-summary",
+                str(u3_path),
+                "--comparison-output",
+                str(out_dir / "illegal_post_seal.json"),
+                "--resume",
+            ]
+        )
+    assert not (out_dir / "illegal_post_seal.json").exists()
+    assert (out_dir / "SHA256SUMS.txt").read_text(encoding="utf-8") == sums_before
+    u3._verify_sealed_sha256_manifest(out_dir)
+
+
+def test_p2_2_self_refine_vs_direct_contrast_labels() -> None:
+    rows = [
+        {
+            "lineage_id": "u3conf_00",
+            "arm": "Bare_GPT_Direct",
+            "status": "completed",
+            "Y_terminal": 0.40,
+            "terminal_holdout_details": {"status": "ok", "engine_error_count": 0},
+        },
+        {
+            "lineage_id": "u3conf_01",
+            "arm": "Bare_GPT_Direct",
+            "status": "completed",
+            "Y_terminal": 0.42,
+            "terminal_holdout_details": {"status": "ok", "engine_error_count": 0},
+        },
+        {
+            "lineage_id": "u3conf_00",
+            "arm": "Bare_GPT_SelfRefine",
+            "status": "completed",
+            "Y_terminal": 0.70,
+            "terminal_holdout_details": {"status": "ok", "engine_error_count": 0},
+        },
+        {
+            "lineage_id": "u3conf_01",
+            "arm": "Bare_GPT_SelfRefine",
+            "status": "completed",
+            "Y_terminal": 0.72,
+            "terminal_holdout_details": {"status": "ok", "engine_error_count": 0},
+        },
+    ]
+    arm_sum = bare._summarize_bare_arms(rows, ["u3conf_00", "u3conf_01"], bare.BARE_GPT_ARMS)
+    sr_vs_dir = arm_sum["self_refine_minus_direct"]
+    assert sr_vs_dir is not None
+    assert sr_vs_dir["decision_outcome"] == "bare_self_refine_superior"
+    assert sr_vs_dir["decision_outcome"] != "hegel_11_superior"
+    assert sr_vs_dir["mean_Bare_GPT_SelfRefine"] == pytest.approx(0.71, abs=1e-6)
+    assert sr_vs_dir["mean_Bare_GPT_Direct"] == pytest.approx(0.41, abs=1e-6)

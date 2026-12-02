@@ -44,6 +44,7 @@ import math
 from multiprocessing import get_context
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -95,6 +96,7 @@ from run_u1_unified_kernel_validation import (  # noqa: E402
 # ============================================================================
 
 BARE_GPT_ARMS: tuple[str, ...] = ("Bare_GPT_Direct", "Bare_GPT_SelfRefine")
+CALL_BUDGET_MODES: tuple[str, ...] = ("fixed", "match_u3_per_lineage", "match_u3_max")
 PARAMETER_NAMES: tuple[str, ...] = ("p0", "p1", "p2", "p3", "p4")
 CANONICAL_VARS: tuple[str, ...] = ("v0", "v1", "v2")
 DEFAULT_BARE_MOCK_DIR: Path = Path("/tmp/u3_bare_gpt_mock").resolve()
@@ -665,6 +667,7 @@ def evaluate_bare_panel(
     per_task: dict[str, float] = {}
     task_classifications: dict[str, str] = {}
     calibration_errors: list[dict[str, Any]] = []
+    calibration_fit_failures: list[dict[str, Any]] = []
     scientific_abstention_count = 0
     engine_error_count = 0
 
@@ -735,12 +738,15 @@ def evaluate_bare_panel(
                 if not saw_candidate and not state.domain_models and not state.transfer_templates:
                     scored = score_predictions_on_probe(None, pr, status="abstained")
                 elif best_eval_fn is None:
-                    if not saw_candidate:
-                        scored = score_predictions_on_probe(None, pr, status="abstained")
-                    else:
-                        scored = score_predictions_on_probe(
-                            None, pr, status="EXECUTION_ERROR", error_message="All candidate expressions failed calibration"
+                    if saw_candidate:
+                        calibration_fit_failures.append(
+                            {
+                                "task_id": task.task_id,
+                                "probe_id": pr.probe_id,
+                                "reason": "all_candidate_expressions_failed_calibration",
+                            }
                         )
+                    scored = score_predictions_on_probe(None, pr, status="abstained")
                 else:
                     try:
                         xq = np.asarray(pr.x_rows, dtype=float)
@@ -779,6 +785,7 @@ def evaluate_bare_panel(
         "local_stale_edge_count": 0,
         "engine_error_count": int(engine_error_count),
         "calibration_errors": calibration_errors,
+        "calibration_fit_failures": calibration_fit_failures,
     }
 
 
@@ -1355,14 +1362,89 @@ def make_bare_gpt_mock_response_fn() -> Callable[[Path, dict[str, Any]], dict[st
     return _mock
 
 
+_FENCED_JSON_RE = re.compile(r"```(?:json|JSON)?\s*\n?(.*?)```", re.DOTALL)
+
+
+def _extract_balanced_json_object(text: str) -> str | None:
+    """Extract the first balanced outermost `{...}` substring while respecting JSON string escapes."""
+    start = text.find("{")
+    if start < 0:
+        return None
+    depth = 0
+    in_str = False
+    escaped = False
+    for idx in range(start, len(text)):
+        ch = text[idx]
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start : idx + 1]
+    return None
+
+
+def _parse_bare_live_json_response(raw_text: str) -> dict[str, Any]:
+    """Parse Bare-GPT JSON payload, gracefully stripping Markdown code fences when present."""
+    if not isinstance(raw_text, str) or not raw_text.strip():
+        raise json.JSONDecodeError("Empty Bare-GPT response", str(raw_text), 0)
+    stripped = raw_text.strip()
+    candidates: list[str] = [stripped]
+    for m in _FENCED_JSON_RE.finditer(stripped):
+        inner = m.group(1).strip()
+        if inner and inner not in candidates:
+            candidates.append(inner)
+    balanced = _extract_balanced_json_object(stripped)
+    if balanced and balanced not in candidates:
+        candidates.append(balanced)
+
+    last_err: Exception | None = None
+    for cand in candidates:
+        try:
+            parsed = json.loads(cand)
+        except json.JSONDecodeError as exc:
+            last_err = exc
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+        last_err = ValueError(f"Expected JSON object in Bare-GPT response, got {type(parsed).__name__}")
+
+    if isinstance(last_err, json.JSONDecodeError):
+        raise last_err
+    raise ValueError(str(last_err or "Failed to parse Bare-GPT JSON object"))
+
+
+class _BareSchemaValidationError(ValueError):
+    """Raised when parsed JSON fails the Bare-GPT structured output schema."""
+
+
 class BareCallJournal:
-    """Durable per-stream call & raw-event journal for atomic `--resume` and Scope-1 v2 conservation."""
+    """Durable per-stream intent, raw-attempt, and call-receipt journal for fail-closed `--resume`."""
 
     def __init__(self, out_dir: Path, stream_key: str) -> None:
         self.calls_dir = out_dir / "checkpoints" / "calls" / stream_key
+        self.intents_dir = out_dir / "checkpoints" / "intents" / stream_key
         self.raw_dir = out_dir / "raw_events" / stream_key
         self.calls_dir.mkdir(parents=True, exist_ok=True)
+        self.intents_dir.mkdir(parents=True, exist_ok=True)
         self.raw_dir.mkdir(parents=True, exist_ok=True)
+
+    def save_intent(self, seq: int, payload: Mapping[str, Any]) -> None:
+        path = self.intents_dir / f"i{seq:04d}.json"
+        write_json_checkpoint(path, dict(payload), base=path, allow_nan=False)
+
+    def load_intents(self) -> list[dict[str, Any]]:
+        return [read_json_checkpoint(p) for p in sorted(self.intents_dir.glob("i*.json"))]
 
     def save_call(self, seq: int, payload: Mapping[str, Any]) -> None:
         path = self.calls_dir / f"c{seq:04d}.json"
@@ -1371,9 +1453,230 @@ class BareCallJournal:
     def load_calls(self) -> list[dict[str, Any]]:
         return [read_json_checkpoint(p) for p in sorted(self.calls_dir.glob("c*.json"))]
 
+    def load_raw_attempts(self) -> list[dict[str, Any]]:
+        events: list[dict[str, Any]] = []
+        for p in sorted(self.raw_dir.glob("*.json")):
+            obj = read_json_checkpoint(p)
+            if isinstance(obj, dict):
+                events.append(obj)
+        return events
+
+    def inspect_uncommitted_state(self) -> dict[str, Any]:
+        """Audit intents and raw attempts against committed call receipts for fail-closed conservation."""
+        calls = self.load_calls()
+        committed_uuids: set[str] = set()
+        for item in calls:
+            rec = item.get("receipt") if isinstance(item, Mapping) and "receipt" in item else item
+            if isinstance(rec, Mapping) and rec.get("call_uuid"):
+                committed_uuids.add(str(rec["call_uuid"]))
+        unresolved_intents = [
+            it
+            for it in self.load_intents()
+            if str(it.get("call_uuid", "")) not in committed_uuids
+            and str(it.get("status", "in_flight")) != "committed"
+        ]
+        orphaned_raw_attempts = [
+            ev
+            for ev in self.load_raw_attempts()
+            if str(ev.get("call_uuid", "")) not in committed_uuids
+        ]
+        return {
+            "committed_uuids": committed_uuids,
+            "unresolved_intents": unresolved_intents,
+            "orphaned_raw_attempts": orphaned_raw_attempts,
+        }
+
 
 class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
     """Reuses `IsolatedGPTTheoryProposer`'s `bwrap` sandbox & `cost_policy` conservation with Bare-GPT schemas."""
+
+    @staticmethod
+    def _failure_status(exc: Exception) -> str:
+        if isinstance(exc, _BareSchemaValidationError):
+            return "schema_invalid"
+        return IsolatedGPTTheoryProposer._failure_status(exc)
+
+    def _recover_uncommitted_calls(
+        self,
+        *,
+        mode: str,
+        model: str,
+        reasoning_effort: str,
+        run_id: str,
+        arm: str,
+        saved_raw: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Recover interrupted pre-dispatch intents and raw attempts deterministically without re-dispatching."""
+        output_schema = build_bare_gpt_output_json_schema()
+        committed_uuids: set[str] = set()
+        max_seq = 0
+        for item in saved_raw:
+            rec = item.get("receipt") if isinstance(item, Mapping) and "receipt" in item else item
+            if isinstance(rec, Mapping):
+                if rec.get("call_uuid"):
+                    committed_uuids.add(str(rec["call_uuid"]))
+                max_seq = max(max_seq, int(rec.get("call_seq", 0) or 0))
+
+        intents_by_uuid: dict[str, dict[str, Any]] = {}
+        for it in self.journal.load_intents():
+            cu = str(it.get("call_uuid", ""))
+            if cu and cu not in committed_uuids:
+                intents_by_uuid[cu] = it
+                max_seq = max(max_seq, int(it.get("call_seq", 0) or 0))
+
+        raw_by_uuid: dict[str, list[dict[str, Any]]] = {}
+        for ev in self.journal.load_raw_attempts():
+            cu = str(ev.get("call_uuid", ""))
+            if cu and cu not in committed_uuids:
+                raw_by_uuid.setdefault(cu, []).append(ev)
+
+        uncommitted_uuids = sorted(
+            set(intents_by_uuid) | set(raw_by_uuid),
+            key=lambda cu: (
+                int((intents_by_uuid.get(cu) or {}).get("call_seq", 0) or 0),
+                cu,
+            ),
+        )
+        recovered_items: list[dict[str, Any]] = []
+        for cu in uncommitted_uuids:
+            intent = intents_by_uuid.get(cu) or {}
+            # Deduplicate repeated raw events for the same attempt_uuid (prefer event with known status/usage)
+            dedup_atts: dict[str, dict[str, Any]] = {}
+            for ev in raw_by_uuid.get(cu, []):
+                au = str(ev.get("attempt_uuid") or uuid4().hex)
+                prev = dedup_atts.get(au)
+                if prev is None or (bool(ev.get("status")) and not bool(prev.get("status"))):
+                    dedup_atts[au] = ev
+            atts = sorted(dedup_atts.values(), key=lambda a: int(a.get("attempt_index", 0) or 0))
+
+            rec_seq = int(intent.get("call_seq") or (atts[0].get("call_seq") if atts else 0) or (max_seq + 1))
+            max_seq = max(max_seq, rec_seq)
+            req_sha = str(intent.get("request_sha256") or (atts[0].get("request_sha256") if atts else ""))
+            ctx_sha = str(intent.get("base_theory_sha256") or (atts[0].get("base_theory_sha256") if atts else ""))
+            call_tag = str(intent.get("call_tag") or (atts[0].get("evidence_id") if atts else f"recovered_c{rec_seq:04d}"))
+            step_idx = int(intent.get("step_index") or (atts[0].get("step_index") if atts else 0) or 0)
+            domain_tag = str(intent.get("domain_tag") or (atts[0].get("domain") if atts else "recovered"))
+            started_utc = str(intent.get("started_at_utc") or datetime.now(timezone.utc).isoformat())
+            ended_utc = datetime.now(timezone.utc).isoformat()
+
+            known_usages = [
+                a["known_usage"]
+                for a in atts
+                if bool(a.get("usage_known")) and isinstance(a.get("known_usage"), Mapping)
+            ]
+            unknown_count = (len(atts) - len(known_usages)) if atts else 1
+            all_known = bool(atts) and unknown_count == 0
+
+            prompt_tok = sum(int(u.get("input_tokens", 0)) for u in known_usages)
+            cached_tok = sum(int(u.get("cached_input_tokens", 0)) for u in known_usages)
+            comp_tok = sum(int(u.get("output_tokens", 0)) for u in known_usages)
+            scored = cost_policy.score_single_call_usage(
+                prompt_tokens=prompt_tok,
+                cached_tokens=cached_tok,
+                completion_tokens=comp_tok,
+                wall_ms=0.0,
+            )
+            cost_units = compute_scope1_v2_cost_units(
+                prompt_tokens=scored["prompt_tokens"],
+                cached_tokens=scored["cached_tokens"],
+                completion_tokens=scored["completion_tokens"],
+            )
+
+            rec_status = "unknown_usage"
+            rec_err = "Interrupted in-flight call without known usage receipt"
+            rec_parsed: dict[str, Any] | None = None
+
+            if all_known:
+                last_att = atts[-1]
+                try:
+                    if mode == "mock":
+                        rm = last_att.get("mock_response_json")
+                        if isinstance(rm, Mapping) and isinstance(rm.get("response"), Mapping):
+                            cand = dict(rm["response"])
+                            if bridge._matches_output_schema(cand, output_schema):
+                                rec_parsed = cand
+                                rec_status = "ok"
+                                rec_err = ""
+                    else:
+                        if (
+                            not bool(last_att.get("timed_out"))
+                            and int(last_att.get("returncode") or 0) == 0
+                            and bool(last_att.get("bwrap_kernel_isolated"))
+                            and not last_att.get("response_read_error")
+                            and isinstance(last_att.get("response"), str)
+                        ):
+                            cand = _parse_bare_live_json_response(last_att["response"])
+                            if bridge._matches_output_schema(cand, output_schema):
+                                rec_parsed = cand
+                                rec_status = "ok"
+                                rec_err = ""
+                except Exception as exc:  # noqa: BLE001
+                    rec_parsed = None
+                    rec_err = f"Recovered raw attempt parse error: {type(exc).__name__}: {exc}"
+
+                if rec_parsed is None:
+                    rec_status = str(last_att.get("status") or "interrupted_known_usage")
+                    if rec_status == "ok":
+                        rec_status = "interrupted_known_usage"
+                    rec_err = str(last_att.get("error_message") or rec_err or "Interrupted known-usage attempt")
+
+            dom_exprs = (rec_parsed or {}).get("domain_expressions") or []
+            receipt = ProposerCallReceipt(
+                call_seq=rec_seq,
+                call_uuid=cu,
+                run_id=run_id,
+                arm=arm,
+                evidence_id=call_tag,
+                step_index=step_idx,
+                domain=domain_tag,
+                base_theory_sha256=ctx_sha,
+                sandbox_dir=str(intent.get("sandbox_dir") or ""),
+                model=model,
+                reasoning_effort=reasoning_effort,
+                status=rec_status,
+                attempt_count=max(len(atts), 1),
+                usage_known=all_known,
+                usage_unknown_attempt_count=int(unknown_count),
+                attempt_receipts=atts,
+                observation_digest=ctx_sha,
+                mode=mode,
+                prompt_tokens=scored["prompt_tokens"],
+                uncached_prompt_tokens=scored["uncached_prompt_tokens"],
+                cached_tokens=scored["cached_tokens"],
+                completion_tokens=scored["completion_tokens"],
+                total_tokens=scored["total_tokens"],
+                proxy_v1_u_025c_1o=scored["proxy_v1_u_025c_1o"],
+                proxy_v2_u_010c_4o=scored["proxy_v2_u_010c_4o"],
+                scope1_v2_cost_units=cost_units,
+                wall_ms=0.0,
+                raw_patches_returned=len(dom_exprs),
+                valid_patches_parsed=len(dom_exprs) if rec_status == "ok" else 0,
+                rejected_patches_count=0,
+                scientific_rationale=str((rec_parsed or {}).get("scientific_rationale", "")),
+                proposed_patches=(),
+                bwrap_kernel_isolated=any(bool(a.get("bwrap_kernel_isolated")) for a in atts),
+                error_message=rec_err,
+                request_sha256=req_sha,
+                started_at_utc=started_utc,
+                ended_at_utc=ended_utc,
+            )
+            item_payload = {
+                "receipt": receipt.to_dict(),
+                "parsed_response": rec_parsed,
+                "recovered_from_raw_attempt": True,
+            }
+            self.journal.save_call(rec_seq, item_payload)
+            if cu in intents_by_uuid:
+                self.journal.save_intent(
+                    rec_seq,
+                    {
+                        **intent,
+                        "status": "committed" if all_known else "paused_unknown_usage",
+                        "recovered_at_utc": ended_utc,
+                    },
+                )
+            recovered_items.append(item_payload)
+        return recovered_items
 
     def __init__(
         self,
@@ -1394,9 +1697,18 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
         eff_mock = (make_bare_gpt_mock_response_fn() if mock_response_fn is None else mock_response_fn) if mode == "mock" else None
         self.journal = journal
         saved_raw = journal.load_calls()
+        recovered = self._recover_uncommitted_calls(
+            mode=mode,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            run_id=run_id,
+            arm=arm,
+            saved_raw=saved_raw,
+        )
+        all_saved = saved_raw + recovered
         self._saved_responses_by_req: dict[str, dict[str, Any]] = {}
         prior_receipts: list[dict[str, Any]] = []
-        for item in saved_raw:
+        for item in all_saved:
             rec_dict = dict(item["receipt"]) if "receipt" in item else dict(item)
             prior_receipts.append(rec_dict)
             req_sha = str(rec_dict.get("request_sha256", ""))
@@ -1485,6 +1797,19 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
             "transfer_expressions": [],
         }
 
+        intent_payload = {
+            "call_seq": call_seq,
+            "call_uuid": call_uuid,
+            "request_sha256": req_sha,
+            "base_theory_sha256": ctx_sha,
+            "call_tag": call_tag,
+            "step_index": int(step_index),
+            "domain_tag": domain_tag,
+            "sandbox_dir": str(sandbox_dir),
+            "started_at_utc": started_utc,
+            "status": "in_flight",
+        }
+
         try:
             write_text_incrementally(sandbox_dir / "public_context.json", ctx_json + "\n")
             (sandbox_dir / "patch_schema.json").write_text(schema_json + "\n", encoding="utf-8")
@@ -1505,6 +1830,9 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
                 }
             )
 
+            # Persist durable pre-dispatch intent BEFORE any external/mock call runs
+            self.journal.save_intent(call_seq, intent_payload)
+
             max_total_attempts = 1 + self.max_retries
             for attempt_idx in range(max_total_attempts):
                 attempt_uuid = uuid4().hex
@@ -1516,6 +1844,13 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
                 try:
                     if self.mock_response_fn is not None:
                         raw_mock = self.mock_response_fn(sandbox_dir, public_context)
+                        if isinstance(raw_mock, Mapping) and isinstance(raw_mock.get("usage"), Mapping):
+                            u_raw = raw_mock["usage"]
+                            usage = self._usage_fields(
+                                int(u_raw.get("prompt_tokens", 0)),
+                                int(u_raw.get("cached_tokens", 0)),
+                                int(u_raw.get("completion_tokens", 0)),
+                            )
                     else:
                         (sandbox_dir / "last_message.json").unlink(missing_ok=True)
                         output = self._invoke_codex_sandbox(sandbox_dir=sandbox_dir, stdin_payload=ctx_json)
@@ -1526,10 +1861,13 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
                     transport_error = exc
 
                 attempt: dict[str, Any] = {
+                    "call_seq": call_seq,
                     "call_uuid": call_uuid,
                     "attempt_uuid": attempt_uuid,
                     "attempt_index": attempt_idx + 1,
                     "evidence_id": call_tag,
+                    "step_index": int(step_index),
+                    "domain": domain_tag,
                     "base_theory_sha256": ctx_sha,
                     "request_sha256": req_sha,
                     "known_usage": usage,
@@ -1548,6 +1886,12 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
                 }
                 if self.mode == "mock" and raw_mock is not None:
                     raw_event["mock_response"] = repr(raw_mock)
+                    if isinstance(raw_mock, Mapping):
+                        try:
+                            json.dumps(raw_mock)
+                            raw_event["mock_response_json"] = dict(raw_mock)
+                        except TypeError:
+                            pass
                 self._persist_attempt_event(attempt, raw_event)
 
                 if isinstance(transport_error, AssertionError):
@@ -1564,18 +1908,19 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
                             raise ValueError("Mock bare response must return {'response': ..., 'usage': ...}")
                         cand_parsed = dict(raw_mock["response"])
                         if not bridge._matches_output_schema(cand_parsed, output_schema):
-                            raise ValueError("Mock response violated Bare-GPT structured output schema")
-                        u_raw = raw_mock.get("usage") or {}
-                        usage = self._usage_fields(
-                            int(u_raw.get("prompt_tokens", 0)),
-                            int(u_raw.get("cached_tokens", 0)),
-                            int(u_raw.get("completion_tokens", 0)),
-                        )
-                        attempt.update(
-                            known_usage=usage,
-                            usage_known=True,
-                            scope1_v2_cost_units=usage["scope1_v2_cost_units"],
-                        )
+                            raise _BareSchemaValidationError("Mock response violated Bare-GPT structured output schema")
+                        if usage is None:
+                            u_raw = raw_mock.get("usage") or {}
+                            usage = self._usage_fields(
+                                int(u_raw.get("prompt_tokens", 0)),
+                                int(u_raw.get("cached_tokens", 0)),
+                                int(u_raw.get("completion_tokens", 0)),
+                            )
+                            attempt.update(
+                                known_usage=usage,
+                                usage_known=True,
+                                scope1_v2_cost_units=usage["scope1_v2_cost_units"],
+                            )
                         parsed_resp = cand_parsed
                     else:
                         if output.timed_out:
@@ -1583,27 +1928,34 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
                         if output.returncode:
                             detail = "; ".join(cli_errors) or output.stderr.strip()[-400:]
                             raise subprocess.CalledProcessError(output.returncode, "codex", stderr=detail)
+                        if not output.bwrap_kernel_isolated:
+                            status = "isolation_error"
+                            raise RuntimeError(
+                                "Live Bare-GPT call completed without bwrap kernel isolation (bwrap_kernel_isolated=False)"
+                            )
                         if output.response_read_error:
                             raise ValueError(output.response_read_error)
                         if output.response is None:
                             raise ValueError("Codex produced no --output-last-message file")
-                        cand_parsed = json.loads(output.response)
+                        cand_parsed = _parse_bare_live_json_response(output.response)
                         if not bridge._matches_output_schema(cand_parsed, output_schema):
-                            raise ValueError("Codex response does not match Bare-GPT structured output schema")
+                            raise _BareSchemaValidationError(
+                                "Codex response does not match Bare-GPT structured output schema"
+                            )
                         if usage is None:
                             status = "unknown_usage"
                             raise ValueError("Codex returned no parseable usage")
                         parsed_resp = cand_parsed
                 except Exception as exc:  # noqa: BLE001
                     call_error = exc
-                    if status != "unknown_usage":
+                    if status not in {"unknown_usage", "isolation_error"}:
                         status = self._failure_status(exc)
                     err_msg = f"{type(exc).__name__}: {exc}"
                     attempt.update(status=status, error_message=err_msg)
                     if (
                         self.mode == "live"
                         and attempt_idx + 1 < max_total_attempts
-                        and status in {"timeout", "cli_error", "exception"}
+                        and status in {"timeout", "cli_error", "exception", "malformed_json", "schema_invalid"}
                         and usage is not None
                     ):
                         time.sleep(0.5)
@@ -1656,7 +2008,7 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
                 reasoning_effort=self.reasoning_effort,
                 status=status,
                 attempt_count=len(call_attempts),
-                usage_known=bool(known),
+                usage_known=bool(known) and (len(call_attempts) == len(known)),
                 usage_unknown_attempt_count=len(call_attempts) - len(known),
                 attempt_receipts=call_attempts,
                 observation_digest=ctx_sha,
@@ -1675,7 +2027,7 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
                 rejected_patches_count=0,
                 scientific_rationale=str(parsed_resp.get("scientific_rationale", "")),
                 proposed_patches=(),
-                bwrap_kernel_isolated=any(bool(a["bwrap_kernel_isolated"]) for a in call_attempts),
+                bwrap_kernel_isolated=all(bool(a["bwrap_kernel_isolated"]) for a in call_attempts) if call_attempts else False,
                 error_message=err_msg,
                 request_sha256=req_sha,
                 started_at_utc=started_utc,
@@ -1687,6 +2039,14 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
                 {
                     "receipt": receipt.to_dict(),
                     "parsed_response": parsed_resp if status == "ok" else None,
+                },
+            )
+            self.journal.save_intent(
+                call_seq,
+                {
+                    **intent_payload,
+                    "status": "committed",
+                    "ended_at_utc": ended_utc,
                 },
             )
             if not self.keep_sandbox_for_audit and sandbox_dir.exists():
@@ -1788,8 +2148,14 @@ def execute_bare_stream(
                 }
             )
         else:
-            self_refine_rounds = max(1, int(protocol.get("self_refine_rounds", DEFAULT_SELF_REFINE_ROUNDS)))
-            max_calls_lineage = max(1, int(protocol.get("max_calls_per_lineage", DEFAULT_MAX_CALLS_PER_LINEAGE)))
+            per_lid_caps = protocol.get("per_lineage_max_calls") or {}
+            base_max_calls = int(protocol.get("max_calls_per_lineage", DEFAULT_MAX_CALLS_PER_LINEAGE))
+            max_calls_lineage = max(1, int(per_lid_caps.get(spec.lineage_id, base_max_calls)))
+            base_rounds = max(1, int(protocol.get("self_refine_rounds", DEFAULT_SELF_REFINE_ROUNDS)))
+            if protocol.get("call_budget_mode", "fixed") != "fixed" or max_calls_lineage > base_rounds * max(1, spec.generations):
+                self_refine_rounds = max(base_rounds, math.ceil(max_calls_lineage / max(1, spec.generations)))
+            else:
+                self_refine_rounds = base_rounds
             calls_dispatched = 0
             last_feedback: list[dict[str, Any]] = []
 
@@ -1882,9 +2248,21 @@ def execute_bare_stream(
         pause_reason = str(exc)
 
     raw_calls = [r.to_dict() for r in client.call_receipts]
-    if any(u3._receipt_has_unknown_usage(c) for c in raw_calls):
+    uncommitted_audit = journal.inspect_uncommitted_state()
+    if (
+        any(u3._receipt_has_unknown_usage(c) for c in raw_calls)
+        or uncommitted_audit["unresolved_intents"]
+        or uncommitted_audit["orphaned_raw_attempts"]
+    ):
         status = "paused_unknown_usage"
     call_ledger = u2r._u2_cost_ledger(raw_calls)
+    per_lid_caps = protocol.get("per_lineage_max_calls") or {}
+    eff_max_calls = (
+        1
+        if arm == "Bare_GPT_Direct"
+        else max(1, int(per_lid_caps.get(spec.lineage_id, protocol.get("max_calls_per_lineage", DEFAULT_MAX_CALLS_PER_LINEAGE))))
+    )
+    scheduled_explore_rows = int(sum(len(o.y_values) for o in all_obs))
 
     row: dict[str, Any] = {
         "lineage_id": spec.lineage_id,
@@ -1893,6 +2271,8 @@ def execute_bare_stream(
         "assigned_account": assigned_account,
         "logical_calls_executed": len(raw_calls),
         "logical_cache_reuses": int(client.logical_cache_reuses),
+        "effective_max_calls_lineage": int(eff_max_calls),
+        "scheduled_explore_rows": scheduled_explore_rows,
         "call_ledger": call_ledger,
         "round_records": round_records,
     }
@@ -1970,11 +2350,99 @@ SCIENTIFIC_BARE_MANIFEST_KEYS: tuple[str, ...] = (
     "timeout_seconds",
     "self_refine_rounds",
     "max_calls_per_lineage",
+    "call_budget_mode",
+    "per_lineage_max_calls",
     "panel_protocol_digest",
     "lineage_ids",
     "generations",
     "arms",
 )
+
+
+def _write_text_atomic(path: Path, text: str) -> None:
+    """Atomically write UTF-8 text via sibling temporary file + fsync + os.replace."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.parent / f".{path.name}.{os.getpid()}.{uuid4().hex}.tmp"
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _assert_path_not_inside_sealed_dir(target: Path) -> None:
+    """Reject writing any file inside an already-sealed bundle directory (containing `SHA256SUMS.txt`)."""
+    resolved = Path(target).resolve()
+    for anc in (resolved.parent, *resolved.parent.parents):
+        sums_path = anc / "SHA256SUMS.txt"
+        if sums_path.is_file() or sums_path.is_symlink():
+            raise u3.U3ProtocolError(
+                f"Refusing to write {resolved} inside sealed bundle directory {anc} (contains SHA256SUMS.txt); "
+                "pass a --comparison-output path outside the sealed bundle."
+            )
+
+
+def _extract_u3_budget_and_evidence(
+    u3_summary_or_path: Mapping[str, Any] | Path | str,
+    expected_lids: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Read per-lineage U3 arm-11/arm-10 call counts and active-query explore rows from a U3 summary."""
+    u3_sum = (
+        read_json_checkpoint(Path(u3_summary_or_path))
+        if isinstance(u3_summary_or_path, (Path, str))
+        else dict(u3_summary_or_path)
+    )
+    u3_proto = u3_sum.get("protocol") or u3_sum.get("manifest") or {}
+    budget_vec = u3_proto.get("budget_vector") or {}
+    pts_per_query = int(budget_vec.get("active_query_points_per_call", 3) or 3)
+    target_set = set(expected_lids) if expected_lids is not None else None
+
+    calls_11: dict[str, int] = {}
+    calls_10: dict[str, int] = {}
+    aq_succeeded_11: dict[str, int] = {}
+    aq_rows_11: dict[str, int] = {}
+
+    for row in u3_sum.get("streams") or ():
+        lid = str(row.get("lineage_id", ""))
+        arm = str(row.get("arm", ""))
+        if not lid or (target_set is not None and lid not in target_set):
+            continue
+        costs_list = row.get("costs")
+        if isinstance(costs_list, list):
+            c_cnt = sum(int((g.get("call_ledger") or {}).get("call_count", 0) or 0) for g in costs_list if isinstance(g, Mapping))
+        else:
+            c_cnt = int((row.get("call_ledger") or {}).get("call_count", row.get("logical_calls_executed", 0)) or 0)
+        if arm == "11_UnifiedCoEvolution":
+            calls_11[lid] = c_cnt
+            qt = row.get("query_telemetry")
+            if isinstance(qt, Mapping) and "succeeded" in qt:
+                succ = int(qt.get("succeeded", 0) or 0)
+            elif isinstance(costs_list, list):
+                succ = sum(
+                    int((g.get("query_telemetry") or {}).get("succeeded", g.get("active_queries_issued", 0)) or 0)
+                    for g in costs_list
+                    if isinstance(g, Mapping)
+                )
+            else:
+                succ = 0
+            aq_succeeded_11[lid] = succ
+            aq_rows_11[lid] = succ * pts_per_query
+        elif arm == "10_StructureEvolution":
+            calls_10[lid] = c_cnt
+
+    return {
+        "active_query_points_per_call": pts_per_query,
+        "u3_11_calls_by_lineage": calls_11,
+        "u3_10_calls_by_lineage": calls_10,
+        "u3_11_active_queries_succeeded_by_lineage": aq_succeeded_11,
+        "u3_11_active_query_rows_by_lineage": aq_rows_11,
+        "u3_suite_overall_status": u3_sum.get("status"),
+    }
 
 
 def _bare_manifest_digest(protocol_or_manifest: Mapping[str, Any]) -> str:
@@ -1996,8 +2464,15 @@ def build_bare_protocol_manifest(
     timeout_seconds: float,
     self_refine_rounds: int,
     max_calls_per_lineage: int,
+    call_budget_mode: str = "fixed",
+    per_lineage_max_calls: Mapping[str, int] | None = None,
     arms: tuple[str, ...] = BARE_GPT_ARMS,
 ) -> dict[str, Any]:
+    lid_caps = (
+        {s.lineage_id: int(per_lineage_max_calls[s.lineage_id]) for s in specs if s.lineage_id in per_lineage_max_calls}
+        if per_lineage_max_calls
+        else {s.lineage_id: int(max_calls_per_lineage) for s in specs}
+    )
     return {
         "design": "U3_external_bare_gpt_baseline",
         "suite": suite,
@@ -2011,6 +2486,8 @@ def build_bare_protocol_manifest(
         "timeout_seconds": float(timeout_seconds),
         "self_refine_rounds": int(self_refine_rounds),
         "max_calls_per_lineage": int(max_calls_per_lineage),
+        "call_budget_mode": str(call_budget_mode),
+        "per_lineage_max_calls": lid_caps,
         "max_retries_per_call": int(u3.U3_BUDGET_VECTOR["max_retries_per_call"]),
         "cost_policy_version": cost_policy.COST_POLICY_VERSION,
         "panel_protocol_digest": u3.panel_protocol_digest(specs),
@@ -2219,6 +2696,10 @@ def _micro_unit_paired_stats(
     vals_b: Sequence[float | Decimal],
     *,
     estimand: str,
+    arm_a_label: str = "11_UnifiedCoEvolution",
+    arm_b_label: str = "bare_arm",
+    positive_outcome_label: str = "hegel_11_superior",
+    negative_outcome_label: str = "bare_gpt_superior",
 ) -> dict[str, Any]:
     if len(vals_a) != len(vals_b):
         raise ValueError(f"Paired vectors must have identical length ({len(vals_a)} != {len(vals_b)})")
@@ -2242,17 +2723,23 @@ def _micro_unit_paired_stats(
     sign_test = exact_sign_test_two_sided(delta_units, eps=0)
     wilcoxon = exact_wilcoxon_signed_rank(delta_units, eps=0)
     if low > 0:
-        direction = "hegel_11_superior"
+        direction = positive_outcome_label
     elif high < 0:
-        direction = "bare_gpt_superior"
+        direction = negative_outcome_label
     else:
         direction = "inconclusive_direction"
-    return {
+    mean_a = round(sum(a_units) / (len(a_units) * scale), 6)
+    mean_b = round(sum(b_units) / (len(b_units) * scale), 6)
+    out: dict[str, Any] = {
         "estimand": estimand,
+        "arm_a": arm_a_label,
+        "arm_b": arm_b_label,
         "n_lineages": len(delta_units),
         "per_lineage": [round(d / scale, 6) for d in delta_units],
-        "mean_11_UnifiedCoEvolution": round(sum(a_units) / (len(a_units) * scale), 6),
-        "mean_bare_arm": round(sum(b_units) / (len(b_units) * scale), 6),
+        "mean_arm_a": mean_a,
+        "mean_arm_b": mean_b,
+        f"mean_{arm_a_label}": mean_a,
+        f"mean_{arm_b_label}": mean_b,
         "mean": bootstrap["mean_delta"],
         "bootstrap": bootstrap,
         "sign_test": sign_test,
@@ -2260,22 +2747,41 @@ def _micro_unit_paired_stats(
         "decision_outcome": direction,
         "mcid_005_supported": bool(low >= Fraction(1, 20)),
     }
+    return out
 
 
 def _extract_valid_stream_scores(
     streams: Sequence[Mapping[str, Any]],
     *,
     allowed_arms: Sequence[str],
-) -> tuple[dict[str, dict[str, float]], dict[str, dict[str, float]], list[dict[str, Any]]]:
+) -> tuple[
+    dict[str, dict[str, float]],
+    dict[str, dict[str, float]],
+    dict[str, list[dict[str, Any]]],
+    dict[str, list[dict[str, Any]]],
+    dict[str, list[dict[str, Any]]],
+]:
     y_by_arm: dict[str, dict[str, float]] = {a: {} for a in allowed_arms}
     cg_by_arm: dict[str, dict[str, float]] = {a: {} for a in allowed_arms}
-    invalid: list[dict[str, Any]] = []
+    invalid_term_by_arm: dict[str, list[dict[str, Any]]] = {a: [] for a in allowed_arms}
+    invalid_cg_by_arm: dict[str, list[dict[str, Any]]] = {a: [] for a in allowed_arms}
+    dup_by_arm: dict[str, list[dict[str, Any]]] = {a: [] for a in allowed_arms}
+    seen_keys: set[tuple[str, str]] = set()
     allowed_set = set(allowed_arms)
+
     for row in streams:
         arm = str(row.get("arm", ""))
         if arm not in allowed_set:
             continue
         lid = str(row.get("lineage_id", ""))
+        key = (lid, arm)
+        if key in seen_keys:
+            dup_by_arm[arm].append({"lineage_id": lid, "arm": arm, "reason": "duplicate_lineage_arm_row"})
+            y_by_arm[arm].pop(lid, None)
+            cg_by_arm[arm].pop(lid, None)
+            continue
+        seen_keys.add(key)
+
         st = str(row.get("status", ""))
         det = row.get("terminal_holdout_details")
         err_cnt = det.get("engine_error_count") if isinstance(det, Mapping) else None
@@ -2289,7 +2795,7 @@ def _extract_valid_stream_scores(
             or type(yv) not in (int, float)
             or not math.isfinite(float(yv))
         ):
-            invalid.append(
+            invalid_term_by_arm[arm].append(
                 {
                     "lineage_id": lid,
                     "arm": arm,
@@ -2300,10 +2806,79 @@ def _extract_valid_stream_scores(
             )
             continue
         y_by_arm[arm][lid] = float(yv)
+
         cg_v = row.get("secondary_cross_grid_utility")
-        if type(cg_v) in (int, float) and math.isfinite(float(cg_v)):
-            cg_by_arm[arm][lid] = float(cg_v)
-    return y_by_arm, cg_by_arm, invalid
+        cg_det = row.get("secondary_cross_grid_details")
+        if cg_det is not None or cg_v is not None:
+            cg_err = cg_det.get("engine_error_count") if isinstance(cg_det, Mapping) else None
+            cg_st = cg_det.get("status") if isinstance(cg_det, Mapping) else None
+            if (
+                isinstance(cg_det, Mapping)
+                and (cg_st != "ok" or type(cg_err) is not int or cg_err != 0)
+            ) or type(cg_v) not in (int, float) or not math.isfinite(float(cg_v)):
+                invalid_cg_by_arm[arm].append(
+                    {
+                        "lineage_id": lid,
+                        "arm": arm,
+                        "status": st,
+                        "secondary_cross_grid_status": cg_st,
+                        "secondary_cross_grid_engine_error_count": cg_err,
+                    }
+                )
+            else:
+                cg_by_arm[arm][lid] = float(cg_v)
+
+    return y_by_arm, cg_by_arm, invalid_term_by_arm, invalid_cg_by_arm, dup_by_arm
+
+
+def _build_fairness_and_evidence_disclosure(
+    bare_sum: Mapping[str, Any],
+    u3_sum: Mapping[str, Any] | None,
+    target_lids: Sequence[str],
+) -> dict[str, Any]:
+    bare_proto = bare_sum.get("protocol") or {}
+    bare_calls_by_arm: dict[str, dict[str, int]] = {}
+    bare_sched_rows: dict[str, int] = {}
+    for row in bare_sum.get("streams") or ():
+        lid = str(row.get("lineage_id", ""))
+        arm = str(row.get("arm", ""))
+        if not lid or (target_lids and lid not in target_lids):
+            continue
+        cl = row.get("call_ledger") or {}
+        bare_calls_by_arm.setdefault(arm, {})[lid] = int(cl.get("call_count", row.get("logical_calls_executed", 0)) or 0)
+        if isinstance(row.get("scheduled_explore_rows"), int):
+            bare_sched_rows[lid] = int(row["scheduled_explore_rows"])
+
+    disclosure: dict[str, Any] = {
+        "call_budget_mode": bare_proto.get("call_budget_mode", "fixed"),
+        "per_lineage_call_caps": bare_proto.get("per_lineage_max_calls") or {},
+        "bare_calls_per_lineage": bare_calls_by_arm,
+        "bare_scheduled_explore_rows_per_lineage": bare_sched_rows,
+    }
+    if u3_sum is not None:
+        u3_ev = _extract_u3_budget_and_evidence(u3_sum, expected_lids=target_lids or None)
+        u3_11_aq = u3_ev["u3_11_active_query_rows_by_lineage"]
+        u3_11_total = {
+            lid: bare_sched_rows[lid] + int(u3_11_aq.get(lid, 0))
+            for lid in target_lids
+            if lid in bare_sched_rows
+        }
+        disclosure.update(
+            {
+                "u3_11_calls_per_lineage": u3_ev["u3_11_calls_by_lineage"],
+                "u3_10_calls_per_lineage": u3_ev["u3_10_calls_by_lineage"],
+                "u3_11_active_queries_succeeded_per_lineage": u3_ev["u3_11_active_queries_succeeded_by_lineage"],
+                "u3_11_active_query_rows_per_lineage": u3_11_aq,
+                "u3_11_total_explore_rows_per_lineage": u3_11_total,
+                "active_query_points_per_call": u3_ev["active_query_points_per_call"],
+                "evidence_parity_note": (
+                    "Bare-GPT arms receive the exact same public scheduled explore observations as Stage U3; "
+                    "Stage U3 arm 11_UnifiedCoEvolution may additionally acquire active-query explore rows "
+                    "via its own evolved policy module pi_g (zero holdout/oracle leakage)."
+                ),
+            }
+        )
+    return disclosure
 
 
 def compare_bare_to_u3_summary(
@@ -2330,32 +2905,61 @@ def compare_bare_to_u3_summary(
         set(expected_bare_lids) & set(expected_u3_lids)
     )
 
+    bare_suite = bare_proto.get("suite")
+    u3_suite = u3_proto.get("suite")
+    suite_matched = bool(bare_suite) and bare_suite == u3_suite
+
+    bare_gens = list(bare_proto.get("generations") or ())
+    u3_gens = list(u3_proto.get("generations") or ())
+    generations_matched = bool(bare_gens) and bare_gens == u3_gens
+
+    bare_panel_digest = bare_proto.get("panel_protocol_digest")
+    u3_panel_digest = u3_proto.get("panel_protocol_digest")
+    panel_digest_matched = bool(bare_panel_digest) and bare_panel_digest == u3_panel_digest
+    protocol_parity_ok = suite_matched and generations_matched and panel_digest_matched
+
     bare_arms = tuple(bare_proto.get("arms") or BARE_GPT_ARMS)
-    bare_y, bare_cg, bare_inv = _extract_valid_stream_scores(bare_sum.get("streams") or (), allowed_arms=bare_arms)
-    u3_y, u3_cg, u3_inv = _extract_valid_stream_scores(
-        u3_sum.get("streams") or (), allowed_arms=("11_UnifiedCoEvolution", "00_Frozen", "10_StructureEvolution", "01_PolicyEvolution")
+    u3_all_arms = ("11_UnifiedCoEvolution", "10_StructureEvolution", "00_Frozen", "01_PolicyEvolution")
+    bare_y, bare_cg, bare_inv_term, bare_inv_cg, bare_dup = _extract_valid_stream_scores(
+        bare_sum.get("streams") or (), allowed_arms=bare_arms
+    )
+    u3_y, u3_cg, u3_inv_term, u3_inv_cg, u3_dup = _extract_valid_stream_scores(
+        u3_sum.get("streams") or (), allowed_arms=u3_all_arms
     )
 
-    contrasts: dict[str, Any] = {}
-    by_label: dict[str, Any] = {}
-    cross_grid_contrasts: dict[str, Any] = {}
-
-    for b_arm in bare_arms:
-        key = f"11_UnifiedCoEvolution_minus_{b_arm}"
-        label = f"11_UnifiedCoEvolution - {b_arm}"
-        paired_lids = [
-            lid for lid in target_lids if lid in u3_y["11_UnifiedCoEvolution"] and lid in bare_y[b_arm]
-        ]
+    def _build_arm_pair_contrast(
+        u3_arm: str,
+        b_arm: str,
+        *,
+        positive_label: str,
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        label = f"{u3_arm} - {b_arm}"
+        paired_lids = [lid for lid in target_lids if lid in u3_y[u3_arm] and lid in bare_y[b_arm]]
         missing_lids = [lid for lid in target_lids if lid not in set(paired_lids)]
-        complete_valid = bool(target_lids) and not missing_lids and not bare_inv and not u3_inv
+        dup_issues = [*u3_dup[u3_arm], *bare_dup[b_arm]]
+        term_issues = [*u3_inv_term[u3_arm], *bare_inv_term[b_arm]]
+        cg_issues = [*u3_inv_cg[u3_arm], *bare_inv_cg[b_arm]]
 
-        if complete_valid:
+        if not protocol_parity_ok:
+            term_status = "invalid_panel_mismatch"
+        elif dup_issues:
+            term_status = "invalid_duplicate_rows"
+        elif (not target_lids) or missing_lids or term_issues:
+            term_status = "invalid_incomplete_or_errored_pairs"
+        else:
+            term_status = "valid"
+
+        if term_status == "valid":
             stats = _micro_unit_paired_stats(
-                [u3_y["11_UnifiedCoEvolution"][lid] for lid in paired_lids],
+                [u3_y[u3_arm][lid] for lid in paired_lids],
                 [bare_y[b_arm][lid] for lid in paired_lids],
                 estimand=label,
+                arm_a_label=u3_arm,
+                arm_b_label="bare_arm" if u3_arm == "11_UnifiedCoEvolution" else b_arm,
+                positive_outcome_label=positive_label,
+                negative_outcome_label="bare_gpt_superior",
             )
-            entry = {
+            term_entry = {
                 "status": "valid",
                 "complete_pairs_valid": True,
                 "expected_lineages": target_lids,
@@ -2366,15 +2970,19 @@ def compare_bare_to_u3_summary(
         else:
             diag = (
                 _micro_unit_paired_stats(
-                    [u3_y["11_UnifiedCoEvolution"][lid] for lid in paired_lids],
+                    [u3_y[u3_arm][lid] for lid in paired_lids],
                     [bare_y[b_arm][lid] for lid in paired_lids],
                     estimand=label,
+                    arm_a_label=u3_arm,
+                    arm_b_label="bare_arm" if u3_arm == "11_UnifiedCoEvolution" else b_arm,
+                    positive_outcome_label=positive_label,
+                    negative_outcome_label="bare_gpt_superior",
                 )
-                if paired_lids
+                if paired_lids and protocol_parity_ok and not dup_issues
                 else None
             )
-            entry = {
-                "status": "invalid_incomplete_or_errored_pairs",
+            term_entry = {
+                "status": term_status,
                 "complete_pairs_valid": False,
                 "estimand": label,
                 "expected_lineages": target_lids,
@@ -2386,39 +2994,107 @@ def compare_bare_to_u3_summary(
                 "bootstrap": None,
                 "sign_test": None,
                 "wilcoxon": None,
+                "duplicate_rows": dup_issues,
+                "invalid_stream_rows": term_issues,
                 "complete_case_diagnostic_only": diag,
             }
+
+        cg_lids = [lid for lid in target_lids if lid in u3_cg[u3_arm] and lid in bare_cg[b_arm]]
+        has_any_cg = bool(cg_lids or cg_issues)
+        cg_entry: dict[str, Any] | None = None
+        if has_any_cg:
+            if not protocol_parity_ok:
+                cg_status = "invalid_panel_mismatch"
+            elif dup_issues:
+                cg_status = "invalid_duplicate_rows"
+            elif cg_issues:
+                cg_status = "invalid_cross_grid_engine_error"
+            elif term_status != "valid" or len(cg_lids) != len(target_lids):
+                cg_status = "invalid_incomplete_or_errored_pairs"
+            else:
+                cg_status = "valid"
+
+            if cg_status == "valid":
+                cg_entry = {
+                    "status": "valid",
+                    "complete_pairs_valid": True,
+                    "paired_lineages": cg_lids,
+                    **_micro_unit_paired_stats(
+                        [u3_cg[u3_arm][lid] for lid in cg_lids],
+                        [bare_cg[b_arm][lid] for lid in cg_lids],
+                        estimand=f"{label} (secondary_cross_grid_utility)",
+                        arm_a_label=u3_arm,
+                        arm_b_label="bare_arm" if u3_arm == "11_UnifiedCoEvolution" else b_arm,
+                        positive_outcome_label=positive_label,
+                        negative_outcome_label="bare_gpt_superior",
+                    ),
+                }
+            else:
+                cg_entry = {
+                    "status": cg_status,
+                    "complete_pairs_valid": False,
+                    "estimand": f"{label} (secondary_cross_grid_utility)",
+                    "expected_lineages": target_lids,
+                    "paired_lineages": cg_lids,
+                    "missing_lineages": [lid for lid in target_lids if lid not in set(cg_lids)],
+                    "duplicate_rows": dup_issues,
+                    "invalid_cross_grid_rows": cg_issues,
+                }
+        return term_entry, cg_entry
+
+    contrasts: dict[str, Any] = {}
+    by_label: dict[str, Any] = {}
+    cross_grid_contrasts: dict[str, Any] = {}
+    secondary_u3_arm_contrasts: dict[str, Any] = {}
+
+    for b_arm in bare_arms:
+        key = f"11_UnifiedCoEvolution_minus_{b_arm}"
+        label = f"11_UnifiedCoEvolution - {b_arm}"
+        entry, cg_entry = _build_arm_pair_contrast(
+            "11_UnifiedCoEvolution", b_arm, positive_label="hegel_11_superior"
+        )
         contrasts[key] = entry
         by_label[label] = entry
+        if cg_entry is not None:
+            cross_grid_contrasts[key] = cg_entry
 
-        cg_lids = [
-            lid for lid in target_lids if lid in u3_cg["11_UnifiedCoEvolution"] and lid in bare_cg[b_arm]
-        ]
-        if cg_lids and len(cg_lids) == len(target_lids) and complete_valid:
-            cross_grid_contrasts[key] = {
-                "status": "valid",
-                "paired_lineages": cg_lids,
-                **_micro_unit_paired_stats(
-                    [u3_cg["11_UnifiedCoEvolution"][lid] for lid in cg_lids],
-                    [bare_cg[b_arm][lid] for lid in cg_lids],
-                    estimand=f"{label} (secondary_cross_grid_utility)",
-                ),
-            }
+        if u3_y["10_StructureEvolution"] or u3_inv_term["10_StructureEvolution"] or u3_dup["10_StructureEvolution"]:
+            key10 = f"10_StructureEvolution_minus_{b_arm}"
+            entry10, _ = _build_arm_pair_contrast(
+                "10_StructureEvolution", b_arm, positive_label="hegel_10_superior"
+            )
+            secondary_u3_arm_contrasts[key10] = entry10
+
+    bare_inv_flat = [x for a in bare_arms for x in bare_inv_term[a]]
+    u3_11_inv_flat = list(u3_inv_term["11_UnifiedCoEvolution"])
+    u3_unrelated_inv = [
+        x for a in ("10_StructureEvolution", "00_Frozen", "01_PolicyEvolution") for x in u3_inv_term[a]
+    ]
+    all_dups = [x for a in bare_arms for x in bare_dup[a]] + [x for a in u3_all_arms for x in u3_dup[a]]
 
     return {
-        "schema_version": "u3_bare_vs_hegel_paired_comparison_v1",
-        "panel_protocol_digest_matched": (
-            bool(bare_proto.get("panel_protocol_digest"))
-            and bare_proto.get("panel_protocol_digest") == u3_proto.get("panel_protocol_digest")
-        ),
-        "bare_panel_protocol_digest": bare_proto.get("panel_protocol_digest"),
-        "u3_panel_protocol_digest": u3_proto.get("panel_protocol_digest"),
+        "schema_version": "u3_bare_vs_hegel_paired_comparison_v2",
+        "protocol_parity_ok": protocol_parity_ok,
+        "suite_matched": suite_matched,
+        "generations_matched": generations_matched,
+        "panel_protocol_digest_matched": panel_digest_matched,
+        "bare_panel_protocol_digest": bare_panel_digest,
+        "u3_panel_protocol_digest": u3_panel_digest,
+        "u3_suite_overall_status": u3_sum.get("status"),
         "expected_paired_lineages": target_lids,
-        "invalid_bare_streams": bare_inv,
-        "invalid_u3_streams": u3_inv,
+        "duplicate_rows": all_dups,
+        "invalid_bare_streams": bare_inv_flat,
+        "invalid_u3_streams": u3_11_inv_flat,
+        "unrelated_u3_invalid_streams": u3_unrelated_inv,
+        "invalid_cross_grid_streams": {
+            "bare": {a: bare_inv_cg[a] for a in bare_arms if bare_inv_cg[a]},
+            "u3": {a: u3_inv_cg[a] for a in u3_all_arms if u3_inv_cg[a]},
+        },
+        "fairness_and_evidence_disclosure": _build_fairness_and_evidence_disclosure(bare_sum, u3_sum, target_lids),
         "contrasts": contrasts,
         "by_label": by_label,
         "secondary_cross_grid_contrasts": cross_grid_contrasts,
+        "secondary_u3_arm_contrasts": secondary_u3_arm_contrasts,
     }
 
 
@@ -2432,12 +3108,22 @@ def _summarize_bare_arms(
     expected_lids: Sequence[str],
     arms: Sequence[str],
 ) -> dict[str, Any]:
-    y_by_arm, cg_by_arm, invalid = _extract_valid_stream_scores(rows, allowed_arms=arms)
+    y_by_arm, cg_by_arm, invalid_term_by_arm, invalid_cg_by_arm, dup_by_arm = _extract_valid_stream_scores(
+        rows, allowed_arms=arms
+    )
+    invalid = [x for a in arms for x in invalid_term_by_arm[a]]
+    duplicates = [x for a in arms for x in dup_by_arm[a]]
+    invalid_cg = [x for a in arms for x in invalid_cg_by_arm[a]]
     arm_summaries: dict[str, Any] = {}
     for arm in arms:
         sub = [r for r in rows if r.get("arm") == arm and r.get("status") == "completed"]
         valid_lids = [lid for lid in expected_lids if lid in y_by_arm[arm]]
-        complete = len(valid_lids) == len(expected_lids) and not [x for x in invalid if x["arm"] == arm]
+        complete = (
+            len(valid_lids) == len(expected_lids)
+            and not invalid_term_by_arm[arm]
+            and not dup_by_arm[arm]
+        )
+        cg_complete = complete and not invalid_cg_by_arm[arm] and all(lid in cg_by_arm[arm] for lid in expected_lids)
         y_vals = [y_by_arm[arm][lid] for lid in valid_lids]
         cg_vals = [cg_by_arm[arm][lid] for lid in expected_lids if lid in cg_by_arm[arm]]
         ret_vals = [
@@ -2460,7 +3146,7 @@ def _summarize_bare_arms(
             "n_valid_lineages": len(valid_lids),
             "complete": bool(complete),
             "Y_terminal_mean": round(float(np.mean(y_vals)), 6) if (complete and y_vals) else None,
-            "secondary_cross_grid_utility_mean": round(float(np.mean(cg_vals)), 6) if (complete and cg_vals) else None,
+            "secondary_cross_grid_utility_mean": round(float(np.mean(cg_vals)), 6) if (cg_complete and cg_vals) else None,
             "historical_retention_pass_rate_mean": round(float(np.mean(ret_vals)), 6) if ret_vals else None,
             "ever_validated_retention_rate_mean": round(float(np.mean(ev_ret_vals)), 6) if ev_ret_vals else None,
             "explore_train_pass_rate_mean": round(float(np.mean(tr_vals)), 6) if tr_vals else None,
@@ -2476,15 +3162,21 @@ def _summarize_bare_arms(
             for lid in expected_lids
             if lid in y_by_arm["Bare_GPT_Direct"] and lid in y_by_arm["Bare_GPT_SelfRefine"]
         ]
-        if len(both) == len(expected_lids) and not invalid:
+        if len(both) == len(expected_lids) and not invalid and not duplicates:
             self_refine_vs_direct = _micro_unit_paired_stats(
                 [y_by_arm["Bare_GPT_SelfRefine"][lid] for lid in both],
                 [y_by_arm["Bare_GPT_Direct"][lid] for lid in both],
                 estimand="Bare_GPT_SelfRefine - Bare_GPT_Direct",
+                arm_a_label="Bare_GPT_SelfRefine",
+                arm_b_label="Bare_GPT_Direct",
+                positive_outcome_label="bare_self_refine_superior",
+                negative_outcome_label="bare_direct_superior",
             )
     return {
         "arms": arm_summaries,
         "invalid_terminal_streams": invalid,
+        "invalid_cross_grid_streams": invalid_cg,
+        "duplicate_streams": duplicates,
         "self_refine_minus_direct": self_refine_vs_direct,
     }
 
@@ -2557,6 +3249,8 @@ def run_bare_gpt_suite(
     arms: tuple[str, ...] = BARE_GPT_ARMS,
     self_refine_rounds: int = DEFAULT_SELF_REFINE_ROUNDS,
     max_calls_per_lineage: int = DEFAULT_MAX_CALLS_PER_LINEAGE,
+    call_budget_mode: str | None = None,
+    max_calls_explicit: bool = False,
     workers: int = 32,
     max_workers_per_account: int | None = DEFAULT_MAX_WORKERS_PER_ACCOUNT,
     codex_accounts: Sequence[str] | str | None = None,
@@ -2566,16 +3260,23 @@ def run_bare_gpt_suite(
     reasoning_effort: str = "high",
     resume: bool = False,
     compare_to_u3_summary: Path | str | None = None,
+    comparison_output: Path | str | None = None,
 ) -> dict[str, Any]:
     """Run the external Bare-GPT baseline suite with durable checkpoints, conservation, and `SHA256SUMS.txt`."""
     if transport not in {"mock", "live"}:
         raise ValueError(f"Unsupported transport {transport!r} (expected 'mock' or 'live')")
+    if call_budget_mode is not None and call_budget_mode not in CALL_BUDGET_MODES:
+        raise ValueError(f"Unsupported call_budget_mode {call_budget_mode!r} (expected one of {CALL_BUDGET_MODES})")
     accounts = u3._parse_codex_accounts(
         list(codex_accounts) if isinstance(codex_accounts, Sequence) and not isinstance(codex_accounts, str) else codex_accounts
     )
     account_limit = resolve_bare_account_worker_limit(max_workers_per_account)
     stagger = u3._worker_stagger_seconds(worker_stagger_sec, live=transport == "live")
     out_dir = Path(out_dir).resolve()
+    cmp_out_resolved: Path | None = Path(comparison_output).resolve() if comparison_output is not None else None
+    if cmp_out_resolved is not None:
+        _assert_path_not_inside_sealed_dir(cmp_out_resolved)
+
     read_only = _bare_resume_is_read_only(out_dir, resume)
     if not read_only:
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -2587,6 +3288,30 @@ def run_bare_gpt_suite(
         lineage_indices=lineage_indices,
     )
     expected_lids = [s.lineage_id for s in specs]
+
+    if call_budget_mode is not None:
+        eff_budget_mode = str(call_budget_mode)
+    elif compare_to_u3_summary is not None and not max_calls_explicit:
+        eff_budget_mode = "match_u3_per_lineage"
+    else:
+        eff_budget_mode = "fixed"
+
+    u3_loaded_sum: dict[str, Any] | None = (
+        read_json_checkpoint(Path(compare_to_u3_summary)) if compare_to_u3_summary is not None else None
+    )
+    per_lid_caps: dict[str, int] = {s.lineage_id: int(max_calls_per_lineage) for s in specs}
+    if u3_loaded_sum is not None and eff_budget_mode != "fixed":
+        u3_ev = _extract_u3_budget_and_evidence(u3_loaded_sum, expected_lids=expected_lids)
+        u3_11_calls = u3_ev["u3_11_calls_by_lineage"]
+        if eff_budget_mode == "match_u3_per_lineage":
+            for s in specs:
+                if s.lineage_id in u3_11_calls and u3_11_calls[s.lineage_id] > 0:
+                    per_lid_caps[s.lineage_id] = max(int(s.generations), int(u3_11_calls[s.lineage_id]))
+        elif eff_budget_mode == "match_u3_max":
+            max_u3 = max((int(v) for v in u3_11_calls.values() if int(v) > 0), default=int(max_calls_per_lineage))
+            for s in specs:
+                per_lid_caps[s.lineage_id] = max(int(s.generations), max_u3)
+
     manifest = build_bare_protocol_manifest(
         specs,
         suite=suite,
@@ -2600,6 +3325,8 @@ def run_bare_gpt_suite(
         timeout_seconds=timeout_seconds,
         self_refine_rounds=self_refine_rounds,
         max_calls_per_lineage=max_calls_per_lineage,
+        call_budget_mode=eff_budget_mode,
+        per_lineage_max_calls=per_lid_caps,
         arms=arms,
     )
 
@@ -2620,6 +3347,9 @@ def run_bare_gpt_suite(
         if compare_to_u3_summary is not None:
             sealed_sum = dict(sealed_sum)
             sealed_sum["u3_comparison"] = compare_bare_to_u3_summary(sealed_sum, Path(compare_to_u3_summary))
+            if cmp_out_resolved is not None:
+                _assert_path_not_inside_sealed_dir(cmp_out_resolved)
+                write_json_checkpoint(cmp_out_resolved, sealed_sum["u3_comparison"], base=cmp_out_resolved, indent=2, allow_nan=False)
         return sealed_sum
 
     all_suite_specs = u3.build_suite(suite, generations=generations)
@@ -2651,11 +3381,17 @@ def run_bare_gpt_suite(
         results[pos] = row
     rows = [r for r in results if r is not None]
 
-    # Collect per-call receipts across all `(lineage, arm)` journals and verify hierarchical conservation
+    # Collect per-call receipts across all `(lineage, arm)` journals and verify hierarchical conservation + zero orphan intents/attempts
     receipts: list[dict[str, Any]] = []
+    unresolved_intents_total = 0
+    orphaned_raw_attempts_total = 0
     for s in specs:
         for arm in arms:
-            calls_saved = BareCallJournal(out_dir, f"{s.lineage_id}__{arm}").load_calls()
+            j = BareCallJournal(out_dir, f"{s.lineage_id}__{arm}")
+            uncomm = j.inspect_uncommitted_state()
+            unresolved_intents_total += len(uncomm["unresolved_intents"])
+            orphaned_raw_attempts_total += len(uncomm["orphaned_raw_attempts"])
+            calls_saved = j.load_calls()
             for item in calls_saved:
                 rec = dict(item["receipt"]) if "receipt" in item else dict(item)
                 receipts.append({**rec, "lineage_id": s.lineage_id, "arm_label": arm})
@@ -2671,17 +3407,28 @@ def run_bare_gpt_suite(
         context_label="U3 Bare-GPT baseline partition",
         named_partition_ledgers={"arms": by_arm_ledger.values(), "streams": by_stream_ledger},
     )
+    if unresolved_intents_total > 0 or orphaned_raw_attempts_total > 0:
+        conservation = {
+            **conservation,
+            "conserved": False,
+            "unresolved_intents_count": unresolved_intents_total,
+            "orphaned_raw_attempts_count": orphaned_raw_attempts_total,
+        }
 
     arm_summary = _summarize_bare_arms(rows, expected_lids, arms)
     invalid_streams = arm_summary["invalid_terminal_streams"]
     done_cnt = sum(1 for r in rows if r.get("status") == "completed")
-    if any(str(r.get("status", "")).startswith("paused_unknown_usage") for r in rows):
+    if (
+        unresolved_intents_total > 0
+        or orphaned_raw_attempts_total > 0
+        or any(str(r.get("status", "")).startswith("paused_unknown_usage") for r in rows)
+    ):
         overall_status = "paused_unknown_usage"
     elif any(r.get("status") == "paused_cli_failure" for r in rows):
         overall_status = "paused_cli_failure"
     elif done_cnt < len(rows):
         overall_status = "paused"
-    elif invalid_streams:
+    elif invalid_streams or arm_summary.get("duplicate_streams"):
         overall_status = "engine_contract_error"
     else:
         overall_status = "completed"
@@ -2695,7 +3442,7 @@ def run_bare_gpt_suite(
     }
 
     summary: dict[str, Any] = {
-        "schema_version": "u3_bare_gpt_baseline_v1",
+        "schema_version": "u3_bare_gpt_baseline_v2",
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "status": overall_status,
         "protocol": protocol,
@@ -2717,25 +3464,37 @@ def run_bare_gpt_suite(
         },
         "streams": sorted(rows, key=lambda r: (str(r["lineage_id"]), str(r["arm"]))),
     }
+    summary["fairness_and_evidence_disclosure"] = _build_fairness_and_evidence_disclosure(
+        summary, u3_loaded_sum, expected_lids
+    )
     if compare_to_u3_summary is not None:
         summary["u3_comparison"] = compare_bare_to_u3_summary(summary, Path(compare_to_u3_summary))
+        if cmp_out_resolved is not None:
+            _assert_path_not_inside_sealed_dir(cmp_out_resolved)
+            write_json_checkpoint(
+                cmp_out_resolved,
+                summary["u3_comparison"],
+                base=cmp_out_resolved,
+                indent=2,
+                allow_nan=False,
+            )
 
     sum_path = out_dir / "u3_bare_gpt_summary.json"
     md_path = out_dir / "u3_bare_gpt_report.md"
     receipts_path = out_dir / "u3_bare_gpt_call_receipts.jsonl"
     write_json_checkpoint(sum_path, summary, base=sum_path, indent=2, allow_nan=False)
-    md_path.write_text(render_bare_gpt_markdown(summary), encoding="utf-8")
-    receipts_path.write_text("".join(u2r._json_line(r) for r in receipts), encoding="utf-8")
+    _write_text_atomic(md_path, render_bare_gpt_markdown(summary))
+    _write_text_atomic(receipts_path, "".join(u2r._json_line(r) for r in receipts))
 
     if overall_status.startswith("paused") or overall_status.startswith("incomplete"):
         return summary
 
     all_files = [
-        p for p in sorted(out_dir.rglob("*")) if p.is_file() and p.name != "SHA256SUMS.txt"
+        p for p in sorted(out_dir.rglob("*")) if p.is_file() and p.name != "SHA256SUMS.txt" and not p.name.endswith(".tmp")
     ]
-    (out_dir / "SHA256SUMS.txt").write_text(
+    _write_text_atomic(
+        out_dir / "SHA256SUMS.txt",
         "".join(f"{sha256_bytes(p)}  {p.relative_to(out_dir).as_posix()}\n" for p in all_files),
-        encoding="utf-8",
     )
     u3._verify_sealed_sha256_manifest(out_dir)
     return summary
@@ -2774,7 +3533,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--generations", type=int, default=None)
     ap.add_argument("--arms", type=str, default=None, help="Comma-separated subset of Bare_GPT_Direct,Bare_GPT_SelfRefine.")
     ap.add_argument("--self-refine-rounds", type=int, default=DEFAULT_SELF_REFINE_ROUNDS)
-    ap.add_argument("--max-calls-per-lineage", type=int, default=DEFAULT_MAX_CALLS_PER_LINEAGE)
+    ap.add_argument("--max-calls-per-lineage", type=int, default=None)
+    ap.add_argument(
+        "--call-budget-mode",
+        choices=CALL_BUDGET_MODES,
+        default=None,
+        help="SelfRefine call budget policy: defaults to match_u3_per_lineage when --compare-to-u3-summary is provided (unless --max-calls-per-lineage is explicitly set), else fixed.",
+    )
     ap.add_argument("--workers", type=int, default=32)
     ap.add_argument(
         "--max-workers-per-account",
@@ -2793,6 +3558,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--allow-paid-live", action="store_true")
     args = ap.parse_args(argv)
+    args.max_calls_explicit = args.max_calls_per_lineage is not None
+    if args.max_calls_per_lineage is None:
+        args.max_calls_per_lineage = DEFAULT_MAX_CALLS_PER_LINEAGE
     args.transport = "mock" if args.mode in {"mock", "mock_32cli"} else "live"
     args.arms = _parse_arms(args.arms)
     args.codex_accounts = u3._parse_codex_accounts(args.codex_accounts)
@@ -2816,6 +3584,8 @@ def main(argv: list[str] | None = None) -> None:
     if out is None:
         raise SystemExit("live mode requires --output-dir")
     out = Path(out).resolve()
+    if args.comparison_output is not None:
+        _assert_path_not_inside_sealed_dir(Path(args.comparison_output).resolve())
     if not _bare_resume_is_read_only(out, bool(args.resume)):
         out.mkdir(parents=True, exist_ok=True)
 
@@ -2832,6 +3602,8 @@ def main(argv: list[str] | None = None) -> None:
             arms=args.arms,
             self_refine_rounds=args.self_refine_rounds,
             max_calls_per_lineage=args.max_calls_per_lineage,
+            call_budget_mode=args.call_budget_mode,
+            max_calls_explicit=bool(args.max_calls_explicit),
             workers=max(1, int(args.workers)),
             max_workers_per_account=args.max_workers_per_account,
             codex_accounts=args.codex_accounts,
@@ -2841,6 +3613,7 @@ def main(argv: list[str] | None = None) -> None:
             reasoning_effort=args.reasoning_effort,
             resume=bool(args.resume),
             compare_to_u3_summary=args.compare_to_u3_summary,
+            comparison_output=args.comparison_output,
         )
     finally:
         os.close(fd)
@@ -2860,11 +3633,9 @@ def main(argv: list[str] | None = None) -> None:
         "arm_means": arm_means,
     }
     if "u3_comparison" in summary:
-        if args.comparison_output is not None:
-            cmp_out = Path(args.comparison_output).resolve()
-            write_json_checkpoint(cmp_out, summary["u3_comparison"], base=cmp_out, indent=2, allow_nan=False)
         out_print["u3_comparison"] = {
             k: {
+                "status": v.get("status"),
                 "mean": v.get("mean"),
                 "ci95_low": (v.get("bootstrap") or {}).get("ci95_low"),
                 "ci95_high": (v.get("bootstrap") or {}).get("ci95_high"),
