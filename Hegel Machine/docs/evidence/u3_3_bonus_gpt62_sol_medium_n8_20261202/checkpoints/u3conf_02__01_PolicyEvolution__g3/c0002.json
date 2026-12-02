@@ -1,0 +1,216 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "fece75908a0746618a5e145b6e51c5cd",
+  "run_id": "7c71474606e824b6",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "f99cfffa5a32e7e0689bda9efabb04178b99bd20b6181a79d584a472f36b67e4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7c71474606e824b6_c0002_tq6h5q4o",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fece75908a0746618a5e145b6e51c5cd",
+      "attempt_uuid": "413eb12660f840d883d16141927e1d44",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_08",
+      "base_theory_sha256": "f99cfffa5a32e7e0689bda9efabb04178b99bd20b6181a79d584a472f36b67e4",
+      "request_sha256": "bc42497cd3c92b0a7576ec3f836e68163f6a982c7185842ee4de314b8b8918af",
+      "known_usage": {
+        "input_tokens": 18090,
+        "cached_input_tokens": 0,
+        "output_tokens": 2915,
+        "scope1_v2_cost_units": 29750.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29750.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "cd210f22f515af45c4fa3cca348b3a596ea61d84c2979327b58afea424d798f6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "48442d626f3ad7f37c159210434b5d145be7aee87cdf8f0738994c2930133c41",
+  "mode": "live",
+  "prompt_tokens": 18090,
+  "uncached_prompt_tokens": 18090,
+  "cached_tokens": 0,
+  "completion_tokens": 2915,
+  "total_tokens": 21005,
+  "proxy_v1_u_025c_1o": 21005,
+  "proxy_v2_u_010c_4o": 29750,
+  "scope1_v2_cost_units": 29750.0,
+  "wall_ms": 67194.11,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The five dom_7 observations have nearly constant y/p_0 across both signs of p_1, so a proportional fit is the simplest first test. The dom_6 donor has a nonzero baseline, substantial second-feature attenuation, and a guard that excludes negative p_1 under the corresponding feature mapping; it is not a suitable direct transfer. The joint alternative tests whether dom_7 samples the onset of the rise and turnover seen across dom_0's history. The current dom_7 range does not identify that turnover, so the shared law remains a hypothesis rather than an established link.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f99cfffa5a32e7e0689bda9efabb04178b99bd20b6181a79d584a472f36b67e4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * p_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Over the observed narrow range, dom_7 is consistent with a proportional response to p_0 and needs neither an offset nor a p_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as p_0 approaches zero. At fixed p_0, varying p_1 across its observed range does not systematically change the response.",
+          "regime": "Near zero and within the observed p_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f99cfffa5a32e7e0689bda9efabb04178b99bd20b6181a79d584a472f36b67e4",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential rise with gradual attenuation along the same driver can produce a near-linear onset, a broad maximum, and a slow decline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly from zero, reaches one smooth maximum, and then declines.",
+          "regime": "Nonnegative driver values spanning onset through the high range"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_damped_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-k1 * __a0)) / (1 + k2 * __a0)",
+        "parameter_names": [
+          "k1",
+          "k2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.05,
+            8.0
+          ],
+          "k2": [
+            0.001,
+            1.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    },
+    {
+      "base_theory_sha256": "f99cfffa5a32e7e0689bda9efabb04178b99bd20b6181a79d584a472f36b67e4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_damped_rise(f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One damped rise in f_0 accounts for both dom_0 ranges and their query batches without using f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same curve predicts the small positive responses near f_0 = 0.02, the broad maximum near f_0 = 3, and the decline toward f_0 = 6.",
+          "regime": "Early, late, and query batches in dom_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    },
+    {
+      "base_theory_sha256": "f99cfffa5a32e7e0689bda9efabb04178b99bd20b6181a79d584a472f36b67e4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * c_damped_rise(p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The narrow dom_7 range may sample only the onset of the dom_0 response law, with a domain-specific output scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope decreases as p_0 extends beyond the current range. The peak occurs at the same driver value as in dom_0 because only the output scale differs.",
+          "regime": "A broader p_0 sweep at fixed p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bc42497cd3c92b0a7576ec3f836e68163f6a982c7185842ee4de314b8b8918af",
+  "started_at_utc": "2026-12-01T23:41:14.808501+00:00",
+  "ended_at_utc": "2026-12-01T23:42:18.750170+00:00"
+}

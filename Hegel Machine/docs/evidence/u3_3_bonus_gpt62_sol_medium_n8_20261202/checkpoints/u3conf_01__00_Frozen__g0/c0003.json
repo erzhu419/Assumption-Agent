@@ -1,0 +1,243 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "637298a8cf814bb58841748921282f4e",
+  "run_id": "9be01b1147fb933f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "4612350a34de65ae114ac17f92210f345be1f64859bd605c43ee8f0c2665bacf",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9be01b1147fb933f_c0003_yf9yb308",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "637298a8cf814bb58841748921282f4e",
+      "attempt_uuid": "8017b1f7769041ddb77f0eea1badcb82",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "4612350a34de65ae114ac17f92210f345be1f64859bd605c43ee8f0c2665bacf",
+      "request_sha256": "207fd93874d2d7b69cd84c3fc76da6067943c16ff1de3d7ebd0317b4a8473b65",
+      "known_usage": {
+        "input_tokens": 12260,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2815,
+        "scope1_v2_cost_units": 16032.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16032.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c70fbe032159fe20c7a24d3ddbb941878b37347dffc2e78be6447341d59fb7d7",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_01__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 12260,
+  "uncached_prompt_tokens": 3940,
+  "cached_tokens": 8320,
+  "completion_tokens": 2815,
+  "total_tokens": 15075,
+  "proxy_v1_u_025c_1o": 8835,
+  "proxy_v2_u_010c_4o": 16032,
+  "scope1_v2_cost_units": 16032.0,
+  "wall_ms": 76372.66,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises smoothly with q_n, peaks near 1, and then declines slightly, with no visible boundary or systematic dependence on q_m. Its response rises nearly sixfold over the first approximate doubling of q_n, unlike the donor's zero-baseline attenuation law, which grows at most linearly. A baseline shift lets dom_1 retain the donor's rise-and-fall shape. The independent candidate leaves dom_0 untouched; the atomic candidate tests whether a fixed fifth-power profile, close to the donor's fitted exponent, accounts for both domains without sacrificing either historical batch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4612350a34de65ae114ac17f92210f345be1f64859bd605c43ee8f0c2665bacf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * q_n / (1 + k1 * q_n)**4",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset fourth-power attenuation law explains the rise, broad maximum, and slight decline in dom_1 using q_n alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 as q_n approaches zero.",
+          "regime": "q_n near zero"
+        },
+        {
+          "expected_behavior": "The response peaks at q_n = 1 / (3 * k1) and decreases smoothly beyond that point.",
+          "regime": "q_n around and above the observed maximum"
+        },
+        {
+          "expected_behavior": "Changing q_m at fixed q_n does not systematically change the response.",
+          "regime": "Matched q_n at different q_m values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4612350a34de65ae114ac17f92210f345be1f64859bd605c43ee8f0c2665bacf",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may share a fifth-power attenuation profile after rescaling the driver and response and allowing a baseline shift in dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the domain baseline and applying the fitted input and output scales, both domains follow the same profile, peaking at a scaled input of 1/4.",
+          "regime": "Rescaled nonnegative driver values in both domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0)**5",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    },
+    {
+      "base_theory_sha256": "4612350a34de65ae114ac17f92210f345be1f64859bd605c43ee8f0c2665bacf",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_attenuated_rise(k1 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared profile replaces the free exponent in dom_0 while retaining a zero baseline and a single driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same fitted curve explains the rising observations and the decline at the three extended-driver query points within their historical tolerances.",
+          "regime": "Both historical batches, including n_p from 2.16 to 2.23"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    },
+    {
+      "base_theory_sha256": "4612350a34de65ae114ac17f92210f345be1f64859bd605c43ee8f0c2665bacf",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_attenuated_rise(k1 * q_n)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared profile accounts for dom_1 with its own input scale, amplitude, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has one smooth maximum at q_n = 1 / (4 * k1), then declines toward c0.",
+          "regime": "q_n through and beyond the observed turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "207fd93874d2d7b69cd84c3fc76da6067943c16ff1de3d7ebd0317b4a8473b65",
+  "started_at_utc": "2026-12-02T01:03:48.166602+00:00",
+  "ended_at_utc": "2026-12-02T01:04:59.111163+00:00"
+}

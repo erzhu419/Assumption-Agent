@@ -1,0 +1,266 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "0c1f378c7cf44009b368528d27f57869",
+  "run_id": "cb0b2eb5cb123d6a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "052a59bbec4c440831571921fbcd66ac17182b66298a49c16ad5ec8f1f53a8e3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cb0b2eb5cb123d6a_c0005_d1u1isk5",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0c1f378c7cf44009b368528d27f57869",
+      "attempt_uuid": "5e6d86421a8d48c792e4fc12ccb33040",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_06",
+      "base_theory_sha256": "052a59bbec4c440831571921fbcd66ac17182b66298a49c16ad5ec8f1f53a8e3",
+      "request_sha256": "bb190b3151c737183595b6a21d900336f2e05c61f815dee6268705ddb3e5798f",
+      "known_usage": {
+        "input_tokens": 18412,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5734,
+        "scope1_v2_cost_units": 33860.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 33860.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "a2249f52b7bb45a2c24aefe5c128f3f4eb4bb07cbb348b3ce63e533a46f7ce65",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fa34dae7a380e7f380abc834a3564ac07ef50cef60ead209433d12d0c25ccd1c",
+  "mode": "live",
+  "prompt_tokens": 18412,
+  "uncached_prompt_tokens": 10092,
+  "cached_tokens": 8320,
+  "completion_tokens": 5734,
+  "total_tokens": 24146,
+  "proxy_v1_u_025c_1o": 17906,
+  "proxy_v2_u_010c_4o": 33860,
+  "scope1_v2_cost_units": 33860.0,
+  "wall_ms": 129536.83,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The historical dom_0 batches show a concave rise, while the extended range shows a broad maximum followed by a nearly linear decline. A monotone affine rescaling of c_01 cannot reproduce that reversal, but a saturating rise with a linear loss can do so without a regime boundary. The smallest historical values are consistent with a zero intercept. The atomic alternative keeps c_01 unchanged for its validated callers and tests whether the two unresolved domains share a saturating baseline plus a saturating gain on a second feature.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "052a59bbec4c440831571921fbcd66ac17182b66298a49c16ad5ec8f1f53a8e3",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_20"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * f_0)) + B * f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          null,
+          0.0
+        ],
+        "k": [
+          0.2,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise opposed by a linear loss explains both the early increase and the broad maximum in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with a positive initial slope, consistent with the smallest historical observations.",
+          "regime": "f_0 approaching zero"
+        },
+        {
+          "expected_behavior": "The response peaks near f_0 = 3, then declines with a slope that approaches the fitted loss coefficient.",
+          "regime": "f_0 from 2.7 to 6"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "052a59bbec4c440831571921fbcd66ac17182b66298a49c16ad5ec8f1f53a8e3",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_20"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(s * f_0) + B * f_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          null,
+          0.0
+        ],
+        "s": [
+          0.15,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established c_01 operator still describes the rising component; a dom_0-specific loss produces the turnover without changing the operator for other callers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The concept term dominates at small f_0, and the linear loss dominates the slope once the concept term saturates.",
+          "regime": "Historical and extended f_0 ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_saturation_across_domains"
+    },
+    {
+      "base_theory_sha256": "052a59bbec4c440831571921fbcd66ac17182b66298a49c16ad5ec8f1f53a8e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * c_01(s * q_m) + B * q_n * c_01(t * q_m)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "t"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.15,
+          4.0
+        ],
+        "t": [
+          0.15,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, q_m drives both a baseline response and a gain on q_n; both components reuse c_01 at independently fitted input scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed q_m, the response is affine in q_n. Its q_n slope vanishes as q_m approaches zero and increases toward a plateau.",
+          "regime": "Vary q_n at low and high q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_saturation_across_domains"
+    },
+    {
+      "base_theory_sha256": "052a59bbec4c440831571921fbcd66ac17182b66298a49c16ad5ec8f1f53a8e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + A * c_01(s * k_b) + B * k_c * c_01(t * k_b)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "t"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.15,
+          4.0
+        ],
+        "t": [
+          0.15,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, k_b drives a saturating baseline and a saturating gain on k_c, with no separate k_a term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope in k_c is stronger at high k_b than near zero. Varying k_a at fixed k_b and k_c does not change the prediction.",
+          "regime": "Independent variation of k_a and k_c at low and high k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_saturation_across_domains"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bb190b3151c737183595b6a21d900336f2e05c61f815dee6268705ddb3e5798f",
+  "started_at_utc": "2026-12-02T00:08:15.851787+00:00",
+  "ended_at_utc": "2026-12-02T00:10:18.640358+00:00"
+}

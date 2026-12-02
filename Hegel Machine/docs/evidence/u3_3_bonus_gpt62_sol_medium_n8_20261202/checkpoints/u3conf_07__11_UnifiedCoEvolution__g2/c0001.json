@@ -1,0 +1,239 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "73fb5d3da84446f3bc5d772a38537666",
+  "run_id": "a035b0d9d45ec279",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a035b0d9d45ec279_c0001_feagyp4d",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "73fb5d3da84446f3bc5d772a38537666",
+      "attempt_uuid": "543dc77a30d54f87bafc10612dc36abd",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_04",
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "request_sha256": "2475eac66bc55315a833167c8b0f40b1ac38e0a5c71278f424e3c509b584da5f",
+      "known_usage": {
+        "input_tokens": 15886,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4939,
+        "scope1_v2_cost_units": 28154.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28154.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3634db7ceaa6e19fad502e7621bbe8af19a24cde072631462440c57f58ea6bc2",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1bea3269628650629e47a6c75d1c206f53aa8f084008924aa0eac94c7ace1f81",
+  "mode": "live",
+  "prompt_tokens": 15886,
+  "uncached_prompt_tokens": 7566,
+  "cached_tokens": 8320,
+  "completion_tokens": 4939,
+  "total_tokens": 20825,
+  "proxy_v1_u_025c_1o": 14585,
+  "proxy_v2_u_010c_4o": 28154,
+  "scope1_v2_cost_units": 28154.0,
+  "wall_ms": 109224.55,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 rows show substantial changes with s_1 even at nearly equal s_0, so neither single-driver donor is directly compatible. A gain modulated by s_1 reuses the established c_01 shape and predicts that this modulation vanishes near zero driver. The atomic alternative also tests whether domain-specific input and output scaling explain the unresolved histories: dom_2 shows both the rise and the high-driver decline, while dom_3 is consistent with a sign-reversed response approaching its minimum. Neither candidate revises c_01 or its two validated callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * s_1) * c_01(k1 * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.3,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, s_0 drives the established c_01 response, while s_1 changes its gain rather than adding an independent response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in s_1 at fixed s_0, with a slope that rises across the observed s_0 range.",
+          "regime": "Vary s_1 at fixed positive s_0 within the sampled range."
+        },
+        {
+          "expected_behavior": "Responses at different s_1 values converge to the same baseline.",
+          "regime": "Approach s_0 = 0 at several fixed s_1 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * s_1) * c_01(k1 * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.3,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 in dom_4 with a domain-owned driver scale, a gain modulated by s_1, and a baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same scaled c_01 curve accounts for both the response above baseline at s_1 = 0 and the sensitivity to s_1.",
+          "regime": "Measure responses at multiple s_1 values for each of several fixed s_0 values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response_debt"
+    },
+    {
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.3,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, one scaled and offset c_01 response in n_p explains both the original batch and the low- and high-driver query points.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from a negative baseline, peaks, and is on its declining limb at the high-n_p query points.",
+          "regime": "Sweep n_p from near zero through the high-driver query range."
+        },
+        {
+          "expected_behavior": "There is no systematic response to n_q at fixed n_p.",
+          "regime": "Vary n_q at fixed n_p."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response_debt"
+    },
+    {
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.3,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_3, a negative output gain and a driver scale map c_01 onto the observed decreasing response and its flattening at high q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero.",
+          "regime": "Approach q_n = 0 from above."
+        },
+        {
+          "expected_behavior": "The decline flattens into a minimum and then reverses if the driver is extended far enough.",
+          "regime": "Extend q_n past its currently sampled upper range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_response_debt"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2475eac66bc55315a833167c8b0f40b1ac38e0a5c71278f424e3c509b584da5f",
+  "started_at_utc": "2026-12-01T23:50:23.129500+00:00",
+  "ended_at_utc": "2026-12-01T23:52:05.882378+00:00"
+}

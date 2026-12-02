@@ -1,0 +1,185 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "22adae6d04634d5eae3c70caf049c006",
+  "run_id": "0d7459250662b480",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "b636d30500390a9be687bdfe8ada802986bc442520669aeb158521ce6b6d636f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0d7459250662b480_c0004_jztaadpj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "22adae6d04634d5eae3c70caf049c006",
+      "attempt_uuid": "0f13b4851cf14d11831bbbe3be2d8e08",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_01",
+      "base_theory_sha256": "b636d30500390a9be687bdfe8ada802986bc442520669aeb158521ce6b6d636f",
+      "request_sha256": "fc942b0d593646bae681041f55ebe150097d6be53e6e0c83f397da8cd328256f",
+      "known_usage": {
+        "input_tokens": 12618,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2853,
+        "scope1_v2_cost_units": 16542.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16542.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "650dbf16705fd20725907dc4bb8cb68ab1de04d6e144067b5e675fe364f32b3d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3f510137adf26a416695c53b3885afb6f81355a09dc727fd0602b2b044f2e846",
+  "mode": "live",
+  "prompt_tokens": 12618,
+  "uncached_prompt_tokens": 4298,
+  "cached_tokens": 8320,
+  "completion_tokens": 2853,
+  "total_tokens": 15471,
+  "proxy_v1_u_025c_1o": 9231,
+  "proxy_v2_u_010c_4o": 16542,
+  "scope1_v2_cost_units": 16542.0,
+  "wall_ms": 65716.66,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises smoothly with p_1 and flattens at the high-p_1 query points, making the dom_0 saturation law a plausible donor. However, the negative response at p_1 = 0.02 challenges a direct transfer of its zero-baseline form. The shifted exponential tests whether a baseline adjustment and a constant fractional approach rate suffice across all dom_1 batches. The quadratic exponent adds curvature only as a competing hypothesis, while leaving the validated dom_0 explanation intact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b636d30500390a9be687bdfe8ada802986bc442520669aeb158521ce6b6d636f",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing dom_0 saturation law transfers to dom_1 with p_1 as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The donor predicts the dom_1 values within tolerance at both the near-zero and high-p_1 query points. A systematic baseline error would reject the transfer.",
+          "regime": "Historical dom_1 query, spanning p_1 from 0.02 to about 2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b636d30500390a9be687bdfe8ada802986bc442520669aeb158521ce6b6d636f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * p_1))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential approach to a plateau can explain dom_1 if the baseline is allowed to be negative.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline smoothly as p_1 tends to zero and rises through zero at small positive p_1.",
+          "regime": "Near-zero p_1"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau. Equal increments in p_1 reduce the remaining gap by the same fraction.",
+          "regime": "Upper observed p_1 range and beyond"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b636d30500390a9be687bdfe8ada802986bc442520669aeb158521ce6b6d636f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * p_1 - k2 * p_1**2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shifted saturation law may need a driver-dependent fractional approach rate, as in the dom_0 law, without requiring identical fitted rates across domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One smooth curve accounts for both the negative near-zero query response and the high-p_1 query responses near the plateau.",
+          "regime": "Historical dom_1 query spanning both ends of the driver range"
+        },
+        {
+          "expected_behavior": "If the quadratic rate term is needed, equal increments in p_1 remove a larger fraction of the remaining plateau gap at larger p_1. If that effect is absent, the constant-rate law should suffice.",
+          "regime": "Matched p_1 increments at different starting values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fc942b0d593646bae681041f55ebe150097d6be53e6e0c83f397da8cd328256f",
+  "started_at_utc": "2026-12-02T00:26:34.152121+00:00",
+  "ended_at_utc": "2026-12-02T00:27:36.464549+00:00"
+}

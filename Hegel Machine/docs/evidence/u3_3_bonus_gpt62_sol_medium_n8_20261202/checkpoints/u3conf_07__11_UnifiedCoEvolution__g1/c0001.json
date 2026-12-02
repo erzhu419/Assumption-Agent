@@ -1,0 +1,223 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "e65c08d0a66240ac8d96a9669fa04b73",
+  "run_id": "1ff0d8464b739573",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1ff0d8464b739573_c0001_fjzllu2o",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e65c08d0a66240ac8d96a9669fa04b73",
+      "attempt_uuid": "6a1f12d418464764a4ce240aa8dbfed1",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_02",
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "request_sha256": "0221a0ac8648190559470fd63fcb2755f7c0624ad3bb8825db310fe06421fa47",
+      "known_usage": {
+        "input_tokens": 13853,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1995,
+        "scope1_v2_cost_units": 14345.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14345.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "39c6c3715956068dbbcb2dda7895f28ae4b9a6035717009fa7b4a0d48d6e98ea",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "865676c6c8bac382390e28ef07b031e83ae3fef2914209e9fcf6dc712c625df8",
+  "mode": "live",
+  "prompt_tokens": 13853,
+  "uncached_prompt_tokens": 5533,
+  "cached_tokens": 8320,
+  "completion_tokens": 1995,
+  "total_tokens": 15848,
+  "proxy_v1_u_025c_1o": 9608,
+  "proxy_v2_u_010c_4o": 14345,
+  "scope1_v2_cost_units": 14345.0,
+  "wall_ms": 47592.22,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response rises and flattens smoothly with n_p, with no clear dependence on n_q. The reported direct transfer narrowly misses tolerance, so test it first, then allow an output calibration and, if needed, a driver rescaling. The low-input values support fitting a baseline rather than forcing the curve through zero, and the upper-end flattening makes peak location a useful test of the input scale. All alternatives leave the validated historical callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the validated dom_0 response transfers to dom_2 by mapping r_u to n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred response must achieve RMSE at or below 0.07 on dom_2 without breaking either historical domain's tolerance.",
+          "regime": "Observed dom_2 driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with a dom_2-specific output gain and baseline while keeping the donor's driver scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 as n_p approaches zero. Output calibration changes the peak height but not its position.",
+          "regime": "Near zero and near the donor curve's maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.3,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the validated response shape with a dom_2-specific input scale, output gain, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks at the donor's peak input divided by s, then declines toward c0. At fixed n_p, changing n_q has no effect.",
+          "regime": "Controlled measurements around and beyond the observed upper endpoint"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * n_p / (1 + k1 * n_p) ** k2 + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.02,
+          1.0
+        ],
+        "k2": [
+          1.1,
+          20.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If rescaling the donor is insufficient, test whether dom_2 needs its own curvature within the same response family.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at c0, rises to a single maximum at n_p = 1 / (k1 * (k2 - 1)), and then declines toward c0.",
+          "regime": "Measurements spanning low input, the turnover, and higher input"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0221a0ac8648190559470fd63fcb2755f7c0624ad3bb8825db310fe06421fa47",
+  "started_at_utc": "2026-12-01T23:48:58.114272+00:00",
+  "ended_at_utc": "2026-12-01T23:49:44.103910+00:00"
+}

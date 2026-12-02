@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "88906695cfa04f22ad3a1a416a16d90c",
+  "run_id": "6b702c9898be905c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6b702c9898be905c_c0002_mem8tw_7",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "88906695cfa04f22ad3a1a416a16d90c",
+      "attempt_uuid": "599c700ce8b04287a849bdf897ddfc9f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c35ae33a50e25ef413c3ba05e19f095e61e70a25b97d3687f2edf430f21b3f28",
+      "known_usage": {
+        "input_tokens": 11214,
+        "cached_input_tokens": 0,
+        "output_tokens": 2591,
+        "scope1_v2_cost_units": 21578.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21578.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9445fb756c3400e489c4bbcf8e3ebd0ef45fe3dd2bf15e9e98ef03b7c3fa266c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_00__00_Frozen__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7742a944f5a3df5589a65a0254d8d5e4f22d0ea24b0fcc71cb68cfff1d48db91",
+  "mode": "live",
+  "prompt_tokens": 11214,
+  "uncached_prompt_tokens": 11214,
+  "cached_tokens": 0,
+  "completion_tokens": 2591,
+  "total_tokens": 13805,
+  "proxy_v1_u_025c_1o": 13805,
+  "proxy_v2_u_010c_4o": 21578,
+  "scope1_v2_cost_units": 21578.0,
+  "wall_ms": 59816.11,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observational response rises smoothly with m_0 and its slope declines. The three higher-m_0 intervention points continue that trend despite large, nonmonotonic changes in m_1. A single saturating law is therefore preferable to a separate intervention branch. No measurement fixes the response at zero, so the alternatives test an independent baseline and a driver-dependent approach rate separately.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential approach to a plateau explains the diminishing gains in both batches without using m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero and is approximately linear in m_0.",
+          "regime": "m_0 near zero"
+        },
+        {
+          "expected_behavior": "The response continues to rise toward a plateau, with smaller gains for equal increments of m_0. Changing m_1 at fixed m_0 leaves the prediction unchanged.",
+          "regime": "Higher m_0 values, including interventions"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * m_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An independent baseline can reconcile the low-driver response with the same exponential approach to saturation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline, which need not be zero.",
+          "regime": "m_0 near zero"
+        },
+        {
+          "expected_behavior": "The gap to the plateau shrinks by a constant factor for equal increments of m_0.",
+          "regime": "Equal steps in m_0 across observational and interventional measurements"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-m_0 * (k1 + k2 * m_0)))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If a constant exponential rate leaves systematic residuals, the remaining gap may close faster at higher m_0 without requiring a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero, with the quadratic term contributing only at second order.",
+          "regime": "m_0 near zero"
+        },
+        {
+          "expected_behavior": "If k2 is positive, equal increments of m_0 remove a larger fraction of the remaining gap to the plateau at higher m_0.",
+          "regime": "Matched m_0 increments at moderate and high driver levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c35ae33a50e25ef413c3ba05e19f095e61e70a25b97d3687f2edf430f21b3f28",
+  "started_at_utc": "2026-12-01T23:29:35.023875+00:00",
+  "ended_at_utc": "2026-12-01T23:30:31.662359+00:00"
+}

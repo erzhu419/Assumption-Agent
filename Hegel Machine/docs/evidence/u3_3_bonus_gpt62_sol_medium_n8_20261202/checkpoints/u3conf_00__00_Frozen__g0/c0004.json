@@ -1,0 +1,253 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "9f8f56b70c9b45ec982854b222eda056",
+  "run_id": "6b702c9898be905c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "38946c8536ddad2e83fd2ce77084580735dba34a7b541d3746f53e4c5d6ba953",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6b702c9898be905c_c0004_30z17n0i",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9f8f56b70c9b45ec982854b222eda056",
+      "attempt_uuid": "4a52274fc21e42a38a5988a9d3097b40",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_01",
+      "base_theory_sha256": "38946c8536ddad2e83fd2ce77084580735dba34a7b541d3746f53e4c5d6ba953",
+      "request_sha256": "65242124dc052b797f78e8ef8a88c05748e3ffb50b4d07e4f5e15c13d1355616",
+      "known_usage": {
+        "input_tokens": 12650,
+        "cached_input_tokens": 0,
+        "output_tokens": 4131,
+        "scope1_v2_cost_units": 29174.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29174.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "217cd4446b6d6fa65df0cbd27c6ba2fcc3fd06133ec9445ecc17f9d17ffc3859",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_00__00_Frozen__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3f510137adf26a416695c53b3885afb6f81355a09dc727fd0602b2b044f2e846",
+  "mode": "live",
+  "prompt_tokens": 12650,
+  "uncached_prompt_tokens": 12650,
+  "cached_tokens": 0,
+  "completion_tokens": 4131,
+  "total_tokens": 16781,
+  "proxy_v1_u_025c_1o": 16781,
+  "proxy_v2_u_010c_4o": 29174,
+  "scope1_v2_cost_units": 29174.0,
+  "wall_ms": 92318.7,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_1 rises smoothly with p_1 and flattens at high p_1. Its negative response at p_1 = 0.02 argues against direct reuse of dom_0's zero-baseline law. Test a shifted constant-rate law first. The atomic alternative tests whether both domains can share a single driver-dependent saturation curve after calibration, without sacrificing dom_0's historical fit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "38946c8536ddad2e83fd2ce77084580735dba34a7b541d3746f53e4c5d6ba953",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * p_1))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "c0": [
+          -2.0,
+          0.0
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant-rate saturation law with a negative baseline can explain dom_1 across both the observed range and the intervention queries.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As p_1 approaches zero, the response approaches a negative baseline rather than zero.",
+          "regime": "Near-zero p_1"
+        },
+        {
+          "expected_behavior": "The response increases toward a finite plateau. At fixed p_1, changing p_0 does not change the predicted response.",
+          "regime": "High p_1 or varying p_0 at fixed p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "38946c8536ddad2e83fd2ce77084580735dba34a7b541d3746f53e4c5d6ba953",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether both domains share a saturation curve whose rate of closing the remaining gap can increase with the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After baseline, amplitude, and driver-scale adjustments, the two domains have the same normalized response curve.",
+          "regime": "Across the two calibrated domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gap_closure",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0 * (k1 + k2 * __a0))",
+        "parameter_names": [
+          "k1",
+          "k2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.05,
+            8.0
+          ],
+          "k2": [
+            0.0,
+            3.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gap_closure"
+    },
+    {
+      "base_theory_sha256": "38946c8536ddad2e83fd2ce77084580735dba34a7b541d3746f53e4c5d6ba953",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_gap_closure(m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use dom_0 as the reference driver scale for the shared curve, retaining its zero baseline and fitting its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as m_0 tends to zero, and the same fitted curve accounts for the high-m_0 intervention rows.",
+          "regime": "Low m_0 and high-m_0 interventions"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gap_closure"
+    },
+    {
+      "base_theory_sha256": "38946c8536ddad2e83fd2ce77084580735dba34a7b541d3746f53e4c5d6ba953",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_gap_closure(s * p_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "c0": [
+          -2.0,
+          0.0
+        ],
+        "s": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Apply the shared saturation curve to p_1 with a domain-specific input scale, amplitude, and negative baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The low-p_1 intervention remains below zero and both high-p_1 interventions approach the same plateau despite their different p_0 values.",
+          "regime": "Intervention rows outside the ordinary observation range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_gap_closure"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "65242124dc052b797f78e8ef8a88c05748e3ffb50b4d07e4f5e15c13d1355616",
+  "started_at_utc": "2026-12-01T23:31:29.990199+00:00",
+  "ended_at_utc": "2026-12-01T23:32:59.111777+00:00"
+}

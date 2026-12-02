@@ -1,0 +1,246 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "8bb2bc39942641da80d4ae1ba7241216",
+  "run_id": "4e47ae6b2906c731",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "e25ab0e7eff9daab9911846bbc6da2e5124c6dbd569222e0975331ca1ece0200",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4e47ae6b2906c731_c0003_dn73nq4x",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8bb2bc39942641da80d4ae1ba7241216",
+      "attempt_uuid": "fa06fbab19254441a345066c066721fd",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_01",
+      "base_theory_sha256": "e25ab0e7eff9daab9911846bbc6da2e5124c6dbd569222e0975331ca1ece0200",
+      "request_sha256": "813be425ef256007200bdd4f2bb06b4e3189c33155d9d4a73b0ab3d05a2459d6",
+      "known_usage": {
+        "input_tokens": 12277,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3415,
+        "scope1_v2_cost_units": 18449.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18449.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0f160ecee4de0b6ee4e30d01ca3c7c6ca3a61966a59a727e3a3dc45cc45ed9ee",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7298d65afcaf7532c3f5364b7b48f4ea6edc8017b04652de033ec7c75f30fc1e",
+  "mode": "live",
+  "prompt_tokens": 12277,
+  "uncached_prompt_tokens": 3957,
+  "cached_tokens": 8320,
+  "completion_tokens": 3415,
+  "total_tokens": 15692,
+  "proxy_v1_u_025c_1o": 9452,
+  "proxy_v2_u_010c_4o": 18449,
+  "scope1_v2_cost_units": 18449.0,
+  "wall_ms": 77610.88,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_1 rises smoothly with k_b as its slope decreases despite changes in k_a. Its near-zero response at a positive driver value and its larger response farther along make direct transfer of the calibrated dom_0 law a poor fit. The simplest candidate leaves the validated history untouched and fits offset saturation. The atomic alternative tests whether dom_1 is instead the rising branch of the same attenuated law that already explains the turnover in dom_0. Higher-k_b observations can distinguish a plateau from a turnover.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e25ab0e7eff9daab9911846bbc6da2e5124c6dbd569222e0975331ca1ece0200",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * k_b)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset exponential saturation can explain the observed rise in dom_1 without using k_a or changing the historical dom_0 fit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with steadily decreasing slope, with no systematic residual dependence on k_a.",
+          "regime": "Observed k_b range"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau without turning downward.",
+          "regime": "k_b beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e25ab0e7eff9daab9911846bbc6da2e5124c6dbd569222e0975331ca1ece0200",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may share a saturating rise multiplied by exponential attenuation, with a common attenuation-to-rise rate ratio after rescaling the drivers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the fitted baselines and rescaling input and output, both domains follow the same curve, including the same peak location in rescaled input units.",
+          "regime": "Matched rescaled driver values across domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-r * __a0)",
+        "parameter_names": [
+          "r"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "r": [
+            0.01,
+            1.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuated_rise"
+    },
+    {
+      "base_theory_sha256": "e25ab0e7eff9daab9911846bbc6da2e5124c6dbd569222e0975331ca1ece0200",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_attenuated_rise(s * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared operator can retain the near-zero rise and later turnover already explained in dom_0 without introducing a baseline or a p_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as p_0 tends to zero, and the response declines with p_0 over the high-driver query range.",
+          "regime": "Near-zero p_0 and historical high-p_0 queries"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuated_rise"
+    },
+    {
+      "base_theory_sha256": "e25ab0e7eff9daab9911846bbc6da2e5124c6dbd569222e0975331ca1ece0200",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_attenuated_rise(s * k_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same attenuated rise may explain dom_1 on its rising branch, with a domain-specific baseline and input and output scales.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Extending k_b far enough reveals a smooth maximum followed by a decline toward the fitted baseline, rather than a plateau above it.",
+          "regime": "k_b beyond the observed rising branch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuated_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "813be425ef256007200bdd4f2bb06b4e3189c33155d9d4a73b0ab3d05a2459d6",
+  "started_at_utc": "2026-12-02T00:17:05.065778+00:00",
+  "ended_at_utc": "2026-12-02T00:18:19.313050+00:00"
+}

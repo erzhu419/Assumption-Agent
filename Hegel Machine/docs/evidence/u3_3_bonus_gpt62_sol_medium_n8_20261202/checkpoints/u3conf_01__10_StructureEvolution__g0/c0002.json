@@ -1,0 +1,254 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "74a0dbbeb9014478b0471b4a9f8bb14b",
+  "run_id": "8396c06533a98e3c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8396c06533a98e3c_c0002_bbg5qf3w",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "74a0dbbeb9014478b0471b4a9f8bb14b",
+      "attempt_uuid": "38d0feb00dc44bbc87be516d535d271e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+      "known_usage": {
+        "input_tokens": 11212,
+        "cached_input_tokens": 0,
+        "output_tokens": 3647,
+        "scope1_v2_cost_units": 25800.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25800.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "075d6d50a679f9f25f6289f838a60aa9ae1ee6e06ab3ef9a31166ab38029b873",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "824689e51031341fefd791e629c4ca24f888a829bfb9fa5f38865d0bc8a89d4a",
+  "mode": "live",
+  "prompt_tokens": 11212,
+  "uncached_prompt_tokens": 11212,
+  "cached_tokens": 0,
+  "completion_tokens": 3647,
+  "total_tokens": 14859,
+  "proxy_v1_u_025c_1o": 14859,
+  "proxy_v2_u_010c_4o": 25800,
+  "scope1_v2_cost_units": 25800.0,
+  "wall_ms": 81735.27,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current batch rises and flattens as n_p increases, while the active-query observations at larger n_p lie on a declining branch. A single smooth turnover could explain both. The response follows n_p despite fluctuations in n_q, so the candidates omit n_q and compare distinct tail behaviors. The smallest observed n_p values are consistent with a near-zero intercept, but there is no measurement at zero to establish it.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p * exp(-k1 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A response proportional to n_p at low input, with exponential damping, is the simplest candidate for both the observed rise and the decline in the active query.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly, with no systematic dependence on n_q.",
+          "regime": "n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has one maximum at n_p = 1/k1, then declines across the active-query range.",
+          "regime": "From the upper end of the current batch through the active query"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * exp(-k1 * n_p) * (1 - exp(-k2 * n_p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          3.0
+        ],
+        "k2": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by a slower decay lets the initial curvature and the declining branch be fitted separately without introducing a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The rise is initially linear, with slope A*k2.",
+          "regime": "n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "Beyond the single maximum, the response declines and approaches an exponential tail governed by k1.",
+          "regime": "Beyond the turnover, including the active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p / (1 + k1 * n_p + k2 * n_p**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          8.0
+        ],
+        "k2": [
+          0.02,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic denominator provides a smooth turnover with a slower large-input decline than exponential damping.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks at n_p = 1/sqrt(k2) and then decreases.",
+          "regime": "Turnover and active-query range"
+        },
+        {
+          "expected_behavior": "The product n_p*y tends to a positive constant, rather than to zero as in the exponential-tail candidates.",
+          "regime": "n_p well beyond the active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * exp(-k1 * n_p) * (1 - exp(-k2 * n_p))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          3.0
+        ],
+        "k2": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset version of the saturating-rise model tests whether a common baseline improves the fit without changing the turnover mechanism.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 rather than being forced to zero.",
+          "regime": "n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The declining branch approaches the same baseline c0.",
+          "regime": "n_p well beyond the active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+  "started_at_utc": "2026-12-01T23:29:47.170948+00:00",
+  "ended_at_utc": "2026-12-01T23:31:04.140191+00:00"
+}

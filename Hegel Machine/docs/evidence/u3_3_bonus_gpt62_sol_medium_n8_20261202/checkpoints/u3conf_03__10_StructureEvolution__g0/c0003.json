@@ -1,0 +1,219 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "756804621ac7476baace5665cd6edf13",
+  "run_id": "ce92537900738852",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "b551c334c1c53b3ec424947bbf07ecba212f2efb428b1d1b0cabba74d2da8673",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ce92537900738852_c0003_mtftdsnp",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "756804621ac7476baace5665cd6edf13",
+      "attempt_uuid": "54dbe3764eb748ac90fe26373e870fb0",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_01",
+      "base_theory_sha256": "b551c334c1c53b3ec424947bbf07ecba212f2efb428b1d1b0cabba74d2da8673",
+      "request_sha256": "286bd8cce2dc9af90d4079b47142c844b09a9be773189dd3303a6f0870271356",
+      "known_usage": {
+        "input_tokens": 12223,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2106,
+        "scope1_v2_cost_units": 13159.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13159.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "ad4aa5698e927e6652e5b85d5e990db181ee865de54c62e4c26f19b4b756681a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "749b224b9d821611030919d88307ef8ce0b730565514a5fa31b28a79b951ff4e",
+  "mode": "live",
+  "prompt_tokens": 12223,
+  "uncached_prompt_tokens": 3903,
+  "cached_tokens": 8320,
+  "completion_tokens": 2106,
+  "total_tokens": 14329,
+  "proxy_v1_u_025c_1o": 8089,
+  "proxy_v2_u_010c_4o": 13159,
+  "scope1_v2_cost_units": 13159.0,
+  "wall_ms": 80174.45,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1, y rises with c_1 while y/c_1 falls. For the donor's rational law, (c_1/y) raised to the one-quarter power should be affine in c_1; the observed trend is consistent with the donor's scale but a larger amplitude. The low-driver values are consistent with a zero intercept. Try the direct donor transfer first, then test a shared turnover scale jointly against both domains, including the dom_0 intervention that distinguishes a peak and decline from monotone saturation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b551c334c1c53b3ec424947bbf07ecba212f2efb428b1d1b0cabba74d2da8673",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The donor's fourth-power rational law is compatible with dom_1 when c_1 is the driver and the response amplitude is calibrated for that domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises throughout the observed range, but y/c_1 falls as c_1 increases.",
+          "regime": "Across the observed c_1 range"
+        },
+        {
+          "expected_behavior": "Holding c_1 fixed leaves no systematic response to c_0.",
+          "regime": "Matched observations with different c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b551c334c1c53b3ec424947bbf07ecba212f2efb428b1d1b0cabba74d2da8673",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains can share one fourth-power rational shape and one turnover scale, with separate response amplitudes.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After division by their fitted amplitudes, both domains follow the same curve and peak at the same driver value, 1/(3*k1).",
+          "regime": "Overlapping driver values and measurements around the turnover"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rational_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + k1 * __a0)**4",
+        "parameter_names": [
+          "k1"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.01,
+            3.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rational_turnover"
+    },
+    {
+      "base_theory_sha256": "b551c334c1c53b3ec424947bbf07ecba212f2efb428b1d1b0cabba74d2da8673",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rational_turnover(b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established dom_0 law can use the shared operator without losing its fit to the original batch or the high-driver intervention.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains on the descending branch and falls as b_u increases.",
+          "regime": "Historical high-b_u intervention"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rational_turnover"
+    },
+    {
+      "base_theory_sha256": "b551c334c1c53b3ec424947bbf07ecba212f2efb428b1d1b0cabba74d2da8673",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rational_turnover(c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observed flattening in dom_1 is the rising side of the shared turnover, not evidence for a permanent plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with finite positive slope.",
+          "regime": "c_1 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response peaks and then declines once c_1 passes the turnover inferred jointly with dom_0.",
+          "regime": "c_1 extended beyond the observed range and through the predicted peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rational_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "286bd8cce2dc9af90d4079b47142c844b09a9be773189dd3303a6f0870271356",
+  "started_at_utc": "2026-12-02T00:41:35.811173+00:00",
+  "ended_at_utc": "2026-12-02T00:42:52.524202+00:00"
+}

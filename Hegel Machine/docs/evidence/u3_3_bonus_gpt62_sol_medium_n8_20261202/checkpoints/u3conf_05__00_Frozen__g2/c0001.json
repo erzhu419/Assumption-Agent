@@ -1,0 +1,246 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "19ea9a295a9046079583289b3b2cc170",
+  "run_id": "cf4578fb3eaf7a70",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cf4578fb3eaf7a70_c0001_i9nrt_at",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "19ea9a295a9046079583289b3b2cc170",
+      "attempt_uuid": "dbb161413f0247f3bf47ed851779549c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "a4a06f9d4dc456f03a58c9eb7a57fd03797c4834fa5bf901ebbcc546612c40a8",
+      "known_usage": {
+        "input_tokens": 14741,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7306,
+        "scope1_v2_cost_units": 36477.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 36477.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0a52ac176c75966ec21beb7880f0eceddd85949b4d8beb51104b3f72884a5d26",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_05__00_Frozen__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a184c8d8584b7c7ce4371ab7d66b097bed1fea2beff0fd75b4879f9085dd734",
+  "mode": "live",
+  "prompt_tokens": 14741,
+  "uncached_prompt_tokens": 6421,
+  "cached_tokens": 8320,
+  "completion_tokens": 7306,
+  "total_tokens": 22047,
+  "proxy_v1_u_025c_1o": 15807,
+  "proxy_v2_u_010c_4o": 36477,
+  "scope1_v2_cost_units": 36477.0,
+  "wall_ms": 163130.01,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, the effect of u_y grows with u_x and then levels off, favoring a smooth interaction over a regime split. The low-u_x rows motivate retaining an offset. The second candidate tests a common saturation family in dom_4, dom_0, and dom_2 without assuming shared numerical parameters. It includes the high-p_0 active-query batch as a plateau test. Dom_1 and dom_3 remain unresolved by this portfolio.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * u_y) * tanh(k1 * u_x)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, the baseline response and the sensitivity to u_y grow with u_x and approach saturation on the same scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a common offset across u_y values.",
+          "regime": "u_x approaches zero"
+        },
+        {
+          "expected_behavior": "The response remains affine in u_y with negative slope, while increasing u_x has progressively less effect.",
+          "regime": "u_x at and above the upper end of the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * u_y) * (1 - exp(-k1 * u_x - k2 * u_x**2))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating exponential with a quadratic correction in u_x can account for both the baseline response and the changing sensitivity to u_y.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "For equal increments in u_y, the response difference is proportional to the same saturation factor that controls the baseline.",
+          "regime": "Matched u_x values spanning the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "quadratic_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0 - k2 * p_0**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The observational and active-query batches in dom_0 sample the rising and saturated portions of one response to p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response stays near the plateau inferred from the observational batch despite variation in p_1.",
+          "regime": "Active-query values of p_0 between 2.19 and 2.27"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "quadratic_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * g_a - k2 * g_a**2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_2, the same saturation family can describe the decreasing response with a domain-specific offset and amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative plateau without a systematic dependence on g_b.",
+          "regime": "g_a near or above the largest observed values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "quadratic_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a4a06f9d4dc456f03a58c9eb7a57fd03797c4834fa5bf901ebbcc546612c40a8",
+  "started_at_utc": "2026-12-02T01:24:53.426754+00:00",
+  "ended_at_utc": "2026-12-02T01:27:27.624323+00:00"
+}

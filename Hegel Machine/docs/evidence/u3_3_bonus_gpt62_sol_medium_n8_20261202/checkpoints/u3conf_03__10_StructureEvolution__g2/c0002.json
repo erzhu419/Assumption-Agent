@@ -1,0 +1,156 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "f46cb8550aa74206af64ffb530773b69",
+  "run_id": "2bf064e3cf612d1b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "34575a705948642cdd5bece34912cef9a99c4338e0572879054ef3b328eedd68",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2bf064e3cf612d1b_c0002_e4amz0i8",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f46cb8550aa74206af64ffb530773b69",
+      "attempt_uuid": "3ba67cf29d5d4d5ab7b979d0516ab5e5",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_04",
+      "base_theory_sha256": "34575a705948642cdd5bece34912cef9a99c4338e0572879054ef3b328eedd68",
+      "request_sha256": "438b6f7232cb7ef300301da372ab5ca6bada60322b48a0d0f330b93991322f72",
+      "known_usage": {
+        "input_tokens": 16652,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3006,
+        "scope1_v2_cost_units": 21188.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21188.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c6976ed41b5e7ca351b85dc02f52f0287622a38aa0d9688bc1744c3696ccf854",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "99d0ed921329b405824dba3484807cd9bc8cedc1fdc93250a2b6bfa2712d8897",
+  "mode": "live",
+  "prompt_tokens": 16652,
+  "uncached_prompt_tokens": 8332,
+  "cached_tokens": 8320,
+  "completion_tokens": 3006,
+  "total_tokens": 19658,
+  "proxy_v1_u_025c_1o": 13418,
+  "proxy_v2_u_010c_4o": 21188,
+  "scope1_v2_cost_units": 21188.0,
+  "wall_ms": 75995.99,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, rows with nearly equal r_u show substantial response differences that track r_w, including in the higher-r_u intervention batch. A univariate donor cannot account for that contrast, but the established c_01 kernel can be reused with an r_w-dependent gain. The smallest-r_u rows favor retaining a constant baseline. Both candidates use one smooth law across both batches and leave the four validated callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "34575a705948642cdd5bece34912cef9a99c4338e0572879054ef3b328eedd68",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "D + (A + B * r_w) * c_01(s * r_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 as the response to r_u, with a gain that varies affinely with r_w and a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed r_u, equal increments in r_w produce equal increments in the response. The slope in r_w follows the same scaled kernel as the response above baseline at r_w = 0.",
+          "regime": "Vary r_w at fixed r_u"
+        },
+        {
+          "expected_behavior": "At fixed r_w, the response rises to a single peak and then falls toward the baseline. The peak occurs at the same r_u for all tested r_w values.",
+          "regime": "Sweep r_u through and beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "34575a705948642cdd5bece34912cef9a99c4338e0572879054ef3b328eedd68",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "D + (A + B * r_w) * r_u / (1 + k * r_u) ** 4",
+      "linear_parameters": [
+        "A",
+        "B",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.025,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fit the same fourth-power rational response directly in dom_4 as a fallback that leaves the active concept and its existing callers unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different r_w converge to a common baseline as r_u approaches zero; their separation vanishes proportionally to r_u.",
+          "regime": "Near-zero r_u"
+        },
+        {
+          "expected_behavior": "A single set of parameters predicts the higher-r_u intervention rows without a separate intercept or gain for that batch.",
+          "regime": "Historical active query with r_w interventions"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "438b6f7232cb7ef300301da372ab5ca6bada60322b48a0d0f330b93991322f72",
+  "started_at_utc": "2026-12-02T00:45:39.724518+00:00",
+  "ended_at_utc": "2026-12-02T00:46:52.299016+00:00"
+}

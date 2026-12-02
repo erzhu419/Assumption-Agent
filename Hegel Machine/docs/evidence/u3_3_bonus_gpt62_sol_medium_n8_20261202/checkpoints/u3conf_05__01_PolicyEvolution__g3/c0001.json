@@ -1,0 +1,276 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "03635b28457643e08a2e6a16b6a78b54",
+  "run_id": "49cebfea10e975bc",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_49cebfea10e975bc_c0001_e7s4yu48",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "03635b28457643e08a2e6a16b6a78b54",
+      "attempt_uuid": "da0fed88f52b420089b35b49053bb277",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "943e53f8417a26ef42d6db0c34db22f4cc60303c1164753c5e16bfe308400100",
+      "known_usage": {
+        "input_tokens": 17574,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4963,
+        "scope1_v2_cost_units": 29938.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29938.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6096cc08d0beeece5eba3378f65f1291861eb371bed99be9758162f9df8b318b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4caf4e18d05527dd34a927a80dd7c005864cbcdc32887f7836dfdd5d1f7396db",
+  "mode": "live",
+  "prompt_tokens": 17574,
+  "uncached_prompt_tokens": 9254,
+  "cached_tokens": 8320,
+  "completion_tokens": 4963,
+  "total_tokens": 22537,
+  "proxy_v1_u_025c_1o": 16297,
+  "proxy_v2_u_010c_4o": 29938,
+  "scope1_v2_cost_units": 29938.0,
+  "wall_ms": 110414.97,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The simplest current-domain candidate combines a saturating rise in b_u with exponential attenuation by both features. The atomic alternative tests whether that shape shares an operator with dom_0, whose extended p_0 range rules out a simple plateau: the response rises, peaks, and then falls across the historical batches. The shared candidate fits one smooth dom_0 law to all four batches and tests a free baseline in dom_6, where no row reaches b_u = 0. The narrower, mostly monotone histories in dom_1 through dom_3 do not establish a turnover, and transfer to dom_4 and dom_5 is not assumed. Those domains remain unresolved by this portfolio.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k * b_u)) * exp(-h * b_u - j * b_v)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h",
+        "j"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.05,
+          10.0
+        ],
+        "h": [
+          0.001,
+          3.0
+        ],
+        "j": [
+          0.001,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, b_u drives a response that rises from zero and then declines, while b_v attenuates it.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed b_v, the response starts at zero, rises to a single maximum, and then decays.",
+          "regime": "Sweep b_u from zero through and beyond the observed range."
+        },
+        {
+          "expected_behavior": "The response decreases as b_v increases.",
+          "regime": "Sweep b_v at fixed positive b_u."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single operator separates saturating activation from exponential attenuation, without requiring their input scales to match across domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response rises toward a plateau when activation alone increases and decreases exponentially when attenuation alone increases.",
+          "regime": "Vary either nonnegative input role while holding the other fixed."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_damped_activation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation_attenuation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_damped_activation(k * p_0, h * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.05,
+          8.0
+        ],
+        "h": [
+          0.001,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, p_0 supplies both activation and attenuation, so the early rise and late decline are two parts of one smooth law. The law does not require p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same parameters account for the near-linear rise at small p_0, the intermediate maximum, and the decline in the extended range.",
+          "regime": "Compare all four historical dom_0 batches, including the active queries."
+        },
+        {
+          "expected_behavior": "Changing p_1 has no systematic effect at fixed p_0.",
+          "regime": "Vary p_1 independently of p_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation_attenuation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_damped_activation(k * b_u, h * b_u + j * b_v)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h",
+        "j"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.05,
+          10.0
+        ],
+        "h": [
+          0.001,
+          3.0
+        ],
+        "j": [
+          0.001,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, b_u drives activation and both features contribute to attenuation. An offset allows for a nonzero baseline that the six observed rows do not establish.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses measured at different b_v converge to the same fitted baseline.",
+          "regime": "Take b_u toward zero at several fixed b_v values."
+        },
+        {
+          "expected_behavior": "The response above baseline decreases exponentially with b_v, with the same decay rate at each b_u.",
+          "regime": "Sweep b_v at several fixed positive b_u values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation_attenuation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "943e53f8417a26ef42d6db0c34db22f4cc60303c1164753c5e16bfe308400100",
+  "started_at_utc": "2026-12-02T00:30:47.043002+00:00",
+  "ended_at_utc": "2026-12-02T00:32:32.342757+00:00"
+}

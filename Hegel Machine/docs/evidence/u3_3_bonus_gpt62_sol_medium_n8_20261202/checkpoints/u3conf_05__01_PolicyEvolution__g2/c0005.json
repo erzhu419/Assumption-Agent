@@ -1,0 +1,167 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "e018be8e2e3f484194149c93c612c84d",
+  "run_id": "3879dbade2546e86",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "f6322be7fc729ef1c328f11aae29e51244c4fc01075a4701ae7aaf5d6b24cf75",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3879dbade2546e86_c0005_9_18koxt",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e018be8e2e3f484194149c93c612c84d",
+      "attempt_uuid": "8843e389119346ab9556951ccf584a1a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_06",
+      "base_theory_sha256": "f6322be7fc729ef1c328f11aae29e51244c4fc01075a4701ae7aaf5d6b24cf75",
+      "request_sha256": "4fd6a9696ac6674275d4611aaf918c0bf18d2e00470f09d535776fb72476b7b9",
+      "known_usage": {
+        "input_tokens": 16930,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2083,
+        "scope1_v2_cost_units": 17774.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17774.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "77a6e26d3b23bffc174c21b4ceb84845a36ad58759be48d516a867b0ab07df91",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "59f58c97e5bec5b51e9f4f43d3637af5dfa6757d52d34aece789f8595f4f5cdd",
+  "mode": "live",
+  "prompt_tokens": 16930,
+  "uncached_prompt_tokens": 8610,
+  "cached_tokens": 8320,
+  "completion_tokens": 2083,
+  "total_tokens": 19013,
+  "proxy_v1_u_025c_1o": 12773,
+  "proxy_v2_u_010c_4o": 17774,
+  "scope1_v2_cost_units": 17774.0,
+  "wall_ms": 49222.98,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 history spans a near-linear rise, a turnover, and a falling tail that extends to the high-p_0 query point. The tail is roughly log-linear, and the low-p_0 query points support a near-zero intercept. A single rise\u2013decay law accounts for all three regimes without a p_1 term. The dom_4 donor is monotone in its driver at fixed modulation and cannot reproduce the dom_0 turnover, so it should not be unified with dom_0.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f6322be7fc729ef1c328f11aae29e51244c4fc01075a4701ae7aaf5d6b24cf75",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) * exp(-k2 * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, an exponential rise multiplied by an exponential decay explains the early increase, the turnover, and the extended falling tail using p_0 alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero and rises approximately linearly.",
+          "regime": "p_0 near zero"
+        },
+        {
+          "expected_behavior": "The response has one smooth maximum and then decays toward zero; the log-response approaches a straight line on the far tail.",
+          "regime": "p_0 beyond the turnover"
+        },
+        {
+          "expected_behavior": "Changing p_1 alone does not shift the mean response.",
+          "regime": "p_1 varied at fixed p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f6322be7fc729ef1c328f11aae29e51244c4fc01075a4701ae7aaf5d6b24cf75",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * p_0)) * exp(-k2 * p_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant baseline is the minimal extension if a zero baseline leaves systematic residuals across the dom_0 history.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The near-zero intercept and the far-tail asymptote are the same fitted baseline.",
+          "regime": "p_0 approaching zero and p_0 well beyond the observed tail"
+        },
+        {
+          "expected_behavior": "Subtracting the fitted baseline leaves a single peak followed by exponential decay.",
+          "regime": "p_0 spanning the rise and fall"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4fd6a9696ac6674275d4611aaf918c0bf18d2e00470f09d535776fb72476b7b9",
+  "started_at_utc": "2026-12-02T00:30:00.459580+00:00",
+  "ended_at_utc": "2026-12-02T00:30:46.157903+00:00"
+}

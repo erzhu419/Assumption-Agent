@@ -1,0 +1,249 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "acf7157bd9d24ec2ba37882df78a9c73",
+  "run_id": "36fe53c60dc04c4e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "6079eaed7a50ce38c3c1abf19417d358564280bf78ec11af5e9cc25e764c0309",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_36fe53c60dc04c4e_c0001_7xegnc0n",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "acf7157bd9d24ec2ba37882df78a9c73",
+      "attempt_uuid": "df2e72e6f810452bb15accd71fd7ad4e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_07",
+      "base_theory_sha256": "6079eaed7a50ce38c3c1abf19417d358564280bf78ec11af5e9cc25e764c0309",
+      "request_sha256": "090115a4cebb6ed8f1d377f47f95d1a8882f6a6803f18178fb638622f53ebaaf",
+      "known_usage": {
+        "input_tokens": 20427,
+        "cached_input_tokens": 0,
+        "output_tokens": 4621,
+        "scope1_v2_cost_units": 38911.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 38911.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "90a852d9bec791cb7df39a02eae5292e3b0d8f8e16dce16686a82a11acabedd0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "95f69191df425b12878357d5edf95764925b8743b8e65d19359cf0b0cce39385",
+  "mode": "live",
+  "prompt_tokens": 20427,
+  "uncached_prompt_tokens": 20427,
+  "cached_tokens": 0,
+  "completion_tokens": 4621,
+  "total_tokens": 25048,
+  "proxy_v1_u_025c_1o": 25048,
+  "proxy_v2_u_010c_4o": 38911,
+  "scope1_v2_cost_units": 38911.0,
+  "wall_ms": 105062.12,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In the six dom_6 rows, f_0 is consistent with a saturating negative response, while variation in f_1 is consistent with suppression of its magnitude. The validated dom_5 mechanism is a plausible transfer, but the current rows vary both inputs together and do not establish an affine gain. The alternatives reuse c_01 without changing historical callers and test whether a nonzero baseline or nonlinear suppression is needed. Measurements near f_0 = 0 would identify the baseline; a sweep of f_1 at fixed positive f_0 would distinguish affine, reciprocal, and exponential gains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6079eaed7a50ce38c3c1abf19417d358564280bf78ec11af5e9cc25e764c0309",
+      "operation": "Unify",
+      "target_node_ids": [
+        "gen_c2_dom_5_29"
+      ],
+      "domain": "dom_6",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the validated two-input mechanism in dom_5 transfers to dom_6 with a reversed output sign and a secondary input that suppresses rather than amplifies the response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive f_0, the magnitude of the negative response decreases affinely with f_1 over the observed range.",
+          "regime": "Matched f_0 with varying f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6079eaed7a50ce38c3c1abf19417d358564280bf78ec11af5e9cc25e764c0309",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * f_0) / (1 + k * f_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ],
+        "k": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the established saturating response with a reciprocal gain in f_1 and no baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for every fixed f_1.",
+          "regime": "f_0 approaches zero"
+        },
+        {
+          "expected_behavior": "At fixed positive f_0, the response magnitude decreases toward zero as f_1 increases.",
+          "regime": "Large nonnegative f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6079eaed7a50ce38c3c1abf19417d358564280bf78ec11af5e9cc25e764c0309",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "C + A * c_01(s * f_0) / (1 + k * f_1)",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ],
+        "k": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a constant baseline in addition to the reciprocally suppressed saturation. This tests whether the smallest-f_0 response contains a component independent of both inputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same fitted baseline for all f_1.",
+          "regime": "f_0 approaches zero"
+        },
+        {
+          "expected_behavior": "At fixed positive f_0, the reciprocal of the response magnitude measured relative to the baseline is affine in f_1.",
+          "regime": "Matched f_0 with varying f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6079eaed7a50ce38c3c1abf19417d358564280bf78ec11af5e9cc25e764c0309",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "C + A * c_01(s * f_0) * exp(-k * f_1)",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ],
+        "k": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test exponential rather than reciprocal suppression of the same saturating response, retaining a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in f_1 reduce the magnitude of the response relative to the baseline by the same fraction.",
+          "regime": "Matched positive f_0 with varying f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "090115a4cebb6ed8f1d377f47f95d1a8882f6a6803f18178fb638622f53ebaaf",
+  "started_at_utc": "2026-12-02T00:16:57.180044+00:00",
+  "ended_at_utc": "2026-12-02T00:18:35.476373+00:00"
+}

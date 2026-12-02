@@ -1,0 +1,255 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "9e05f5cc1dc34a1682bfb5f8a1d3d52e",
+  "run_id": "842336481546a767",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "a50872a2cf20a1e03171793c57da11b6cec0d78ba22a5af6ef05ae4cdf8f7a47",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_842336481546a767_c0003_3ad3m2mc",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9e05f5cc1dc34a1682bfb5f8a1d3d52e",
+      "attempt_uuid": "9545604abf0749d5b94a61149060273c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_05",
+      "base_theory_sha256": "a50872a2cf20a1e03171793c57da11b6cec0d78ba22a5af6ef05ae4cdf8f7a47",
+      "request_sha256": "84d6f5f24fc433559bdabd604eb0841d02406a187e78d947f0510a5b7784868e",
+      "known_usage": {
+        "input_tokens": 16634,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4301,
+        "scope1_v2_cost_units": 26350.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26350.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d989f3552a3bae226f67252e50a29d46b312db0200c8efaf24a2d702d3a45d14",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b19d368bc213582d71b894f123e1de91626a7e330d631b8e3e1b87d835614215",
+  "mode": "live",
+  "prompt_tokens": 16634,
+  "uncached_prompt_tokens": 8314,
+  "cached_tokens": 8320,
+  "completion_tokens": 4301,
+  "total_tokens": 20935,
+  "proxy_v1_u_025c_1o": 14695,
+  "proxy_v2_u_010c_4o": 26350,
+  "scope1_v2_cost_units": 26350.0,
+  "wall_ms": 110257.19,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The validated c_01 pulse already supplies the rise and turnover seen directly in the two dom_2 batches and suggested by the flattening negative response in dom_3. In dom_4, nearby driver values yield substantially different responses as the second input varies; dom_5 shows the same pattern, with g_c accounting for reversals in response as g_b increases. A bare donor transfer would miss this amplitude dependence. This single atomic candidate reuses the pulse unchanged, adds domain-specific gain only where needed, and leaves both validated callers intact.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a50872a2cf20a1e03171793c57da11b6cec0d78ba22a5af6ef05ae4cdf8f7a47",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.3,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_3 is a sign-reversed, rescaled instance of the established pulse c_01, with no baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero, falls to a single minimum, and then recovers toward zero. Changing q_m at fixed q_n has no effect.",
+          "regime": "A sweep of nonnegative q_n at several fixed values of q_m."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse_completion"
+    },
+    {
+      "base_theory_sha256": "a50872a2cf20a1e03171793c57da11b6cec0d78ba22a5af6ef05ae4cdf8f7a47",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(k1 * n_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.3,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rescaled pulse with a constant baseline explains both the early rise and the extended-range decline in dom_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same curve continues along its declining branch toward the baseline; varying n_q at fixed n_p does not shift the curve.",
+          "regime": "Replicated measurements near and beyond the upper observed n_p range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse_completion"
+    },
+    {
+      "base_theory_sha256": "a50872a2cf20a1e03171793c57da11b6cec0d78ba22a5af6ef05ae4cdf8f7a47",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * s_1) * c_01(k1 * s_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.3,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, s_1 changes the amplitude of the pulse driven by s_0, not its baseline or peak location.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in s_1 at each fixed s_0. Its slope in s_1 follows the pulse and tends to zero as s_0 approaches zero.",
+          "regime": "Sweep s_1 at fixed low, intermediate, and high values of s_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse_completion"
+    },
+    {
+      "base_theory_sha256": "a50872a2cf20a1e03171793c57da11b6cec0d78ba22a5af6ef05ae4cdf8f7a47",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * g_c) * c_01(k1 * g_b)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.3,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_5 uses the same amplitude-modulated pulse as dom_4, with g_b as the driver and g_c as the gain modifier. The current data do not require a g_a term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Larger g_c raises the pulse without moving its peak. The curves approach the same baseline as g_b approaches zero.",
+          "regime": "Sweep g_b across the peak at several fixed g_c levels."
+        },
+        {
+          "expected_behavior": "The mean response does not change systematically with g_a.",
+          "regime": "Vary g_a while holding g_b and g_c fixed."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse_completion"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "84d6f5f24fc433559bdabd604eb0841d02406a187e78d947f0510a5b7784868e",
+  "started_at_utc": "2026-12-02T01:00:43.494926+00:00",
+  "ended_at_utc": "2026-12-02T01:02:26.685477+00:00"
+}

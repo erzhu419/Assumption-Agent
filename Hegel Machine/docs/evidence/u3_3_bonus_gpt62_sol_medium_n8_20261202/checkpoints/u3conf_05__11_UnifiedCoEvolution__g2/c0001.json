@@ -1,0 +1,263 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "98c2ecf61245452b93382f3877f205c0",
+  "run_id": "a0d16f04b1b3c120",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "553dcbc39b2494d5234cfa5678e58665ae9948d93f10f9a5bc9c5bc204305fa7",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a0d16f04b1b3c120_c0001_y0xxr61h",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "98c2ecf61245452b93382f3877f205c0",
+      "attempt_uuid": "fb10dd2046254fb7bf98c9f15d487898",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_04",
+      "base_theory_sha256": "553dcbc39b2494d5234cfa5678e58665ae9948d93f10f9a5bc9c5bc204305fa7",
+      "request_sha256": "27276f541a547993a151e1d774ac8e151c212b9749ccdf18370ba476be63978a",
+      "known_usage": {
+        "input_tokens": 15837,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5079,
+        "scope1_v2_cost_units": 28665.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28665.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fbe21fb654a5385ac7b216cefbd15c2573fc05528ea3c610129b2bec79f67b01",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a184c8d8584b7c7ce4371ab7d66b097bed1fea2beff0fd75b4879f9085dd734",
+  "mode": "live",
+  "prompt_tokens": 15837,
+  "uncached_prompt_tokens": 7517,
+  "cached_tokens": 8320,
+  "completion_tokens": 5079,
+  "total_tokens": 20916,
+  "proxy_v1_u_025c_1o": 14676,
+  "proxy_v2_u_010c_4o": 28665,
+  "scope1_v2_cost_units": 28665.0,
+  "wall_ms": 112727.17,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The one-input donors are incompatible with dom_4: nearby u_x rows show large response differences associated with u_y, and the effect of u_y grows across the u_x range. The atomic candidate tests a shared saturation operator while allowing each domain its own rates, amplitudes, and other terms. It addresses both unresolved historical batches without modifying dom_0 or dom_1 or treating their candidate link as validated.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "553dcbc39b2494d5234cfa5678e58665ae9948d93f10f9a5bc9c5bc204305fa7",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A normalized saturating exponential can be reused across the three unexplained domains without changing the two validated fits.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized response is zero at the origin, rises monotonically, and approaches one.",
+          "regime": "Nonnegative scaled input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_debt"
+    },
+    {
+      "base_theory_sha256": "553dcbc39b2494d5234cfa5678e58665ae9948d93f10f9a5bc9c5bc204305fa7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 - A * c_sat_rise(k1 * g_a) + B * g_a",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.2,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The decline in dom_2 is driven by g_a. A negative saturating response and a positive linear term allow the decline to flatten at the upper end.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The decline flattens as g_a increases, and varying g_b at fixed g_a does not change the predicted response.",
+          "regime": "Observed g_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_debt"
+    },
+    {
+      "base_theory_sha256": "553dcbc39b2494d5234cfa5678e58665ae9948d93f10f9a5bc9c5bc204305fa7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_sat_rise(k1 * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.2,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise in v_b is sufficient for the five available rows; they do not establish a turnover or a dependence on v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with diminishing slope and extrapolates to zero at v_b = 0.",
+          "regime": "Nonnegative v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_debt"
+    },
+    {
+      "base_theory_sha256": "553dcbc39b2494d5234cfa5678e58665ae9948d93f10f9a5bc9c5bc204305fa7",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 - A * c_sat_rise(k1 * u_x) + B * u_x - D * u_y * c_sat_rise(k2 * u_x)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "D",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "D": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.2,
+          6.0
+        ],
+        "k2": [
+          0.5,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, u_x drives both the baseline response and the strength of the negative effect of u_y. Those two components can saturate at different rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a common baseline for all fixed u_y values.",
+          "regime": "u_x approaches zero"
+        },
+        {
+          "expected_behavior": "Increasing u_y lowers the response linearly at fixed u_x. The magnitude of that slope increases with u_x and approaches a finite limit.",
+          "regime": "Matched u_x values across the observed range and above"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_debt"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "27276f541a547993a151e1d774ac8e151c212b9749ccdf18370ba476be63978a",
+  "started_at_utc": "2026-12-02T00:51:27.703301+00:00",
+  "ended_at_utc": "2026-12-02T00:53:13.376192+00:00"
+}

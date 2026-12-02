@@ -1,0 +1,237 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "78e57576b1f24a7e8e377f1adff7d17e",
+  "run_id": "44f69518f74b8a40",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "aca712ebafb4675c323b5ef777c49a05de1c1a6eea5c5b3c5829cf5d9a98f9bd",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_44f69518f74b8a40_c0003_tzhh5jyx",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "78e57576b1f24a7e8e377f1adff7d17e",
+      "attempt_uuid": "9df7c7d6d02b48daa27be57c76c1be0a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_01",
+      "base_theory_sha256": "aca712ebafb4675c323b5ef777c49a05de1c1a6eea5c5b3c5829cf5d9a98f9bd",
+      "request_sha256": "8ef702c79f0035003b7d0040177f31af0dcebbc32f7326547daa3acb5a6275ef",
+      "known_usage": {
+        "input_tokens": 12299,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2261,
+        "scope1_v2_cost_units": 13855.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13855.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2576afdb4e448115837cb84109208072785acf9a5b65f5aff3545dff76229c0c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "71c3ea59ff0f955c2d158ab0efc69310f2b8c930ce27d091c3622b8a0cfbb6b6",
+  "mode": "live",
+  "prompt_tokens": 12299,
+  "uncached_prompt_tokens": 3979,
+  "cached_tokens": 8320,
+  "completion_tokens": 2261,
+  "total_tokens": 14560,
+  "proxy_v1_u_025c_1o": 8320,
+  "proxy_v2_u_010c_4o": 13855,
+  "scope1_v2_cost_units": 13855.0,
+  "wall_ms": 55996.93,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response falls smoothly with s_1 and flattens even as s_0 changes sign. Its low-driver values are consistent with a zero baseline, so the first candidate adds only a signed amplitude and a decay rate while leaving dom_0 intact. The atomic alternative tests whether the same normalized law also explains both dom_0 batches. In particular, the high-q_m query tests whether dropping the quadratic exponent preserves the approach to the plateau.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "aca712ebafb4675c323b5ef777c49a05de1c1a6eea5c5b3c5829cf5d9a98f9bd",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * s_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-baseline exponential in s_1 explains the negative saturating response without s_0. The donor has a similar shape, but its nonnegative amplitude cannot represent this response directly.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero from below with a finite negative initial slope.",
+          "regime": "s_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response continues decreasing toward a finite negative plateau, and the remaining gap to that plateau decays exponentially.",
+          "regime": "s_1 increases beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "aca712ebafb4675c323b5ef777c49a05de1c1a6eea5c5b3c5829cf5d9a98f9bd",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may share the same normalized exponential approach to a plateau once driver scale and response amplitude are fitted separately.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After normalizing the response by its signed plateau and rescaling the driver, the two domains follow the same curve. The log of the remaining fractional gap is linear in the rescaled driver.",
+          "regime": "Positive drivers in either domain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exponential_approach",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential"
+    },
+    {
+      "base_theory_sha256": "aca712ebafb4675c323b5ef777c49a05de1c1a6eea5c5b3c5829cf5d9a98f9bd",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exponential_approach(k1 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The constant-rate law may replace the quadratic exponent in dom_0 without losing agreement with either the original batch or the high-q_m query.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One fitted amplitude and rate account for both batches within tolerance; the positive gap to the plateau shrinks by a constant factor for equal increments of q_m.",
+          "regime": "Original q_m range and the three high-q_m query points"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential"
+    },
+    {
+      "base_theory_sha256": "aca712ebafb4675c323b5ef777c49a05de1c1a6eea5c5b3c5829cf5d9a98f9bd",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exponential_approach(k1 * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative output amplitude lets dom_1 use the same normalized law as dom_0 without tying their plateaus or rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is unchanged as s_0 varies at fixed s_1, and equal increments of s_1 reduce the gap to the negative plateau by a constant factor.",
+          "regime": "s_1 is nonnegative"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8ef702c79f0035003b7d0040177f31af0dcebbc32f7326547daa3acb5a6275ef",
+  "started_at_utc": "2026-12-02T01:22:32.884830+00:00",
+  "ended_at_utc": "2026-12-02T01:23:27.146362+00:00"
+}

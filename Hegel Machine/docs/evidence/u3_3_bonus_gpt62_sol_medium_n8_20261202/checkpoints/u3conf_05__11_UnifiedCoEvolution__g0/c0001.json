@@ -1,0 +1,266 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "05e8437e5e4d45268c34ccaacd24baf3",
+  "run_id": "e9bccee52eb121ac",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e9bccee52eb121ac_c0001_a0kck7dy",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "05e8437e5e4d45268c34ccaacd24baf3",
+      "attempt_uuid": "14892ada8b41453286b8eb9f93114ef4",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c53685c5d1ec8b07738b163a3db236ff351244485f3215c786d45559254e8f7e",
+      "known_usage": {
+        "input_tokens": 10862,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2834,
+        "scope1_v2_cost_units": 14710.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14710.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "04c202c8ff38a675a0cec6e9002e5509e3f225702461b1bc5d81052b7d1447d6",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f9d13a4262c4ffcb3e6a86e3c81556a1fbb2d9f97096fc9fbcbba917fbc85bd4",
+  "mode": "live",
+  "prompt_tokens": 10862,
+  "uncached_prompt_tokens": 2542,
+  "cached_tokens": 8320,
+  "completion_tokens": 2834,
+  "total_tokens": 13696,
+  "proxy_v1_u_025c_1o": 7456,
+  "proxy_v2_u_010c_4o": 14710,
+  "scope1_v2_cost_units": 14710.0,
+  "wall_ms": 64917.92,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "This first batch shows a smooth, monotone rise with diminishing increments as p_0 increases. Rows with nearly equal p_0 and widely separated p_1 have nearly equal responses, so the candidates omit p_1. The portfolio tests a constant versus driver-dependent fractional approach to a plateau, each with and without a fitted baseline. There is no historical batch or donor node to reconcile, and the data give no reason to introduce a sharp regime boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * p_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "k": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential approach to a plateau explains the rise and flattening with p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with a finite positive slope.",
+          "regime": "p_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The gap to the plateau shrinks by a fixed factor for equal increments of p_0.",
+          "regime": "Upper driver range and beyond"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k * p_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "k": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response follows the same one-rate saturation law, but the smallest observed driver value does not establish a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0 rather than being forced to zero.",
+          "regime": "Near-zero p_0"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A with no systematic dependence on p_1 at fixed p_0.",
+          "regime": "Large p_0 with independently varied p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0 - k2 * p_0**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A driver-dependent saturation rate can account for stronger flattening at the upper end while preserving a linear onset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with initial slope A*k1.",
+          "regime": "Near-zero p_0"
+        },
+        {
+          "expected_behavior": "If k2 is positive, successive equal driver increments remove an increasing fraction of the remaining gap to A.",
+          "regime": "Successive intervals in the upper driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * p_0 - k2 * p_0**2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "k1": [
+          0.01,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic contribution to the saturation rate and an independent baseline are both allowed; near-zero measurements can distinguish the baseline from curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements closer to zero should approach c0 with initial slope A*k1.",
+          "regime": "Below the sampled p_0 range"
+        },
+        {
+          "expected_behavior": "The response should continue rising toward c0 + A without turning over.",
+          "regime": "Above the sampled p_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c53685c5d1ec8b07738b163a3db236ff351244485f3215c786d45559254e8f7e",
+  "started_at_utc": "2026-12-02T00:46:56.973337+00:00",
+  "ended_at_utc": "2026-12-02T00:47:58.345896+00:00"
+}

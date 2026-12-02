@@ -1,0 +1,249 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "4e595e0e2edb458b94e957f489fd6b21",
+  "run_id": "57d4140b95ca4dce",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "04d081a943e6861245bdde03f5a57b7f9885c6151623a91eb1ff1df41a40f45e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_57d4140b95ca4dce_c0002__yxy6nq4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4e595e0e2edb458b94e957f489fd6b21",
+      "attempt_uuid": "ab121c5e497347d1b58216ff77369346",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_05",
+      "base_theory_sha256": "04d081a943e6861245bdde03f5a57b7f9885c6151623a91eb1ff1df41a40f45e",
+      "request_sha256": "43ac4295c482c253eed785d75c4c03970e6c54f254a89c72939ce9f8fa20f52c",
+      "known_usage": {
+        "input_tokens": 15643,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6155,
+        "scope1_v2_cost_units": 32775.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32775.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7e0f8bf31f33dda80a5a8f8019fb9a7ee5248db391e3ffebd9312ab0051f360b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d3c669c78d1a507f262b5907881632bd84f77eb588536f56e741ed511ea32d0",
+  "mode": "live",
+  "prompt_tokens": 15643,
+  "uncached_prompt_tokens": 7323,
+  "cached_tokens": 8320,
+  "completion_tokens": 6155,
+  "total_tokens": 21798,
+  "proxy_v1_u_025c_1o": 15558,
+  "proxy_v2_u_010c_4o": 32775,
+  "scope1_v2_cost_units": 32775.0,
+  "wall_ms": 139388.81,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_4 is a plausible donor because increasing u_z appears to amplify a saturating response to u_y, but six rows do not establish that the donor transfers unchanged. The atomic alternative preserves the verified dom_4 node and tests a shared response shape with separate domain calibrations. In dom_0, the early rise and the lower outputs in the high-n_p active query distinguish gradual rolloff from a monotone plateau. The group tests both dom_0 batches alongside dom_5 without assuming that the remaining unresolved domains share the same law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "04d081a943e6861245bdde03f5a57b7f9885c6151623a91eb1ff1df41a40f45e",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_4 transfers to dom_5 with u_y as the saturating driver, u_z as the gain modifier, and no direct contribution from u_x.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is initially steeper at larger u_z and levels off or turns down slightly in magnitude as u_y increases.",
+          "regime": "Vary u_y at fixed u_z"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "04d081a943e6861245bdde03f5a57b7f9885c6151623a91eb1ff1df41a40f45e",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor out the common saturating response and its gradual rolloff. Each caller sets the drive, rolloff, and output gain in its own coordinates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Once the drive has saturated, the remaining variation is governed primarily by the rolloff input.",
+          "regime": "Large positive drive within the callers' observed ranges"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_soft_rolloff",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "tanh(__a0)*(1 - __a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_soft_rolloff"
+    },
+    {
+      "base_theory_sha256": "04d081a943e6861245bdde03f5a57b7f9885c6151623a91eb1ff1df41a40f45e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B*u_z)*c_soft_rolloff(k*u_y + b, d*u_y)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "b",
+        "d"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.3,
+          6.0
+        ],
+        "b": [
+          -0.4,
+          0.6
+        ],
+        "d": [
+          0.0,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "u_y",
+          "op": "<=",
+          "value": 3
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, u_y drives the response and u_z changes its gain. An offset allows a nonzero baseline, while gradual rolloff accounts for the upper-range flattening without a separate regime.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing u_z changes the response magnitude without shifting the driver's saturation scale; changing u_x alone has no effect.",
+          "regime": "Matched u_y with independently varied u_z and u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_soft_rolloff"
+    },
+    {
+      "base_theory_sha256": "04d081a943e6861245bdde03f5a57b7f9885c6151623a91eb1ff1df41a40f45e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*(c_soft_rolloff(k*n_p + b, d*n_p) - tanh(b))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "b",
+        "d"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.2,
+          5.0
+        ],
+        "b": [
+          0.0,
+          1.8
+        ],
+        "d": [
+          0.0,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 3
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, the same response shape with a zero baseline can explain both the early rise and the lower outputs in the high-n_p active query, without relying on n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero, peaks smoothly, and falls to the active-query levels on the high-n_p side of the peak.",
+          "regime": "Sweep n_p from the early observational range through the active-query range"
+        },
+        {
+          "expected_behavior": "Outputs do not change systematically with n_q.",
+          "regime": "Repeat observations at matched n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_soft_rolloff"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "43ac4295c482c253eed785d75c4c03970e6c54f254a89c72939ce9f8fa20f52c",
+  "started_at_utc": "2026-12-02T00:10:23.670462+00:00",
+  "ended_at_utc": "2026-12-02T00:12:36.332435+00:00"
+}

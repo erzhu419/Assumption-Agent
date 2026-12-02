@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a4bcaaa29570413891187f77e8a05e67",
+  "run_id": "71e9e89207716f8c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "a6167676cf0984b27877dd51424646bfd663f1e3a904b4b3aa6e33ef16b4e0d2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_71e9e89207716f8c_c0002_rwni6bni",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a4bcaaa29570413891187f77e8a05e67",
+      "attempt_uuid": "bf31d4bd4f024a02aab0bb01a61f8a88",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_03",
+      "base_theory_sha256": "a6167676cf0984b27877dd51424646bfd663f1e3a904b4b3aa6e33ef16b4e0d2",
+      "request_sha256": "46d9362de126ec60574839c5fcab9773b6914c5f56192708229822b747375c56",
+      "known_usage": {
+        "input_tokens": 13761,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2918,
+        "scope1_v2_cost_units": 17945.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17945.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "080d84b984decd9a4c58b61abb05bd12e280458fcfa8b6d418960e4bae2012fa",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "acdc640316e74bf8083b4d14d8c7cb9dd10a5c266f32dcd7359a28ecb7915ea2",
+  "mode": "live",
+  "prompt_tokens": 13761,
+  "uncached_prompt_tokens": 5441,
+  "cached_tokens": 8320,
+  "completion_tokens": 2918,
+  "total_tokens": 16679,
+  "proxy_v1_u_025c_1o": 10439,
+  "proxy_v2_u_010c_4o": 17945,
+  "scope1_v2_cost_units": 17945.0,
+  "wall_ms": 67006.24,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor quadratic is the simplest candidate for the five dom_3 rows: the reported role-permuted fit is below tolerance, but it does not address the open historical gaps. The atomic alternative tests one saturation form with domain-local coefficients on dom_0, dom_1, and dom_3, while preserving the verified dom_2 law. The quadratic term in the exponent lets the rate of approach to the plateau vary with the driver; setting that term to zero recovers ordinary exponential saturation. The near-flat dom_0 query provides the clearest test of whether this form explains both the initial rise and the extended range.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a6167676cf0984b27877dd51424646bfd663f1e3a904b4b3aa6e33ef16b4e0d2",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_2_2"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 quadratic can serve as a local approximation for dom_3 after binding its driver role to v_b and refitting the coefficients.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Over the observed range, the response rises with diminishing slope as v_b increases; varying v_a at fixed v_b does not systematically change the response.",
+          "regime": "0.12 <= v_b <= 1.15"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a6167676cf0984b27877dd51424646bfd663f1e3a904b4b3aa6e33ef16b4e0d2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * p_0 - q * p_0**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "q"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ],
+        "q": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturating response in p_0 explains the initial rise and the extended-driver query without a separate regime or a p_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as p_0 approaches zero from above.",
+          "regime": "Near-zero p_0"
+        },
+        {
+          "expected_behavior": "The response is nearly flat across the query range, with no systematic dependence on p_1.",
+          "regime": "2.19 <= p_0 <= 2.27"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_history"
+    },
+    {
+      "base_theory_sha256": "a6167676cf0984b27877dd51424646bfd663f1e3a904b4b3aa6e33ef16b4e0d2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k * k_b - q * k_b**2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "q"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ],
+        "q": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation form applies to k_b, with a domain-local offset because the response is already near zero at a positive driver value and rises steeply from there.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues below the smallest observed output as k_b approaches zero.",
+          "regime": "0 <= k_b < 0.054"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau without turning down.",
+          "regime": "k_b beyond the observed upper end"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_history"
+    },
+    {
+      "base_theory_sha256": "a6167676cf0984b27877dd51424646bfd663f1e3a904b4b3aa6e33ef16b4e0d2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * (1 - exp(-k * v_b - q * v_b**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "q"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          8.0
+        ],
+        "q": [
+          0.0,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-baseline saturating response in v_b is an alternative to the donor quadratic and predicts a plateau rather than a turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to rise toward a finite plateau rather than eventually decreasing as the donor quadratic would.",
+          "regime": "v_b beyond the observed upper end"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_history"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "46d9362de126ec60574839c5fcab9773b6914c5f56192708229822b747375c56",
+  "started_at_utc": "2026-12-02T00:19:50.347552+00:00",
+  "ended_at_utc": "2026-12-02T00:20:53.988156+00:00"
+}

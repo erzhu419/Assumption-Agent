@@ -1,0 +1,235 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "be5ad9af52134c2690d6ebb76ef70491",
+  "run_id": "1309cf75517772c3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "e430ab23e96e5d1b94495a10d3b693c66a5967c0650519d8e211a6e4a62754f4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_1309cf75517772c3_c0004_93kdaqb3",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "be5ad9af52134c2690d6ebb76ef70491",
+      "attempt_uuid": "9af95e83f97148d6ab78ae810f160543",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_06",
+      "base_theory_sha256": "e430ab23e96e5d1b94495a10d3b693c66a5967c0650519d8e211a6e4a62754f4",
+      "request_sha256": "15ca2418ce7aca36d2632633d3727617ce8488dd7e56371467f14532cb372e16",
+      "known_usage": {
+        "input_tokens": 17749,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3827,
+        "scope1_v2_cost_units": 25569.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25569.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "08d70ec09eb0ae7efcea358c25f9e172a3b33a1a42d798fe0d6d2e021c9d7f56",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_07__00_Frozen__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cea7aba89b2292167431d52b6b8568b590574c6a8800fedd17af33f0d31a8588",
+  "mode": "live",
+  "prompt_tokens": 17749,
+  "uncached_prompt_tokens": 9429,
+  "cached_tokens": 8320,
+  "completion_tokens": 3827,
+  "total_tokens": 21576,
+  "proxy_v1_u_025c_1o": 15336,
+  "proxy_v2_u_010c_4o": 25569,
+  "scope1_v2_cost_units": 25569.0,
+  "wall_ms": 85787.31,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_0 rises nearly linearly from zero, turns over, and declines more slowly than a single driver-times-exponential fitted to its early rise. Its near-zero intervention rows support omitting both an offset and r_w. The validated donor has strong second-input modulation, which these rows do not support. The standalone candidate tests a smooth pulse across the full dom_0 range; the atomic alternative tests whether dom_0 and dom_1 share a fixed normalized shape, with a negative baseline only in dom_1. Neither candidate changes the validated callers of c_01.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "e430ab23e96e5d1b94495a10d3b693c66a5967c0650519d8e211a6e4a62754f4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * r_u / (1 + k * r_u)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          1.0
+        ],
+        "p": [
+          2.0,
+          16.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth pulse in r_u explains both the early rise and the extended decline in dom_0, without an offset or an r_w term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as r_u approaches zero, even when r_w is varied.",
+          "regime": "Near-zero r_u, including the r_w intervention"
+        },
+        {
+          "expected_behavior": "The response has one maximum at r_u = 1/(k*(p-1)) and declines smoothly thereafter.",
+          "regime": "From the early observations through the extended r_u range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "e430ab23e96e5d1b94495a10d3b693c66a5967c0650519d8e211a6e4a62754f4",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a shared, fixed-shape pulse that needs only domain-specific scaling and, where supported, an output baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting each fitted baseline and rescaling the axes, dom_0 and dom_1 follow the same curve with a maximum at normalized input 0.2.",
+          "regime": "Normalized nonnegative driver values"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rational_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a0)**6",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    },
+    {
+      "base_theory_sha256": "e430ab23e96e5d1b94495a10d3b693c66a5967c0650519d8e211a6e4a62754f4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rational_pulse(k * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_0 uses the shared pulse with a zero baseline and no r_w dependence.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At matched r_u, varying r_w does not systematically change the response; both the early rise and the extended tail follow the same pulse.",
+          "regime": "All dom_0 batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    },
+    {
+      "base_theory_sha256": "e430ab23e96e5d1b94495a10d3b693c66a5967c0650519d8e211a6e4a62754f4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rational_pulse(k * w_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_1 uses the same pulse in w_q but requires an additive baseline because its near-zero query response is negative.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline as w_q approaches zero, then rises and turns over independently of w_p.",
+          "regime": "The historical sweep and the w_q intervention"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "15ca2418ce7aca36d2632633d3727617ce8488dd7e56371467f14532cb372e16",
+  "started_at_utc": "2026-12-02T00:33:26.548904+00:00",
+  "ended_at_utc": "2026-12-02T00:34:48.896243+00:00"
+}

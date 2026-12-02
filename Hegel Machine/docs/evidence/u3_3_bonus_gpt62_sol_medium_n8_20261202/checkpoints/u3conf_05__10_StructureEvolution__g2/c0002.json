@@ -1,0 +1,248 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "8857b6b2ae3647719fcaaaafe58d431c",
+  "run_id": "9c54956f9a12883b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "88e9ef3efceb2ed567b2de79dff83d107d470d6b44ee707a2b4bafbc073d1845",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9c54956f9a12883b_c0002_myaif8z_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8857b6b2ae3647719fcaaaafe58d431c",
+      "attempt_uuid": "f60b7e897b684619ac914c8f20202335",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_04",
+      "base_theory_sha256": "88e9ef3efceb2ed567b2de79dff83d107d470d6b44ee707a2b4bafbc073d1845",
+      "request_sha256": "ec26e1ae258d8beeaabd6c327675f0ff508bc22d0cac4828a61efef4344cb668",
+      "known_usage": {
+        "input_tokens": 16243,
+        "cached_input_tokens": 0,
+        "output_tokens": 5032,
+        "scope1_v2_cost_units": 36371.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 36371.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "71008efeb62d1bf8c9ab208f0310b078b72624d40f1a46a20c7b19620e21b390",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9a184c8d8584b7c7ce4371ab7d66b097bed1fea2beff0fd75b4879f9085dd734",
+  "mode": "live",
+  "prompt_tokens": 16243,
+  "uncached_prompt_tokens": 16243,
+  "cached_tokens": 0,
+  "completion_tokens": 5032,
+  "total_tokens": 21275,
+  "proxy_v1_u_025c_1o": 21275,
+  "proxy_v2_u_010c_4o": 36371,
+  "scope1_v2_cost_units": 36371.0,
+  "wall_ms": 113380.98,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "A direct one-input donor cannot account for the large response differences at nearby u_x values as u_y varies. The first candidate tests whether an affine gain in u_y is enough to transfer c_01 to dom_4 while also explaining the dom_2 turnover and the dom_3 rising branch. It leaves the validated dom_0 and dom_1 callers unchanged. The independent dom_4 candidate tests whether the curve shape itself needs to change, using both the current observations and the historical query points.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "88e9ef3efceb2ed567b2de79dff83d107d470d6b44ee707a2b4bafbc073d1845",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * u_y) * c_01(s * u_x)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established response curve c_01 governs the dependence on u_x, while u_y changes its gain. A separate baseline allows the response to remain nonzero as u_x approaches zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive u_x, the response decreases approximately linearly as u_y increases.",
+          "regime": "Matched u_x with varying u_y, including interventions"
+        },
+        {
+          "expected_behavior": "The effect of changing u_y vanishes as u_x approaches zero; the response approaches the same baseline for all finite u_y.",
+          "regime": "Near-zero u_x"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_curve_transfer"
+    },
+    {
+      "base_theory_sha256": "88e9ef3efceb2ed567b2de79dff83d107d470d6b44ee707a2b4bafbc073d1845",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(s * g_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An inverted, rescaled c_01 curve with an offset explains both the initial decrease and the recovery at large g_a without using g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a minimum and then rises toward its baseline as g_a increases.",
+          "regime": "Across and beyond the turnover"
+        },
+        {
+          "expected_behavior": "Changing g_b at fixed g_a produces no systematic shift.",
+          "regime": "Matched g_a with varying g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_curve_transfer"
+    },
+    {
+      "base_theory_sha256": "88e9ef3efceb2ed567b2de79dff83d107d470d6b44ee707a2b4bafbc073d1845",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(s * v_b)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 observations are consistent with the rising portion of c_01 after input and output rescaling, with no offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero and is initially proportional to v_b.",
+          "regime": "Near-zero v_b"
+        },
+        {
+          "expected_behavior": "The response eventually peaks and declines rather than continuing to rise.",
+          "regime": "v_b above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_curve_transfer"
+    },
+    {
+      "base_theory_sha256": "88e9ef3efceb2ed567b2de79dff83d107d470d6b44ee707a2b4bafbc073d1845",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * u_y) * u_x / (1 + k * u_x) ** p",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.02,
+          2.0
+        ],
+        "p": [
+          1.1,
+          16.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_x",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If rescaling c_01 is insufficient, fit dom_4's turnover independently while retaining the linear gain modulation by u_y.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed u_y, the magnitude of the departure from the baseline rises to a single peak and then falls.",
+          "regime": "A u_x sweep spanning the turnover"
+        },
+        {
+          "expected_behavior": "The peak position in u_x does not shift when u_y changes.",
+          "regime": "Parallel u_x sweeps at different fixed u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ec26e1ae258d8beeaabd6c327675f0ff508bc22d0cac4828a61efef4344cb668",
+  "started_at_utc": "2026-12-01T23:49:47.683599+00:00",
+  "ended_at_utc": "2026-12-01T23:51:34.570038+00:00"
+}

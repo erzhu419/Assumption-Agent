@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "4f0348869a29481e858c812cd34e8745",
+  "run_id": "01a51499df7a727b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "7167dd6fd07ca2ed6401b11e1d05bc303184ee889f68550166ddb02f96019b45",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_01a51499df7a727b_c0003_ij1c5906",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4f0348869a29481e858c812cd34e8745",
+      "attempt_uuid": "baf970385d2647d29d1f4dcb8d864216",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_06",
+      "base_theory_sha256": "7167dd6fd07ca2ed6401b11e1d05bc303184ee889f68550166ddb02f96019b45",
+      "request_sha256": "70a751b3501359490d5686b84d50467ca9231f139b114c7a7f3a7a92e42de143",
+      "known_usage": {
+        "input_tokens": 17061,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2900,
+        "scope1_v2_cost_units": 21173.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21173.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "40b14bd59ec10b2cbac974c95e09e87513eff3c6f385e266649778a36ca76bbc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9f7a2b888ac565e8c62c755f9ad4253deb44bdd0872e836383fbc7f60f013667",
+  "mode": "live",
+  "prompt_tokens": 17061,
+  "uncached_prompt_tokens": 8741,
+  "cached_tokens": 8320,
+  "completion_tokens": 2900,
+  "total_tokens": 19961,
+  "proxy_v1_u_025c_1o": 13721,
+  "proxy_v2_u_010c_4o": 21173,
+  "scope1_v2_cost_units": 21173.0,
+  "wall_ms": 66850.95,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 preview, intervention, and current rows trace a smooth rise, peak, and decline as q_m increases, despite substantial variation in q_n. Direct donor transfer would impose a nuisance-input effect and cannot explain the turnover. Instead, the atomic proposal reuses the validated exponential rise in c_01 at a fixed first input across all four unresolved domains. It adds decay only where turnover is observed and a baseline only where the low-input response supports one. The validated dom_4 and dom_5 callers are unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7167dd6fd07ca2ed6401b11e1d05bc303184ee889f68550166ddb02f96019b45",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(0, s * q_m) * exp(-d * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "d"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ],
+        "d": [
+          0.0,
+          0.25
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the rise component of c_01 with a smooth decay factor. This tests one law for the early rise, the historical intervention rows, and the decline in the extended range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near zero and rises with q_m, including when q_m is set by intervention.",
+          "regime": "Small positive q_m and the historical intervention range"
+        },
+        {
+          "expected_behavior": "The response peaks and then declines smoothly, with no systematic dependence on q_n at fixed q_m.",
+          "regime": "Extended q_m range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "driver_response_family"
+    },
+    {
+      "base_theory_sha256": "7167dd6fd07ca2ed6401b11e1d05bc303184ee889f68550166ddb02f96019b45",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_01(0, s * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sign-reversed, rescaled rise component can explain the decreasing response without using s_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at the origin and becomes more negative with a diminishing slope magnitude as s_1 increases.",
+          "regime": "Nonnegative s_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "driver_response_family"
+    },
+    {
+      "base_theory_sha256": "7167dd6fd07ca2ed6401b11e1d05bc303184ee889f68550166ddb02f96019b45",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(0, s * m_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the rescaled rise component with an additive baseline to explain the elevated response at the smallest observed m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline near zero and rises with diminishing slope, independent of m_1 at fixed m_0.",
+          "regime": "Nonnegative m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "driver_response_family"
+    },
+    {
+      "base_theory_sha256": "7167dd6fd07ca2ed6401b11e1d05bc303184ee889f68550166ddb02f96019b45",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(0, s * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five observations are consistent with the rescaled rise component alone; they do not require a baseline, a decay factor, or dependence on p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as p_1 approaches zero and rises with diminishing slope over the observed range.",
+          "regime": "Small positive p_1 through the observed upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "driver_response_family"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "70a751b3501359490d5686b84d50467ca9231f139b114c7a7f3a7a92e42de143",
+  "started_at_utc": "2026-12-01T23:49:39.563208+00:00",
+  "ended_at_utc": "2026-12-01T23:50:43.145456+00:00"
+}

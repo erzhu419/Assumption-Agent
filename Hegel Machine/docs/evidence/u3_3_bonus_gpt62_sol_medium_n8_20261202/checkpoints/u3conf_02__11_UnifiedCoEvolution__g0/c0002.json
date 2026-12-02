@@ -1,0 +1,213 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a44f279d78e549a5bca6f725e3c8b926",
+  "run_id": "bf3252d3a2e38e68",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bf3252d3a2e38e68_c0002_latbj48w",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a44f279d78e549a5bca6f725e3c8b926",
+      "attempt_uuid": "7f4a92d07d8c4f8ab8ea8b68a6ca14ad",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "c0ab9fc82d8dcd640d95f9ff6d1becc807fdaf21679dcc2144b8130d502563a0",
+      "known_usage": {
+        "input_tokens": 11218,
+        "cached_input_tokens": 0,
+        "output_tokens": 1898,
+        "scope1_v2_cost_units": 18810.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18810.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bcf56a79ce591ebb0ace5ebaa33081128d4ee84a8d4ef3951121686d564080dd",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9b3360ceb03bf75a4010c6c90c761d405b0a47c65bcbf4da1696e098c8d586df",
+  "mode": "live",
+  "prompt_tokens": 11218,
+  "uncached_prompt_tokens": 11218,
+  "cached_tokens": 0,
+  "completion_tokens": 1898,
+  "total_tokens": 13116,
+  "proxy_v1_u_025c_1o": 13116,
+  "proxy_v2_u_010c_4o": 18810,
+  "scope1_v2_cost_units": 18810.0,
+  "wall_ms": 67218.2,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises smoothly with f_0 and flattens in the higher-range intervention. There is no evident threshold or consistent dependence on f_1. The smallest measurements are compatible with a zero intercept, although none measure it directly. Rank the zero-baseline exponential first, then test two alternatives: a free baseline and a varying rate of approach to the plateau. Each candidate covers both batches with one curve.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential saturation in f_0 can explain both the current batch and the higher-range intervention without using f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly, with slope A*k1.",
+          "regime": "f_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The same fitted curve predicts all three intervention responses within tolerance, with no systematic residual dependence on f_1.",
+          "regime": "Held-out intervention rows with f_0 between 1.98 and 2.28"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * f_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free baseline tests whether the apparent near-zero intercept is a consequence of the limited low-range data.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0 rather than being forced to zero. Measurements closer to zero can distinguish the two forms.",
+          "regime": "f_0 below the smallest observed value"
+        },
+        {
+          "expected_behavior": "The response approaches c0 + A from below, with an exponentially shrinking gap.",
+          "regime": "f_0 beyond the intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0 - k2 * f_0 ** 2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          12.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the constant-rate exponential leaves systematic curvature errors, a quadratic term in the exponent can change the approach to saturation without adding a baseline or a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response still approaches zero with initial slope A*k1.",
+          "regime": "f_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "If k2 is positive, the fractional rate at which the gap to A shrinks increases with f_0 instead of remaining constant.",
+          "regime": "Measurements spanning the upper observed range and extending beyond it"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c0ab9fc82d8dcd640d95f9ff6d1becc807fdaf21679dcc2144b8130d502563a0",
+  "started_at_utc": "2026-12-01T23:57:54.924155+00:00",
+  "ended_at_utc": "2026-12-01T23:58:58.883141+00:00"
+}

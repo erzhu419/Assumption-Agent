@@ -1,0 +1,242 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "276280340f404b0a9cc02de5b54b657c",
+  "run_id": "ed8f50997924c566",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "b2163031cb08e3a6a9a963d44b91763201b0cbf20d77ef3a27653c883fa5c88c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ed8f50997924c566_c0001_2pi45zfb",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "276280340f404b0a9cc02de5b54b657c",
+      "attempt_uuid": "43515fa3f09447d49b33a153778e5133",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_02",
+      "base_theory_sha256": "b2163031cb08e3a6a9a963d44b91763201b0cbf20d77ef3a27653c883fa5c88c",
+      "request_sha256": "bb2de74eeae2a9b61333cbfff8489a0f5f82b437a9833c8936e990ca7031d9dd",
+      "known_usage": {
+        "input_tokens": 13830,
+        "cached_input_tokens": 0,
+        "output_tokens": 2011,
+        "scope1_v2_cost_units": 21874.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21874.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f1097ddadbd86c59f784ab833cdbf54bbc165d2778a3e22897de18d2d432681a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_03__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a520594f5d14a04b1fa821e2663347603a9fbc1d516bb5864853d44a12e97763",
+  "mode": "live",
+  "prompt_tokens": 13830,
+  "uncached_prompt_tokens": 13830,
+  "cached_tokens": 0,
+  "completion_tokens": 2011,
+  "total_tokens": 15841,
+  "proxy_v1_u_025c_1o": 15841,
+  "proxy_v2_u_010c_4o": 21874,
+  "scope1_v2_cost_units": 21874.0,
+  "wall_ms": 51136.63,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new response rises with d_m and flattens near d_m = 1, with no clear need for d_n. The established concept has the right qualitative shape, but direct transfer reports an RMSE of 0.077 against a tolerance of 0.07. Test reuse first, then separate a baseline mismatch from a turnover mismatch using adaptations confined to dom_2. The historical fits are already well within tolerance and give no reason to revise the shared concept.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b2163031cb08e3a6a9a963d44b91763201b0cbf20d77ef3a27653c883fa5c88c",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_0_19"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Try direct transfer from the dom_0 donor before adding domain-specific adaptations. The reported donor error is slightly above tolerance, so direct transfer is not yet validated.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mapped response rises and flattens as d_m increases, and the host must reduce the batch RMSE to 0.07 or less for direct transfer to survive.",
+          "regime": "Observed dom_2 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b2163031cb08e3a6a9a963d44b91763201b0cbf20d77ef3a27653c883fa5c88c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(d_m) + B",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the established response shape with a domain-specific gain and baseline, leaving both historical callers unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted positive baseline rather than zero.",
+          "regime": "d_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The turnover location is unchanged from the unscaled concept, so the slight decline at the upper end of this batch is not a resolved turnover.",
+          "regime": "Upper end of the observed d_m range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b2163031cb08e3a6a9a963d44b91763201b0cbf20d77ef3a27653c883fa5c88c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * d_m) + B",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow dom_2 to rescale the input as well as the output, so the turnover can move without revising the shared concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline near zero and shows a smooth maximum near the upper end of the observed range if the small decline is reproducible.",
+          "regime": "Near zero and around the upper-range plateau"
+        },
+        {
+          "expected_behavior": "Beyond the maximum, the response decreases toward the fitted baseline.",
+          "regime": "d_m above the fitted turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b2163031cb08e3a6a9a963d44b91763201b0cbf20d77ef3a27653c883fa5c88c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * d_m + h)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "h"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.2,
+          4.0
+        ],
+        "h": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether an input-origin shift, rather than an additive output baseline, accounts for the elevated response at small d_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response at zero is set by the fitted input shift.",
+          "regime": "d_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response eventually decays toward zero, not toward a positive baseline.",
+          "regime": "d_m well beyond the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bb2de74eeae2a9b61333cbfff8489a0f5f82b437a9833c8936e990ca7031d9dd",
+  "started_at_utc": "2026-12-01T23:31:27.870614+00:00",
+  "ended_at_utc": "2026-12-01T23:32:17.387648+00:00"
+}

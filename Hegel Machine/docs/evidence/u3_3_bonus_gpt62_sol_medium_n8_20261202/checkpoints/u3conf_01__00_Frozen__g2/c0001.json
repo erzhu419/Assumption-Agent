@@ -1,0 +1,265 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "866276b8cc0143aa9d6b3e4eb8537525",
+  "run_id": "fc820622b47b4645",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fc820622b47b4645_c0001_fkm3uvab",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "866276b8cc0143aa9d6b3e4eb8537525",
+      "attempt_uuid": "9f5f5b3b2d19422282e4aa9f747871e1",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "73df8cd511c951e06fd7411c0dfe14d068178bc083b332e2149dd692b26880e4",
+      "known_usage": {
+        "input_tokens": 14746,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6637,
+        "scope1_v2_cost_units": 33806.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 33806.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d26eb48fc3e24e3e0c41d34c21944e571d17a2af79f753e3286acf29515a9170",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_01__00_Frozen__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d425d66138482089f32213c72326465deed1187ee91dbaff2e2a23d9ce5230e5",
+  "mode": "live",
+  "prompt_tokens": 14746,
+  "uncached_prompt_tokens": 6426,
+  "cached_tokens": 8320,
+  "completion_tokens": 6637,
+  "total_tokens": 21383,
+  "proxy_v1_u_025c_1o": 15143,
+  "proxy_v2_u_010c_4o": 33806,
+  "scope1_v2_cost_units": 33806.0,
+  "wall_ms": 146522.66,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The high-n_p query in dom_0 falls below its earlier peak, dom_3 shows a shallow reversal, and dom_4 flattens after accounting for p_1. A rational response tests whether these patterns are instances of one smooth turnover rather than separate regimes. The dom_0 law explicitly covers both historical batches. Dom_1 and dom_2 show saturation in their previews but no observed turnover; the four-patch budget leaves their explanation debt open.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A rising response with smooth turnover can share one rational form across domains, with each domain fitting its own scales and curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts linearly from zero. With a positive cubic coefficient and a positive denominator, it eventually declines smoothly toward zero.",
+          "regime": "Nonnegative driver, from near zero to beyond the response maximum"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rational_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1",
+          "__a2",
+          "__a3"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a1 * __a0 + __a2 * __a0**2 + __a3 * __a0**3)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * p_1) * c_rational_turnover(p_0, k1, k2, k3) + c0 + C * p_1",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ],
+        "k3": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, p_1 changes the amplitude of the response to p_0, with an independent affine baseline to avoid forcing the response to vanish at p_0 = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_0, the response is affine in p_1. Its slope becomes more negative as p_0 rises through the lower part of the observed range.",
+          "regime": "Vary p_1 at several fixed p_0 values"
+        },
+        {
+          "expected_behavior": "The response flattens smoothly near the upper end of the observed p_0 range at fixed p_1.",
+          "regime": "p_0 near 1 and slightly above, at fixed p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rational_turnover(n_p, k1, k2, k3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ],
+        "k3": [
+          0.0,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One smooth n_p response accounts for both the early rise and the lower values in the high-n_p active query, without using n_q or introducing a separate branch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "An intermediate maximum separates the early rise from the declining response in the query range. At matched n_p, changing n_q does not change the prediction.",
+          "regime": "Sweep n_p from the initial range into the high-n_p query range at multiple n_q values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_rational_turnover(m_1, k1, k2, k3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          2.0,
+          8.0
+        ],
+        "k2": [
+          -1.5,
+          2.0
+        ],
+        "k3": [
+          0.4,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The sparse dom_3 measurements are consistent with the same smooth turnover after reversing the output sign and fitting domain-specific curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed m_0, the response passes through a broad minimum and then becomes less negative as m_1 increases.",
+          "regime": "Dense sweep around m_1 = 1 and just beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "73df8cd511c951e06fd7411c0dfe14d068178bc083b332e2149dd692b26880e4",
+  "started_at_utc": "2026-12-02T01:08:09.171074+00:00",
+  "ended_at_utc": "2026-12-02T01:10:26.044815+00:00"
+}

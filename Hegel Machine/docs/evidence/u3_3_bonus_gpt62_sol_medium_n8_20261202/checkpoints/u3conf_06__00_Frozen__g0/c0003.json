@@ -1,0 +1,239 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "aee0555f3867438797def5bfbd0bdf34",
+  "run_id": "ad62a5f4615309bd",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "f3f23647eaa9c31cded8431148663f90b11e5b41a0e7b77fcb04ac60dd859b95",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ad62a5f4615309bd_c0003_imirlmzc",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "aee0555f3867438797def5bfbd0bdf34",
+      "attempt_uuid": "a5206f7382db4b3c8510cb327807a3c0",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_01",
+      "base_theory_sha256": "f3f23647eaa9c31cded8431148663f90b11e5b41a0e7b77fcb04ac60dd859b95",
+      "request_sha256": "e305797faa61fcf1164250d4b4db8c96eca9804b7a8f08227bd97dec49447acd",
+      "known_usage": {
+        "input_tokens": 12264,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2416,
+        "scope1_v2_cost_units": 14440.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14440.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "8c9e21ea4a2826a682435f8c39ec2d46599a211283fd61ebfeed07c346e0f132",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_06__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "71c3ea59ff0f955c2d158ab0efc69310f2b8c930ce27d091c3622b8a0cfbb6b6",
+  "mode": "live",
+  "prompt_tokens": 12264,
+  "uncached_prompt_tokens": 3944,
+  "cached_tokens": 8320,
+  "completion_tokens": 2416,
+  "total_tokens": 14680,
+  "proxy_v1_u_025c_1o": 8440,
+  "proxy_v2_u_010c_4o": 14440,
+  "scope1_v2_cost_units": 14440.0,
+  "wall_ms": 56605.25,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response falls smoothly as s_1 rises and flattens at larger values, while s_0 varies without an obvious corresponding shift. This resembles the dom_0 saturation curve with the opposite response sign. The candidates test donor transfer first, then a standalone single-rate law, and finally whether both domains can share a normalized curve without sacrificing dom_0's historical fit. The zero intercept is a parsimonious extrapolation, not an observed boundary condition.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f3f23647eaa9c31cded8431148663f90b11e5b41a0e7b77fcb04ac60dd859b95",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 saturation law transfers to dom_1 when its driver is aligned with s_1 and its response amplitude is allowed to reverse sign.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With s_1 aligned to q_m, the response falls toward a negative plateau; changing s_0 at fixed s_1 does not shift the predicted mean.",
+          "regime": "Matched driver values across domains"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f3f23647eaa9c31cded8431148663f90b11e5b41a0e7b77fcb04ac60dd859b95",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * s_1))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single-rate exponential with a signed amplitude can explain dom_1 without an offset or dependence on s_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as s_1 approaches zero from above.",
+          "regime": "Near-zero s_1"
+        },
+        {
+          "expected_behavior": "The response decreases toward a finite negative plateau, with diminishing changes per unit increase in s_1.",
+          "regime": "s_1 above the current observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f3f23647eaa9c31cded8431148663f90b11e5b41a0e7b77fcb04ac60dd859b95",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exp_fraction(k1 * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Define a normalized exponential saturation curve and use a signed response scale and a positive driver scale for dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling each driver and dividing by its signed plateau, the two domains follow the same curve.",
+          "regime": "Matched scaled drivers"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_fraction",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential"
+    },
+    {
+      "base_theory_sha256": "f3f23647eaa9c31cded8431148663f90b11e5b41a0e7b77fcb04ac60dd859b95",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_fraction(k1 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the shared single-rate curve can replace dom_0's quadratic exponent while preserving both historical batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises toward a positive plateau; the remaining gap to the plateau shrinks by a constant fraction per unit increase in q_m.",
+          "regime": "Historical q_m range, including the high-q_m query"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e305797faa61fcf1164250d4b4db8c96eca9804b7a8f08227bd97dec49447acd",
+  "started_at_utc": "2026-12-02T00:49:14.716683+00:00",
+  "ended_at_utc": "2026-12-02T00:50:07.782922+00:00"
+}

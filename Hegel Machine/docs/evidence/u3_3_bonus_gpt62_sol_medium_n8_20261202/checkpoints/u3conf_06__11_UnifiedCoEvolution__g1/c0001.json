@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "26e7625d6fc34f78812adb1b845dd76b",
+  "run_id": "0ec0e6fb757d3dbb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "6654203b98dd43ae2cf4e962ff28e266237384f825b57fccc9295532c43afdd0",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0ec0e6fb757d3dbb_c0001_cy24s0xp",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "26e7625d6fc34f78812adb1b845dd76b",
+      "attempt_uuid": "3d4b0a00d6024c6b993c248d54ee0e8b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_02",
+      "base_theory_sha256": "6654203b98dd43ae2cf4e962ff28e266237384f825b57fccc9295532c43afdd0",
+      "request_sha256": "36bc2eeed330de178b6a619e2e266a49a10b99771577e2759d9e678b963d9f52",
+      "known_usage": {
+        "input_tokens": 13813,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1715,
+        "scope1_v2_cost_units": 13185.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13185.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f5d319402819afdf5dce8a648385ccca3b87a586e4ca121f3e502ef9d31011df",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "282c02a9bcaf814177dd43f75fe4dec0425f369c343c4fbf6a510ef18ecf0866",
+  "mode": "live",
+  "prompt_tokens": 13813,
+  "uncached_prompt_tokens": 5493,
+  "cached_tokens": 8320,
+  "completion_tokens": 1715,
+  "total_tokens": 15528,
+  "proxy_v1_u_025c_1o": 9288,
+  "proxy_v2_u_010c_4o": 13185,
+  "scope1_v2_cost_units": 13185.0,
+  "wall_ms": 42002.4,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_2 the response rises smoothly with m_0 and flattens near the upper end, while m_1 changes sign without an apparent corresponding change in the response. The shape resembles the validated c_01 transfers, but extrapolating the low-end slope back to zero suggests a positive baseline in dom_2. The candidates test donor transfer first, then compare a baseline-adjusted reuse of c_01 with independently fitted constant-rate and quadratic-rate saturation laws. The historical callers provide no evidence that c_01 itself needs revision.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6654203b98dd43ae2cf4e962ff28e266237384f825b57fccc9295532c43afdd0",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test dom_0 as a donor for dom_2: both responses rise and flatten as their respective drivers increase.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The donor transfer predicts a rising, flattening response to m_0 and meets the dom_2 tolerance without invalidating dom_0. A systematic low-end error would reject this transfer.",
+          "regime": "Observed dom_2 driver range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6654203b98dd43ae2cf4e962ff28e266237384f825b57fccc9295532c43afdd0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(s * m_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with dom_2-specific input scale, output amplitude, and baseline, leaving both historical callers unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to the fitted baseline c0.",
+          "regime": "m_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to rise with a diminishing slope; changing m_1 at fixed m_0 does not change the prediction.",
+          "regime": "Upper observed m_0 range and matched-input tests"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6654203b98dd43ae2cf4e962ff28e266237384f825b57fccc9295532c43afdd0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * m_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether a constant-rate exponential approach to a plateau explains dom_2 without the quadratic term in c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of m_0 multiply the remaining gap to the fitted plateau by the same factor.",
+          "regime": "From the low end through the upper observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6654203b98dd43ae2cf4e962ff28e266237384f825b57fccc9295532c43afdd0",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * m_0 - k2 * m_0 ** 2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow dom_2 to fit the quadratic curvature independently if input and output scaling of c_01 is too restrictive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If k2 is positive, equal increments of m_0 close a greater fraction of the remaining plateau gap at higher m_0.",
+          "regime": "Equal driver increments across the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "36bc2eeed330de178b6a619e2e266a49a10b99771577e2759d9e678b963d9f52",
+  "started_at_utc": "2026-12-02T00:22:55.648935+00:00",
+  "ended_at_utc": "2026-12-02T00:23:35.937435+00:00"
+}

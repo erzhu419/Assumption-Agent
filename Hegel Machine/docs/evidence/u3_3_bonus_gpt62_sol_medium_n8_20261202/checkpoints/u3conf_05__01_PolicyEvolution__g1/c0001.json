@@ -1,0 +1,253 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "885b64cb5d044fd5855e906bf7ddfc3c",
+  "run_id": "71e9e89207716f8c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_71e9e89207716f8c_c0001_1c8drg6x",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "885b64cb5d044fd5855e906bf7ddfc3c",
+      "attempt_uuid": "19968ac862c54ecdab0d06d3509508e1",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "728044ea574927453dff14eef05e71f1918d9bc22da27682d0912b2a71c97bbe",
+      "known_usage": {
+        "input_tokens": 13089,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4126,
+        "scope1_v2_cost_units": 22105.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22105.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2367b5ea702c4f9bacd16ecaf45916a3583911ee171fa0c35f4eb619b4d50baa",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81a9499e5c137a8c822a3e5e64985e50f359bc3e54fc875fc7b302760556bc72",
+  "mode": "live",
+  "prompt_tokens": 13089,
+  "uncached_prompt_tokens": 4769,
+  "cached_tokens": 8320,
+  "completion_tokens": 4126,
+  "total_tokens": 17215,
+  "proxy_v1_u_025c_1o": 10975,
+  "proxy_v2_u_010c_4o": 22105,
+  "scope1_v2_cost_units": 22105.0,
+  "wall_ms": 95041.24,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "All three domains show a steep initial response that flattens as one feature increases: p_0, k_b, or g_a. The current domain reverses the response direction but preserves that shape. The high-p_0 intervention extends the first domain into the nearly flat regime without showing a sharp boundary. A shared damped curve tests whether these patterns can be explained jointly with domain-specific gains and scales. The data support flattening; the predicted small overshoot is a test of the proposed curve, not an established observation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single damped response curve can explain all three domains after rescaling their drivers and outputs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After input rescaling and removal of output offsets and gains, the three domains trace the same curve, including the location of its first crossing of the limiting level.",
+          "regime": "Overlapping ranges of the rescaled drivers"
+        },
+        {
+          "expected_behavior": "The normalized response approaches one, with any overshoot shrinking as the driver increases.",
+          "regime": "Large positive rescaled driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_damped_response",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0) * cos(r * __a0)",
+        "parameter_names": [
+          "r"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "r": [
+            0.1,
+            1.2
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_response"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_damped_response(s * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "p_0",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response to p_0 explains both the original sweep and the high-p_0 intervention without a separate regime or an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero near p_0 = 0 and changes little across the high-p_0 intervention range, despite variation in p_1.",
+          "regime": "Near-zero inputs and the high-driver intervention"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_response"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_damped_response(s * k_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "k_b",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same curve, with an output offset, accounts for the rise from a near-zero response at the first observed k_b to a flattening response at larger k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with diminishing slope across the observed range and does not systematically change with k_a at fixed k_b.",
+          "regime": "Observed k_b sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_response"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_damped_response(s * g_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "g_a",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative gain and a baseline offset turn the shared rising curve into the observed decreasing response to g_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response falls steeply at small g_a and flattens at larger g_a without a systematic dependence on g_b.",
+          "regime": "Observed g_a sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "728044ea574927453dff14eef05e71f1918d9bc22da27682d0912b2a71c97bbe",
+  "started_at_utc": "2026-12-02T00:18:20.151056+00:00",
+  "ended_at_utc": "2026-12-02T00:19:50.107533+00:00"
+}

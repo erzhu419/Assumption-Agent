@@ -1,0 +1,261 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "472ddc75930a4046ad883bd22d6b2a02",
+  "run_id": "8df9a499d37f77cb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8df9a499d37f77cb_c0002_ghpbyj1w",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "472ddc75930a4046ad883bd22d6b2a02",
+      "attempt_uuid": "025f11f4aaf642b587dc1b9d43e36861",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_07",
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "request_sha256": "672156ea4e66a7664e49dba1bb272e92d02132034b1d6681c74ab36547e5cb38",
+      "known_usage": {
+        "input_tokens": 18938,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4895,
+        "scope1_v2_cost_units": 31030.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31030.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b4c68c5d520f3a8bc513713d62a5587020282a3de9e91ab5de519479e420281c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0e120db11d34c6fde9ff383fe1f58aaa26bba3ad60042e8f07011815573a172e",
+  "mode": "live",
+  "prompt_tokens": 18938,
+  "uncached_prompt_tokens": 10618,
+  "cached_tokens": 8320,
+  "completion_tokens": 4895,
+  "total_tokens": 23833,
+  "proxy_v1_u_025c_1o": 17593,
+  "proxy_v2_u_010c_4o": 31030,
+  "scope1_v2_cost_units": 31030.0,
+  "wall_ms": 108826.86,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Keep c_01 and its validated callers unchanged. The dom_6 observations suggest that p_0 drives a smooth trough and p_1 moderates its depth, making an unmodified one-input donor a poor match. The negative near-zero query supports retaining a baseline. The same kernel can be tested against three earlier domains: affine calibration in dom_2 and input-dependent gain in dom_4 and dom_5. In dom_4, the low response at near-zero s_0 despite high s_1 favors gain modulation over an additive s_1 term. The atomic group covers both dom_6 batches and six earlier unresolved batches; dom_3 remains open.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(k1 * n_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.4,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The validated response kernel explains dom_2 after input rescaling and an affine output adjustment; n_q is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline as n_p approaches zero, rises to a peak, and then declines at the largest queried inputs.",
+          "regime": "Across the original and active-query n_p ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_kernel_adaptations"
+    },
+    {
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 - A * c_01(k1 * p_0) / (1 + k2 * p_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.35,
+          1.6
+        ],
+        "k2": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, the first input drives an inverted response through the validated kernel, while the second input attenuates its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing p_1 moves the response toward the baseline without moving the trough along p_0.",
+          "regime": "Matched sweeps of p_0 at different nonnegative p_1 values"
+        },
+        {
+          "expected_behavior": "The response returns toward the baseline beyond the trough, accounting for the large-p_0 query without a separate branch.",
+          "regime": "p_0 above the trough"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_kernel_adaptations"
+    },
+    {
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * s_1) * c_01(k1 * s_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.4,
+          1.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, s_1 amplifies the shared kernel response to s_0 rather than adding a response of its own.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to s_1 is positive at moderate s_0 and tends to zero as s_0 approaches zero.",
+          "regime": "Vary s_1 at fixed near-zero and moderate s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_kernel_adaptations"
+    },
+    {
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * g_c) * c_01(k1 * g_b)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.4,
+          1.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_5 uses the same gain structure as dom_4, with g_b driving the kernel and g_c modulating its amplitude; g_a is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing g_c changes the response approximately linearly, whereas changing g_a alone leaves it unchanged.",
+          "regime": "At matched g_b values, including the active-query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_kernel_adaptations"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "672156ea4e66a7664e49dba1bb272e92d02132034b1d6681c74ab36547e5cb38",
+  "started_at_utc": "2026-12-01T23:59:34.425591+00:00",
+  "ended_at_utc": "2026-12-02T00:01:16.643160+00:00"
+}

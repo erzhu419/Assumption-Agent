@@ -1,0 +1,177 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "6a99bb9855de4d179aee5caedf044a35",
+  "run_id": "c215319dafe1f1b4",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "c4231513ce1a4448604d01030d40656107d10480048c7cd150e3ef4514441e22",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c215319dafe1f1b4_c0002_agnww7at",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6a99bb9855de4d179aee5caedf044a35",
+      "attempt_uuid": "9420aa71438f43b0be8cff9c5cf67d67",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_05",
+      "base_theory_sha256": "c4231513ce1a4448604d01030d40656107d10480048c7cd150e3ef4514441e22",
+      "request_sha256": "6299cd86b6bddd76242db74a53b0f70a5d65ee0ef4d7febf3d7a515902995df7",
+      "known_usage": {
+        "input_tokens": 17948,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2603,
+        "scope1_v2_cost_units": 20872.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20872.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2c5c62153fb3866da02ba6c67721ea201a22eb113e053edfbb36b08b99a1109a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b1bf5a1c24824c8bd8e5ce00cb2b9946fcba9942a8768542ab8ebd25028289d0",
+  "mode": "live",
+  "prompt_tokens": 17948,
+  "uncached_prompt_tokens": 9628,
+  "cached_tokens": 8320,
+  "completion_tokens": 2603,
+  "total_tokens": 20551,
+  "proxy_v1_u_025c_1o": 14311,
+  "proxy_v2_u_010c_4o": 20872,
+  "scope1_v2_cost_units": 20872.0,
+  "wall_ms": 61376.27,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_5 rows support the same division of roles as dom_4: h_1 drives saturation and h_2 modulates amplitude. The reported donor transfer narrowly misses tolerance, so the first fallback refits only dom_5's adaptation while preserving c_01 and all historical callers. A baseline variant tests the remaining uncertainty near h_1 = 0 without adding an unsupported h_0 effect.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c4231513ce1a4448604d01030d40656107d10480048c7cd150e3ef4514441e22",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_25"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 mechanism transfers to dom_5 with h_1 as the saturation driver and h_2 as the amplitude modulator. The reported transfer error is slightly above tolerance, so this is not yet a validated match.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed h_2, the response rises toward a plateau as h_1 increases; at fixed h_1, the response is affine in h_2.",
+          "regime": "Matched measurements varying h_1 or h_2 separately"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c4231513ce1a4448604d01030d40656107d10480048c7cd150e3ef4514441e22",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * h_2) * c_01(s * h_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 unchanged, but fit the input scale and both amplitude coefficients independently in dom_5. The smallest h_1 row is consistent with a response that vanishes at zero, so no baseline is needed in the first local fit.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed h_2, both the response and its sensitivity to h_2 approach zero as h_1 approaches zero.",
+          "regime": "Measurements near h_1 = 0"
+        },
+        {
+          "expected_behavior": "Changing h_0 while holding h_1 and h_2 fixed does not shift the response systematically.",
+          "regime": "Matched measurements varying h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c4231513ce1a4448604d01030d40656107d10480048c7cd150e3ef4514441e22",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * h_2) * c_01(s * h_1) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow a dom_5 baseline as an alternative: the observed driver range does not reach zero, so the current rows do not establish a zero intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses measured at h_1 = 0 coincide at a common baseline across h_2 levels. The added term is unnecessary if that baseline is indistinguishable from zero.",
+          "regime": "Measurements at h_1 = 0 across multiple h_2 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6299cd86b6bddd76242db74a53b0f70a5d65ee0ef4d7febf3d7a515902995df7",
+  "started_at_utc": "2026-12-02T01:26:08.288093+00:00",
+  "ended_at_utc": "2026-12-02T01:27:06.059042+00:00"
+}

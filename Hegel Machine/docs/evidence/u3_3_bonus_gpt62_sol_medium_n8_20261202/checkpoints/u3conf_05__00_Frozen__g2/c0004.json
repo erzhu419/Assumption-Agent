@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "b5586842c4474432b44f066f7f0a6b40",
+  "run_id": "cf4578fb3eaf7a70",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "acdb443d7d70670f6e09f39e372d98c303540a5be9953b428cbbf26f9c170d39",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cf4578fb3eaf7a70_c0004__noaiitd",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b5586842c4474432b44f066f7f0a6b40",
+      "attempt_uuid": "bf84f74068bd4c91a84facbc505a9c62",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_06",
+      "base_theory_sha256": "acdb443d7d70670f6e09f39e372d98c303540a5be9953b428cbbf26f9c170d39",
+      "request_sha256": "6aed603a21568b906630df44f4e5ba6742fd91573b226c5129c973088fb2e9dd",
+      "known_usage": {
+        "input_tokens": 17284,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3837,
+        "scope1_v2_cost_units": 25144.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25144.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "53d44fd7ffd1607caf14bb4fb89a96a5eafaed56fbbb510adf195761cf0cbfde",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_05__00_Frozen__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "59f58c97e5bec5b51e9f4f43d3637af5dfa6757d52d34aece789f8595f4f5cdd",
+  "mode": "live",
+  "prompt_tokens": 17284,
+  "uncached_prompt_tokens": 8964,
+  "cached_tokens": 8320,
+  "completion_tokens": 3837,
+  "total_tokens": 21121,
+  "proxy_v1_u_025c_1o": 14881,
+  "proxy_v2_u_010c_4o": 25144,
+  "scope1_v2_cost_units": 25144.0,
+  "wall_ms": 103730.21,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_0 rises in the first batch, is near a maximum at the query points, and declines in the extended sweep. A saturating rise with exponential attenuation accounts for all three regimes without a breakpoint; neither validated donor exhibits that turnover. The other unresolved domains show diminishing slopes consistent with exponential saturation over their narrower sweeps, but do not independently identify a late decline. The atomic candidate addresses all four unresolved domains while leaving the validated c_01 callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "acdb443d7d70670f6e09f39e372d98c303540a5be9953b428cbbf26f9c170d39",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) * exp(-k2 * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation explains the early rise, the near-peak query, and the extended decline with one smooth law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero from above as p_0 approaches zero.",
+          "regime": "Small positive p_0"
+        },
+        {
+          "expected_behavior": "After a single maximum, the response declines toward zero; varying p_1 at fixed p_0 does not change the prediction.",
+          "regime": "Beyond the observed turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "exponential_response_recovery"
+    },
+    {
+      "base_theory_sha256": "acdb443d7d70670f6e09f39e372d98c303540a5be9953b428cbbf26f9c170d39",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * k_b))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential approach to a plateau captures the rise in k_b, with an offset to accommodate the near-zero response at a positive driver value.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with diminishing slope as k_b increases and is invariant to k_a at fixed k_b.",
+          "regime": "Positive k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "exponential_response_recovery"
+    },
+    {
+      "base_theory_sha256": "acdb443d7d70670f6e09f39e372d98c303540a5be9953b428cbbf26f9c170d39",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * g_a))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response drops toward a finite negative plateau as g_a increases, without requiring a dependence on g_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Further increases in g_a produce progressively smaller decreases, not an indefinitely falling response.",
+          "regime": "At and above the upper end of the observed g_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "exponential_response_recovery"
+    },
+    {
+      "base_theory_sha256": "acdb443d7d70670f6e09f39e372d98c303540a5be9953b428cbbf26f9c170d39",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * (1 - exp(-k1 * v_b))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-offset exponential rise is sufficient to test saturation in the five-row v_b sweep.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as v_b tends to zero and rises toward a finite plateau at larger v_b.",
+          "regime": "Below and above the observed v_b sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "exponential_response_recovery"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6aed603a21568b906630df44f4e5ba6742fd91573b226c5129c973088fb2e9dd",
+  "started_at_utc": "2026-12-02T01:31:22.925614+00:00",
+  "ended_at_utc": "2026-12-02T01:33:01.236947+00:00"
+}

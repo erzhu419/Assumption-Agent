@@ -1,0 +1,171 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "9cdf2448ce624df29284ea35d208172b",
+  "run_id": "36fe53c60dc04c4e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "6079eaed7a50ce38c3c1abf19417d358564280bf78ec11af5e9cc25e764c0309",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_36fe53c60dc04c4e_c0002__jdlhh22",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9cdf2448ce624df29284ea35d208172b",
+      "attempt_uuid": "cf69dd895a124eb1b61d7129cb43f729",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_07",
+      "base_theory_sha256": "6079eaed7a50ce38c3c1abf19417d358564280bf78ec11af5e9cc25e764c0309",
+      "request_sha256": "6b264d1d00d480899101b34be055a976f7f1b5f490a4a3754cb88dcf31eabc94",
+      "known_usage": {
+        "input_tokens": 20767,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3234,
+        "scope1_v2_cost_units": 26215.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26215.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d6d456856f26a2b027a362c58f68f7ddd99238c5d1b52e415a97d83b3472e00c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "95f69191df425b12878357d5edf95764925b8743b8e65d19359cf0b0cce39385",
+  "mode": "live",
+  "prompt_tokens": 20767,
+  "uncached_prompt_tokens": 12447,
+  "cached_tokens": 8320,
+  "completion_tokens": 3234,
+  "total_tokens": 24001,
+  "proxy_v1_u_025c_1o": 17761,
+  "proxy_v2_u_010c_4o": 26215,
+  "scope1_v2_cost_units": 26215.0,
+  "wall_ms": 74154.06,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_6 rows support a negative saturating response to f_0 whose magnitude weakens with f_1. In particular, the two active-query rows near f_0 = 4 differ substantially in response at low versus high f_1. The one-driver donors omit this modulation, and direct affine-gain transfer does not capture the observed flattening. Reusing c_01 preserves the validated rise shape while testing attenuation locally. A fitted baseline avoids imposing a zero response at f_0 = 0, which the observed range does not establish.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "6079eaed7a50ce38c3c1abf19417d358564280bf78ec11af5e9cc25e764c0309",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * f_0) / (1 + k * f_1) + C",
+      "linear_parameters": [
+        "A",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ],
+        "k": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the established c_01 rise in dom_6, with reciprocal attenuation by f_1 and a fitted baseline. This gives one smooth law for both the current rows and the wider active-query rows without changing earlier domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing f_1 moves the negative response toward its baseline, with progressively weaker changes at high f_1.",
+          "regime": "Fixed positive f_0, with f_1 swept across and beyond the observed range"
+        },
+        {
+          "expected_behavior": "The response starts at the fitted baseline and approaches an f_1-dependent negative plateau.",
+          "regime": "Fixed f_1, with f_0 swept from near zero past the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "6079eaed7a50ce38c3c1abf19417d358564280bf78ec11af5e9cc25e764c0309",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A + B * exp(-k * f_1)) * c_01(s * f_0) + C",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ],
+        "k": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the c_01 rise but test whether the attenuation leaves a nonzero driver-dependent response at high f_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The difference between low- and high-f_0 responses persists as f_1 increases if the residual gain is nonzero.",
+          "regime": "Compare two distinct f_0 levels at f_1 above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6b264d1d00d480899101b34be055a976f7f1b5f490a4a3754cb88dcf31eabc94",
+  "started_at_utc": "2026-12-02T00:18:36.616159+00:00",
+  "ended_at_utc": "2026-12-02T00:19:47.384192+00:00"
+}

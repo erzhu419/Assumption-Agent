@@ -1,0 +1,221 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "f6489a074bcf4dab8d839bf7064ae0c7",
+  "run_id": "68e7409a80dcf72b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "52e33aab04f95b4a56e0df5c2816c0d8007e701c3effc4af38a0026d19b590da",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_68e7409a80dcf72b_c0002_q4rc8z7z",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f6489a074bcf4dab8d839bf7064ae0c7",
+      "attempt_uuid": "6a9d87af2f40496f91cfb36eda91b12b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_02",
+      "base_theory_sha256": "52e33aab04f95b4a56e0df5c2816c0d8007e701c3effc4af38a0026d19b590da",
+      "request_sha256": "128186c43e7ab6d13ab8074020d3fc6099cab6be4a734bad5f0662e62143239d",
+      "known_usage": {
+        "input_tokens": 14162,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2125,
+        "scope1_v2_cost_units": 15174.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15174.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3117f9eb4d733ee643d5a2feb9278054d349b612071acfbce5b87c3250ba1097",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_06__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "282c02a9bcaf814177dd43f75fe4dec0425f369c343c4fbf6a510ef18ecf0866",
+  "mode": "live",
+  "prompt_tokens": 14162,
+  "uncached_prompt_tokens": 5842,
+  "cached_tokens": 8320,
+  "completion_tokens": 2125,
+  "total_tokens": 16287,
+  "proxy_v1_u_025c_1o": 10047,
+  "proxy_v2_u_010c_4o": 15174,
+  "scope1_v2_cost_units": 15174.0,
+  "wall_ms": 50202.06,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response rises with m_0 and flattens despite large changes in m_1, making the validated dom_0 saturation law a plausible donor. The near-zero query constrains the baseline: the response is already 0.442 at m_0 = 0.02, and the nearby rise is too gradual to extrapolate to zero at the origin. Test donor transfer first, then compare baseline-adjusted concept reuse with a constant-rate exponential and, if needed, independently fitted curvature. None of these candidates needs to change the historical callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "52e33aab04f95b4a56e0df5c2816c0d8007e701c3effc4af38a0026d19b590da",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the validated dom_0 saturation law transfers to dom_2 through the host's donor mapping.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The mapped donor must reproduce both the positive response at m_0 = 0.02 and the flattening above m_0 = 0.9 within tolerance.",
+          "regime": "dom_2 main batch and near-zero query"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "52e33aab04f95b4a56e0df5c2816c0d8007e701c3effc4af38a0026d19b590da",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(k1 * m_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with dom_2-specific input and output scales and a fitted baseline, without changing either historical caller.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted positive baseline as m_0 tends to zero and is unchanged by varying m_1 at fixed m_0.",
+          "regime": "Near-zero m_0 and matched-m_0 measurements"
+        },
+        {
+          "expected_behavior": "The response continues to rise with a diminishing slope toward a finite plateau.",
+          "regime": "Above the observed m_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "52e33aab04f95b4a56e0df5c2816c0d8007e701c3effc4af38a0026d19b590da",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * m_0))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether a single exponential rate explains dom_2 without the quadratic exponent term in c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The logarithm of the remaining gap to the fitted plateau is linear in m_0, with no systematic residual dependence on m_1.",
+          "regime": "Observed m_0 range and follow-up measurements below the plateau"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "52e33aab04f95b4a56e0df5c2816c0d8007e701c3effc4af38a0026d19b590da",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * m_0 - k2 * m_0 ** 2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If neither a constant rate nor the transferred curvature fits, let dom_2 estimate the curvature of its saturation law independently.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The logarithm of the gap to the fitted plateau is quadratic in m_0; if the fitted quadratic coefficient is positive, the fractional decay rate of that gap increases with m_0.",
+          "regime": "Measurements spanning the near-zero regime and the approach to saturation"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "128186c43e7ab6d13ab8074020d3fc6099cab6be4a734bad5f0662e62143239d",
+  "started_at_utc": "2026-12-02T01:24:15.104931+00:00",
+  "ended_at_utc": "2026-12-02T01:25:01.719183+00:00"
+}

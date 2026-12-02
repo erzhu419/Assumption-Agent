@@ -1,0 +1,245 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "73bdaf12b9d0448c89188ed442968ff8",
+  "run_id": "fc012763175fd22b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fc012763175fd22b_c0004_bqmxh7xe",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "73bdaf12b9d0448c89188ed442968ff8",
+      "attempt_uuid": "9c30645f224e41c887d2b5b5489647e1",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_06",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "697373aaa1e0cba520611d6a6e9bdd6b4047b52a8cb81af5d4019cf902bf0e2a",
+      "known_usage": {
+        "input_tokens": 16166,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3498,
+        "scope1_v2_cost_units": 22670.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22670.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "da7cd47c76fa6b6ccda1e9c49fe03c2eb34256d21540c587f4fcfb3478d3e14d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_03__00_Frozen__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f6552901361737174ffa783594784d6c40c443461bf8b673e6073228c54a0317",
+  "mode": "live",
+  "prompt_tokens": 16166,
+  "uncached_prompt_tokens": 7846,
+  "cached_tokens": 8320,
+  "completion_tokens": 3498,
+  "total_tokens": 19664,
+  "proxy_v1_u_025c_1o": 13424,
+  "proxy_v2_u_010c_4o": 22670,
+  "scope1_v2_cost_units": 22670.0,
+  "wall_ms": 78888.47,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, the response starts near zero, bends over in the early batch, and declines smoothly through the historical query rows into an approximately exponential tail. A single rise-and-decay law tests all three batches without adding a breakpoint or a b_v term. The atomic candidate tests whether dom_1 shares that shape after rescaling; its observed rise is compatible, but its declining branch remains unobserved. The other domains are not assumed to share this baseline-free, single-driver form.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u)) * exp(-k2 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          4.0
+        ],
+        "k2": [
+          0.03,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation explains the early rise, the historical query rows, and the new declining branch without a regime boundary or a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero linearly and has no systematic dependence on b_v at fixed b_u.",
+          "regime": "b_u approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has one smooth maximum; farther along the declining branch, the slope of log response approaches -k2.",
+          "regime": "b_u spans the peak and extends beyond the current range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Domains dom_0 and dom_1 may share one response shape: exponential activation multiplied by exponential attenuation, with domain-specific amplitude and driver scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After amplitude and driver rescaling, both domains have the same normalized peak and declining branch.",
+          "regime": "Both domains are measured across the peak and into the tail"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_activation_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-k1 * __a0)) * exp(-k2 * __a0)",
+        "parameter_names": [
+          "k1",
+          "k2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.2,
+            4.0
+          ],
+          "k2": [
+            0.03,
+            0.8
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_activation_decay(b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 observations anchor the shared driver's scale and constrain both the rising and declining branches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed b_u, changes in b_v produce no systematic change in response.",
+          "regime": "Replicated measurements at matched b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation_decay"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_activation_decay(s * c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The concave rise in dom_1 is consistent with the rising branch of the dom_0 response after rescaling c_1 and the output.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response turns over and then decays at the rate predicted by the shared shape and the fitted driver scale.",
+          "regime": "c_1 extends beyond the fitted peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "697373aaa1e0cba520611d6a6e9bdd6b4047b52a8cb81af5d4019cf902bf0e2a",
+  "started_at_utc": "2026-12-02T00:16:11.020358+00:00",
+  "ended_at_utc": "2026-12-02T00:17:26.511235+00:00"
+}

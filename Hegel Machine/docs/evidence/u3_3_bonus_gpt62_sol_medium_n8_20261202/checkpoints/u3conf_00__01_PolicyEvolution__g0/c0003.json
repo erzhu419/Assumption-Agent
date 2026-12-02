@@ -1,0 +1,217 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "63a4ad6c80644b92a7b8723222ff7529",
+  "run_id": "0d7459250662b480",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "b636d30500390a9be687bdfe8ada802986bc442520669aeb158521ce6b6d636f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0d7459250662b480_c0003_a5pyq7rc",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "63a4ad6c80644b92a7b8723222ff7529",
+      "attempt_uuid": "8809acf3571e4f6e92f5ad989da39ed8",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_01",
+      "base_theory_sha256": "b636d30500390a9be687bdfe8ada802986bc442520669aeb158521ce6b6d636f",
+      "request_sha256": "6eca3cc0ccb2ac94427f0e807445ec9edc758a534d0530c23b423d4d4ff7afca",
+      "known_usage": {
+        "input_tokens": 12280,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2575,
+        "scope1_v2_cost_units": 15092.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15092.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "1a8a202a66b2d966110b310bdabff5537a9494e000e5bc01741b1dfe5a01db1e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_00__01_PolicyEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3f510137adf26a416695c53b3885afb6f81355a09dc727fd0602b2b044f2e846",
+  "mode": "live",
+  "prompt_tokens": 12280,
+  "uncached_prompt_tokens": 3960,
+  "cached_tokens": 8320,
+  "completion_tokens": 2575,
+  "total_tokens": 14855,
+  "proxy_v1_u_025c_1o": 8615,
+  "proxy_v2_u_010c_4o": 15092,
+  "scope1_v2_cost_units": 15092.0,
+  "wall_ms": 62564.1,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show smooth saturation, with p_1 rather than p_0 tracking the response in dom_1. Test direct transfer first. The grouped alternative shares only the exponential shape: it tests whether dom_0 can drop the quadratic term without losing its high-driver query fit, while allowing dom_1 an offset because extrapolating its observed rise to the origin does not clearly support a zero baseline.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b636d30500390a9be687bdfe8ada802986bc442520669aeb158521ce6b6d636f",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing saturation node transfers from m_0 in dom_0 to p_1 in dom_1 without a structural change.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred node must match both the low-p_1 observations and the flattening at high p_1 within the batch tolerance, while preserving both dom_0 batches.",
+          "regime": "Observed driver ranges in both domains"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b636d30500390a9be687bdfe8ada802986bc442520669aeb158521ce6b6d636f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both responses may follow the same exponential approach to a plateau after domain-specific rescaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in the rescaled driver multiply the remaining gap to the plateau by the same factor.",
+          "regime": "Increasing rescaled driver"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exponential_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_saturation"
+    },
+    {
+      "base_theory_sha256": "b636d30500390a9be687bdfe8ada802986bc442520669aeb158521ce6b6d636f",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exponential_saturation(k1 * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential rate with zero baseline may explain dom_0, including the high-m_0 query batch, without the quadratic term in the exponent.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response extrapolates to zero with finite initial slope.",
+          "regime": "m_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response remains increasing and flattens toward A, with the high-m_0 query batch still within tolerance.",
+          "regime": "m_0 from about 1.97 to 2.27"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_saturation"
+    },
+    {
+      "base_theory_sha256": "b636d30500390a9be687bdfe8ada802986bc442520669aeb158521ce6b6d636f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exponential_saturation(k1 * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, p_1 drives the same saturation shape with its own rate, amplitude, and baseline; p_0 is not needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the fitted baseline c0 rather than being forced through the origin.",
+          "regime": "p_1 approaching zero from above, below the observed range"
+        },
+        {
+          "expected_behavior": "The response flattens toward A + c0; changing p_0 at fixed p_1 does not change the prediction.",
+          "regime": "High p_1 with independently varied p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6eca3cc0ccb2ac94427f0e807445ec9edc758a534d0530c23b423d4d4ff7afca",
+  "started_at_utc": "2026-12-02T00:25:34.583232+00:00",
+  "ended_at_utc": "2026-12-02T00:26:33.647747+00:00"
+}

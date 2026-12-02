@@ -1,0 +1,261 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "fff4ff9cef934af2b81ae38eb05add84",
+  "run_id": "842336481546a767",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "a50872a2cf20a1e03171793c57da11b6cec0d78ba22a5af6ef05ae4cdf8f7a47",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_842336481546a767_c0001_bgbqwnlu",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fff4ff9cef934af2b81ae38eb05add84",
+      "attempt_uuid": "91d2530004c54a799ea1669a68b4d022",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_04",
+      "base_theory_sha256": "a50872a2cf20a1e03171793c57da11b6cec0d78ba22a5af6ef05ae4cdf8f7a47",
+      "request_sha256": "2776c37203f31794868ba0466a57d31830af84878d83d37b71aae5248046b52e",
+      "known_usage": {
+        "input_tokens": 15881,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3666,
+        "scope1_v2_cost_units": 23057.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23057.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "41ec2b8de310ed40a00a940cb4ec393a969535811289c3c1cd0965991cbb4d32",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_07__10_StructureEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "1bea3269628650629e47a6c75d1c206f53aa8f084008924aa0eac94c7ace1f81",
+  "mode": "live",
+  "prompt_tokens": 15881,
+  "uncached_prompt_tokens": 7561,
+  "cached_tokens": 8320,
+  "completion_tokens": 3666,
+  "total_tokens": 19547,
+  "proxy_v1_u_025c_1o": 13307,
+  "proxy_v2_u_010c_4o": 23057,
+  "scope1_v2_cost_units": 23057.0,
+  "wall_ms": 83662.8,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, nearby s_0 rows show that the response to s_1 is larger later in the sweep than near its start. A direct donor transfer would miss this interaction. The standalone candidate reuses c_01 for the baseline and adds a saturating gain on s_1. The atomic candidate also tests whether the same pulse explains the rise and decline across both dom_2 batches and the approach to a minimum in dom_3. Neither candidate changes the validated dom_0 or dom_1 calls.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a50872a2cf20a1e03171793c57da11b6cec0d78ba22a5af6ef05ae4cdf8f7a47",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * c_01(k1 * s_0) + B * s_1 * (1 - exp(-k2 * s_0))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ],
+        "k2": [
+          0.2,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "s_0",
+          "op": "<=",
+          "value": 8
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The first feature drives a pulse described by the active concept and gates a separate saturating gain on the second feature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Predictions at different s_1 values converge to the same baseline.",
+          "regime": "s_0 approaches zero at fixed s_1"
+        },
+        {
+          "expected_behavior": "The response is affine in s_1, and its slope is larger near the upper end of the observed s_0 range than near the lower end.",
+          "regime": "Vary s_1 at fixed low and high s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a50872a2cf20a1e03171793c57da11b6cec0d78ba22a5af6ef05ae4cdf8f7a47",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A * c_01(k1 * s_0) + B * s_1 * (1 - exp(-k2 * s_0))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ],
+        "k2": [
+          0.2,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "s_0",
+          "op": "<=",
+          "value": 8
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the validated pulse as the baseline component in dom_4, with a separate gain term for its second driver, while testing transfer of the pulse to both unresolved domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The change in response for a fixed increment in s_1 grows with s_0 and levels off.",
+          "regime": "Sweep s_0 at two fixed s_1 levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_transfer"
+    },
+    {
+      "base_theory_sha256": "a50872a2cf20a1e03171793c57da11b6cec0d78ba22a5af6ef05ae4cdf8f7a47",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(k1 * n_p)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.3,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 8
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One positively scaled and shifted instance of the active pulse accounts for both dom_2 batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The initial rise gives way to a single peak, followed by a decline across the higher n_p query rows, without dependence on n_q.",
+          "regime": "Sweep n_p from the original batch through the query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_transfer"
+    },
+    {
+      "base_theory_sha256": "a50872a2cf20a1e03171793c57da11b6cec0d78ba22a5af6ef05ae4cdf8f7a47",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * q_n)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.3,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "q_n",
+          "op": "<=",
+          "value": 8
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The sparse dom_3 observations are consistent with a sign-reversed instance of the same pulse, without an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a minimum and then rises toward zero rather than staying on a negative plateau.",
+          "regime": "Extend q_n beyond the observed upper end"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "2776c37203f31794868ba0466a57d31830af84878d83d37b71aae5248046b52e",
+  "started_at_utc": "2026-12-02T00:57:41.931632+00:00",
+  "ended_at_utc": "2026-12-02T00:59:00.284071+00:00"
+}

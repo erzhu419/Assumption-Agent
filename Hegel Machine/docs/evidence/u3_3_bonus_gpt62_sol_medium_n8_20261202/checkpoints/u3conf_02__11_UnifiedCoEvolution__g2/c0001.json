@@ -1,0 +1,198 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "fb29799bad784076b44e35d7ba560d80",
+  "run_id": "cb0b2eb5cb123d6a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "052a59bbec4c440831571921fbcd66ac17182b66298a49c16ad5ec8f1f53a8e3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cb0b2eb5cb123d6a_c0001_y3akvmmv",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fb29799bad784076b44e35d7ba560d80",
+      "attempt_uuid": "a3503cfcc8ef405d9b297d0d8c270532",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_04",
+      "base_theory_sha256": "052a59bbec4c440831571921fbcd66ac17182b66298a49c16ad5ec8f1f53a8e3",
+      "request_sha256": "b4beff6916ed9f8ab92f3fe2c22e2c0c6c6c7e1082a95c2763da77e2b9885238",
+      "known_usage": {
+        "input_tokens": 16340,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3956,
+        "scope1_v2_cost_units": 24676.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24676.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "40bed4ab49d18dc1b5cb8336d158ae068e912a4a37258a18a40e27b6a29e95cb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "06cde3e8e3050e961595289ab34b3d1dbfa78d4d2434f0b9d0068cdf6ab18254",
+  "mode": "live",
+  "prompt_tokens": 16340,
+  "uncached_prompt_tokens": 8020,
+  "cached_tokens": 8320,
+  "completion_tokens": 3956,
+  "total_tokens": 20296,
+  "proxy_v1_u_025c_1o": 14056,
+  "proxy_v2_u_010c_4o": 24676,
+  "scope1_v2_cost_units": 24676.0,
+  "wall_ms": 89227.74,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Nearby q_m rows show that the response to q_n grows with q_m, while rows at similar q_n show diminishing gains as q_m increases. This favors a common saturating curve with a q_n-dependent amplitude and a fitted baseline. The one-input donors cannot transfer unchanged, but c_01 can supply the curve without revising any historical fit. The alternatives test whether a single exponential suffices or whether dom_4 needs independent curvature.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "052a59bbec4c440831571921fbcd66ac17182b66298a49c16ad5ec8f1f53a8e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * q_n) * c_01(s * q_m)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the established c_01 saturation curve, with q_m driving saturation and q_n modulating its amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed q_m, the response is affine in q_n. Its slope tends to zero as q_m tends to zero, leaving a common baseline.",
+          "regime": "Vary q_n at several fixed q_m values, including near zero."
+        },
+        {
+          "expected_behavior": "The response approaches a q_n-dependent plateau with the curvature of c_01 after one input rescaling.",
+          "regime": "Extend q_m above the observed range at fixed q_n."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "052a59bbec4c440831571921fbcd66ac17182b66298a49c16ad5ec8f1f53a8e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * q_n) * (1 - exp(-k1 * q_m))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use a single-rate exponential as a simpler local saturation law with the same amplitude modulation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed q_n, the absolute gap to the plateau decays at a constant fractional rate as q_m increases.",
+          "regime": "Sample equally spaced q_m values at fixed q_n."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "052a59bbec4c440831571921fbcd66ac17182b66298a49c16ad5ec8f1f53a8e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * q_n) * (1 - exp(-k1 * q_m - k2 * q_m ** 2))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow dom_4 to fit its own exponent curvature without changing c_01 or any historical caller.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The logarithm of the absolute gap to the plateau follows the same quadratic in q_m at every fixed q_n, up to an additive constant.",
+          "regime": "Sample a wider q_m range at several fixed q_n levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "b4beff6916ed9f8ab92f3fe2c22e2c0c6c6c7e1082a95c2763da77e2b9885238",
+  "started_at_utc": "2026-12-02T00:01:29.209189+00:00",
+  "ended_at_utc": "2026-12-02T00:02:53.480265+00:00"
+}

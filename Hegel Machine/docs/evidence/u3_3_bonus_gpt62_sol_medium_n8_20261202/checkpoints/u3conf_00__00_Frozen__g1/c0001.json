@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "9a01535cd70343b699c06da7bed0da27",
+  "run_id": "2ede7952ea2762b1",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2ede7952ea2762b1_c0001_w5o1j1it",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9a01535cd70343b699c06da7bed0da27",
+      "attempt_uuid": "c153fe19b9cd4d2287ad0e8e570f2245",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_02",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "0904b5bb918cae2949788a590e29083373881991574dced7a32878a529d48449",
+      "known_usage": {
+        "input_tokens": 13537,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2911,
+        "scope1_v2_cost_units": 17693.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17693.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "089a073bfe1586d20122e5709f753d025fec2f52729d07a92b40a02778003574",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_00__00_Frozen__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2861e92c613603afee3759e6dd3f11a94ec87ff74152d59c17497ca584e2f231",
+  "mode": "live",
+  "prompt_tokens": 13537,
+  "uncached_prompt_tokens": 5217,
+  "cached_tokens": 8320,
+  "completion_tokens": 2911,
+  "total_tokens": 16448,
+  "proxy_v1_u_025c_1o": 10208,
+  "proxy_v2_u_010c_4o": 17693,
+  "scope1_v2_cost_units": 17693.0,
+  "wall_ms": 66368.82,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In each domain, one feature tracks a smooth response whose slope magnitude decreases as the feature increases. The historical intervention rows extend that pattern toward a plateau in dom_0 and dom_1, while the low-input dom_1 intervention supports a nonzero baseline. The single atomic candidate tests whether the same saturation shape explains all five batches after domain-specific scaling and offsets. The second feature in each domain is omitted because the supplied rows do not show a clear additional effect.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The three domains can share a single exponential approach to a plateau. Each domain sets its own input scale and output amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After accounting for each domain's offset, amplitude, and input scale, the response curves coincide. Equal increments of scaled input reduce the remaining distance to the plateau by the same fraction.",
+          "regime": "Matched scaled inputs across the three domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_sat_rise(k1 * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A zero-baseline saturation curve in m_0 can explain both the observational rows and the higher-input intervention rows without using m_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as m_0 approaches zero and flattens toward a positive plateau at larger m_0. Varying m_1 at fixed m_0 leaves the prediction unchanged.",
+          "regime": "Nonnegative m_0, including the higher-input intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_sat_rise(k1 * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset saturation curve in p_1 can explain the negative low-input intervention response and the positive plateau without using p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As p_1 increases, the response rises from a negative baseline and flattens toward a positive plateau. Varying p_0 at fixed p_1 leaves the prediction unchanged.",
+          "regime": "Nonnegative p_1, including both ends of the intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_sat_rise(k1 * k_a) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative amplitude and a fitted baseline let the same saturation law explain the decline in k_a without using k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline near zero and decreases with a diminishing slope magnitude as k_a grows. Varying k_b at fixed k_a leaves the prediction unchanged.",
+          "regime": "Nonnegative k_a, from near zero through and beyond the observed upper end"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0904b5bb918cae2949788a590e29083373881991574dced7a32878a529d48449",
+  "started_at_utc": "2026-12-01T23:32:59.251340+00:00",
+  "ended_at_utc": "2026-12-01T23:34:00.854267+00:00"
+}

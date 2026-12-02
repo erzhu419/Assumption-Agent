@@ -1,0 +1,231 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "9fd836ac064d47fdbf78669649272f89",
+  "run_id": "ab5c6d9dad1f9782",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_08",
+  "step_index": 8,
+  "domain": "dom_7",
+  "base_theory_sha256": "2397edbc6b1d88b2fcab6b014f392c7c7ac23006bb6f583ce3323f61e26e68fd",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ab5c6d9dad1f9782_c0002_3j2k1d6r",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "9fd836ac064d47fdbf78669649272f89",
+      "attempt_uuid": "b58fb2b9acc34ab0975f48da132617fc",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_08",
+      "base_theory_sha256": "2397edbc6b1d88b2fcab6b014f392c7c7ac23006bb6f583ce3323f61e26e68fd",
+      "request_sha256": "575a58add30ca55776d138c721903ef2ea53222e492246414155bbbc17cb648e",
+      "known_usage": {
+        "input_tokens": 18509,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2586,
+        "scope1_v2_cost_units": 21365.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21365.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bf7296b63c04ef447aa06d49352de08f92daed9dc5ceced9997972654ef01d8d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_02__00_Frozen__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "48442d626f3ad7f37c159210434b5d145be7aee87cdf8f0738994c2930133c41",
+  "mode": "live",
+  "prompt_tokens": 18509,
+  "uncached_prompt_tokens": 10189,
+  "cached_tokens": 8320,
+  "completion_tokens": 2586,
+  "total_tokens": 21095,
+  "proxy_v1_u_025c_1o": 14855,
+  "proxy_v2_u_010c_4o": 21365,
+  "scope1_v2_cost_units": 21365.0,
+  "wall_ms": 60089.54,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response-to-p_0 ratio is nearly constant across all five dom_7 rows, including the largest p_0, while p_1 varies in sign. The data do not require an offset, curvature, or attenuation. Direct transfer of the dom_6 node is not justified: its fitted baseline and attenuation are unsupported in dom_7, and its guard excludes negative second-input values. The atomic alternative tests whether dom_7 samples the low-input limit of a reusable exponential rise. In dom_0, the same rise with driver-dependent attenuation can account for both the near-zero queries and the decline after the peak. Neither candidate changes the validated dom_6 explanation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "2397edbc6b1d88b2fcab6b014f392c7c7ac23006bb6f583ce3323f61e26e68fd",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * p_0",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A through-origin linear response to p_0 explains the current batch without a p_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero in proportion to p_0 as p_0 decreases.",
+          "regime": "Near zero on the nonnegative side of p_0"
+        },
+        {
+          "expected_behavior": "Changing p_1 at fixed p_0 produces no systematic change in the response.",
+          "regime": "Matched p_0 measurements spanning the observed p_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "2397edbc6b1d88b2fcab6b014f392c7c7ac23006bb6f583ce3323f61e26e68fd",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential rise can represent both a nearly linear low-input response and a saturating response before attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized rise is approximately proportional to input near zero and has a diminishing slope at larger positive inputs.",
+          "regime": "Positive normalized input before any domain-specific attenuation"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_rise"
+    },
+    {
+      "base_theory_sha256": "2397edbc6b1d88b2fcab6b014f392c7c7ac23006bb6f583ce3323f61e26e68fd",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_7",
+      "proposed_expression": "A * c_exp_rise(k1 * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_7 batch may sample only the nearly linear portion of a saturating response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope decreases as p_0 increases, unlike the constant slope of the linear candidate.",
+          "regime": "A wider positive p_0 sweep at fixed p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_rise"
+    },
+    {
+      "base_theory_sha256": "2397edbc6b1d88b2fcab6b014f392c7c7ac23006bb6f583ce3323f61e26e68fd",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_rise(k1 * f_0) / (1 + k2 * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential rise attenuated by the same driver explains the low-input rise, broad peak, and late decline in dom_0 without a regime split or a detectable f_1 contribution.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is approximately proportional to f_0 and is insensitive to f_1 at matched f_0.",
+          "regime": "Small nonnegative f_0, including the low-input queries"
+        },
+        {
+          "expected_behavior": "The response passes through one broad maximum and then declines smoothly.",
+          "regime": "A dense f_0 sweep through and beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "575a58add30ca55776d138c721903ef2ea53222e492246414155bbbc17cb648e",
+  "started_at_utc": "2026-12-02T00:45:25.285142+00:00",
+  "ended_at_utc": "2026-12-02T00:46:21.893416+00:00"
+}

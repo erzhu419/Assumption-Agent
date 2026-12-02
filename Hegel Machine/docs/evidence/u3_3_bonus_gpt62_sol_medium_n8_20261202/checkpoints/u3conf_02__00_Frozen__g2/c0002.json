@@ -1,0 +1,235 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "3e701b1d92c346ada58dc5bcc7680555",
+  "run_id": "582137a6035b0201",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_582137a6035b0201_c0002_z0osixqw",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3e701b1d92c346ada58dc5bcc7680555",
+      "attempt_uuid": "348c17a215a74842b8a8a51f961ea264",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_05",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "0c04dab9d24c1a7fd541b7ce3bd20543068c9d3d2f7701d444d4d47d6c99bebd",
+      "known_usage": {
+        "input_tokens": 15582,
+        "cached_input_tokens": 0,
+        "output_tokens": 3628,
+        "scope1_v2_cost_units": 30094.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 30094.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "94f9cae2763f88946299048dc5d14fc9f78debe45198bcd84d49c9793645a340",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_02__00_Frozen__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bc26cb60f2174f396b0d0f3f545b94eef6b7e869a7b50417fce5813ba1431197",
+  "mode": "live",
+  "prompt_tokens": 15582,
+  "uncached_prompt_tokens": 15582,
+  "cached_tokens": 0,
+  "completion_tokens": 3628,
+  "total_tokens": 19210,
+  "proxy_v1_u_025c_1o": 19210,
+  "proxy_v2_u_010c_4o": 30094,
+  "scope1_v2_cost_units": 30094.0,
+  "wall_ms": 81920.03,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4 and dom_5, the second positive input appears to have a larger effect as the driver rises. A saturating driver term with an amplitude affine in that input explains this interaction without a regime split. The baseline is fitted because neither domain includes observations at zero driver. The standalone candidate tests the current batch; the atomic candidate tests the same shape against dom_4's historical batch with separate domain calibrations. The dom_0\u2013dom_3 previews suggest related one-driver saturation laws, but this portfolio does not resolve those domains or establish that they share the operator.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B*k_c)*(1 - exp(-s*k_b))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, k_b drives a saturating response and k_c changes its amplitude. The preview does not require a k_a term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different k_c values converge to the same fitted baseline.",
+          "regime": "k_b approaches zero with k_c fixed"
+        },
+        {
+          "expected_behavior": "At fixed k_c, the slope with respect to k_b tends to zero; at fixed k_b, the response remains affine in k_c.",
+          "regime": "k_b extends above the observed range at several fixed k_c values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential saturation operator can represent the driver response in both dom_4 and dom_5 without requiring their fitted scales to match.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the domain baseline and normalizing by the fitted amplitude, both domains follow the same curve against the rescaled driver.",
+          "regime": "Overlapping rescaled driver ranges in dom_4 and dom_5"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B*k_c)*c_sat_rise(s*k_b)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_5 response is a domain-specific baseline plus a shared saturation curve whose amplitude is affine in k_c.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response difference is proportional to the difference in k_c and is independent of k_a.",
+          "regime": "Matched observations at fixed k_b with varied k_c and k_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*q_n)*c_sat_rise(s*q_m)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The historical dom_4 response has the same saturation shape, with q_m as driver and q_n modulating the amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to q_n starts near zero and approaches a finite limit as q_m increases.",
+          "regime": "Vary q_n at several fixed q_m levels, including near zero and above the historical range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0c04dab9d24c1a7fd541b7ce3bd20543068c9d3d2f7701d444d4d47d6c99bebd",
+  "started_at_utc": "2026-12-02T00:40:20.130220+00:00",
+  "ended_at_utc": "2026-12-02T00:41:36.831545+00:00"
+}

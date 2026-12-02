@@ -1,0 +1,235 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "2161f7bd953b4b1ca65e7b4a85c176fa",
+  "run_id": "01a51499df7a727b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_01a51499df7a727b_c0001_hj5ffyqw",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2161f7bd953b4b1ca65e7b4a85c176fa",
+      "attempt_uuid": "538505371b0244c3a32e9bc62408642c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "898cbb06d52ab151caa34dec7e3f93b49f2cce5ce3cd0ee0f5bf558e03fdbc84",
+      "known_usage": {
+        "input_tokens": 14750,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3090,
+        "scope1_v2_cost_units": 19622.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19622.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "28bb3fd79112d20e787d21ff02984d2593a06eea6df5d8b3e7c45cf03075d279",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "497d88aadfe849a008a34756f4f853dc31459627b2ab0bb3744c8a1687aa0f34",
+  "mode": "live",
+  "prompt_tokens": 14750,
+  "uncached_prompt_tokens": 6430,
+  "cached_tokens": 8320,
+  "completion_tokens": 3090,
+  "total_tokens": 17840,
+  "proxy_v1_u_025c_1o": 11600,
+  "proxy_v2_u_010c_4o": 19622,
+  "scope1_v2_cost_units": 19622.0,
+  "wall_ms": 70123.66,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, the effect of k_b grows with k_a, but dividing by an affine function of k_b nearly collapses the rows onto a single saturating curve. The low-k_a rows support a zero-origin law without requiring an offset. The dom_0 intervention extends the driver range and tests the plateau directly, making it the strongest historical check of the shared shape. Dom_1 and dom_3 show compatible curvature after allowing a signed amplitude, and dom_2 may require an offset. The submitted patches leave those three domains unresolved.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B*k_b)*(1 - exp(-k1*k_a))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, k_a drives a saturating rise from zero, while k_b changes the saturation level rather than the rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero for every fixed k_b, including k_b near its observed maximum.",
+          "regime": "k_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The difference is proportional to 1 - exp(-k1*k_a): it starts at zero and levels off as k_a increases.",
+          "regime": "Compare two fixed k_b levels across the k_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A unit exponential rise is a candidate common response shape for dom_0 and dom_4 after domain-specific rescaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling the input and dividing by the fitted amplitude, responses follow one concave curve that rises from zero toward one.",
+          "regime": "Compare dom_0 with dom_4 at fixed k_b"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B*k_b)*c_exp_rise(k1*k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, the two features act through a shared saturation shape with a k_b-dependent amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The rate of approach to the plateau is the same at both k_b levels; only the plateau changes.",
+          "regime": "Sweep k_a at two fixed k_b levels"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_exp_rise(k1*q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same smooth q_m response can explain the dom_0 observational batch and its high-q_m intervention, without a q_n term or a separate regime.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with diminishing increments and approaches the plateau inferred from the same fit as the observational batch.",
+          "regime": "High-q_m active query"
+        },
+        {
+          "expected_behavior": "Changing q_n alone does not systematically shift the response.",
+          "regime": "Vary q_n at fixed q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "898cbb06d52ab151caa34dec7e3f93b49f2cce5ce3cd0ee0f5bf558e03fdbc84",
+  "started_at_utc": "2026-12-01T23:47:35.081401+00:00",
+  "ended_at_utc": "2026-12-01T23:48:42.005779+00:00"
+}

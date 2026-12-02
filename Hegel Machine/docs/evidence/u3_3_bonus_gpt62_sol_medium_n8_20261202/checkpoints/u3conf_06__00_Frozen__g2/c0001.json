@@ -1,0 +1,254 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "34481d58f7b24593ba5489dfebe9d4da",
+  "run_id": "b577038a74d85fd9",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b577038a74d85fd9_c0001_hkkwbm3m",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "34481d58f7b24593ba5489dfebe9d4da",
+      "attempt_uuid": "59d1a069e64f4f4b8e462de6cd6eb510",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "68f362ab7b0ef26d37e08fdeb9145e10ecd5ffd0eb87459904d70252f46e438f",
+      "known_usage": {
+        "input_tokens": 15201,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3489,
+        "scope1_v2_cost_units": 21669.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21669.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e987e787f6156dd2f25eabf2456f2076bd70f6c7213efff01176947953ebfe07",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_06__00_Frozen__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "497d88aadfe849a008a34756f4f853dc31459627b2ab0bb3744c8a1687aa0f34",
+  "mode": "live",
+  "prompt_tokens": 15201,
+  "uncached_prompt_tokens": 6881,
+  "cached_tokens": 8320,
+  "completion_tokens": 3489,
+  "total_tokens": 18690,
+  "proxy_v1_u_025c_1o": 12450,
+  "proxy_v2_u_010c_4o": 21669,
+  "scope1_v2_cost_units": 21669.0,
+  "wall_ms": 78630.11,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended queries in dom_0 and dom_1 support finite plateaus with opposite signs. Dom_4 is consistent with the same exponential approach if k_b changes the amplitude rather than the rate. The atomic candidate tests that common shape on the current batch and three historical domains. The five dom_3 points in p_1 are also compatible with this shape, but dom_3 is not covered by this four-patch transaction.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * k_b) * c_exponential_rise(k1 * k_a)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The current response follows an exponential rise in k_a whose amplitude varies linearly with k_b. The exponential rise is reusable without that modulation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for any fixed k_b.",
+          "regime": "k_a approaching zero"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau that is affine in k_b; the rate of approach does not depend on k_b.",
+          "regime": "Larger k_a at several fixed k_b values"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exponential_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exponential_rise(k1 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One positive saturating curve in q_m explains both the original batch and the extended query range without a q_n term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response continues to flatten toward a finite positive plateau; varying q_n at fixed q_m produces no systematic shift.",
+          "regime": "At and beyond the extended q_m query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exponential_rise(k1 * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative output scale gives the same saturating shape in s_1 across both batches without an s_0 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite negative plateau from above; increasing s_1 by a fixed amount produces progressively smaller changes.",
+          "regime": "At and beyond the extended s_1 query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_exponential_rise(k1 * m_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise in m_0 is compatible with the shared shape and a fitted baseline; m_1 is not needed in this candidate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a common baseline across different m_1 values.",
+          "regime": "m_0 approaching zero"
+        },
+        {
+          "expected_behavior": "The response flattens toward a finite upper plateau.",
+          "regime": "m_0 above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exponential_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "68f362ab7b0ef26d37e08fdeb9145e10ecd5ffd0eb87459904d70252f46e438f",
+  "started_at_utc": "2026-12-02T00:53:41.277609+00:00",
+  "ended_at_utc": "2026-12-02T00:54:56.435021+00:00"
+}

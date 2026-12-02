@@ -1,0 +1,237 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "a2ad174d769a406b8b43c5f2c8f46dbc",
+  "run_id": "4ec75e5c6033fa3c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "4ad027bf8d61593cea27f6074d5139399595521089de97b7729af799ea4ec4c2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4ec75e5c6033fa3c_c0003_ls0xjxcc",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a2ad174d769a406b8b43c5f2c8f46dbc",
+      "attempt_uuid": "690b147438d94ca8867e8a99a84a41ca",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_05",
+      "base_theory_sha256": "4ad027bf8d61593cea27f6074d5139399595521089de97b7729af799ea4ec4c2",
+      "request_sha256": "ebeb298da8cf51e80c18f5faf6b810fb4bca17cd2edbb4e0e276c8d2f68d0a79",
+      "known_usage": {
+        "input_tokens": 15856,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2861,
+        "scope1_v2_cost_units": 19812.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 19812.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f1b63d524272aebb59d94d369a242e7bc7d917eb1f968651afd5c81aa1a9aa3d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "b19d368bc213582d71b894f123e1de91626a7e330d631b8e3e1b87d835614215",
+  "mode": "live",
+  "prompt_tokens": 15856,
+  "uncached_prompt_tokens": 7536,
+  "cached_tokens": 8320,
+  "completion_tokens": 2861,
+  "total_tokens": 18717,
+  "proxy_v1_u_025c_1o": 12477,
+  "proxy_v2_u_010c_4o": 19812,
+  "scope1_v2_cost_units": 19812.0,
+  "wall_ms": 117661.02,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six dom_5 rows are consistent with the dom_4 turnover shape evaluated at g_b, with g_c modulating its height and no additional dependence on g_a. They do not bracket the peak, so they cannot identify the tail on their own. The portfolio tests direct transfer, a simpler local approximation, and a shared shape with separate amplitude calibration. It leaves the earlier unresolved domains open rather than assuming that their different baselines and driver assignments are compatible.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4ad027bf8d61593cea27f6074d5139399595521089de97b7729af799ea4ec4c2",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_4"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_4 turnover law transfers to dom_5 with g_b as the driver and g_c as the amplitude modulator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At matched g_b and g_c, changing g_a does not systematically change the response.",
+          "regime": "Matched inputs within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4ad027bf8d61593cea27f6074d5139399595521089de97b7729af799ea4ec4c2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B*g_c)*g_b*exp(-k1*g_b)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Over the observed dom_5 range, a single exponential attenuation term can approximate the turnover shape without an additional shape parameter.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a common baseline for all g_c values.",
+          "regime": "g_b approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response above baseline peaks at g_b = 1/k1 and then declines.",
+          "regime": "Sweep of g_b at fixed g_c with positive amplitude"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4ad027bf8d61593cea27f6074d5139399595521089de97b7729af799ea4ec4c2",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_4_4"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*s_1)*c_turnover(s_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the validated dom_4 mechanism into a reusable turnover curve and a domain-specific amplitude and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One set of turnover parameters accounts for both dom_4 batches, including the larger s_0 values in the active query.",
+          "regime": "Historical dom_4 observations"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_turnover",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0/(1 + k1*__a0)**p",
+        "parameter_names": [
+          "k1",
+          "p"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.02,
+            2.0
+          ],
+          "p": [
+            2.0,
+            25.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "4ad027bf8d61593cea27f6074d5139399595521089de97b7729af799ea4ec4c2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B*g_c)*c_turnover(g_b)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_5 response shares the dom_4 turnover shape but has its own amplitude coefficients and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The peak occurs at the same driver value in both domains; changing the amplitude modulator changes peak height but not peak position.",
+          "regime": "Driver sweeps past the peak at fixed modulator values with positive amplitude"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ebeb298da8cf51e80c18f5faf6b810fb4bca17cd2edbb4e0e276c8d2f68d0a79",
+  "started_at_utc": "2026-12-02T01:36:22.958249+00:00",
+  "ended_at_utc": "2026-12-02T01:38:15.045320+00:00"
+}

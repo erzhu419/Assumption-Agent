@@ -1,0 +1,230 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "ddbf2c53d3384f5ab8376493e1047979",
+  "run_id": "4ec75e5c6033fa3c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "a4e34638bbd0205defd11d325f86d7117b85d144b60f2d58d280cbd313882e7f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_4ec75e5c6033fa3c_c0004_t41aavmg",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ddbf2c53d3384f5ab8376493e1047979",
+      "attempt_uuid": "08614f4c208d49e3aa169bfc1e789505",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_06",
+      "base_theory_sha256": "a4e34638bbd0205defd11d325f86d7117b85d144b60f2d58d280cbd313882e7f",
+      "request_sha256": "6c4e5b777037108aaa2bb1d958c823662deb98c3ae62c10315562bf1a864a65a",
+      "known_usage": {
+        "input_tokens": 17302,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3403,
+        "scope1_v2_cost_units": 23426.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23426.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fe55cddfa403a189c8420b0205f0a605dde4bb86dcbe6e886da125581a230f2c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "cea7aba89b2292167431d52b6b8568b590574c6a8800fedd17af33f0d31a8588",
+  "mode": "live",
+  "prompt_tokens": 17302,
+  "uncached_prompt_tokens": 8982,
+  "cached_tokens": 8320,
+  "completion_tokens": 3403,
+  "total_tokens": 20705,
+  "proxy_v1_u_025c_1o": 14465,
+  "proxy_v2_u_010c_4o": 23426,
+  "scope1_v2_cost_units": 23426.0,
+  "wall_ms": 81799.69,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 history rises at low r_u, while the active query and extended batch show a smooth decline. That turnover is consistent with the driver kernel already validated in c_01. Holding its modulation input fixed yields a single-driver law; each domain fits only an input scale, output gain, and baseline. The narrow ranges in dom_1 and dom_2 are consistent with the rising limb, and dom_3 tests the same shape with reversed output gain. This atomic candidate addresses all unresolved batches without changing c_01 or its validated callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a4e34638bbd0205defd11d325f86d7117b85d144b60f2d58d280cbd313882e7f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(0, k * r_u) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established turnover kernel explains all three dom_0 batches after rescaling the driver and calibrating the output. The observed response does not require r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same curve rises over the early observations, matches the descending values in the active query, and continues falling throughout the extended range.",
+          "regime": "From the low-driver history through r_u near 5.9"
+        },
+        {
+          "expected_behavior": "Changing r_w at fixed r_u leaves the predicted response unchanged.",
+          "regime": "Matched values of r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "a4e34638bbd0205defd11d325f86d7117b85d144b60f2d58d280cbd313882e7f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_01(0, k * w_q) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_1 follows the rising portion of the same kernel, with w_q as its driver and its own input scale and output calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with diminishing slope across the observed range. Extending w_q far enough reveals a maximum followed by decline, rather than a rising asymptote.",
+          "regime": "Observed and extended positive w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "a4e34638bbd0205defd11d325f86d7117b85d144b60f2d58d280cbd313882e7f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(0, k * n_p) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_2 uses the same kernel with n_p as the driver; n_q is not needed to account for the visible rise and flattening.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response flattens near the upper observed range and eventually declines as n_p increases further.",
+          "regime": "Upper observed and larger positive n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "a4e34638bbd0205defd11d325f86d7117b85d144b60f2d58d280cbd313882e7f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(0, k * q_n) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative output gain reverses the established kernel, accounting for the falling and flattening response in dom_3 without requiring q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a minimum and then rises toward its large-driver baseline rather than continuing to decrease.",
+          "regime": "Beyond the observed flattening at high q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "6c4e5b777037108aaa2bb1d958c823662deb98c3ae62c10315562bf1a864a65a",
+  "started_at_utc": "2026-12-02T01:38:13.843534+00:00",
+  "ended_at_utc": "2026-12-02T01:39:31.981251+00:00"
+}

@@ -1,0 +1,219 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "71f617a8558948388e7928a817bd2498",
+  "run_id": "dc649112fecd5129",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "8ad9f60e32bb47770054da3102f4821035d05b664230e4b06b784bca3d50ce39",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_dc649112fecd5129_c0001_gp7vvxjm",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "71f617a8558948388e7928a817bd2498",
+      "attempt_uuid": "98cd6681015642dab57d091762ef1c47",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_07",
+      "base_theory_sha256": "8ad9f60e32bb47770054da3102f4821035d05b664230e4b06b784bca3d50ce39",
+      "request_sha256": "a1c966d58915f2282fd58625917d129f0fcbfd4237695b22afbdc87d78e23653",
+      "known_usage": {
+        "input_tokens": 19730,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4390,
+        "scope1_v2_cost_units": 29802.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 29802.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "27a8c03e776cf72aa53f7cd87f1beee1ef1e41f759daa07b40dd581bfe157000",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_06__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2464fd3820ac3b02472a9218f01d1097d48b2ca2d6c7089fbc71bf77f99250e4",
+  "mode": "live",
+  "prompt_tokens": 19730,
+  "uncached_prompt_tokens": 11410,
+  "cached_tokens": 8320,
+  "completion_tokens": 4390,
+  "total_tokens": 24120,
+  "proxy_v1_u_025c_1o": 17880,
+  "proxy_v2_u_010c_4o": 29802,
+  "scope1_v2_cost_units": 29802.0,
+  "wall_ms": 98270.3,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The six new rows suggest a negative saturating response to v_a whose magnitude is reduced at larger v_b. The existing unary concept provides the response shape, but the rows do not establish that the affine gain law used by the two-input donor transfers directly. These candidates preserve all historical mechanisms and test reciprocal attenuation first, then exponential attenuation and a separate baseline effect. The observations do not approach v_a = 0 closely enough to justify forcing a zero baseline; fixed-v_a sweeps in v_b would distinguish the alternatives.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8ad9f60e32bb47770054da3102f4821035d05b664230e4b06b784bca3d50ce39",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * v_a) / (1 + k2 * v_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.15,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 for the response to v_a, with reciprocal attenuation by v_b, an inverted output scale, and an additive baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive v_a in the observed range, increasing v_b moves the response toward the baseline with diminishing increments.",
+          "regime": "Hold v_a fixed and vary v_b across its observed range."
+        },
+        {
+          "expected_behavior": "The response approaches the same baseline for every v_b.",
+          "regime": "Sweep v_a toward zero at multiple fixed v_b values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8ad9f60e32bb47770054da3102f4821035d05b664230e4b06b784bca3d50ce39",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(k1 * v_a) * exp(-k2 * v_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.15,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test exponential rather than reciprocal attenuation of the same inverted c_01 response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in v_b multiply the distance from the fitted baseline by a constant factor.",
+          "regime": "Hold v_a fixed and increase v_b by equal steps."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "8ad9f60e32bb47770054da3102f4821035d05b664230e4b06b784bca3d50ce39",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + D * v_b + (A + B * v_b) * c_01(k1 * v_a)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.15,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether v_b changes both the gain of c_01 and the baseline, rather than acting only through attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to an affine function of v_b rather than a common baseline if the fitted baseline slope is nonzero.",
+          "regime": "Sweep v_a toward zero at multiple fixed v_b values."
+        },
+        {
+          "expected_behavior": "Equal increments in v_b give equal changes in the response.",
+          "regime": "Hold v_a fixed and increase v_b by equal steps."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a1c966d58915f2282fd58625917d129f0fcbfd4237695b22afbdc87d78e23653",
+  "started_at_utc": "2026-12-02T00:27:35.738640+00:00",
+  "ended_at_utc": "2026-12-02T00:29:08.836278+00:00"
+}

@@ -1,0 +1,273 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "92d4d375679e4649b013611bcfd1c848",
+  "run_id": "967a79081065fdeb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_967a79081065fdeb_c0001_o7z2_vwh",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "92d4d375679e4649b013611bcfd1c848",
+      "attempt_uuid": "0e8afaef9499432d95e98a31f3748a19",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9160d69277c21cea76a97edac759f39759c0d1e979a0c0b0f0fd2095c0010030",
+      "known_usage": {
+        "input_tokens": 17528,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7710,
+        "scope1_v2_cost_units": 40880.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 40880.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "42f27e2b3c7e1e877c03dfe2d64cf35439b722d70fb4e214e2f1a3e0a9435c24",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_03__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4741b374b651cbc7032c5ef43462eaeb7ac3f3c38649b65b0190d8cc08ef7e52",
+  "mode": "live",
+  "prompt_tokens": 17528,
+  "uncached_prompt_tokens": 9208,
+  "cached_tokens": 8320,
+  "completion_tokens": 7710,
+  "total_tokens": 25238,
+  "proxy_v1_u_025c_1o": 18998,
+  "proxy_v2_u_010c_4o": 40880,
+  "scope1_v2_cost_units": 40880.0,
+  "wall_ms": 168933.88,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "No active donor is available. The standalone dom_6 law tests whether an additive n_q effect reveals a fast decline followed by a slower recovery in n_p. The atomic alternative tests whether that recovery instead comes from a decaying transient: dom_0 directly supports a positive transient through its near-zero rise and extended falling tail, while dom_6 could use the same shape with a negative amplitude. The two laws make different predictions at large n_p. Neither candidate claims to resolve the remaining historical domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * exp(-k1 * n_p) + B * n_p + C * n_q",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          20.0
+        ],
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "C": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponentially decaying contribution and a slower linear trend account for the dependence on n_p, while n_q contributes additively.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed n_q, the response initially decreases with n_p and then turns upward as the exponential contribution fades.",
+          "regime": "Sweep n_p across the observed range at fixed n_q."
+        },
+        {
+          "expected_behavior": "Equal increments in n_q produce equal response increments at every fixed n_p.",
+          "regime": "Compare n_q sweeps at low and high n_p."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation provides a reusable transient with independently scaled rise and decay.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transient starts at zero, rises to one peak, and returns toward zero when both inputs are positive multiples of the same driver.",
+          "regime": "Increase a nonnegative driver with strictly positive rise and decay scales."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_damped_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_damped_rise(k1 * b_u, k2 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          20.0
+        ],
+        "k2": [
+          0.005,
+          3.0
+        ],
+        "A": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One damped rise explains both the early increase and the long declining tail in dom_0, without a b_v term or a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly as b_u approaches zero, with no systematic dependence on b_v at fixed b_u.",
+          "regime": "Small nonnegative b_u and varied b_v."
+        },
+        {
+          "expected_behavior": "The response continues to decay smoothly toward zero without a second peak.",
+          "regime": "Extend the high-b_u sweep."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 - A * c_damped_rise(k1 * n_p, k2 * n_p) + B * n_q",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          20.0
+        ],
+        "k2": [
+          0.005,
+          3.0
+        ],
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same transient could enter dom_6 with the opposite sign, superposed on a baseline that varies linearly with n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has one trough and recovers toward the same n_q-dependent baseline it approaches at n_p = 0, rather than increasing without bound.",
+          "regime": "Sweep n_p from near zero to well beyond the observed range at fixed n_q."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9160d69277c21cea76a97edac759f39759c0d1e979a0c0b0f0fd2095c0010030",
+  "started_at_utc": "2026-12-02T00:18:53.089524+00:00",
+  "ended_at_utc": "2026-12-02T00:21:33.513634+00:00"
+}

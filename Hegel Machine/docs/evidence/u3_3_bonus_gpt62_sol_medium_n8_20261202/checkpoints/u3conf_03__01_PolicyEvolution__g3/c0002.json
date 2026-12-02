@@ -1,0 +1,224 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a8f914eda1454d94be63905d213be64c",
+  "run_id": "c62bdc34636acb39",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_09",
+  "step_index": 9,
+  "domain": "dom_7",
+  "base_theory_sha256": "782b6c0b5d04511262014b8232c94aea41e336f1de846dcfe7e14228a9f518fe",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c62bdc34636acb39_c0002_xsw4g1mw",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a8f914eda1454d94be63905d213be64c",
+      "attempt_uuid": "3697674a37ec4757a2faca00e7be2855",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_09",
+      "base_theory_sha256": "782b6c0b5d04511262014b8232c94aea41e336f1de846dcfe7e14228a9f518fe",
+      "request_sha256": "d2f9e6f02c417225b1aca6041f7698f7979b9ff84e3eb0d501555b97d20d9ec5",
+      "known_usage": {
+        "input_tokens": 18845,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2382,
+        "scope1_v2_cost_units": 20885.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 20885.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "3147d9838281bc0f19adaf8c2f062464b52a1cce5db56be4065c049d731ee7a4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3159ca2d901142e864b930a78aa6bef62817b0f8b10649cbee94c5af886edece",
+  "mode": "live",
+  "prompt_tokens": 18845,
+  "uncached_prompt_tokens": 10525,
+  "cached_tokens": 8320,
+  "completion_tokens": 2382,
+  "total_tokens": 21227,
+  "proxy_v1_u_025c_1o": 14987,
+  "proxy_v2_u_010c_4o": 20885,
+  "scope1_v2_cost_units": 20885.0,
+  "wall_ms": 61560.69,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_7 sign reversals and nearly repeated peak spacing indicate a smooth oscillation, not a sharp boundary. Its historical linear fit is consistent with the small-argument limit of a sine, so the zero-offset form comes first. The atomic alternative also tests whether one rise-and-decay law can explain all four dom_0 batches without forcing the two domains to share a mechanism.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "782b6c0b5d04511262014b8232c94aea41e336f1de846dcfe7e14228a9f518fe",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_1"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          2.0,
+          2.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single sinusoid explains both the historical near-origin linear response and the sign reversals at larger q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A*k1, preserving the historical near-origin fit.",
+          "regime": "q_m near zero"
+        },
+        {
+          "expected_behavior": "Successive zero crossings are equally spaced, and the response is negative near the largest observed q_m.",
+          "regime": "extended q_m range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "782b6c0b5d04511262014b8232c94aea41e336f1de846dcfe7e14228a9f518fe",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_1"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * q_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          2.0,
+          2.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant offset tests for a nonzero baseline without changing the spacing or shape of the oscillation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same offset shifts the near-origin intercept and the midpoint between peaks and troughs.",
+          "regime": "both historical and extended q_m ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "782b6c0b5d04511262014b8232c94aea41e336f1de846dcfe7e14228a9f518fe",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "mid_dom_7_1"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          2.0,
+          2.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain the parsimonious sinusoid for dom_7 while testing a separate law for the unresolved dom_0 batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One amplitude and frequency fit both batches without a regime switch or a q_n term.",
+          "regime": "historical and extended q_m ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "oscillation_and_historical_decay"
+    },
+    {
+      "base_theory_sha256": "782b6c0b5d04511262014b8232c94aea41e336f1de846dcfe7e14228a9f518fe",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u)) * exp(-k2 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.8,
+          2.5
+        ],
+        "k2": [
+          0.15,
+          0.4
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth rise multiplied by exponential decay accounts for the early increase and long declining tail in dom_0, including the query rows.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope and is unchanged by b_v at fixed b_u.",
+          "regime": "small positive b_u"
+        },
+        {
+          "expected_behavior": "Beyond a single maximum, the response declines toward zero with an approximately constant fractional decay rate.",
+          "regime": "large b_u, including the largest query input"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "oscillation_and_historical_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d2f9e6f02c417225b1aca6041f7698f7979b9ff84e3eb0d501555b97d20d9ec5",
+  "started_at_utc": "2026-12-02T01:23:56.005412+00:00",
+  "ended_at_utc": "2026-12-02T01:24:53.907217+00:00"
+}

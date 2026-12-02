@@ -1,0 +1,181 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b7f542b0e539482280323ee5c3fa1a5c",
+  "run_id": "0e97277f2eaa1ab3",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "4231cf6501f04a3262235a74fc9d900cb19b9610ba1fc4ccf10c63ee79041da4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0e97277f2eaa1ab3_c0001_6pvo9rs3",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b7f542b0e539482280323ee5c3fa1a5c",
+      "attempt_uuid": "b47c2746735e44d9aec3387dcc62227d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_02",
+      "base_theory_sha256": "4231cf6501f04a3262235a74fc9d900cb19b9610ba1fc4ccf10c63ee79041da4",
+      "request_sha256": "75223f545319042b84d454727a7f849c62d8d16d7a690932522afa4b0d4a42e1",
+      "known_usage": {
+        "input_tokens": 14122,
+        "cached_input_tokens": 0,
+        "output_tokens": 2056,
+        "scope1_v2_cost_units": 22346.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22346.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e50350469e45ca8b04b238acc9a75a646aaea8b129aa603b5c369558d082a2f1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "277ecdf1a2b1a19d120cd4fc323fdf303d7c25711dc6a945577a4839159f1777",
+  "mode": "live",
+  "prompt_tokens": 14122,
+  "uncached_prompt_tokens": 14122,
+  "cached_tokens": 0,
+  "completion_tokens": 2056,
+  "total_tokens": 16178,
+  "proxy_v1_u_025c_1o": 16178,
+  "proxy_v2_u_010c_4o": 22346,
+  "scope1_v2_cost_units": 22346.0,
+  "wall_ms": 48573.36,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response rises smoothly with s_0 and nearly levels off at the upper end of the observed range, even as s_1 varies. This is compatible with the validated c_01 shape, but the observed response levels motivate fitting a domain-specific scale and baseline. Transfer is the simplest test, affine reuse tests whether the existing rate ratio suffices, and independent rates are a fallback. None of the candidates revises the explanations already validated in dom_0 and dom_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4231cf6501f04a3262235a74fc9d900cb19b9610ba1fc4ccf10c63ee79041da4",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the validated one-driver rise-and-decay law from dom_0 to dom_2, using s_0 as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises rapidly at small s_0 and flattens at large s_0, without a systematic dependence on s_1.",
+          "regime": "Observed dom_2 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4231cf6501f04a3262235a74fc9d900cb19b9610ba1fc4ccf10c63ee79041da4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with a dom_2-specific input scale, amplitude and baseline. The steep early rise and shallow upper tail make an offset more plausible than forcing the response through zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed s_0 the prediction is independent of s_1, and the response tends to the fitted baseline as s_0 approaches zero.",
+          "regime": "Small nonnegative s_0"
+        },
+        {
+          "expected_behavior": "The curve has one smooth maximum and then declines toward the same baseline; it does not remain on a permanent plateau.",
+          "regime": "s_0 extended above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4231cf6501f04a3262235a74fc9d900cb19b9610ba1fc4ccf10c63ee79041da4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * exp(-k1 * s_0) * (1 - exp(-k2 * s_0)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          2.0
+        ],
+        "k2": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If input and output scaling cannot reproduce the dom_2 curvature, fit the rise and decay rates independently in dom_2 without changing the validated concept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The early rise and the late decline can depart from the fixed rate ratio implied by the transferred concept, while remaining part of one smooth curve.",
+          "regime": "Measurements near zero and beyond the flattening region"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "75223f545319042b84d454727a7f849c62d8d16d7a690932522afa4b0d4a42e1",
+  "started_at_utc": "2026-12-01T23:33:08.098694+00:00",
+  "ended_at_utc": "2026-12-01T23:33:55.081691+00:00"
+}

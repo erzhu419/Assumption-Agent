@@ -1,0 +1,285 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "243c8465c2364c1a97950e5f1c065c0f",
+  "run_id": "57d4140b95ca4dce",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "8b6d2cb7c3325be5176bf2e510d7d9484d66d75b3c78b0e431fba501c49f016e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_57d4140b95ca4dce_c0003_tao6oxt6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "243c8465c2364c1a97950e5f1c065c0f",
+      "attempt_uuid": "a9c78cc2eead4315ad594186b4fac976",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_06",
+      "base_theory_sha256": "8b6d2cb7c3325be5176bf2e510d7d9484d66d75b3c78b0e431fba501c49f016e",
+      "request_sha256": "4db9e35c8c882035727054d0eeafcc2b004f56d73925901e02f53acf74917523",
+      "known_usage": {
+        "input_tokens": 17057,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6683,
+        "scope1_v2_cost_units": 36301.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 36301.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d77f7008b9b130fa01d2be59e5ce93db979b184205380c83d03fa73d0169555b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c400a9f67a645da4804c2fdc1aa0084d89ec354c287741b964e3a130536e276d",
+  "mode": "live",
+  "prompt_tokens": 17057,
+  "uncached_prompt_tokens": 8737,
+  "cached_tokens": 8320,
+  "completion_tokens": 6683,
+  "total_tokens": 23740,
+  "proxy_v1_u_025c_1o": 17500,
+  "proxy_v2_u_010c_4o": 36301,
+  "scope1_v2_cost_units": 36301.0,
+  "wall_ms": 149346.31,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 history shows growth from near zero, followed by a smooth turnover and an approximately exponential decline. A saturating rise multiplied by exponential decay accounts for all three batches, including the active query, without an offset or a discontinuity. The other unresolved domains have shorter driver ranges: dom_1 and dom_2 flatten as they rise, while dom_3 falls and levels off. The atomic candidate tests those three as one-input adaptations of the established c_01 concept, without changing its parameters or its validated callers in dom_4 and dom_5.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "8b6d2cb7c3325be5176bf2e510d7d9484d66d75b3c78b0e431fba501c49f016e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.2,
+          5.0
+        ],
+        "k2": [
+          0.05,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "n_p",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One rise-and-decay law in n_p explains the early rise, the active-query points, and the extended declining regime without a regime boundary or an n_q term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly.",
+          "regime": "n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response declines toward zero with an approximately constant negative log-slope, independent of n_q.",
+          "regime": "The extended high-n_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_open_domains"
+    },
+    {
+      "base_theory_sha256": "8b6d2cb7c3325be5176bf2e510d7d9484d66d75b3c78b0e431fba501c49f016e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_01(0, k1 * q_n + d) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "d"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.2,
+          2.5
+        ],
+        "d": [
+          -0.75,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "q_n",
+          "op": "<=",
+          "value": 3
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise and flattening in dom_1 are consistent with an affine adaptation of c_01 in which the first input is held constant.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises rapidly at first and flattens near the upper end of the observed driver range. Changing q_m at fixed q_n does not systematically change the response.",
+          "regime": "The observed q_n range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_open_domains"
+    },
+    {
+      "base_theory_sha256": "8b6d2cb7c3325be5176bf2e510d7d9484d66d75b3c78b0e431fba501c49f016e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(0, k1 * s_0 + d) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "d"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.2,
+          2.5
+        ],
+        "d": [
+          -0.75,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "s_0",
+          "op": "<=",
+          "value": 3
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The more gradual rise in dom_2 can be tested with the same c_01 shape and a domain-specific input scale and shift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases with s_0, with smaller increments near the upper end. Changing s_1 at fixed s_0 does not systematically change the response.",
+          "regime": "The observed s_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_open_domains"
+    },
+    {
+      "base_theory_sha256": "8b6d2cb7c3325be5176bf2e510d7d9484d66d75b3c78b0e431fba501c49f016e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(0, k1 * m_1 + d) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "d"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.2,
+          2.5
+        ],
+        "d": [
+          -0.75,
+          0.75
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": "<=",
+          "value": 3
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The negative response in dom_3 is consistent with an affine adaptation of c_01; its five rows do not require dependence on m_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The initial decrease gives way to a shallow minimum or leveling off near the upper end, with no systematic effect of m_0 at fixed m_1.",
+          "regime": "The observed m_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_open_domains"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4db9e35c8c882035727054d0eeafcc2b004f56d73925901e02f53acf74917523",
+  "started_at_utc": "2026-12-02T00:12:36.819181+00:00",
+  "ended_at_utc": "2026-12-02T00:14:57.721501+00:00"
+}

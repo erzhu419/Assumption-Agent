@@ -1,0 +1,262 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "812322840c5949b983edf40e489c5be9",
+  "run_id": "ce92537900738852",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ce92537900738852_c0002_1fzb0unj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "812322840c5949b983edf40e489c5be9",
+      "attempt_uuid": "ce84dbd788df40a898858ce5ca82e9fc",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "9493158483017f3f7ec3b2b43fa2819a22ea721418b9b7992f1e4f40ef962c13",
+      "known_usage": {
+        "input_tokens": 11199,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3526,
+        "scope1_v2_cost_units": 17815.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17815.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "dab49f27326023ba8bbffbf76ebf06f3f1adee574ee3b3e9f167869d3d379077",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9ddc8b8bc310400523ece1a546c3354968e41459d079423acc9ec5475f880178",
+  "mode": "live",
+  "prompt_tokens": 11199,
+  "uncached_prompt_tokens": 2879,
+  "cached_tokens": 8320,
+  "completion_tokens": 3526,
+  "total_tokens": 14725,
+  "proxy_v1_u_025c_1o": 8485,
+  "proxy_v2_u_010c_4o": 17815,
+  "scope1_v2_cost_units": 17815.0,
+  "wall_ms": 79632.3,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current batch rises and flattens as b_u increases, despite fluctuations in b_v. The historical intervention extends b_u to roughly 2.24\u20132.32, where the response is lower and falls with increasing b_u. Together these observations favor a smooth, single-peaked law over a monotone saturation or a sharp split. The small-b_u points support a zero intercept but do not measure it directly. Neither batch establishes the far-tail shape, so algebraic and exponential decay remain competing predictions.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * b_u / (1 + k1 * b_u)**4",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A two-parameter rational law can capture the initial rise, broad peak, and subsequent decline using b_u alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly and does not change with b_v at fixed b_u.",
+          "regime": "b_u approaching zero"
+        },
+        {
+          "expected_behavior": "The response declines past a single maximum and eventually follows an inverse-cubic tail.",
+          "regime": "b_u beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u)) * exp(-k2 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay explains both batches with one smooth law and no offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero and rises approximately linearly.",
+          "regime": "Small positive b_u"
+        },
+        {
+          "expected_behavior": "After a single maximum, the response declines; at sufficiently large b_u its logarithm is approximately linear in b_u.",
+          "regime": "b_u beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * b_u / (1 + k1 * b_u)**p",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "p"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          4.0
+        ],
+        "p": [
+          1.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A free rational exponent tests whether an algebraic decline fits both batches better than a fixed inverse-cubic tail or exponential decay.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches a single maximum and then approaches zero as a power law with exponent 1 - p, independent of b_v.",
+          "regime": "b_u beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u)) * exp(-k2 * b_u) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Adding one constant to the exponential law tests whether the rise and decay sit above or below a nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at c0, rises to one maximum, and returns toward the same c0 at large b_u.",
+          "regime": "Near zero and well beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9493158483017f3f7ec3b2b43fa2819a22ea721418b9b7992f1e4f40ef962c13",
+  "started_at_utc": "2026-12-02T00:40:20.782352+00:00",
+  "ended_at_utc": "2026-12-02T00:41:35.195941+00:00"
+}

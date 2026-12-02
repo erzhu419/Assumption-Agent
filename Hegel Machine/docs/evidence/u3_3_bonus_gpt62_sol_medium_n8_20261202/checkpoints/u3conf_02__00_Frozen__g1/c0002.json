@@ -1,0 +1,222 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a64851cc68c04f8eb4c5f966fdf95f80",
+  "run_id": "b9e4525c65cd26ac",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "9677ecedffd63fbed6d31dafadcfeea3a696077c8c895874f90fcf04a46c334d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b9e4525c65cd26ac_c0002_gaexqnd6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a64851cc68c04f8eb4c5f966fdf95f80",
+      "attempt_uuid": "94cc9dff103948ccad24005c0a304888",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_03",
+      "base_theory_sha256": "9677ecedffd63fbed6d31dafadcfeea3a696077c8c895874f90fcf04a46c334d",
+      "request_sha256": "57eb66a519de22e0f4955564ecf3f8a5129b42ac1f98f86f8f8bced022149356",
+      "known_usage": {
+        "input_tokens": 14206,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2754,
+        "scope1_v2_cost_units": 17734.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17734.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "298937fab4833c510e1b46aab5a7a04d448c707427b6ac816a1e056238d60a4f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_02__00_Frozen__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e9b2a189997503331b85f0421f849faaf51fb5ee8030154b7cfdaf4bda977eb0",
+  "mode": "live",
+  "prompt_tokens": 14206,
+  "uncached_prompt_tokens": 5886,
+  "cached_tokens": 8320,
+  "completion_tokens": 2754,
+  "total_tokens": 16960,
+  "proxy_v1_u_025c_1o": 10720,
+  "proxy_v2_u_010c_4o": 17734,
+  "scope1_v2_cost_units": 17734.0,
+  "wall_ms": 63033.34,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The donor quadratic is supported on dom_2's observed range and has a reported cross-domain RMSE of 0.014145 on dom_3, below its 0.075 tolerance. Retain that narrow-range structure rather than claiming a plateau from five points. The wider historical queries in dom_0 and dom_1 show flattening in opposite directions, motivating a shared exponential saturation shape with signed amplitudes and separate baselines. The atomic proposal addresses the current gap and both historical debts without replacing the validated dom_2 law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9677ecedffd63fbed6d31dafadcfeea3a696077c8c895874f90fcf04a46c334d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_2_2"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the dom_2 quadratic structure with n_q as the driver and domain-specific coefficients. This is a narrow-range fit, not an extrapolation law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases with diminishing slope across the observed interval and does not depend on n_p at fixed n_q.",
+          "regime": "n_q from 0.12 to 1.15"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_current_and_historical_debt"
+    },
+    {
+      "base_theory_sha256": "9677ecedffd63fbed6d31dafadcfeea3a696077c8c895874f90fcf04a46c334d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The broader historical batches are consistent with a common exponential approach to a plateau. Domain-specific offsets, amplitudes, and input scales allow the responses to differ in level, sign, and rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in scaled input multiply the remaining distance to the plateau by the same factor.",
+          "regime": "Nonnegative scaled input"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_approach",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_current_and_historical_debt"
+    },
+    {
+      "base_theory_sha256": "9677ecedffd63fbed6d31dafadcfeea3a696077c8c895874f90fcf04a46c334d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * c_exp_approach(k1 * f_0)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One increasing saturation curve in f_0 should explain both historical batches without an f_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from a finite baseline with a diminishing slope.",
+          "regime": "f_0 near zero through the observational range"
+        },
+        {
+          "expected_behavior": "The same curve flattens near the high-input query points without an intervention-specific offset.",
+          "regime": "f_0 from approximately 1.98 to 2.28"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_current_and_historical_debt"
+    },
+    {
+      "base_theory_sha256": "9677ecedffd63fbed6d31dafadcfeea3a696077c8c895874f90fcf04a46c334d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_exp_approach(k1 * r_w)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same saturation shape, with a negative amplitude, should explain both historical batches as a function of r_w alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The low-input point lies near a finite baseline, and the response initially falls steeply as r_w increases.",
+          "regime": "r_w near zero"
+        },
+        {
+          "expected_behavior": "The same curve approaches a lower plateau and changes only slightly between the two high-input query points.",
+          "regime": "r_w from approximately 1.82 to 2.06"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_current_and_historical_debt"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "57eb66a519de22e0f4955564ecf3f8a5129b42ac1f98f86f8f8bced022149356",
+  "started_at_utc": "2026-12-02T00:38:12.538697+00:00",
+  "ended_at_utc": "2026-12-02T00:39:12.058808+00:00"
+}

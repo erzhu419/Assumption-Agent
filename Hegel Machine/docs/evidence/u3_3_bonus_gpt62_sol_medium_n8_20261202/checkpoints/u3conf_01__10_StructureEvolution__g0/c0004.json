@@ -1,0 +1,237 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "a9e6971c08cd420f9792922c6bac7ffd",
+  "run_id": "8396c06533a98e3c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "07f35c095a9d63f2485f3135744cfa5a9867068ba7b3f121d1110620f8564b3a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8396c06533a98e3c_c0004_c9q2jfnt",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a9e6971c08cd420f9792922c6bac7ffd",
+      "attempt_uuid": "7b8c015ffc734bcb9f04608017c4cd54",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "07f35c095a9d63f2485f3135744cfa5a9867068ba7b3f121d1110620f8564b3a",
+      "request_sha256": "4d79f92a782952c0ff58598c2953b45689434fff53b3fd1118c6d8ed4d04d1eb",
+      "known_usage": {
+        "input_tokens": 12616,
+        "cached_input_tokens": 0,
+        "output_tokens": 3034,
+        "scope1_v2_cost_units": 24752.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24752.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6c4fe04addafc384ba579403a04abc067edfd767a34e390a5447e80d23c183fc",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 12616,
+  "uncached_prompt_tokens": 12616,
+  "cached_tokens": 0,
+  "completion_tokens": 3034,
+  "total_tokens": 15650,
+  "proxy_v1_u_025c_1o": 15650,
+  "proxy_v2_u_010c_4o": 24752,
+  "scope1_v2_cost_units": 24752.0,
+  "wall_ms": 71400.56,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The low-q_n intervention points extend the same smooth trend as the observational batch and support a negative baseline rather than a regime boundary. The unadapted dom_0 pulse cannot account for those negative responses. An offset pulse is the standalone candidate; the atomic alternative tests whether driver rescaling is enough to align both domains while preserving dom_0's validated falling branch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "07f35c095a9d63f2485f3135744cfa5a9867068ba7b3f121d1110620f8564b3a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * exp(-k1 * q_n) * (1 - exp(-k2 * q_n))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          3.0
+        ],
+        "k2": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset exponential pulse in q_n explains the observational rise and turnover as well as the negative responses at small q_n in the intervention batch.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed q_n, changing q_m does not systematically change the response.",
+          "regime": "Matched observational and interventional inputs"
+        },
+        {
+          "expected_behavior": "The response approaches a negative baseline as q_n approaches zero, reaches one maximum near q_n = 1, and then declines smoothly.",
+          "regime": "Near zero and beyond the observed turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "07f35c095a9d63f2485f3135744cfa5a9867068ba7b3f121d1110620f8564b3a",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two domains may share a pulse profile after rescaling the driver and allowing different output amplitudes and baselines.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A single ratio of rise and decay rates fits both domains after input and output alignment; a systematic mismatch on either falling branch rejects the shared profile.",
+          "regime": "Joint historical verification and extended falling branches"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "exp(-k1 * __a0) * (1 - exp(-k2 * __a0))",
+        "parameter_names": [
+          "k1",
+          "k2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.02,
+            3.0
+          ],
+          "k2": [
+            0.05,
+            8.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    },
+    {
+      "base_theory_sha256": "07f35c095a9d63f2485f3135744cfa5a9867068ba7b3f121d1110620f8564b3a",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_pulse(n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use n_p as the reference driver scale while retaining the established zero-baseline response in dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The shared profile preserves both the early rise and the decline at the largest n_p values, without a term in n_q.",
+          "regime": "Historical observational and interventional batches in dom_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    },
+    {
+      "base_theory_sha256": "07f35c095a9d63f2485f3135744cfa5a9867068ba7b3f121d1110620f8564b3a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_exp_pulse(s * q_n)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A driver rescaling and an output offset adapt the reference pulse to dom_1 without independently changing its rise and decay rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The two response curves coincide after subtracting their baselines, dividing by their amplitudes, and rescaling q_n to the n_p reference scale.",
+          "regime": "Overlapping aligned driver ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_pulse"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4d79f92a782952c0ff58598c2953b45689434fff53b3fd1118c6d8ed4d04d1eb",
+  "started_at_utc": "2026-12-01T23:31:58.433390+00:00",
+  "ended_at_utc": "2026-12-01T23:33:06.671378+00:00"
+}

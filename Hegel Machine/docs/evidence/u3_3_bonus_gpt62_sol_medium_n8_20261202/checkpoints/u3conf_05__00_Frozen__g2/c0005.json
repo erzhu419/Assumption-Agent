@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 5,
+  "call_uuid": "f2981aadb1964d9990cf33c5cac721a3",
+  "run_id": "cf4578fb3eaf7a70",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "acdb443d7d70670f6e09f39e372d98c303540a5be9953b428cbbf26f9c170d39",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cf4578fb3eaf7a70_c0005_wimf0irl",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "f2981aadb1964d9990cf33c5cac721a3",
+      "attempt_uuid": "33ea2d4e64fb48deb7387d15602362e0",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_06",
+      "base_theory_sha256": "acdb443d7d70670f6e09f39e372d98c303540a5be9953b428cbbf26f9c170d39",
+      "request_sha256": "62851489e13adce5bf5f7a79a1be959502b7ebc42ed48798ea37fa363eb23ce5",
+      "known_usage": {
+        "input_tokens": 17621,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3622,
+        "scope1_v2_cost_units": 24621.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24621.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "87b61908863e2ade2ba9c09994df8f06b3ba2bdaadc1c7056adfd3b7db044e34",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_05__00_Frozen__g2/c0005_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "59f58c97e5bec5b51e9f4f43d3637af5dfa6757d52d34aece789f8595f4f5cdd",
+  "mode": "live",
+  "prompt_tokens": 17621,
+  "uncached_prompt_tokens": 9301,
+  "cached_tokens": 8320,
+  "completion_tokens": 3622,
+  "total_tokens": 21243,
+  "proxy_v1_u_025c_1o": 15003,
+  "proxy_v2_u_010c_4o": 24621,
+  "scope1_v2_cost_units": 24621.0,
+  "wall_ms": 176856.08,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The nearly linear rise near zero and the approximately exponential decline at large p_0 favor a saturating rise multiplied by a decay, rather than extrapolating the late-range linear fit. The historical dom_0 query rows test the same law near the peak and near zero. The other unresolved domains show diminishing slopes but no observed turnover, so the transaction tests simpler relaxation laws there and leaves the validated c_01 callers unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "acdb443d7d70670f6e09f39e372d98c303540a5be9953b428cbbf26f9c170d39",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) * exp(-k2 * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "One rise-and-decay law explains the early rise and the extended declining tail in dom_0. The query rows support dependence on p_0 rather than p_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly and is insensitive to p_1 at fixed p_0.",
+          "regime": "p_0 near zero"
+        },
+        {
+          "expected_behavior": "The response passes through one smooth maximum and then declines, with log response approaching a constant negative slope.",
+          "regime": "From the early rising range through the extended p_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_open_domains"
+    },
+    {
+      "base_theory_sha256": "acdb443d7d70670f6e09f39e372d98c303540a5be9953b428cbbf26f9c170d39",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * k_b))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_1 is consistent with an offset exponential rise driven by k_b alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases with diminishing slope; varying k_a at fixed k_b does not shift it systematically.",
+          "regime": "Observed k_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_open_domains"
+    },
+    {
+      "base_theory_sha256": "acdb443d7d70670f6e09f39e372d98c303540a5be9953b428cbbf26f9c170d39",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * g_a))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_2 is consistent with an offset exponential relaxation driven by g_a, with a negative response amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases toward a finite lower plateau, with no systematic dependence on g_b at fixed g_a.",
+          "regime": "Increasing g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_open_domains"
+    },
+    {
+      "base_theory_sha256": "acdb443d7d70670f6e09f39e372d98c303540a5be9953b428cbbf26f9c170d39",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * (1 - exp(-k1 * v_b))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five dom_3 rows support a parsimonious saturating rise in v_b without requiring an offset or a v_a term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as v_b approaches zero and rises toward a finite plateau as v_b increases.",
+          "regime": "Low and high nonnegative v_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "resolve_open_domains"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "62851489e13adce5bf5f7a79a1be959502b7ebc42ed48798ea37fa363eb23ce5",
+  "started_at_utc": "2026-12-02T01:33:02.179044+00:00",
+  "ended_at_utc": "2026-12-02T01:35:48.031961+00:00"
+}

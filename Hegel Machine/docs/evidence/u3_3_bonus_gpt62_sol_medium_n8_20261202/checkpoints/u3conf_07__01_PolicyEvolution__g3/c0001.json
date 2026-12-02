@@ -1,0 +1,254 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "21967a0b91d545b3a975f61234c2a344",
+  "run_id": "13b1d9eee178375c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_13b1d9eee178375c_c0001_z_a8sxh8",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "21967a0b91d545b3a975f61234c2a344",
+      "attempt_uuid": "1aca5a4367734357abadbbfa9b018376",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "33c9e2ac7174b15eec7b22bd6df99311f6db0f06ac9d340715ae2d2303085d71",
+      "known_usage": {
+        "input_tokens": 17527,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5346,
+        "scope1_v2_cost_units": 31423.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31423.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "86d099490e52e302d4a05bd0b6f9f27690f7060806a6a32ca06c60b01d33a5ba",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_07__01_PolicyEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0e120db11d34c6fde9ff383fe1f58aaa26bba3ad60042e8f07011815573a172e",
+  "mode": "live",
+  "prompt_tokens": 17527,
+  "uncached_prompt_tokens": 9207,
+  "cached_tokens": 8320,
+  "completion_tokens": 5346,
+  "total_tokens": 22873,
+  "proxy_v1_u_025c_1o": 16633,
+  "proxy_v2_u_010c_4o": 31423,
+  "scope1_v2_cost_units": 31423.0,
+  "wall_ms": 140964.21,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_6, increasing p_0 appears to strengthen the negative response, while increasing p_1 appears to weaken it. The simplest candidate puts those effects in separate factors and predicts zero output at p_0 = 0, a limit the current batch does not test. The atomic alternative allows a nonzero limit and tests whether the same rise-and-attenuation operator also explains dom_0: there, one driver feeds both inputs, so the early rise and the extended decline need not be separate regimes. The other historical domains remain unresolved; these candidates do not assume that their responses share this form.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * p_0 / (k1 + p_0) * exp(-k2 * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response to p_0 with exponential attenuation by p_1 can explain the negative outputs without an additive offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1, the response approaches zero as p_0 approaches zero and becomes more negative toward a finite plateau as p_0 increases.",
+          "regime": "Vary p_0 at fixed p_1, including values below 0.15 and above 2.4."
+        },
+        {
+          "expected_behavior": "Equal increments in p_1 multiply the response magnitude by the same factor, independent of p_0.",
+          "regime": "Vary p_1 in equal increments at two fixed positive values of p_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable operator separates a saturating rise from exponential attenuation, allowing the two inputs to come from either one driver or two.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The first input drives a saturating rise; a unit increment in the second input multiplies any nonzero output by exp(-1).",
+          "regime": "Vary each operator input independently over nonnegative values."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_attenuate",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_attenuation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_rise_attenuate(k1 * p_0 + k3, k2 * p_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ],
+        "k3": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, p_0 drives the rise and p_1 drives attenuation. A shift in the rise input allows a nonzero response at p_0 = 0 without an additive output offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the fitted input shift is positive, the response retains a negative baseline that weakens as p_1 increases.",
+          "regime": "Measure near p_0 = 0 at multiple fixed values of p_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_attenuation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_attenuate(k1 * r_u, k2 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, r_u drives both the rise and the attenuation, giving a single smooth law for the early rise, the later decline, and the query batches without using r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly from zero, passes through one maximum, and then decays toward zero.",
+          "regime": "Sweep r_u from near zero through and beyond the observed upper range."
+        },
+        {
+          "expected_behavior": "Changing r_w alone does not systematically change the response.",
+          "regime": "Vary r_w at fixed r_u on both sides of the maximum."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_attenuation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "33c9e2ac7174b15eec7b22bd6df99311f6db0f06ac9d340715ae2d2303085d71",
+  "started_at_utc": "2026-12-02T01:40:43.327785+00:00",
+  "ended_at_utc": "2026-12-02T01:42:55.064380+00:00"
+}

@@ -1,0 +1,258 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "2bf5d8e6ed5343848ee4284467e16abd",
+  "run_id": "ff2d027d0ba5510e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ff2d027d0ba5510e_c0001_q41792ha",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "2bf5d8e6ed5343848ee4284467e16abd",
+      "attempt_uuid": "80fd085f66b44ba4b141951d701d1791",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "03c62b79b873324f3c8da612b753191b3e7041534617630952303b457cea00ce",
+      "known_usage": {
+        "input_tokens": 10857,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2966,
+        "scope1_v2_cost_units": 15233.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15233.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0c5900496aa0cf810b1d0e9cd7b6148b1c5c561ae33a82cf4105cb07cbae151d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_01__01_PolicyEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "824689e51031341fefd791e629c4ca24f888a829bfb9fa5f38865d0bc8a89d4a",
+  "mode": "live",
+  "prompt_tokens": 10857,
+  "uncached_prompt_tokens": 2537,
+  "cached_tokens": 8320,
+  "completion_tokens": 2966,
+  "total_tokens": 13823,
+  "proxy_v1_u_025c_1o": 7583,
+  "proxy_v2_u_010c_4o": 15233,
+  "scope1_v2_cost_units": 15233.0,
+  "wall_ms": 67556.61,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises smoothly with n_p and flattens near 1.95 despite fluctuations in n_q. The smallest observations are consistent with a steep rise from zero, and the largest still increase toward a plateau, so there is no clear evidence for either a baseline offset or a sharp boundary. The candidates test a simple saturation law and progressively more flexible models for the rate of approach to the plateau. Independence from n_q is a prediction, not an established causal result.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * tanh(k1 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A two-parameter tanh law gives a near-linear rise at small n_p and a plateau at large n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with initial slope A*k1.",
+          "regime": "n_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response approaches A from below and is unchanged by varying n_q at fixed n_p.",
+          "regime": "large n_p"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p - k2 * n_p**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ],
+        "k2": [
+          0.0,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic exponent lets the fractional decay rate of the plateau deficit increase with n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with initial slope A*k1.",
+          "regime": "n_p approaching zero from above"
+        },
+        {
+          "expected_behavior": "The negative logarithm of the fractional deficit from A is quadratic in n_p.",
+          "regime": "rise and approach to the plateau"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p - k3 * n_p**3))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ],
+        "k3": [
+          0.0,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic exponent term allows faster closure of the plateau deficit at large n_p without changing the response's first or second derivative at zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fractional decay rate of the plateau deficit starts at k1 and has zero initial slope.",
+          "regime": "n_p near zero"
+        },
+        {
+          "expected_behavior": "If k3 is positive, the fractional decay rate of the deficit grows quadratically with n_p.",
+          "regime": "approach to the plateau"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p - k2 * n_p**2 - k3 * n_p**3))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          12.0
+        ],
+        "k2": [
+          0.0,
+          12.0
+        ],
+        "k3": [
+          0.0,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both quadratic and cubic exponent terms may be needed to account for how the approach to the plateau changes across the observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response vanishes at zero and tends to the same plateau A without overshoot.",
+          "regime": "extension toward zero and beyond the observed high end"
+        },
+        {
+          "expected_behavior": "The fractional decay rate of the plateau deficit is k1 + 2*k2*n_p + 3*k3*n_p**2.",
+          "regime": "positive n_p with a resolvable plateau deficit"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "03c62b79b873324f3c8da612b753191b3e7041534617630952303b457cea00ce",
+  "started_at_utc": "2026-12-01T23:56:30.177801+00:00",
+  "ended_at_utc": "2026-12-01T23:57:34.377895+00:00"
+}

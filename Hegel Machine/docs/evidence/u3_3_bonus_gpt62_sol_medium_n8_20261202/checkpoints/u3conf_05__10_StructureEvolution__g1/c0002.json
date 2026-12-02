@@ -1,0 +1,193 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "360835ec215d446390aed1d65130e646",
+  "run_id": "5e8073be5a319bd5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "88e9ef3efceb2ed567b2de79dff83d107d470d6b44ee707a2b4bafbc073d1845",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5e8073be5a319bd5_c0002_7pvu66nn",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "360835ec215d446390aed1d65130e646",
+      "attempt_uuid": "a5aedfa9bb614d3c853dc66aa53b14bd",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_02",
+      "base_theory_sha256": "88e9ef3efceb2ed567b2de79dff83d107d470d6b44ee707a2b4bafbc073d1845",
+      "request_sha256": "9075a1f6eb8a589cfaf0a49a5b4ef4f4c02265255523e34a1d3e42452e072401",
+      "known_usage": {
+        "input_tokens": 14216,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1948,
+        "scope1_v2_cost_units": 14520.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14520.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f176e9f982f5333cdb07c8637dd5fb120702e818325e06bc1f0f1e45230df734",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81a9499e5c137a8c822a3e5e64985e50f359bc3e54fc875fc7b302760556bc72",
+  "mode": "live",
+  "prompt_tokens": 14216,
+  "uncached_prompt_tokens": 5896,
+  "cached_tokens": 8320,
+  "completion_tokens": 1948,
+  "total_tokens": 16164,
+  "proxy_v1_u_025c_1o": 9924,
+  "proxy_v2_u_010c_4o": 14520,
+  "scope1_v2_cost_units": 14520.0,
+  "wall_ms": 49479.68,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The current dom_2 batch shows a decline that flattens, while the historical queries show recovery at larger g_a and constrain the offset near zero. Together they favor a single smooth trough, consistent with the established c_01 response after sign reversal and rescaling. The donor-only diagnostic misses tolerance, so the portfolio tests input-scale adaptation before freeing the shape exponent. None of the candidates changes the validated explanations for dom_0 or dom_1.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "88e9ef3efceb2ed567b2de79dff83d107d470d6b44ee707a2b4bafbc073d1845",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test direct transfer from dom_0 using g_a as the driver and reversing the output sign through affine adaptation. The reported match is above tolerance, so this is a baseline rather than a validated transfer.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With the donor's input scale unchanged, the fitted output transform reproduces both the initial decline and the recovery at the historical high-g_a query points within batch tolerance.",
+          "regime": "Current dom_2 batch and historical query batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "88e9ef3efceb2ed567b2de79dff83d107d470d6b44ee707a2b4bafbc073d1845",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(s * g_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.4,
+          3.0
+        ],
+        "A": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with a dom_2-specific input scale, negative output gain, and offset. Input scaling can move the trough without changing the concept or either historical caller.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a finite nonzero offset as g_a tends to zero, then decreases, with no systematic dependence on g_b.",
+          "regime": "Near-zero g_a"
+        },
+        {
+          "expected_behavior": "The response reaches one trough just beyond the current batch and recovers across the historical query points above g_a = 2.",
+          "regime": "Extended g_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "88e9ef3efceb2ed567b2de79dff83d107d470d6b44ee707a2b4bafbc073d1845",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * g_a / (1 + k1 * g_a) ** k2",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          0.6
+        ],
+        "k2": [
+          2.0,
+          15.0
+        ],
+        "A": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fit the same response family locally with a free exponent to test whether changing the input and output scales alone is sufficient.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One smooth curve fits both batches and has a single trough at g_a = 1 / (k1 * (k2 - 1)).",
+          "regime": "Full observed dom_2 range"
+        },
+        {
+          "expected_behavior": "Beyond the trough the response rises toward c0 from below, with the deviation decaying as a power of g_a.",
+          "regime": "Large positive g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "9075a1f6eb8a589cfaf0a49a5b4ef4f4c02265255523e34a1d3e42452e072401",
+  "started_at_utc": "2026-12-01T23:47:28.381175+00:00",
+  "ended_at_utc": "2026-12-01T23:48:16.274112+00:00"
+}

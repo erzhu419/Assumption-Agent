@@ -1,0 +1,173 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6352246efb0c48819770fd72e08778c2",
+  "run_id": "0d29bd52eb5c50af",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "94129a6b4ab68da2bb857633fdf53fc87c1c23eb0934e7cc33e362ff44aaf2e2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_0d29bd52eb5c50af_c0001_70obn7x3",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6352246efb0c48819770fd72e08778c2",
+      "attempt_uuid": "7b404ed62a7d4206ba4ebdd284b9eee1",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "94129a6b4ab68da2bb857633fdf53fc87c1c23eb0934e7cc33e362ff44aaf2e2",
+      "request_sha256": "d3464a0a4068d9e66ef6bed539f3b91838d90951bb188393306048d11e9e5f57",
+      "known_usage": {
+        "input_tokens": 21147,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2192,
+        "scope1_v2_cost_units": 22427.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22427.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "48037e36b6e72472382ddc82931e8c4506b9d0ea03fc0b2d1b3a214dad65dbc0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 21147,
+  "uncached_prompt_tokens": 12827,
+  "cached_tokens": 8320,
+  "completion_tokens": 2192,
+  "total_tokens": 23339,
+  "proxy_v1_u_025c_1o": 17099,
+  "proxy_v2_u_010c_4o": 22427,
+  "scope1_v2_cost_units": 22427.0,
+  "wall_ms": 59076.08,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_6 responses are consistent with the established c_01 driver shape: after dividing out that shape at a common input scale, the inverse gain is approximately affine in h_1. The historical interaction branches motivate testing gain modulation, but their affine gain does not establish the reciprocal law in dom_6. Both candidates leave historical callers unchanged. The zero-baseline form comes first because no dom_6 measurement reaches h_0 = 0; near-zero measurements would distinguish it from the offset form.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "94129a6b4ab68da2bb857633fdf53fc87c1c23eb0934e7cc33e362ff44aaf2e2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * h_0) / (1 + k * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.3,
+          2.5
+        ],
+        "k": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 for the h_0 response and model h_1 as reciprocal attenuation of its gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive h_0 in the measured range, doubling the attenuation denominator halves the response.",
+          "regime": "Sweep h_1 at fixed h_0."
+        },
+        {
+          "expected_behavior": "The response approaches zero for every fixed nonnegative h_1.",
+          "regime": "Approach h_0 = 0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "94129a6b4ab68da2bb857633fdf53fc87c1c23eb0934e7cc33e362ff44aaf2e2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * h_0) / (1 + k * h_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.3,
+          2.5
+        ],
+        "k": [
+          0.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Retain reciprocal attenuation but allow a domain-specific baseline that is not attenuated by h_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Measurements at different h_1 converge to the same fitted baseline, which need not be zero.",
+          "regime": "Approach h_0 = 0 at several fixed h_1 values."
+        },
+        {
+          "expected_behavior": "At fixed positive h_0, the response approaches the same baseline as attenuation increases.",
+          "regime": "Extend h_1 above its observed range at fixed h_0."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d3464a0a4068d9e66ef6bed539f3b91838d90951bb188393306048d11e9e5f57",
+  "started_at_utc": "2026-12-02T01:08:33.926762+00:00",
+  "ended_at_utc": "2026-12-02T01:09:29.439577+00:00"
+}

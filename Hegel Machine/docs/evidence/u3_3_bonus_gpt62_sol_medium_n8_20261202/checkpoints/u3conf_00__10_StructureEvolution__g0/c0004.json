@@ -1,0 +1,257 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "0bc58b0f96544bf0bff3faaee2170278",
+  "run_id": "3599a63cd3650355",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "d7ab7eb31938c87c7f4514da3117f4a7b079f6db43977794cbd0ffd8cdc3e12d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3599a63cd3650355_c0004_85o246p_",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0bc58b0f96544bf0bff3faaee2170278",
+      "attempt_uuid": "f02eccba1ba14635a0a4748efed9bb1b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_01",
+      "base_theory_sha256": "d7ab7eb31938c87c7f4514da3117f4a7b079f6db43977794cbd0ffd8cdc3e12d",
+      "request_sha256": "bb52bb1762c5233b4823839217f196ba5c7c3e02d8a813d9f11fcf5c249c91de",
+      "known_usage": {
+        "input_tokens": 12648,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3220,
+        "scope1_v2_cost_units": 18040.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18040.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fe43a73536e1bb8764fdb99b7f51c050ac2e0870eac17f27aa7b88b9f66a497c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g0/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3f510137adf26a416695c53b3885afb6f81355a09dc727fd0602b2b044f2e846",
+  "mode": "live",
+  "prompt_tokens": 12648,
+  "uncached_prompt_tokens": 4328,
+  "cached_tokens": 8320,
+  "completion_tokens": 3220,
+  "total_tokens": 15868,
+  "proxy_v1_u_025c_1o": 9628,
+  "proxy_v2_u_010c_4o": 18040,
+  "scope1_v2_cost_units": 18040.0,
+  "wall_ms": 73384.17,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_1 rises smoothly with p_1, and its intervention queries reveal both a negative near-zero response and a high-driver plateau. The independent candidate fits both regimes without changing dom_0. The atomic alternative tests whether rescaling can preserve both domains' histories with one shared curvature coefficient.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d7ab7eb31938c87c7f4514da3117f4a7b079f6db43977794cbd0ffd8cdc3e12d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * p_1 - k2 * p_1**2))",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, p_1 drives saturation from a negative baseline. The negative response at p_1 = 0.02 rules out a direct transfer of the donor's nonnegative, zero-baseline law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline as p_1 approaches zero and initially rises with p_1.",
+          "regime": "Near zero"
+        },
+        {
+          "expected_behavior": "The response approaches a finite plateau from below; varying p_0 at fixed p_1 does not systematically change it.",
+          "regime": "High p_1 and matched-p_1 comparisons"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d7ab7eb31938c87c7f4514da3117f4a7b079f6db43977794cbd0ffd8cdc3e12d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether both domains share one normalized saturation curve rather than fitting their curvature independently.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting baselines and rescaling drivers and response amplitudes, both domains follow the same curve with one curvature coefficient.",
+          "regime": "Overlapping normalized driver ranges"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat_gap",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0 - kappa * __a0**2)",
+        "parameter_names": [
+          "kappa"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "kappa": [
+            0.0,
+            0.5
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [
+          {
+            "field": "__a0",
+            "op": ">=",
+            "value": 0
+          }
+        ],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "d7ab7eb31938c87c7f4514da3117f4a7b079f6db43977794cbd0ffd8cdc3e12d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_sat_gap(s * p_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_1 uses the shared saturation curve with its own driver scale, amplitude, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same scaled curve accounts for the negative near-zero response and the two high-driver query responses.",
+          "regime": "Near-zero and high-p_1 intervention queries"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "d7ab7eb31938c87c7f4514da3117f4a7b079f6db43977794cbd0ffd8cdc3e12d",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_sat_gap(s * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_0 uses the same normalized curvature but retains its own driver scale and amplitude and the incumbent zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With curvature shared with dom_1, a single curve remains within tolerance on both the original batch and the high-driver queries.",
+          "regime": "Full observed m_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "bb52bb1762c5233b4823839217f196ba5c7c3e02d8a813d9f11fcf5c249c91de",
+  "started_at_utc": "2026-12-01T23:57:37.878018+00:00",
+  "ended_at_utc": "2026-12-01T23:58:48.002967+00:00"
+}

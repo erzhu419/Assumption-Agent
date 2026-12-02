@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "cf259fbe4b0c4ac9b1bbd91103bbd316",
+  "run_id": "bb7c549d20b6f84e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "903cc612660e1d964ec852c58ae5e075860aa55f20d3c81612ea5f39731eecf8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bb7c549d20b6f84e_c0004_ol13vz15",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "cf259fbe4b0c4ac9b1bbd91103bbd316",
+      "attempt_uuid": "e91e05444ab44aaba486c06634b7640c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_05",
+      "base_theory_sha256": "903cc612660e1d964ec852c58ae5e075860aa55f20d3c81612ea5f39731eecf8",
+      "request_sha256": "85e4339369204e0445ff2c04cacb570f5abb20748ba26f21cbc5d166ab3a3572",
+      "known_usage": {
+        "input_tokens": 18924,
+        "cached_input_tokens": 0,
+        "output_tokens": 3350,
+        "scope1_v2_cost_units": 32324.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32324.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "76033197fa103db5c49c64166f8474784e0ee98fafdf77deb859060f511dbe2a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d3c669c78d1a507f262b5907881632bd84f77eb588536f56e741ed511ea32d0",
+  "mode": "live",
+  "prompt_tokens": 18924,
+  "uncached_prompt_tokens": 18924,
+  "cached_tokens": 0,
+  "completion_tokens": 3350,
+  "total_tokens": 22274,
+  "proxy_v1_u_025c_1o": 22274,
+  "proxy_v2_u_010c_4o": 32324,
+  "scope1_v2_cost_units": 32324.0,
+  "wall_ms": 75485.82,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_5 is consistent with the gain-modulated pulse already used in dom_4: u_y drives the pulse, u_z controls its depth, and the near-zero u_y query row favors a nonzero baseline. The portfolio tests direct transfer, an explicit adaptation of c_01, and a reusable gain operator without changing validated historical fits. The candidate wormholes remain unverified.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "903cc612660e1d964ec852c58ae5e075860aa55f20d3c81612ea5f39731eecf8",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_45"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The gain-modulated pulse in dom_4 is a plausible donor for dom_5, with u_y as the pulse driver and u_z as the gain modulator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law fits both dom_5 batches without using u_x.",
+          "regime": "Current observations and historical active-query rows in dom_5"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "903cc612660e1d964ec852c58ae5e075860aa55f20d3c81612ea5f39731eecf8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * u_z) * c_01(k1 * u_y) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine gain in u_z multiplies the established pulse on u_y. A nonzero baseline accounts for the near-zero u_y query row without introducing u_x.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive u_y, the response decreases linearly as u_z increases. As u_y approaches zero, the response approaches the same baseline for every u_z.",
+          "regime": "Fixed-driver comparisons across the observed u_z range and near u_y = 0"
+        },
+        {
+          "expected_behavior": "At fixed u_z, the response reaches a minimum and then turns back toward the baseline as u_y increases.",
+          "regime": "A u_y sweep spanning the observed range at fixed u_z"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "903cc612660e1d964ec852c58ae5e075860aa55f20d3c81612ea5f39731eecf8",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable second-order concept separates the established pulse shape from its affine gain modulation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After domain-specific scaling and baseline subtraction, changing the modulator rescales the pulse but does not move its extremum.",
+          "regime": "Pulse sweeps at several fixed modulator levels"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_gain_pulse",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 + __a1) * c_01(__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "gain_pulse_transfer"
+    },
+    {
+      "base_theory_sha256": "903cc612660e1d964ec852c58ae5e075860aa55f20d3c81612ea5f39731eecf8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "A * c_gain_pulse(k1 * u_y, k2 * u_z) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ],
+        "k2": [
+          0.0,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_5 instantiates the gain-modulated pulse with separate driver and modulator scales and a domain-specific output baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One set of adaptation parameters fits both batches without using u_x; u_z changes the pulse depth but not the u_y location of the minimum.",
+          "regime": "Current observations, historical active-query rows, and fixed-u_z driver sweeps"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "gain_pulse_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "85e4339369204e0445ff2c04cacb570f5abb20748ba26f21cbc5d166ab3a3572",
+  "started_at_utc": "2026-12-01T23:37:26.715159+00:00",
+  "ended_at_utc": "2026-12-01T23:38:37.414884+00:00"
+}

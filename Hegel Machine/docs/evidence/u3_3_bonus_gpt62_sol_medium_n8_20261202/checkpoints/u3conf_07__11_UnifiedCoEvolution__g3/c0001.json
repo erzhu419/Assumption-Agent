@@ -1,0 +1,270 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "af2fe0ae93a84e6e8f168fe40b5707e6",
+  "run_id": "8df9a499d37f77cb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_8df9a499d37f77cb_c0001_1bvdfgq8",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "af2fe0ae93a84e6e8f168fe40b5707e6",
+      "attempt_uuid": "58474d43891842d8928f05a87bd32dac",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_07",
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "request_sha256": "a6559a53bb9186188ba4622a4f905c701aa783b17e2b2c8b93ca35847ebdb009",
+      "known_usage": {
+        "input_tokens": 18599,
+        "cached_input_tokens": 0,
+        "output_tokens": 9060,
+        "scope1_v2_cost_units": 54839.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 54839.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "eec3ea52874a68aa48eac938e49e2466644273648a46ca8b8d63281e49490ecb",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_07__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "0e120db11d34c6fde9ff383fe1f58aaa26bba3ad60042e8f07011815573a172e",
+  "mode": "live",
+  "prompt_tokens": 18599,
+  "uncached_prompt_tokens": 18599,
+  "cached_tokens": 0,
+  "completion_tokens": 9060,
+  "total_tokens": 27659,
+  "proxy_v1_u_025c_1o": 27659,
+  "proxy_v2_u_010c_4o": 54839,
+  "scope1_v2_cost_units": 54839.0,
+  "wall_ms": 197071.14,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_6 rows suggest a decreasing primary response and a positive secondary effect, but their joint variation does not establish whether the secondary effect is additive or changes the gain. The first candidate tests additivity. The atomic alternative reuses the validated c_01 shape with domain-specific gain modulation across dom_6, dom_4, and dom_5, leaving the existing callers unchanged. The clearest discriminating test is a secondary-driver sweep at near-zero primary input: the additive model retains its secondary slope, while the modulated model predicts that slope vanishes.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * exp(-k1 * p_0) + B * p_1",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "B": [
+          0.0,
+          5.0
+        ],
+        "k1": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating decrease in p_0 plus an additive response to p_1 can explain dom_6 without changing the validated domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases toward a finite plateau as p_0 increases.",
+          "regime": "Vary p_0 at fixed p_1"
+        },
+        {
+          "expected_behavior": "Increasing p_1 has the same positive slope at low and high p_0.",
+          "regime": "Vary p_1 at several fixed p_0 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + (A + B * p_1) * c_01(k1 * p_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          -10.0,
+          0.0
+        ],
+        "B": [
+          0.0,
+          5.0
+        ],
+        "k1": [
+          0.15,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The second driver modulates the amplitude of the existing c_01 response in dom_6.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Sensitivity to p_1 tends to zero and the output approaches a common offset.",
+          "regime": "p_0 approaches zero at bounded p_1"
+        },
+        {
+          "expected_behavior": "The positive slope with respect to p_1 follows a peaked curve as p_0 is swept.",
+          "regime": "Sweep p_0 across and beyond the response peak while varying p_1 locally"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_c01_transfer"
+    },
+    {
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * s_1) * c_01(k1 * s_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          10.0
+        ],
+        "k1": [
+          0.15,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, s_1 changes the gain of the c_01 response to s_0, so both features are needed to explain the ordinary and query rows.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same offset even at large s_1.",
+          "regime": "s_0 approaches zero at bounded s_1"
+        },
+        {
+          "expected_behavior": "The response rises linearly over an s_1 sweep, with a larger slope near the c_01 peak than near zero.",
+          "regime": "Compare s_1 sweeps at fixed near-zero and intermediate s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_c01_transfer"
+    },
+    {
+      "base_theory_sha256": "69652e6b79740209fe987529f1fb169788736680df2091bf4436236514e26722",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * g_c) * c_01(k1 * g_b)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          10.0
+        ],
+        "k1": [
+          0.15,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_5, g_b drives the same c_01 response and g_c modulates its gain; the public rows do not require a separate g_a term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing g_a alone leaves the mean response unchanged.",
+          "regime": "Vary g_a at fixed g_b and g_c"
+        },
+        {
+          "expected_behavior": "Increasing g_c increases the response, with the slope tending to zero as g_b approaches zero.",
+          "regime": "Compare g_c sweeps at fixed positive and near-zero g_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "modulated_c01_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a6559a53bb9186188ba4622a4f905c701aa783b17e2b2c8b93ca35847ebdb009",
+  "started_at_utc": "2026-12-01T23:56:26.490864+00:00",
+  "ended_at_utc": "2026-12-01T23:59:33.684094+00:00"
+}

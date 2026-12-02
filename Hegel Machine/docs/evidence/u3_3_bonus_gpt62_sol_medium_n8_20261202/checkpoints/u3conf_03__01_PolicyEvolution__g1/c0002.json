@@ -1,0 +1,227 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "a96cd4b8a92b41839193ef1976028d0e",
+  "run_id": "eb685b39eacc7713",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_eb685b39eacc7713_c0002_cp4zgsuz",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "a96cd4b8a92b41839193ef1976028d0e",
+      "attempt_uuid": "f1cad20ea8d54600bb91fda61b76b3bd",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_03",
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "request_sha256": "43d769a06c5088b7047aaa5bc9f7bb39b3aef9e7e8f6181a41784bb49cf36b15",
+      "known_usage": {
+        "input_tokens": 13756,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4528,
+        "scope1_v2_cost_units": 24380.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24380.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "9c43264ea1204fd4fac066c8bdab8e718d4a8bea0bb8c9d3196a39303d50735e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "603847f4d8e097c1283e044ad3f423cf9a58fab7949ef3e113497f81202b8bb4",
+  "mode": "live",
+  "prompt_tokens": 13756,
+  "uncached_prompt_tokens": 5436,
+  "cached_tokens": 8320,
+  "completion_tokens": 4528,
+  "total_tokens": 18284,
+  "proxy_v1_u_025c_1o": 12044,
+  "proxy_v2_u_010c_4o": 24380,
+  "scope1_v2_cost_units": 24380.0,
+  "wall_ms": 106143.39,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The five dom_3 points support testing the donor quadratic as a local approximation, not extrapolating it beyond the observed range. The broader dom_0 history includes a downturn after the initial rise, while dom_1 shows a steadily diminishing slope. A shared saturation-minus-loss form explains both shapes with domain-specific scales. The atomic candidate tests the current transfer and both historical repairs together while retaining the validated dom_2 explanation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_2_2"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_2 quadratic can describe dom_3 over the observed range by mapping its driver to f_1. The reported remapped RMSE is below tolerance, but does not establish that the donor coefficients transfer unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with f_1 at low values and flattens near the upper end of the observed range; f_0 adds no systematic predictive signal.",
+          "regime": "Observed f_1 interval"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "unify_and_resolve_history"
+    },
+    {
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating exponential rise opposed by a linear loss can describe both the near-origin rise and a later downturn without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "When both inputs grow proportionally to the same driver, the response is concave down and has at most one peak.",
+          "regime": "Nonnegative driver and positive input and output scales"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_saturation_loss",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0) - __a1",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "unify_and_resolve_history"
+    },
+    {
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_saturation_loss(k1 * b_u, k2 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          6.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fit one curve in b_u to the observational and active-query batches. The query changes the driver value, so the same curve should account for the downturn without a separate intervention offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with b_u and initially rises.",
+          "regime": "Small positive b_u"
+        },
+        {
+          "expected_behavior": "The response decreases as b_u increases across the three high-driver query points, without a systematic dependence on b_v.",
+          "regime": "Active-query range of b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "unify_and_resolve_history"
+    },
+    {
+      "base_theory_sha256": "c2ba33a2d645ecbd18cdbcafb1d9bfac5363bc2125b08847e46d9cfe2775c23b",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_saturation_loss(k1 * c_1, k2 * c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          6.0
+        ],
+        "k2": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the saturation-minus-loss curve with dom_1-specific scales and c_1 as the sole driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with diminishing slope over the observed range; residuals show no systematic dependence on c_0.",
+          "regime": "Observed c_1 interval"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "unify_and_resolve_history"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "43d769a06c5088b7047aaa5bc9f7bb39b3aef9e7e8f6181a41784bb49cf36b15",
+  "started_at_utc": "2026-12-02T01:12:45.599711+00:00",
+  "ended_at_utc": "2026-12-02T01:14:24.630381+00:00"
+}

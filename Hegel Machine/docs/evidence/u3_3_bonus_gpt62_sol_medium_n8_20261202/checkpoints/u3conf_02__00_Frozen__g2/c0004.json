@@ -1,0 +1,244 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "6e97e6d18e674debad67628c7a852e87",
+  "run_id": "582137a6035b0201",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "a63077fbac53d2cb1fc32fd761dc29576b5615aeae59e4065a5f3bcd6800b573",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_582137a6035b0201_c0004_k_8fwxpv",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6e97e6d18e674debad67628c7a852e87",
+      "attempt_uuid": "c1d29e72e7ff43ddb0b3364691c189be",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_06",
+      "base_theory_sha256": "a63077fbac53d2cb1fc32fd761dc29576b5615aeae59e4065a5f3bcd6800b573",
+      "request_sha256": "de554516238801796e604782d9a822a6fdc86fefebb7a4ef5b473bd36535c2ff",
+      "known_usage": {
+        "input_tokens": 17156,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3114,
+        "scope1_v2_cost_units": 22124.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22124.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4cb311f4a2a304b6c0958137b0e1d4264e8a26c108194051a62ce4ac899ce301",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_02__00_Frozen__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "fa34dae7a380e7f380abc834a3564ac07ef50cef60ead209433d12d0c25ccd1c",
+  "mode": "live",
+  "prompt_tokens": 17156,
+  "uncached_prompt_tokens": 8836,
+  "cached_tokens": 8320,
+  "completion_tokens": 3114,
+  "total_tokens": 20270,
+  "proxy_v1_u_025c_1o": 14030,
+  "proxy_v2_u_010c_4o": 22124,
+  "scope1_v2_cost_units": 22124.0,
+  "wall_ms": 71401.14,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The full dom_0 history shows a near-zero response at low f_0, a peak near f_0 = 3, and a sustained decline thereafter. The dom_5 donor saturates monotonically at fixed modulator, so its current-batch match does not account for that turnover. A slow decay multiplying a faster saturating rise explains all three regimes without an offset. The atomic alternative tests whether dom_1 can reuse the same rise with a negative scale and a baseline, without forcing either domain to adopt the other's output adaptation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a63077fbac53d2cb1fc32fd761dc29576b5615aeae59e4065a5f3bcd6800b573",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-s*f_0)) * exp(-d*f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "d"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          8.0
+        ],
+        "d": [
+          0.0001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, f_0 drives saturating growth multiplied by a slower exponential decay. No offset or f_1 term is needed to account for the public rows.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly in f_0, with little change across f_1 at fixed f_0.",
+          "regime": "Near-zero f_0, including the query rows at f_0 = 0.02."
+        },
+        {
+          "expected_behavior": "The response peaks once near f_0 = 3 and then decreases smoothly.",
+          "regime": "The turnover and extended high-f_0 range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a63077fbac53d2cb1fc32fd761dc29576b5615aeae59e4065a5f3bcd6800b573",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single normalized exponential rise can describe the initial response in dom_0 and the approach to a plateau in dom_1, with domain-specific scaling and output adaptation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removing each caller's output adaptation and rescaling its driver, the response rises from zero with diminishing slope toward one.",
+          "regime": "Nonnegative scaled drivers in both callers."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise"
+    },
+    {
+      "base_theory_sha256": "a63077fbac53d2cb1fc32fd761dc29576b5615aeae59e4065a5f3bcd6800b573",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_rise(s*f_0) * exp(-d*f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "d"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          8.0
+        ],
+        "d": [
+          0.0001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_0 uses the shared saturating rise with a domain-specific decay envelope that accounts for the observed turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One curve accounts for the early rise, the near-zero query responses, and the decline after the peak.",
+          "regime": "All observed f_0 ranges."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise"
+    },
+    {
+      "base_theory_sha256": "a63077fbac53d2cb1fc32fd761dc29576b5615aeae59e4065a5f3bcd6800b573",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_exp_rise(s*r_w)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_1 uses the same saturating rise with a negative output scale and a nonzero baseline; its public rows do not require an r_u term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near a nonzero baseline and falls toward a plateau as r_w increases, including on the active-query rows.",
+          "regime": "Near-zero through the largest observed r_w values."
+        },
+        {
+          "expected_behavior": "Changing r_u at fixed r_w does not systematically shift the response.",
+          "regime": "Matched r_w across different r_u values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "de554516238801796e604782d9a822a6fdc86fefebb7a4ef5b473bd36535c2ff",
+  "started_at_utc": "2026-12-02T00:42:50.311027+00:00",
+  "ended_at_utc": "2026-12-02T00:43:58.227611+00:00"
+}

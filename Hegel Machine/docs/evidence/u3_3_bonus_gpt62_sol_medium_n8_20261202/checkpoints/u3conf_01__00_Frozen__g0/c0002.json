@@ -1,0 +1,274 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "1ad0e5c6e8ad4927a93f288f45daff36",
+  "run_id": "9be01b1147fb933f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9be01b1147fb933f_c0002_x8c_4j23",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1ad0e5c6e8ad4927a93f288f45daff36",
+      "attempt_uuid": "b2e6bdb22a5d499a94b535bb81568b2a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+      "known_usage": {
+        "input_tokens": 11210,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3015,
+        "scope1_v2_cost_units": 15782.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15782.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4bc41c01e14291968d9e5bae1a126227463d3a47d184995b7b376189bc8fd8a4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_01__00_Frozen__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "824689e51031341fefd791e629c4ca24f888a829bfb9fa5f38865d0bc8a89d4a",
+  "mode": "live",
+  "prompt_tokens": 11210,
+  "uncached_prompt_tokens": 2890,
+  "cached_tokens": 8320,
+  "completion_tokens": 3015,
+  "total_tokens": 14225,
+  "proxy_v1_u_025c_1o": 7985,
+  "proxy_v2_u_010c_4o": 15782,
+  "scope1_v2_cost_units": 15782.0,
+  "wall_ms": 70918.48,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The observational response rises and flattens near n_p = 1.15, but the intervention batch shows lower responses that decrease as n_p increases from about 2.16 to 2.23. A smooth turnover can explain both batches without a regime boundary. The low-driver rows are consistent with a response that approaches zero, and neither batch shows a clear need for n_q. The candidates differ in how tightly they constrain the turnover and the decline beyond it.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p / (1 + k1 * n_p)**4",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A two-parameter attenuation law can explain both the initial rise and the decline in the intervention batch without using n_q.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with initial slope A.",
+          "regime": "n_p approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has one maximum at 1/(3*k1), then falls; the three intervention rows should be on the falling side.",
+          "regime": "n_p extends beyond the observational batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p / (1 + k1 * n_p + k2 * n_p**2)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          3.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic denominator can set the initial attenuation and turnover independently, with a slower tail than the fixed-power law.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response peaks at 1/sqrt(k2), then decreases regardless of n_q.",
+          "regime": "n_p crosses the fitted turnover"
+        },
+        {
+          "expected_behavior": "The response falls in inverse proportion to n_p.",
+          "regime": "n_p is far above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p / (1 + k1 * n_p)**r",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "r"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.01,
+          2.0
+        ],
+        "r": [
+          2.0,
+          9.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A fitted attenuation exponent tests whether one smooth power law can account for both batches better than a fixed fourth power.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response reaches one maximum at 1/(k1*(r-1)); rows with the same n_p have the same predicted response despite changes in n_q.",
+          "regime": "A driver sweep passes through the turnover while n_q varies"
+        },
+        {
+          "expected_behavior": "The tail approaches a power law with exponent 1-r.",
+          "regime": "k1*n_p is much greater than one"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * n_p / (1 + k1 * n_p + k2 * n_p**2 + k3 * n_p**3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.0,
+          3.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ],
+        "k3": [
+          0.001,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic denominator allows the attenuation to steepen at larger n_p without introducing a separate regime or an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response changes smoothly from rising to falling, with no second maximum.",
+          "regime": "n_p is swept from the observational range into the intervention range"
+        },
+        {
+          "expected_behavior": "The response eventually falls in inverse proportion to n_p squared.",
+          "regime": "The cubic denominator term dominates"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ead577e888827593e25afb0f82331364c91314ec05ac3efc1aa5c955c991a95f",
+  "started_at_utc": "2026-12-02T01:02:40.006804+00:00",
+  "ended_at_utc": "2026-12-02T01:03:47.406500+00:00"
+}

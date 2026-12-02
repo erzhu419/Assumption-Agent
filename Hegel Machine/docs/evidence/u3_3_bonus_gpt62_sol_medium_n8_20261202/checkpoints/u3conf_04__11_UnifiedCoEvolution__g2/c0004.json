@@ -1,0 +1,235 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "af1b27d1fa7d470eb5b946f27a6363e7",
+  "run_id": "e79b1cbc2a5a9c4f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "df6bbd36b06003cc3954996c0bea24a567bbaa52d2e2b57a3c0a36c14a030087",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e79b1cbc2a5a9c4f_c0004_xfx27rnb",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "af1b27d1fa7d470eb5b946f27a6363e7",
+      "attempt_uuid": "fb15491ff3f742d19477495b5062252a",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_06",
+      "base_theory_sha256": "df6bbd36b06003cc3954996c0bea24a567bbaa52d2e2b57a3c0a36c14a030087",
+      "request_sha256": "76f68adc9eda82a3b11130555d51c735e3e67e5f5eccf7ba28ce306ff7a76357",
+      "known_usage": {
+        "input_tokens": 19381,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3236,
+        "scope1_v2_cost_units": 24837.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24837.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7338d141ab7458275b613e48b2c784458c7e2ebc2f824ba5167e19f507c49748",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_04__11_UnifiedCoEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "655cecaa973b7d1a20f255387019685fb5277be7c5de735008820a2dbe073840",
+  "mode": "live",
+  "prompt_tokens": 19381,
+  "uncached_prompt_tokens": 11061,
+  "cached_tokens": 8320,
+  "completion_tokens": 3236,
+  "total_tokens": 22617,
+  "proxy_v1_u_025c_1o": 16377,
+  "proxy_v2_u_010c_4o": 24837,
+  "scope1_v2_cost_units": 24837.0,
+  "wall_ms": 134782.01,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The earlier dom_0 batches show a rise toward saturation, while the extended v_a range shows a broad peak followed by a smooth decline. The downturn tracks v_a even as v_b changes sign. That favors a single dom_0 law over a guarded exception, and the near-origin observations do not motivate a free offset. The candidates compare additive drift, amplitude damping, and a delayed correction without changing the shared concepts or their other validated callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "df6bbd36b06003cc3954996c0bea24a567bbaa52d2e2b57a3c0a36c14a030087",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_20"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a)) + B * v_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, an exponential rise and a weak opposing linear trend produce one smooth peak without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero and initially rises with v_a.",
+          "regime": "Near v_a = 0"
+        },
+        {
+          "expected_behavior": "Once the exponential rise is nearly exhausted, the response declines at an approximately constant rate.",
+          "regime": "Upper observed v_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "df6bbd36b06003cc3954996c0bea24a567bbaa52d2e2b57a3c0a36c14a030087",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_20"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(k1 * v_a) + B * v_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established saturation curve remains the rising component in dom_0; a domain-specific linear correction accounts for its failure at high v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted linear correction is negative, and the response falls after the derivative of the saturation component drops below the magnitude of that correction.",
+          "regime": "Across the turnover"
+        },
+        {
+          "expected_behavior": "Changing v_b at fixed v_a does not systematically change the response.",
+          "regime": "Matched v_a values across the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "df6bbd36b06003cc3954996c0bea24a567bbaa52d2e2b57a3c0a36c14a030087",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_20"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * v_a)) * exp(-k2 * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.25,
+          4.0
+        ],
+        "k2": [
+          0.001,
+          0.4
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The downturn could instead reflect a gradual loss of response amplitude as v_a increases, rather than an additive negative trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response turns over smoothly while remaining positive.",
+          "regime": "From the peak through the current high-v_a batch"
+        },
+        {
+          "expected_behavior": "The tail tends toward zero with an approximately constant fractional decay rate rather than a constant absolute slope.",
+          "regime": "Well beyond the observed v_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "df6bbd36b06003cc3954996c0bea24a567bbaa52d2e2b57a3c0a36c14a030087",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "relift_dom_0_20"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(v_a) + B * (log1p(exp(k1 * (v_a - T))) - log1p(exp(-k1 * T)))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "T"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          8.0
+        ],
+        "T": [
+          1.0,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smoothly activated opposing trend can preserve the historical saturation curve more closely than a linear correction acting from the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The correction vanishes at the origin and remains small in the earliest low-v_a observations.",
+          "regime": "Low v_a"
+        },
+        {
+          "expected_behavior": "The correction grows smoothly through the turnover and tends to a negative linear trend at high v_a.",
+          "regime": "From the historical query range into the extended range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "76f68adc9eda82a3b11130555d51c735e3e67e5f5eccf7ba28ce306ff7a76357",
+  "started_at_utc": "2026-12-02T01:17:58.380474+00:00",
+  "ended_at_utc": "2026-12-02T01:20:06.002498+00:00"
+}

@@ -1,0 +1,222 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "3b9f3ccbdaf24b77843ffbc16bba30d5",
+  "run_id": "617ceacd9cc8efe1",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "5289e130373945b2ce9dc8bfdbffd93719c099ceac12699893d8c096539a8c07",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_617ceacd9cc8efe1_c0003_nvav_0ax",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3b9f3ccbdaf24b77843ffbc16bba30d5",
+      "attempt_uuid": "2dd3e0a1f2ab41eca5cecf567d010941",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_01",
+      "base_theory_sha256": "5289e130373945b2ce9dc8bfdbffd93719c099ceac12699893d8c096539a8c07",
+      "request_sha256": "89f8fdedf8e14ca6bacf5be7160deac474fe9d029c0f794df6cc89156c6602ee",
+      "known_usage": {
+        "input_tokens": 12262,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2078,
+        "scope1_v2_cost_units": 13086.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 13086.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "554e217abe5b881a0b6ceee164c65dfbe01adea196c0ea32802f6b2eff7ac780",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "01d7726ed7364aff98a21bbe5d2c924cfa691f31175ac2fe5346f424f371f75b",
+  "mode": "live",
+  "prompt_tokens": 12262,
+  "uncached_prompt_tokens": 3942,
+  "cached_tokens": 8320,
+  "completion_tokens": 2078,
+  "total_tokens": 14340,
+  "proxy_v1_u_025c_1o": 8100,
+  "proxy_v2_u_010c_4o": 13086,
+  "scope1_v2_cost_units": 13086.0,
+  "wall_ms": 49960.59,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a steep rise that bends toward a maximum. The high-driver interventions establish a descending side in dom_0, and the last dom_1 points suggest a shallow decline near q_n = 1. Test direct transfer first, then test whether a shared kernel with a shifted and rescaled q_n can account for dom_1's low first response and broad maximum without degrading either historical batch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "5289e130373945b2ce9dc8bfdbffd93719c099ceac12699893d8c096539a8c07",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the donor's rise-and-attenuation law can explain dom_1 by mapping its driver to q_n without using q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The donor gives a steep initial rise followed by a broad maximum, without residuals systematically tracking q_m.",
+          "regime": "Observed dom_1 sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "5289e130373945b2ce9dc8bfdbffd93719c099ceac12699893d8c096539a8c07",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Define one rise-and-attenuation kernel whose rate ratio is shared across domains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After aligning driver origin and scale and normalizing amplitude, both domains follow the same curve, including its maximum and descending side.",
+          "regime": "Overlapping aligned driver ranges"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_attenuation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-k1 * __a0)) * exp(-k2 * __a0)",
+        "parameter_names": [
+          "k1",
+          "k2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.1,
+            6.0
+          ],
+          "k2": [
+            0.02,
+            2.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_attenuation"
+    },
+    {
+      "base_theory_sha256": "5289e130373945b2ce9dc8bfdbffd93719c099ceac12699893d8c096539a8c07",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_attenuation(n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use dom_0 as the reference for the shared kernel, preserving the existing functional form and its dependence on n_p alone.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The rise in the original sweep and the lower responses at the three high-n_p intervention points remain within their historical tolerances.",
+          "regime": "Original and intervention batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_attenuation"
+    },
+    {
+      "base_theory_sha256": "5289e130373945b2ce9dc8bfdbffd93719c099ceac12699893d8c096539a8c07",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_attenuation(s * (q_n - d))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "d"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          4.0
+        ],
+        "d": [
+          -0.1,
+          0.0515
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Adapt the shared kernel to dom_1 with a shifted driver origin plus input and amplitude scales. The driver shift accounts for the low first response without adding a nonzero output baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at a small positive q_n and rises approximately linearly just above that point.",
+          "regime": "Near the fitted driver origin"
+        },
+        {
+          "expected_behavior": "The response peaks near q_n = 1, then declines rather than settling onto a plateau; changing q_m at fixed q_n does not change the prediction.",
+          "regime": "Near and beyond the upper end of the current sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_attenuation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "89f8fdedf8e14ca6bacf5be7160deac474fe9d029c0f794df6cc89156c6602ee",
+  "started_at_utc": "2026-12-02T00:33:44.407025+00:00",
+  "ended_at_utc": "2026-12-02T00:34:30.927649+00:00"
+}

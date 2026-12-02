@@ -1,0 +1,141 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "aa0957cdc8a94ad0b719081720232584",
+  "run_id": "d668449f06c64337",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "25d35a74f97d96c45b89e454ae9caf5b9e040087984815e3e12078b0c739f525",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d668449f06c64337_c0003_prm06aaw",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "aa0957cdc8a94ad0b719081720232584",
+      "attempt_uuid": "f3fefdc7875444d384c4713d18ee8194",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_05",
+      "base_theory_sha256": "25d35a74f97d96c45b89e454ae9caf5b9e040087984815e3e12078b0c739f525",
+      "request_sha256": "aa3539eab909de657d19e7ed5b9dac3dc419b32eac4a1752fca9e158244cafd1",
+      "known_usage": {
+        "input_tokens": 18210,
+        "cached_input_tokens": 0,
+        "output_tokens": 1401,
+        "scope1_v2_cost_units": 23814.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23814.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7072e8fb1e4c27ebdbea825315cf63ca53267f390a31a80ec7e7469901ec068f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_00__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9abe738570f7cd203032c21578d8be2869628d42c0ff7379011734edcf1d8e38",
+  "mode": "live",
+  "prompt_tokens": 18210,
+  "uncached_prompt_tokens": 18210,
+  "cached_tokens": 0,
+  "completion_tokens": 1401,
+  "total_tokens": 19611,
+  "proxy_v1_u_025c_1o": 19611,
+  "proxy_v2_u_010c_4o": 23814,
+  "scope1_v2_cost_units": 23814.0,
+  "wall_ms": 39245.51,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "An increasing law in c_1 alone cannot explain the response drops from c_1 = 0.35 to 0.62 and from 0.88 to 1.05; c_2 falls in both comparisons. Dom_4 already uses a second input to modulate the gain of c_01, making it the closest donor. Test direct transfer first, then allow domain-specific calibration of the same form. Neither proposal revises c_01 or assumes that the candidate links from dom_2 and dom_3 to dom_4 are validated.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "25d35a74f97d96c45b89e454ae9caf5b9e040087984815e3e12078b0c739f525",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_32"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test transfer from dom_4: bind its saturation driver v_a to c_1 and its gain modulator v_b to c_2. The supplied rows do not require c_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The transferred law predicts the six dom_5 responses within tolerance while preserving the historical dom_4 fits.",
+          "regime": "Observed dom_5 and historical dom_4 batches"
+        },
+        {
+          "expected_behavior": "At fixed positive c_1, the response is affine and increasing in c_2.",
+          "regime": "Vary c_2 while holding c_1 and c_0 fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "25d35a74f97d96c45b89e454ae9caf5b9e040087984815e3e12078b0c739f525",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "b0 + (A + B * c_2) * c_01(s * c_1)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "b0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.3,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 without revision, fitting a dom_5 baseline, input scale, and affine gain in c_2. This tests the dom_4 functional form without requiring the two domains to share fitted coefficients.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a common, nonzero baseline across c_2 levels.",
+          "regime": "c_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response flattens toward a plateau whose height increases with c_2.",
+          "regime": "Increase c_1 beyond the observed range at fixed c_2"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "aa3539eab909de657d19e7ed5b9dac3dc419b32eac4a1752fca9e158244cafd1",
+  "started_at_utc": "2026-12-02T01:05:38.331754+00:00",
+  "ended_at_utc": "2026-12-02T01:06:15.826766+00:00"
+}

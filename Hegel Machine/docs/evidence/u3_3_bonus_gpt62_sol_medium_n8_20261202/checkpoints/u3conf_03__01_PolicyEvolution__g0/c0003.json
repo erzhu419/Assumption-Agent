@@ -1,0 +1,241 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "35469ee79bb34038a0c1e90e78425621",
+  "run_id": "fa79bdbfd5d412bc",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "ad2dee6a4603d168e138f92b4f65a940d1c6420444a89e11bd2bc1129db3acd1",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fa79bdbfd5d412bc_c0003_62ng5__6",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "35469ee79bb34038a0c1e90e78425621",
+      "attempt_uuid": "a6f267a433924a2fa67bf1bc41e549fc",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_01",
+      "base_theory_sha256": "ad2dee6a4603d168e138f92b4f65a940d1c6420444a89e11bd2bc1129db3acd1",
+      "request_sha256": "c9e0ca02b0f2be687ba68370e141cd1779680c473b41e2899aa2b96da7479d6d",
+      "known_usage": {
+        "input_tokens": 12268,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2591,
+        "scope1_v2_cost_units": 15144.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15144.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "052d37b78d39c0ec4cbf2009f56c433fa2c43ead5864a7c44049ac72bb8b769d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "749b224b9d821611030919d88307ef8ce0b730565514a5fa31b28a79b951ff4e",
+  "mode": "live",
+  "prompt_tokens": 12268,
+  "uncached_prompt_tokens": 3948,
+  "cached_tokens": 8320,
+  "completion_tokens": 2591,
+  "total_tokens": 14859,
+  "proxy_v1_u_025c_1o": 8619,
+  "proxy_v2_u_010c_4o": 15144,
+  "scope1_v2_cost_units": 15144.0,
+  "wall_ms": 60182.4,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_1 rises rapidly with c_1 and then flattens despite changes in c_0. Over the overlapping driver range, its curve resembles dom_0 at higher gain. Dom_0's extended batch supports a descending limb, but dom_1 has not yet reached one, so a shared turnover remains a prediction. Direct reuse, an independent fit, and a jointly checked shared curve test increasingly flexible explanations without adding an unsupported offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "ad2dee6a4603d168e138f92b4f65a940d1c6420444a89e11bd2bc1129db3acd1",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 rise-and-attenuation law is a plausible donor for dom_1: c_1 plays the role of b_u, and the observed curves differ mainly in gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After driver alignment and gain calibration, the donor predicts the dom_1 batch within tolerance without using c_0.",
+          "regime": "Observed c_1 range"
+        },
+        {
+          "expected_behavior": "The rise eventually reverses at a single smooth maximum.",
+          "regime": "c_1 extended beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ad2dee6a4603d168e138f92b4f65a940d1c6420444a89e11bd2bc1129db3acd1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * c_1)) * exp(-k2 * c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.005,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An independent rise-and-attenuation fit explains dom_1 without requiring its rates to match dom_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero with a finite positive slope and needs no additive baseline.",
+          "regime": "c_1 approaches zero from above"
+        },
+        {
+          "expected_behavior": "At fixed c_1, changing c_0 produces no systematic response change.",
+          "regime": "Matched c_1 with varying c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "ad2dee6a4603d168e138f92b4f65a940d1c6420444a89e11bd2bc1129db3acd1",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_10"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_attenuation(b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use dom_0 as the input-scale reference for a reusable rise-and-attenuation curve.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The joint fit retains the initial rise and reproduces the lower responses on the descending side within historical tolerance.",
+          "regime": "Both historical dom_0 batches"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_attenuation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-k1 * __a0)) * exp(-k2 * __a0)",
+        "parameter_names": [
+          "k1",
+          "k2"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "k1": [
+            0.05,
+            8.0
+          ],
+          "k2": [
+            0.005,
+            2.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_attenuation"
+    },
+    {
+      "base_theory_sha256": "ad2dee6a4603d168e138f92b4f65a940d1c6420444a89e11bd2bc1129db3acd1",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_attenuation(s * c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.4,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_1 can share the dom_0 curve shape with only domain-specific input and output scaling.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Both domains follow the same normalized curve, including its peak and descending side.",
+          "regime": "Responses divided by fitted gain and drivers multiplied by fitted input scale"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_attenuation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "c9e0ca02b0f2be687ba68370e141cd1779680c473b41e2899aa2b96da7479d6d",
+  "started_at_utc": "2026-12-02T01:10:24.476165+00:00",
+  "ended_at_utc": "2026-12-02T01:11:21.047394+00:00"
+}

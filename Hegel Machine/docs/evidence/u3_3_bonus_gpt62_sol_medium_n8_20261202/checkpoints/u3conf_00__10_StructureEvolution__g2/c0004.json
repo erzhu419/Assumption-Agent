@@ -1,0 +1,232 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "3d8d1946a9af43ef90009e180653314b",
+  "run_id": "39b35205bf43cfbd",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "436dde537dcf5fe4c66b922bb0fdf12c2c7d02f4a4085164dc081a191b60c57f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_39b35205bf43cfbd_c0004_80rlk3bn",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3d8d1946a9af43ef90009e180653314b",
+      "attempt_uuid": "f732a0f25f9e4772af656eab4cc71cc2",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_05",
+      "base_theory_sha256": "436dde537dcf5fe4c66b922bb0fdf12c2c7d02f4a4085164dc081a191b60c57f",
+      "request_sha256": "737a92c8a15ddaeaf40d613046df93f903a2487b7abdec00e60a9b67cc984760",
+      "known_usage": {
+        "input_tokens": 18986,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2670,
+        "scope1_v2_cost_units": 22178.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22178.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b646ea78d8e2b5195c96f66dd8ac9bda407bf6a59a8d63debd6f4bca27555a8c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9abe738570f7cd203032c21578d8be2869628d42c0ff7379011734edcf1d8e38",
+  "mode": "live",
+  "prompt_tokens": 18986,
+  "uncached_prompt_tokens": 10666,
+  "cached_tokens": 8320,
+  "completion_tokens": 2670,
+  "total_tokens": 21656,
+  "proxy_v1_u_025c_1o": 15416,
+  "proxy_v2_u_010c_4o": 22178,
+  "scope1_v2_cost_units": 22178.0,
+  "wall_ms": 60949.03,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_5 observations suggest the same structure as dom_4: c_1 drives saturation, while c_2 changes the response amplitude. The near-zero c_1 query supports keeping a baseline, and the two high-c_1 queries help constrain the amplitude. The candidates test direct transfer, reuse of c_01 with local calibration, and independent saturation laws without changing any earlier domain.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "436dde537dcf5fe4c66b922bb0fdf12c2c7d02f4a4085164dc081a191b60c57f",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_42"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_4 mechanism by mapping its saturation driver to c_1 and its amplitude modulator to c_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The effect of c_2 is weak near c_1 = 0 and becomes stronger as c_1 rises.",
+          "regime": "Vary c_2 at low and high c_1."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "436dde537dcf5fe4c66b922bb0fdf12c2c7d02f4a4085164dc081a191b60c57f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * c_2) * c_01(s * c_1)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.1,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 as the saturation curve, with a domain-specific driver scale, baseline, and amplitude linear in c_2.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a common nonzero baseline as c_1 approaches zero and approaches a plateau affine in c_2 at large c_1.",
+          "regime": "Sweep c_1 at several fixed c_2 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "436dde537dcf5fe4c66b922bb0fdf12c2c7d02f4a4085164dc081a191b60c57f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * c_2) * (1 - exp(-k1 * c_1))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether a single exponential rate suffices without the quadratic term in the exponent.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At each fixed c_2, the remaining gap to the plateau shrinks by a constant factor for equal increments of c_1.",
+          "regime": "Sweep c_1 in equal increments at fixed c_2."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "436dde537dcf5fe4c66b922bb0fdf12c2c7d02f4a4085164dc081a191b60c57f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * c_2) * (1 - exp(-k1 * c_1 - k2 * c_1 ** 2))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Preserve amplitude modulation but fit dom_5's linear and quadratic saturation rates independently if the transferred curvature is insufficient.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the baseline and normalizing by the plateau amplitude, the response curves coincide across c_2 levels.",
+          "regime": "Compare c_1 sweeps at different fixed c_2 levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "737a92c8a15ddaeaf40d613046df93f903a2487b7abdec00e60a9b67cc984760",
+  "started_at_utc": "2026-12-02T00:05:16.699978+00:00",
+  "ended_at_utc": "2026-12-02T00:06:14.338726+00:00"
+}

@@ -1,0 +1,238 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "fde9e0925a984adf8bed0dbb07d593d3",
+  "run_id": "63c61040dea78a40",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_03",
+  "step_index": 3,
+  "domain": "dom_3",
+  "base_theory_sha256": "9677ecedffd63fbed6d31dafadcfeea3a696077c8c895874f90fcf04a46c334d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_63c61040dea78a40_c0002_59gssec5",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "fde9e0925a984adf8bed0dbb07d593d3",
+      "attempt_uuid": "4363356e981b47d688c947132fd37324",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_03",
+      "base_theory_sha256": "9677ecedffd63fbed6d31dafadcfeea3a696077c8c895874f90fcf04a46c334d",
+      "request_sha256": "d7cf0f32ee765b367a72ded29bf1c8354fbbfec414dda5cc8807e535881f1f75",
+      "known_usage": {
+        "input_tokens": 13751,
+        "cached_input_tokens": 0,
+        "output_tokens": 2913,
+        "scope1_v2_cost_units": 25403.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25403.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4610786ac2952a930581ca7c0f9c5a647b4c885e0f5110552aeadf9ea15ac798",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "e9b2a189997503331b85f0421f849faaf51fb5ee8030154b7cfdaf4bda977eb0",
+  "mode": "live",
+  "prompt_tokens": 13751,
+  "uncached_prompt_tokens": 13751,
+  "cached_tokens": 0,
+  "completion_tokens": 2913,
+  "total_tokens": 16664,
+  "proxy_v1_u_025c_1o": 16664,
+  "proxy_v2_u_010c_4o": 25403,
+  "scope1_v2_cost_units": 25403.0,
+  "wall_ms": 66525.65,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The five dom_3 rows do not distinguish a local quadratic from a smooth saturation law. Quadratic transfer is the simplest candidate: the reported donor-form RMSE after role mapping is 0.014145, below the 0.075 tolerance. The atomic alternative tests a shared exponential shape with domain-specific calibrations. In dom_0, the extended query shows flattening at higher f_0; in dom_1 and dom_3, the slope magnitude also falls as the driver increases, despite opposite response directions. This alternative addresses all three unresolved historical batches while leaving the validated dom_2 law unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "9677ecedffd63fbed6d31dafadcfeea3a696077c8c895874f90fcf04a46c334d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "expr_dom_2_2"
+      ],
+      "domain": "dom_3",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the quadratic form from dom_2 by mapping its driver w_p to n_q and recalibrating the coefficients for dom_3. Transfer the form, not the coefficient signs.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The recalibrated quadratic fits dom_3 within its 0.075 tolerance and preserves the validated fit in dom_2.",
+          "regime": "Observed driver ranges in dom_2 and dom_3"
+        },
+        {
+          "expected_behavior": "At fixed n_q, changing n_p does not systematically change the response.",
+          "regime": "Repeated measurements within the observed n_q range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "9677ecedffd63fbed6d31dafadcfeea3a696077c8c895874f90fcf04a46c334d",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A * c_exp_relax(s * f_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Define a reusable exponential relaxation shape and apply it to dom_0, where a single f_0-driven curve can account for both the steep initial rise and the flattening in the active query.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One increasing curve with decreasing slope fits both batches within 0.06, without a separate offset for the query or a dependence on f_1.",
+          "regime": "Original dom_0 observations and the higher-f_0 active query"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_relax",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_relaxation"
+    },
+    {
+      "base_theory_sha256": "9677ecedffd63fbed6d31dafadcfeea3a696077c8c895874f90fcf04a46c334d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_exp_relax(s * r_w)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Apply the same exponential relaxation shape to dom_1 with a domain-specific rate, baseline, and amplitude. A positive amplitude gives the observed decreasing response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases with r_w, but the magnitude of its slope decreases as r_w rises; the fit meets the 0.07 tolerance without using r_u.",
+          "regime": "Observed dom_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_relaxation"
+    },
+    {
+      "base_theory_sha256": "9677ecedffd63fbed6d31dafadcfeea3a696077c8c895874f90fcf04a46c334d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "c0 + A * c_exp_relax(s * n_q)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Apply the shared relaxation shape to dom_3 as an alternative to quadratic transfer. A negative amplitude gives an increasing response that approaches a finite plateau rather than turning downward.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases with n_q at a decreasing rate and fits the five observations within 0.075 without using n_p.",
+          "regime": "Observed dom_3 range"
+        },
+        {
+          "expected_behavior": "The response continues to increase toward a finite limit, rather than reaching a maximum and then decreasing as the fitted concave quadratic eventually would.",
+          "regime": "An upward n_q sweep extending past the fitted quadratic's turning point"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_relaxation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d7cf0f32ee765b367a72ded29bf1c8354fbbfec414dda5cc8807e535881f1f75",
+  "started_at_utc": "2026-12-01T23:32:11.937682+00:00",
+  "ended_at_utc": "2026-12-01T23:33:15.300740+00:00"
+}

@@ -1,0 +1,188 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "03b936b8dd7b49cd989feba20e80d3f2",
+  "run_id": "888e64ba9d9c15bd",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "b70541472b09a4abcb7b7fee8b0bfa7d7e271ba0f5e8affba4a6a072a19fc0e8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_888e64ba9d9c15bd_c0001_hkqtv86d",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "03b936b8dd7b49cd989feba20e80d3f2",
+      "attempt_uuid": "fe93b5c8182642d7a72225225226a1e8",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_02",
+      "base_theory_sha256": "b70541472b09a4abcb7b7fee8b0bfa7d7e271ba0f5e8affba4a6a072a19fc0e8",
+      "request_sha256": "67cbd8ceb287d52b4d6c3fe04f3d81b6a11cb64219bfecca9f9051b255ac59d0",
+      "known_usage": {
+        "input_tokens": 13839,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2349,
+        "scope1_v2_cost_units": 15747.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15747.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "893ec4095c4916f5aae8ac2da79256ddc58a6b9b535f765523f9d31b66ab79ab",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a520594f5d14a04b1fa821e2663347603a9fbc1d516bb5864853d44a12e97763",
+  "mode": "live",
+  "prompt_tokens": 13839,
+  "uncached_prompt_tokens": 5519,
+  "cached_tokens": 8320,
+  "completion_tokens": 2349,
+  "total_tokens": 16188,
+  "proxy_v1_u_025c_1o": 9948,
+  "proxy_v2_u_010c_4o": 15747,
+  "scope1_v2_cost_units": 15747.0,
+  "wall_ms": 54865.96,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response rises smoothly with d_m, peaks near 1, and then declines slightly. The reported donor match is close but exceeds tolerance. A positive input shift of the established quartic response accounts for both the elevated low-input values and the turnover while leaving both historical callers unchanged. Measurements closer to zero or well beyond the peak would distinguish the shifted concept from the exponential alternative.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b70541472b09a4abcb7b7fee8b0bfa7d7e271ba0f5e8affba4a6a072a19fc0e8",
+      "operation": "Unify",
+      "target_node_ids": [
+        "relift_dom_0_20"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_2 can reuse the validated dom_0 response without adding any structure.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The inferred donor mapping binds d_m to the response input and must bring the batch RMSE below 0.07. The reported RMSE of 0.077037 makes this a baseline rather than the leading explanation.",
+          "regime": "Observed dom_2 sweep"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b70541472b09a4abcb7b7fee8b0bfa7d7e271ba0f5e8affba4a6a072a19fc0e8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * d_m + t)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "t"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ],
+        "t": [
+          0.0,
+          0.35
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 unchanged, with a dom_2-specific affine input and an output gain. A positive input shift explains the elevated response at the smallest d_m without requiring an output offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches A * c_01(t), which is positive if the fitted shift and gain are positive.",
+          "regime": "d_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response has a single smooth maximum near d_m = 1, then declines. At fixed d_m it does not vary with d_n.",
+          "regime": "Sweep across and beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b70541472b09a4abcb7b7fee8b0bfa7d7e271ba0f5e8affba4a6a072a19fc0e8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * d_m ** p * exp(-k * d_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "p",
+        "k"
+      ],
+      "parameter_constraints": {
+        "p": [
+          0.1,
+          2.0
+        ],
+        "k": [
+          0.05,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a distinct dom_2 law in which power-law growth competes with exponential attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero, unlike the positively shifted concept.",
+          "regime": "d_m approaches zero from above"
+        },
+        {
+          "expected_behavior": "The maximum occurs at d_m = p/k. The response then decays exponentially rather than following the inverse-cubic tail of c_01.",
+          "regime": "d_m beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "67cbd8ceb287d52b4d6c3fe04f3d81b6a11cb64219bfecca9f9051b255ac59d0",
+  "started_at_utc": "2026-12-02T00:42:53.728537+00:00",
+  "ended_at_utc": "2026-12-02T00:43:45.109934+00:00"
+}

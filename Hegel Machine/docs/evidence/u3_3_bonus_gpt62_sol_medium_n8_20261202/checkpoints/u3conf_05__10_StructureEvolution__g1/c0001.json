@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "b2c1a635c02947c08bd131c3a3d18dae",
+  "run_id": "5e8073be5a319bd5",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "88e9ef3efceb2ed567b2de79dff83d107d470d6b44ee707a2b4bafbc073d1845",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5e8073be5a319bd5_c0001_enz7d3js",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "b2c1a635c02947c08bd131c3a3d18dae",
+      "attempt_uuid": "b9a49870d9e241d7ad561519d5ebd046",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_02",
+      "base_theory_sha256": "88e9ef3efceb2ed567b2de79dff83d107d470d6b44ee707a2b4bafbc073d1845",
+      "request_sha256": "544c0c0a0e6970fe1cbe91d23d90238f11be2fc01d2ccf13e6754a09cc7e74cc",
+      "known_usage": {
+        "input_tokens": 13878,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2326,
+        "scope1_v2_cost_units": 15694.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15694.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "37dce69e9ed703e6c19a1cdd5c08d2b2044b88cff14356c21f8b729ce700ec1c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g1/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "81a9499e5c137a8c822a3e5e64985e50f359bc3e54fc875fc7b302760556bc72",
+  "mode": "live",
+  "prompt_tokens": 13878,
+  "uncached_prompt_tokens": 5558,
+  "cached_tokens": 8320,
+  "completion_tokens": 2326,
+  "total_tokens": 16204,
+  "proxy_v1_u_025c_1o": 9964,
+  "proxy_v2_u_010c_4o": 15694,
+  "scope1_v2_cost_units": 15694.0,
+  "wall_ms": 55120.9,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_2 response declines smoothly with g_a and nearly levels off at the upper end, with no evident dependence on g_b. The reported direct-transfer error of 0.07951 exceeds the 0.07 tolerance, so the main hypothesis is that dom_2 needs an input rescaling as well as an output reversal and offset. Retaining the offset avoids forcing the near-zero response through the origin. The standalone alternatives test different attenuation shapes without revising either validated historical caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "88e9ef3efceb2ed567b2de79dff83d107d470d6b44ee707a2b4bafbc073d1845",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_2",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test direct transfer from dom_0 as the lowest-cost candidate. The reported affine match is close but does not yet meet tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The donor curve with an affine output adjustment must reproduce both the steep initial decline and the flattening at the upper end within the 0.07 tolerance.",
+          "regime": "Observed dom_2 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "88e9ef3efceb2ed567b2de79dff83d107d470d6b44ee707a2b4bafbc073d1845",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(s * g_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.1,
+          4.0
+        ],
+        "A": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with a dom_2 input scale and an affine output map. A negative output scale reverses the donor response, while the input scale moves its turnover without changing either historical caller.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a nonzero baseline as g_a approaches zero and is unchanged by g_b at fixed g_a.",
+          "regime": "Small g_a"
+        },
+        {
+          "expected_behavior": "The decline flattens near the upper end of the observed range and reverses beyond the fitted minimum.",
+          "regime": "Near and beyond the upper observed g_a"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "88e9ef3efceb2ed567b2de79dff83d107d470d6b44ee707a2b4bafbc073d1845",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * g_a * exp(-k1 * g_a)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          3.0
+        ],
+        "A": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test a standalone exponential attenuation law with a baseline as a compact alternative to concept transfer.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has a single minimum at g_a = 1/k1, then recovers exponentially toward the baseline.",
+          "regime": "Positive g_a beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "88e9ef3efceb2ed567b2de79dff83d107d470d6b44ee707a2b4bafbc073d1845",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * g_a / (1 + k1 * g_a) ** k2",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.02,
+          3.0
+        ],
+        "k2": [
+          1.1,
+          12.0
+        ],
+        "A": [
+          null,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_2 needs its own attenuation exponent rather than the fixed exponent inherited from c_01.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has one minimum and returns toward the baseline with a power-law tail rather than an exponential tail.",
+          "regime": "Positive g_a beyond the fitted minimum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "544c0c0a0e6970fe1cbe91d23d90238f11be2fc01d2ccf13e6754a09cc7e74cc",
+  "started_at_utc": "2026-12-01T23:46:35.589445+00:00",
+  "ended_at_utc": "2026-12-01T23:47:27.412807+00:00"
+}

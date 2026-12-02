@@ -1,0 +1,260 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "24072dbb897e4d85b0ee20ae9fbba69c",
+  "run_id": "cc8ce81e98d51741",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cc8ce81e98d51741_c0002_bo61k3w8",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "24072dbb897e4d85b0ee20ae9fbba69c",
+      "attempt_uuid": "ac898f4cb2954bed97c9cbd52e38acbe",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "d909a8c1ff6d67b49cd2fca4d5eedb760d2a80c20daf35a42827d7ad6f1a51fb",
+      "known_usage": {
+        "input_tokens": 17889,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4573,
+        "scope1_v2_cost_units": 28693.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28693.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f7c0c7e699de7182138b04f30a862f5c7037aa1a15298e11fb6cc01762b0a538",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_00__00_Frozen__g3/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 17889,
+  "uncached_prompt_tokens": 9569,
+  "cached_tokens": 8320,
+  "completion_tokens": 4573,
+  "total_tokens": 22462,
+  "proxy_v1_u_025c_1o": 16222,
+  "proxy_v2_u_010c_4o": 28693,
+  "scope1_v2_cost_units": 28693.0,
+  "wall_ms": 101858.13,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_6's near-zero query supports omitting an offset, while its two large-h_0 queries show that a large driver alone does not guarantee a large response. Test reciprocal attenuation first, then test a shared exponential rise with domain-specific corrections. Dom_0 provides the clearest evidence for a linear decline after saturation because its extended batch reaches well beyond the peak. The other domains remain unresolved by these candidates.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k * h_0)) / (1 + s * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ],
+        "s": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_0",
+          "op": "<=",
+          "value": 12
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response to h_0, attenuated by h_1, may explain both dom_6 batches without a baseline offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero at fixed h_1.",
+          "regime": "h_0 near zero"
+        },
+        {
+          "expected_behavior": "Increasing h_1 lowers the plateau even when h_0 is near the upper end of its observed range.",
+          "regime": "Large h_0 with varying h_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_0 and dom_6 can share a zero-origin exponential rise while retaining separate rates, amplitudes, and corrections.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After removing each domain's fitted corrections and rescaling its input and output, both responses rise linearly near zero and approach the same unit plateau.",
+          "regime": "Rescaled dom_0 and dom_6 driver ranges"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_rise(k * m_0) + B * m_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_0",
+          "op": "<=",
+          "value": 12
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative linear correction to the shared rise explains dom_0's broad peak and subsequent decline without a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near zero, peaks at an intermediate m_0, and then declines approximately linearly; varying m_1 at fixed m_0 does not change the prediction.",
+          "regime": "Both observational batches and both active-query batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(A * c_exp_rise(k * h_0) + B * h_0) / (1 + s * h_1)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          8.0
+        ],
+        "s": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_0",
+          "op": "<=",
+          "value": 12
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A linear correction before attenuation tests whether dom_6 has a shallow turnover rather than a flat plateau.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed h_1, a negative fitted B produces a shallow decline after the exponential rise saturates.",
+          "regime": "Large h_0"
+        },
+        {
+          "expected_behavior": "Multiplying the measured response by the fitted attenuation denominator puts the observational and active-query rows on one curve in h_0.",
+          "regime": "Both dom_6 batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "d909a8c1ff6d67b49cd2fca4d5eedb760d2a80c20daf35a42827d7ad6f1a51fb",
+  "started_at_utc": "2026-12-01T23:43:04.553075+00:00",
+  "ended_at_utc": "2026-12-01T23:44:41.545007+00:00"
+}

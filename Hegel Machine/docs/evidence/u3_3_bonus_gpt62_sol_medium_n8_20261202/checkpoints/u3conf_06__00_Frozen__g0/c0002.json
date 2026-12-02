@@ -1,0 +1,249 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "ad86c989dd954c7fb77fe21c796b5fed",
+  "run_id": "ad62a5f4615309bd",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ad62a5f4615309bd_c0002_aqjbwbc4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ad86c989dd954c7fb77fe21c796b5fed",
+      "attempt_uuid": "ba61b2ecd26c47999bcfcb954e2e5de7",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "37a73efa93c76d2af98060610167083a233e5e2c8ac6d6a2000e238b5f62a670",
+      "known_usage": {
+        "input_tokens": 11204,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2835,
+        "scope1_v2_cost_units": 15056.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15056.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "c63dd56cc2640b457bcc57aed47f2975a193bb23e3b80800fc2e82c052deb4c4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_06__00_Frozen__g0/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "52736c91e3942e56427485928a5e33a34e517460bcb56f846d92bea71ab20397",
+  "mode": "live",
+  "prompt_tokens": 11204,
+  "uncached_prompt_tokens": 2884,
+  "cached_tokens": 8320,
+  "completion_tokens": 2835,
+  "total_tokens": 14039,
+  "proxy_v1_u_025c_1o": 7799,
+  "proxy_v2_u_010c_4o": 15056,
+  "scope1_v2_cost_units": 15056.0,
+  "wall_ms": 65017.76,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The response rises with q_m at a declining slope, and the three higher-q_m intervention points continue that trend despite large swings in q_n. A single smooth saturation law is therefore preferable to a regime split. The zero-baseline exponential is the simplest candidate; the alternatives test whether a baseline shift or a nonconstant rate of approach to the plateau better explains both batches. No active node is available to reuse.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * q_m))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential saturation in q_m explains both the main batch and the higher-q_m intervention batch without using q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a finite positive slope.",
+          "regime": "q_m approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response increases toward a finite plateau, with smaller increments than in the main batch.",
+          "regime": "q_m spanning and extending beyond the intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * q_m)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponential saturation with a free baseline tests whether the near-zero discrepancies arise from a baseline shift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to the fitted baseline c0 rather than being forced through zero.",
+          "regime": "q_m approaching zero from above"
+        },
+        {
+          "expected_behavior": "The plateau gap shrinks by a constant fraction for equal increments of q_m.",
+          "regime": "Equally spaced q_m values at fixed q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * q_m**p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "p"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.2,
+          4.0
+        ],
+        "p": [
+          0.6,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A power transformation of q_m before exponential saturation can capture a gradual change in the rate of approach to the plateau while retaining a zero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response scales as q_m raised to the fitted power p.",
+          "regime": "q_m approaching zero from above"
+        },
+        {
+          "expected_behavior": "The negative log of the normalized plateau gap is proportional to q_m raised to p.",
+          "regime": "Positive q_m spanning both batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * q_m - k2 * q_m**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          4.0
+        ],
+        "k2": [
+          0.0,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic exponent tests whether the fractional rate of plateau-gap closure increases linearly with q_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has a zero baseline and finite initial slope A times k1.",
+          "regime": "q_m approaching zero from above"
+        },
+        {
+          "expected_behavior": "The negative log of the normalized plateau gap bends upward if k2 is positive.",
+          "regime": "q_m extending from the main batch into the intervention range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "37a73efa93c76d2af98060610167083a233e5e2c8ac6d6a2000e238b5f62a670",
+  "started_at_utc": "2026-12-02T00:48:12.818275+00:00",
+  "ended_at_utc": "2026-12-02T00:49:14.334636+00:00"
+}

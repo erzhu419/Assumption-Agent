@@ -1,0 +1,241 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "8e23fb564ea5437db5b8b3e52d5283f1",
+  "run_id": "3599a63cd3650355",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "d7ab7eb31938c87c7f4514da3117f4a7b079f6db43977794cbd0ffd8cdc3e12d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3599a63cd3650355_c0003_u18mm3s2",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8e23fb564ea5437db5b8b3e52d5283f1",
+      "attempt_uuid": "af3a3597181c4dc8941c0504d5118c53",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_01",
+      "base_theory_sha256": "d7ab7eb31938c87c7f4514da3117f4a7b079f6db43977794cbd0ffd8cdc3e12d",
+      "request_sha256": "89e9e13a36e45826687201f02db3270b6b15efbb55d312493be955fc2ea924f9",
+      "known_usage": {
+        "input_tokens": 12306,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2508,
+        "scope1_v2_cost_units": 14850.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14850.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f05199a72322aa21aac2a7b402c0fb8305059fed3b4d683856bdfe718641f807",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3f510137adf26a416695c53b3885afb6f81355a09dc727fd0602b2b044f2e846",
+  "mode": "live",
+  "prompt_tokens": 12306,
+  "uncached_prompt_tokens": 3986,
+  "cached_tokens": 8320,
+  "completion_tokens": 2508,
+  "total_tokens": 14814,
+  "proxy_v1_u_025c_1o": 8574,
+  "proxy_v2_u_010c_4o": 14850,
+  "scope1_v2_cost_units": 14850.0,
+  "wall_ms": 58131.78,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises monotonically with p_1, with progressively smaller gains per unit of p_1 despite fluctuations in p_0. The low-driver trend makes a forced zero intercept questionable. Direct donor transfer is the simplest test; the independent offset exponential preserves the established dom_0 fit if transfer fails. The atomic shared-kernel candidate tests whether dom_0 actually needs a quadratic term in the exponent, with the historical high-driver intervention rows providing the strongest check.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d7ab7eb31938c87c7f4514da3117f4a7b079f6db43977794cbd0ffd8cdc3e12d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing saturation branch can transfer to dom_1 without adding a new response law. The similar curve shape supports the test, but does not establish that the donor's zero intercept transfers.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After aligning the driver, the donor must reproduce the steep initial rise and the diminishing slope at larger p_1 while retaining the historical fit in dom_0.",
+          "regime": "Observed driver ranges in both domains"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d7ab7eb31938c87c7f4514da3117f4a7b079f6db43977794cbd0ffd8cdc3e12d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k1 * p_1)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, an offset exponential saturation curve accounts for the decreasing slope along p_1 without using p_0 or forcing the response through the origin.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of p_1 produce progressively smaller positive increments in the response, approaching the plateau A + c0.",
+          "regime": "Upper observed p_1 range and modest extrapolation above it"
+        },
+        {
+          "expected_behavior": "At fixed p_1, varying p_0 does not systematically change the response.",
+          "regime": "Matched p_1 with varied p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d7ab7eb31938c87c7f4514da3117f4a7b079f6db43977794cbd0ffd8cdc3e12d",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_plateau_approach(k1 * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether a constant fractional decay rate of the plateau gap is sufficient for dom_0, including its high-driver query rows. If so, both domains can use the same normalized saturation kernel.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments in m_0 reduce the remaining plateau gap by a constant factor; the same fit must explain the low-driver observations and the high-driver query rows.",
+          "regime": "Historical dom_0 batches, including the intervention on m_0"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_plateau_approach",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "d7ab7eb31938c87c7f4514da3117f4a7b079f6db43977794cbd0ffd8cdc3e12d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_plateau_approach(k1 * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Apply the shared saturation kernel to p_1 with a dom_1-specific input scale, amplitude, and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the fitted baseline and dividing by the fitted amplitude, both domains follow the same response curve in their rescaled drivers.",
+          "regime": "Overlapping rescaled driver ranges"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "89e9e13a36e45826687201f02db3270b6b15efbb55d312493be955fc2ea924f9",
+  "started_at_utc": "2026-12-01T23:56:42.534232+00:00",
+  "ended_at_utc": "2026-12-01T23:57:37.309494+00:00"
+}

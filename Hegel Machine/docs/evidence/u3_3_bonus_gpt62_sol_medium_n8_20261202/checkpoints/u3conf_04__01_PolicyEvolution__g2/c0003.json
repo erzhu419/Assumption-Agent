@@ -1,0 +1,256 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "e4802500afda489f92c61e99f89d0f38",
+  "run_id": "2a42599cf3c2791e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "02200eb61930c1593a8872e55113ce38f586aa2de9e89f337694975c98300f2c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2a42599cf3c2791e_c0003_ft9vl63l",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "e4802500afda489f92c61e99f89d0f38",
+      "attempt_uuid": "48019887ed83462fb07b86412ea83a4b",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_06",
+      "base_theory_sha256": "02200eb61930c1593a8872e55113ce38f586aa2de9e89f337694975c98300f2c",
+      "request_sha256": "15a1506d036eaac687e00a197bcb5d4b917b7cfd237514942d6286360189bf7c",
+      "known_usage": {
+        "input_tokens": 17046,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3216,
+        "scope1_v2_cost_units": 22422.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22422.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "5e89ed21371fc130bcc9b2871a77039e62056bd6ac617d3f37f41833e2ea138d",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_04__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "655cecaa973b7d1a20f255387019685fb5277be7c5de735008820a2dbe073840",
+  "mode": "live",
+  "prompt_tokens": 17046,
+  "uncached_prompt_tokens": 8726,
+  "cached_tokens": 8320,
+  "completion_tokens": 3216,
+  "total_tokens": 20262,
+  "proxy_v1_u_025c_1o": 14022,
+  "proxy_v2_u_010c_4o": 22422,
+  "scope1_v2_cost_units": 22422.0,
+  "wall_ms": 73315.76,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 observations show a steep rise near zero, approach a peak in the active-query and early extended-range rows, then decline smoothly. The donor's suggested role mapping makes amplitude depend on v_b and cannot produce a turnover at fixed v_b. Instead, reuse the validated saturation operator with its amplitude role held constant and add a local negative trend. The same saturation operator, with negative output gain, accounts for the diminishing slopes in dom_1 through dom_3; dom_3 also gets a testable baseline offset. The four patches form one candidate that addresses all open explanation debt without changing the validated dom_4 and dom_5 callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "02200eb61930c1593a8872e55113ce38f586aa2de9e89f337694975c98300f2c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_01(0, k1 * v_a) + B * v_a",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise plus a negative linear trend explains both the early rise and the extended-range decline without using v_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero and rises with positive initial slope.",
+          "regime": "v_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response passes through a smooth maximum and then declines; changing v_b at fixed v_a does not shift the predicted response.",
+          "regime": "Near and beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_debt"
+    },
+    {
+      "base_theory_sha256": "02200eb61930c1593a8872e55113ce38f586aa2de9e89f337694975c98300f2c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_01(0, k1 * u_y)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sign-reversed saturation in u_y explains the decline without requiring u_x or an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero and falls toward a negative plateau, with decreasing slope magnitude.",
+          "regime": "Increasing nonnegative u_y"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_debt"
+    },
+    {
+      "base_theory_sha256": "02200eb61930c1593a8872e55113ce38f586aa2de9e89f337694975c98300f2c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(0, k1 * h_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A sign-reversed saturation in h_0 explains the observations without requiring h_1 or an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases toward a negative plateau and remains unchanged under variation in h_1 at fixed h_0.",
+          "regime": "Increasing nonnegative h_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_debt"
+    },
+    {
+      "base_theory_sha256": "02200eb61930c1593a8872e55113ce38f586aa2de9e89f337694975c98300f2c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(0, k1 * b_v) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "c0": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.2,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_v",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five observations support a sign-reversed saturation in b_v with a domain-specific baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline rather than zero.",
+          "regime": "b_v approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response continues to decrease, but equal increments of b_v produce progressively smaller drops.",
+          "regime": "Increasing b_v across and just beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "saturation_debt"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "15a1506d036eaac687e00a197bcb5d4b917b7cfd237514942d6286360189bf7c",
+  "started_at_utc": "2026-12-02T00:51:07.494182+00:00",
+  "ended_at_utc": "2026-12-02T00:52:17.273956+00:00"
+}

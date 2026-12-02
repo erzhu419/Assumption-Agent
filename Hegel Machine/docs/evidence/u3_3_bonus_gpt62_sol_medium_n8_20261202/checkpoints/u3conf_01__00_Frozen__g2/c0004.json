@@ -1,0 +1,258 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "24d1685a208e4603ab7cff9abde613f9",
+  "run_id": "fc820622b47b4645",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "29fe0e1c12ce39c49aa04d1645d2eda2094658a373326c604edfea706bf0501f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fc820622b47b4645_c0004_h6i8a7zi",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "24d1685a208e4603ab7cff9abde613f9",
+      "attempt_uuid": "c7ae5d0e546042dfa503e19b4d175a26",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_06",
+      "base_theory_sha256": "29fe0e1c12ce39c49aa04d1645d2eda2094658a373326c604edfea706bf0501f",
+      "request_sha256": "4b38e772250c99956019b00e779913ce825fa1dc55810997eeafa93ce6cabcd3",
+      "known_usage": {
+        "input_tokens": 16682,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3311,
+        "scope1_v2_cost_units": 22438.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22438.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "fb1df2f81e02af23dee3212d5607f71f6d6a653bb40564e24cecc33cc3ce850c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_01__00_Frozen__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c400a9f67a645da4804c2fdc1aa0084d89ec354c287741b964e3a130536e276d",
+  "mode": "live",
+  "prompt_tokens": 16682,
+  "uncached_prompt_tokens": 8362,
+  "cached_tokens": 8320,
+  "completion_tokens": 3311,
+  "total_tokens": 19993,
+  "proxy_v1_u_025c_1o": 13753,
+  "proxy_v2_u_010c_4o": 22438,
+  "scope1_v2_cost_units": 22438.0,
+  "wall_ms": 76622.96,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_0, the near-zero query points and early rise favor a response that starts at zero, while the extended batch and far-tail query favor exponential decay. A saturating onset multiplied by exponential attenuation accounts for both regimes without a breakpoint. The existing dom_5 node is not a suitable donor: its tanh response with an auxiliary gain and baseline does not naturally reproduce this turnover. The atomic alternative tests whether dom_1's apparent plateau is the crest of the same response, rather than assuming that its declining tail has already been observed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "29fe0e1c12ce39c49aa04d1645d2eda2094658a373326c604edfea706bf0501f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p)) * exp(-k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.4,
+          4.0
+        ],
+        "k2": [
+          0.1,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single smooth law explains the early rise, the turnover, and the extended declining tail in dom_0. The response depends on n_p alone and needs no additive offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly as n_p approaches zero from above.",
+          "regime": "Near-zero n_p"
+        },
+        {
+          "expected_behavior": "The response declines approximately exponentially toward zero, without a nonzero floor.",
+          "regime": "n_p beyond the observed peak"
+        },
+        {
+          "expected_behavior": "The response is unchanged at fixed n_p.",
+          "regime": "Variation or intervention in n_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "29fe0e1c12ce39c49aa04d1645d2eda2094658a373326c604edfea706bf0501f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable kernel separates a saturating onset from exponential attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "When both inputs increase proportionally from zero, the kernel rises to one maximum and then declines toward zero.",
+          "regime": "Positive proportional inputs"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_onset_attenuation",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_onset_attenuation"
+    },
+    {
+      "base_theory_sha256": "29fe0e1c12ce39c49aa04d1645d2eda2094658a373326c604edfea706bf0501f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_onset_attenuation(k1 * n_p, k2 * n_p)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.4,
+          4.0
+        ],
+        "k2": [
+          0.1,
+          0.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_0 uses the shared kernel with both inputs proportional to n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One set of onset and attenuation rates accounts for both the historical rise and the extended tail, including the query rows.",
+          "regime": "All observed dom_0 batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_onset_attenuation"
+    },
+    {
+      "base_theory_sha256": "29fe0e1c12ce39c49aa04d1645d2eda2094658a373326c604edfea706bf0501f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_onset_attenuation(k1 * (q_n - s0), k2 * (q_n - s0))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "s0"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          5.0
+        ],
+        "k2": [
+          0.05,
+          1.0
+        ],
+        "s0": [
+          0.0,
+          0.0515
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rising dom_1 series is consistent with the same kernel after shifting the driver origin and fitting domain-specific scales. Its current range does not establish a declining tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The apparent plateau gives way to a smooth decline rather than remaining at a positive asymptote.",
+          "regime": "q_n extended beyond the observed plateau"
+        },
+        {
+          "expected_behavior": "Changing q_m does not change the predicted response.",
+          "regime": "Fixed q_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_onset_attenuation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4b38e772250c99956019b00e779913ce825fa1dc55810997eeafa93ce6cabcd3",
+  "started_at_utc": "2026-12-02T01:14:26.244914+00:00",
+  "ended_at_utc": "2026-12-02T01:15:39.305785+00:00"
+}

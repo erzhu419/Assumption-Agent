@@ -1,0 +1,275 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "5744e52af22546e4ba8c59ac935c5510",
+  "run_id": "c51fd9e3ced26be8",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c51fd9e3ced26be8_c0001_z232j30b",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5744e52af22546e4ba8c59ac935c5510",
+      "attempt_uuid": "a74cc874f2964b82921e40b26a2e16b4",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "cdbff5b9114161d3e532a4ac97bf9eca5beeb406d5960f997e449bd5614f10b3",
+      "known_usage": {
+        "input_tokens": 17089,
+        "cached_input_tokens": 8320,
+        "output_tokens": 8661,
+        "scope1_v2_cost_units": 44245.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 44245.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "63b2b54ca9b9eaac5eee5fada821236d920c426a45f1606b2b57145241f2fba0",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_04__00_Frozen__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "95f69191df425b12878357d5edf95764925b8743b8e65d19359cf0b0cce39385",
+  "mode": "live",
+  "prompt_tokens": 17089,
+  "uncached_prompt_tokens": 8769,
+  "cached_tokens": 8320,
+  "completion_tokens": 8661,
+  "total_tokens": 25750,
+  "proxy_v1_u_025c_1o": 19510,
+  "proxy_v2_u_010c_4o": 44245,
+  "scope1_v2_cost_units": 44245.0,
+  "wall_ms": 191459.34,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_6 rows suggest a negative driver response moderated by f_1, but do not establish the interaction's onset or the baseline at zero. The standalone candidate tests a zero baseline; the atomic alternative permits an offset and reuses the saturating component in dom_0, whose extended history requires a decline rather than a plateau. The remaining domains show some compatible saturation or modulation patterns, but these patches do not resolve their historical debts.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * (1 - exp(-k1 * f_0)) + B * f_1 * (1 - exp(-k2 * f_0**2))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, f_0 drives a negative saturating response and also activates a positive contribution proportional to f_1. The positive contribution turns on more slowly near zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero. The leading term is negative and linear in f_0, while the effect of changing f_1 is quadratic in f_0.",
+          "regime": "f_0 approaches zero at fixed f_1"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau that rises linearly with f_1.",
+          "regime": "f_0 increases beyond the observed range at fixed f_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential activation can serve as a reusable component without implying that all domains share the same overall response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The activation is zero at zero, approximately linear for small exposures, and approaches one monotonically.",
+          "regime": "Nonnegative exposure"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "C + A * c_exp_rise(k1 * f_0) + B * f_1 * c_exp_rise(k2 * f_0**2)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.05,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_6 can reuse the same activation for two exposure scales. A fitted offset tests the zero-baseline assumption, since no row has f_0 equal to zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same fitted baseline for all f_1 values.",
+          "regime": "f_0 approaches zero"
+        },
+        {
+          "expected_behavior": "The slope with respect to f_1 approaches a positive constant.",
+          "regime": "f_0 is large"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_rise(k1 * v_a) / (1 + k2 * v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          5.0
+        ],
+        "k2": [
+          0.001,
+          0.6
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "v_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, exponential activation followed by gradual attenuation explains both the initial rise and the later decline with one smooth law, including the queries at high v_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises approximately linearly from zero and does not change with v_b at fixed v_a.",
+          "regime": "Small positive v_a"
+        },
+        {
+          "expected_behavior": "The response falls after a single broad maximum and eventually decays approximately as 1/v_a.",
+          "regime": "v_a extends past the observed maximum in the response"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_activation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "cdbff5b9114161d3e532a4ac97bf9eca5beeb406d5960f997e449bd5614f10b3",
+  "started_at_utc": "2026-12-01T23:50:31.507365+00:00",
+  "ended_at_utc": "2026-12-01T23:53:33.216170+00:00"
+}

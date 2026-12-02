@@ -1,0 +1,248 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "8da125ec18664a389b09b380f2becbaa",
+  "run_id": "cb0b2eb5cb123d6a",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "052a59bbec4c440831571921fbcd66ac17182b66298a49c16ad5ec8f1f53a8e3",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_cb0b2eb5cb123d6a_c0003_judhz87q",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8da125ec18664a389b09b380f2becbaa",
+      "attempt_uuid": "bd8e7b64470d48b39f118dd86f4d3f4e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_05",
+      "base_theory_sha256": "052a59bbec4c440831571921fbcd66ac17182b66298a49c16ad5ec8f1f53a8e3",
+      "request_sha256": "90e6d5afe3eba12b9685d11dcac56505dabd633b5320fb7524916aee9e6457e3",
+      "known_usage": {
+        "input_tokens": 17083,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4090,
+        "scope1_v2_cost_units": 25955.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 25955.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d6edd398ce7274e82d9b21ebea7f228b534b58d0abb172b07ce93711e50ee0db",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_02__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "bc26cb60f2174f396b0d0f3f545b94eef6b7e869a7b50417fce5813ba1431197",
+  "mode": "live",
+  "prompt_tokens": 17083,
+  "uncached_prompt_tokens": 8763,
+  "cached_tokens": 8320,
+  "completion_tokens": 4090,
+  "total_tokens": 21173,
+  "proxy_v1_u_025c_1o": 14933,
+  "proxy_v2_u_010c_4o": 25955,
+  "scope1_v2_cost_units": 25955.0,
+  "wall_ms": 91873.23,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, the effect of q_n is small at near-zero q_m and much larger where q_m is high. The dom_5 rows show a similar pattern for k_c and k_b. This favors modulation of a saturating response over a separate additive trend or a single-input donor. The first transaction reuses c_01 without changing any validated caller and tests both unresolved domains together. The second retains the same gain structure but tests whether either domain needs curvature that cannot be obtained by rescaling c_01.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "052a59bbec4c440831571921fbcd66ac17182b66298a49c16ad5ec8f1f53a8e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * q_n) * c_01(s * q_m)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.4,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 for the saturating response to q_m, with an affine gain controlled by q_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0, and sensitivity to q_n approaches zero.",
+          "regime": "q_m approaches zero at fixed q_n"
+        },
+        {
+          "expected_behavior": "Changing q_n changes the saturation level. At fixed q_m, equal increments in q_n produce equal increments in the response.",
+          "regime": "q_n varied at fixed positive q_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_gated_response"
+    },
+    {
+      "base_theory_sha256": "052a59bbec4c440831571921fbcd66ac17182b66298a49c16ad5ec8f1f53a8e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * k_c) * c_01(s * k_b)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.4,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the same saturating response for k_b, with gain controlled by k_c and no dependence on k_a.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Sensitivity to k_c increases with k_b and approaches a constant as the activation saturates.",
+          "regime": "k_c varied at several fixed positive values of k_b"
+        },
+        {
+          "expected_behavior": "The response does not change systematically.",
+          "regime": "k_a varied with k_b and k_c held fixed"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_gated_response"
+    },
+    {
+      "base_theory_sha256": "052a59bbec4c440831571921fbcd66ac17182b66298a49c16ad5ec8f1f53a8e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * q_n) * (1 - exp(-k1 * q_m - k2 * q_m ** 2))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.4,
+          3.5
+        ],
+        "k2": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test the same gain modulation while allowing dom_4 to fit its own exponential curvature if the rescaled c_01 shape fails.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The normalized gap to the plateau is independent of q_n and decays as an exponential with a linear-plus-quadratic exponent in q_m.",
+          "regime": "q_m swept at multiple fixed q_n values with nonzero gain"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "free_gated_curvature"
+    },
+    {
+      "base_theory_sha256": "052a59bbec4c440831571921fbcd66ac17182b66298a49c16ad5ec8f1f53a8e3",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * k_c) * (1 - exp(-k1 * k_b - k2 * k_b ** 2))",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.4,
+          3.5
+        ],
+        "k2": [
+          0.0,
+          0.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test domain-specific exponential curvature for dom_5 without adding a k_a term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "All k_c settings share the baseline c0; their response curves differ only in amplitude above that baseline.",
+          "regime": "k_b swept from near zero toward saturation at several fixed k_c values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "free_gated_curvature"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "90e6d5afe3eba12b9685d11dcac56505dabd633b5320fb7524916aee9e6457e3",
+  "started_at_utc": "2026-12-02T00:04:32.441133+00:00",
+  "ended_at_utc": "2026-12-02T00:05:59.230975+00:00"
+}

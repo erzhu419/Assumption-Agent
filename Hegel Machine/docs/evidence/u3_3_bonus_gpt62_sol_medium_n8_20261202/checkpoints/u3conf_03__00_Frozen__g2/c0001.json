@@ -1,0 +1,255 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "645a2d54fefc4f04b0178c3ccedf7059",
+  "run_id": "fc012763175fd22b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_fc012763175fd22b_c0001_8cwnjr05",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "645a2d54fefc4f04b0178c3ccedf7059",
+      "attempt_uuid": "41aac01ef2c14a859b0cb30f67ac9262",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_04",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ddf05fa1338acc6eda55afa2acd10bbdf0d285843e79d21e83dc26850acdfb6a",
+      "known_usage": {
+        "input_tokens": 14737,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5799,
+        "scope1_v2_cost_units": 30445.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 30445.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7984db067984cef16d8d6d2ffa8e78d3c6c5c8980b1249d42557ba5878364c6b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_03__00_Frozen__g2/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "99d0ed921329b405824dba3484807cd9bc8cedc1fdc93250a2b6bfa2712d8897",
+  "mode": "live",
+  "prompt_tokens": 14737,
+  "uncached_prompt_tokens": 6417,
+  "cached_tokens": 8320,
+  "completion_tokens": 5799,
+  "total_tokens": 20536,
+  "proxy_v1_u_025c_1o": 14296,
+  "proxy_v2_u_010c_4o": 30445,
+  "scope1_v2_cost_units": 30445.0,
+  "wall_ms": 127529.14,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_4, variation in r_w explains much more of the response at moderate and high r_u than near the origin. The simplest hypothesis is a common saturating factor multiplying the baseline rise and the r_w gain. The grouped alternative separates those scales and tests a common damped-rise form in two historical domains: dom_0 directly shows turnover in the high-b_u query, while dom_2 shows flattening but does not yet establish turnover. The group leaves dom_1 and dom_3 unresolved and does not assume that their rates or response shapes are shared.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B*r_w)*tanh(k1*r_u)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single saturating response explains both the rise with r_u and the increasing sensitivity to r_w.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches an r_w-independent baseline, and sensitivity to r_w vanishes.",
+          "regime": "r_u approaches zero at fixed r_w"
+        },
+        {
+          "expected_behavior": "The response is affine in r_w, with a slope that levels off as r_u increases.",
+          "regime": "Repeated r_w sweeps at fixed low, intermediate, and high r_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + A*(1-exp(-k1*r_u)) + B*r_w*tanh(k2*r_u)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the baseline and the r_w-dependent gain saturate on distinct scales while still vanishing to the same intercept at r_u = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted baseline and the r_w slope each level off, but their normalized curves need not coincide.",
+          "regime": "Independent r_w sweeps across the r_u range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "current_and_historical_rollover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "c0 + A*(1-exp(-k1*b_u))*exp(-k2*b_u)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An exponentially damped rise can explain the ordinary increase and the downturn in the high-b_u query without a separate regime or dependence on b_v.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response has one smooth maximum between the rising low-b_u region and the declining query region.",
+          "regime": "A dense b_u sweep bridging the ordinary rows and the high-b_u query"
+        },
+        {
+          "expected_behavior": "Changing b_v at fixed b_u does not systematically change the response.",
+          "regime": "Matched b_u rows with varied b_v"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "current_and_historical_rollover"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A*(1-exp(-k1*d_m))*exp(-k2*d_m)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same damped-rise form, with independently fitted scales, can account for the fast rise and weak upper-range slope in d_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response passes through a broad maximum and then falls smoothly toward its baseline.",
+          "regime": "A d_m sweep sufficiently beyond the observed upper range"
+        },
+        {
+          "expected_behavior": "Changing d_n at fixed d_m does not systematically change the response.",
+          "regime": "Matched d_m rows with varied d_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "current_and_historical_rollover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ddf05fa1338acc6eda55afa2acd10bbdf0d285843e79d21e83dc26850acdfb6a",
+  "started_at_utc": "2026-12-02T00:09:14.911245+00:00",
+  "ended_at_utc": "2026-12-02T00:11:15.688299+00:00"
+}

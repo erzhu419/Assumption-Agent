@@ -1,0 +1,233 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "903762a567f44d40a74e3997424fa69f",
+  "run_id": "460d78492361a821",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "a4551a96e1d08febabec4d3ca1785aec8e1b63e0d3e6d9f7819cf60fe01a29f9",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_460d78492361a821_c0001_3ishdmrv",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "903762a567f44d40a74e3997424fa69f",
+      "attempt_uuid": "9fea947fc0264ba185915a46b522fab0",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_07",
+      "base_theory_sha256": "a4551a96e1d08febabec4d3ca1785aec8e1b63e0d3e6d9f7819cf60fe01a29f9",
+      "request_sha256": "77bdbc1b99b0203e9b8b698e8d49c236d442bb73ac634724a7feae6c7e3519f4",
+      "known_usage": {
+        "input_tokens": 18932,
+        "cached_input_tokens": 8320,
+        "output_tokens": 5661,
+        "scope1_v2_cost_units": 34088.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 34088.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0bc59285a82ceb1c5da03febe3ef335c2424ad14a63b3a2001bb3b176584fe5f",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7827b3279002d073a5e7e8df9ccc5d96441188c8ead2c432860b38ab47911c45",
+  "mode": "live",
+  "prompt_tokens": 18932,
+  "uncached_prompt_tokens": 10612,
+  "cached_tokens": 8320,
+  "completion_tokens": 5661,
+  "total_tokens": 24593,
+  "proxy_v1_u_025c_1o": 18353,
+  "proxy_v2_u_010c_4o": 34088,
+  "scope1_v2_cost_units": 34088.0,
+  "wall_ms": 128126.32,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Reuse the validated rise-and-decay pulse without changing its established callers in dom_0 and dom_1. Dom_2 shows both its rising limb and its declining tail. In dom_4 and dom_5, the second driver has little effect near pulse onset but a large effect where the pulse is strong, favoring amplitude modulation over an additive term. The alternating high and low responses in dom_6 are not consistent with a single unmodulated pulse in g_a; attenuation by g_b accounts for that pattern without a regime split. The atomic candidate covers the current domain and three historical domains. Dom_3 remains unresolved under the four-patch limit.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a4551a96e1d08febabec4d3ca1785aec8e1b63e0d3e6d9f7819cf60fe01a29f9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * c_01(s * s_0)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.6,
+          1.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_2 rise and subsequent decline follow the established pulse with an input rescaling and an output offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline as s_0 goes to zero and falls below its interior maximum at the two largest query inputs.",
+          "regime": "Low and high s_0 in the historical queries"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_transfer"
+    },
+    {
+      "base_theory_sha256": "a4551a96e1d08febabec4d3ca1785aec8e1b63e0d3e6d9f7819cf60fe01a29f9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 - (A + B * p_1) * c_01(s * p_0)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.6,
+          1.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, p_1 amplifies the negative pulse without shifting its peak along p_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing p_1 lowers the response at fixed p_0, but this effect becomes small as p_0 approaches zero.",
+          "regime": "Comparisons at fixed p_0 across the observed p_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_transfer"
+    },
+    {
+      "base_theory_sha256": "a4551a96e1d08febabec4d3ca1785aec8e1b63e0d3e6d9f7819cf60fe01a29f9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 - (A + B * u_z) * c_01(s * u_y)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.6,
+          1.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_5 has the same modulated negative pulse as dom_4, with u_y as the driver and u_z as the amplitude modulator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Changing u_z at fixed u_y has much less effect near u_y = 0 than near the pulse maximum; changing u_x alone has no effect.",
+          "regime": "Matched inputs spanning the historical u_y range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_transfer"
+    },
+    {
+      "base_theory_sha256": "a4551a96e1d08febabec4d3ca1785aec8e1b63e0d3e6d9f7819cf60fe01a29f9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * g_a) * exp(-k * g_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "k"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.6,
+          1.8
+        ],
+        "k": [
+          0.0,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "g_a",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_6 retains the pulse in g_a, while g_b smoothly attenuates its amplitude above a fitted baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed positive g_a, the response above baseline decreases as g_b increases. At fixed g_b, changing g_b does not shift the g_a value at which the pulse peaks.",
+          "regime": "A grid varying g_a and g_b independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "pulse_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "77bdbc1b99b0203e9b8b698e8d49c236d442bb73ac634724a7feae6c7e3519f4",
+  "started_at_utc": "2026-12-02T00:40:52.447427+00:00",
+  "ended_at_utc": "2026-12-02T00:42:53.637210+00:00"
+}

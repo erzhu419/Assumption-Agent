@@ -1,0 +1,154 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "d77ea4502f8b40db85c171c5dad63ddd",
+  "run_id": "888e64ba9d9c15bd",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_02",
+  "step_index": 2,
+  "domain": "dom_2",
+  "base_theory_sha256": "b70541472b09a4abcb7b7fee8b0bfa7d7e271ba0f5e8affba4a6a072a19fc0e8",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_888e64ba9d9c15bd_c0002_pxu2vz4d",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d77ea4502f8b40db85c171c5dad63ddd",
+      "attempt_uuid": "24dcc5ce40d942cea85c85de4beb94f0",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_02",
+      "base_theory_sha256": "b70541472b09a4abcb7b7fee8b0bfa7d7e271ba0f5e8affba4a6a072a19fc0e8",
+      "request_sha256": "4ce0c8f1af8d4827fda6e18e73c2bef22f63654dbf9d4fbf1e313dbb09a55910",
+      "known_usage": {
+        "input_tokens": 14176,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1217,
+        "scope1_v2_cost_units": 11556.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 11556.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f73153a77bd0378a46d105ced32aaa9fc95d4df3ac4cfd307eac626e84ca8cec",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_03__10_StructureEvolution__g1/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "a520594f5d14a04b1fa821e2663347603a9fbc1d516bb5864853d44a12e97763",
+  "mode": "live",
+  "prompt_tokens": 14176,
+  "uncached_prompt_tokens": 5856,
+  "cached_tokens": 8320,
+  "completion_tokens": 1217,
+  "total_tokens": 15393,
+  "proxy_v1_u_025c_1o": 9153,
+  "proxy_v2_u_010c_4o": 11556,
+  "scope1_v2_cost_units": 11556.0,
+  "wall_ms": 31715.44,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The reported donor match exceeds tolerance. The low-driver query is too high relative to the peak for a zero-baseline transfer, while the two high-driver queries show a smooth decline. A local baseline and input rescaling let the established concept explain all three regimes without revising either validated caller.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b70541472b09a4abcb7b7fee8b0bfa7d7e271ba0f5e8affba4a6a072a19fc0e8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(s * d_m) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          4.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_2 reuses c_01 with a domain-specific input scale, output scale, and positive baseline. The existing callers are unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a positive baseline as d_m approaches zero.",
+          "regime": "Small nonnegative d_m"
+        },
+        {
+          "expected_behavior": "The response peaks near d_m = 1 and declines smoothly through the two high-driver query points.",
+          "regime": "d_m between 1 and 2.3"
+        },
+        {
+          "expected_behavior": "Changing d_n alone does not change the response.",
+          "regime": "Fixed d_m"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b70541472b09a4abcb7b7fee8b0bfa7d7e271ba0f5e8affba4a6a072a19fc0e8",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "c0 + A * d_m / (1 + k * d_m) ** 4",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A standalone fourth-power rational response with a baseline provides the same shape as the adapted concept, without relying on concept-call compilation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The fitted law has one maximum at d_m = 1/(3*k). Above the maximum, the response declines and its excess above baseline eventually decays as d_m to the inverse third power.",
+          "regime": "Positive d_m, including beyond the observed peak"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4ce0c8f1af8d4827fda6e18e73c2bef22f63654dbf9d4fbf1e313dbb09a55910",
+  "started_at_utc": "2026-12-02T00:43:45.665421+00:00",
+  "ended_at_utc": "2026-12-02T00:44:15.644051+00:00"
+}

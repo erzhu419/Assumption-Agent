@@ -1,0 +1,197 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "d5dd41db5f024e6fa836cbc6854e2a8c",
+  "run_id": "e9bccee52eb121ac",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "c56fc95d8ee14d0a041c3d036445c7eafd0f0512b89162668fdffa7415fa185d",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e9bccee52eb121ac_c0003_r1ssvxmd",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d5dd41db5f024e6fa836cbc6854e2a8c",
+      "attempt_uuid": "48fa89285a9c43be94aa8460037d6b25",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_01",
+      "base_theory_sha256": "c56fc95d8ee14d0a041c3d036445c7eafd0f0512b89162668fdffa7415fa185d",
+      "request_sha256": "740f6fc75a28084d363c12bb479f18c38982c777a8549cb71a41a59356c570cf",
+      "known_usage": {
+        "input_tokens": 12289,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2349,
+        "scope1_v2_cost_units": 14197.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 14197.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "d06b059e1cbdfb580bbe5095abd9f2a80996a8e4eded7600381b07555731d61b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "7298d65afcaf7532c3f5364b7b48f4ea6edc8017b04652de033ec7c75f30fc1e",
+  "mode": "live",
+  "prompt_tokens": 12289,
+  "uncached_prompt_tokens": 3969,
+  "cached_tokens": 8320,
+  "completion_tokens": 2349,
+  "total_tokens": 14638,
+  "proxy_v1_u_025c_1o": 8398,
+  "proxy_v2_u_010c_4o": 14197,
+  "scope1_v2_cost_units": 14197.0,
+  "wall_ms": 54916.19,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response rises smoothly with k_b while its slope decreases, despite changes in k_a. This is compatible with the rising branch of the verified dom_0 law, but the observed dom_1 range does not establish a turnover. Test direct sharing first; if it fails joint verification, compare a local plateau model against a local turnover model without changing dom_0. The smallest positive k_b already gives a near-zero response, so both local alternatives allow a fitted offset.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "c56fc95d8ee14d0a041c3d036445c7eafd0f0512b89162668fdffa7415fa185d",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "After aligning the driver roles, the dom_0 law may also explain dom_1: its rising, concave branch is consistent with the observed k_b range, and dom_1 has not yet been measured far enough to establish a turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A shared fit aligned to k_b meets the dom_1 tolerance without breaking either historical dom_0 batch.",
+          "regime": "Joint verification across both domains"
+        },
+        {
+          "expected_behavior": "The response eventually peaks and declines as k_b increases.",
+          "regime": "dom_1 beyond the currently observed k_b range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c56fc95d8ee14d0a041c3d036445c7eafd0f0512b89162668fdffa7415fa185d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k * k_b)) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An offset saturating exponential may explain dom_1 without a declining term. The offset allows the near-zero response at the smallest positive k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises toward a finite plateau without turning down.",
+          "regime": "Increasing k_b beyond 1.08"
+        },
+        {
+          "expected_behavior": "The mean response is unchanged when k_a varies at fixed k_b.",
+          "regime": "Matched k_b within the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "c56fc95d8ee14d0a041c3d036445c7eafd0f0512b89162668fdffa7415fa185d",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k * k_b)) - B * k_b + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.05,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "k_b",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The donor's saturating rise and linear loss can be tested in dom_1 with a locally fitted response offset and an independently fitted loss strength.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases with decreasing slope, with no systematic residual dependence on k_a.",
+          "regime": "Observed k_b range"
+        },
+        {
+          "expected_behavior": "If the fitted loss is positive, the slope crosses zero and approaches -B rather than flattening to zero from above.",
+          "regime": "Sufficiently large k_b"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "740f6fc75a28084d363c12bb479f18c38982c777a8549cb71a41a59356c570cf",
+  "started_at_utc": "2026-12-02T00:48:41.044424+00:00",
+  "ended_at_utc": "2026-12-02T00:49:34.220182+00:00"
+}

@@ -1,0 +1,185 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "11be29c1d3bf4c6490dad611446fa95b",
+  "run_id": "e79b1cbc2a5a9c4f",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "a20464f76ef0d33e443e9c9375440b99466c1c6c3f5319a586f543048f26c65a",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_e79b1cbc2a5a9c4f_c0003_bl91c6px",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "11be29c1d3bf4c6490dad611446fa95b",
+      "attempt_uuid": "967226dbb27643f78801e4cb57f07260",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_05",
+      "base_theory_sha256": "a20464f76ef0d33e443e9c9375440b99466c1c6c3f5319a586f543048f26c65a",
+      "request_sha256": "8949bac747334c09353d5f7634ca04f404785c58ed6225f89b7ba230a5ff42b7",
+      "known_usage": {
+        "input_tokens": 17725,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1902,
+        "scope1_v2_cost_units": 17845.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17845.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "76096021fe79d85604a925abb7975764074f8140734342fb934a8fc0a19f8c20",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_04__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2c7423354d2f1012260e2cfc6ad28d2450dca0aeb424126c0031c64f35323f06",
+  "mode": "live",
+  "prompt_tokens": 17725,
+  "uncached_prompt_tokens": 9405,
+  "cached_tokens": 8320,
+  "completion_tokens": 1902,
+  "total_tokens": 19627,
+  "proxy_v1_u_025c_1o": 13387,
+  "proxy_v2_u_010c_4o": 17845,
+  "scope1_v2_cost_units": 17845.0,
+  "wall_ms": 52452.22,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Scaling the dom_4 prediction upward after aligning c_0 with w_q and c_1 with w_r gives close agreement across all six dom_5 rows, making donor transfer the simplest test. If exact transfer fails, fit domain-specific calibration around the established c_01 curve. The lowest-driver row is consistent with a zero baseline but does not measure the intercept, so an offset is a lower-priority alternative. No historical revision or reliance on unverified wormholes is needed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a20464f76ef0d33e443e9c9375440b99466c1c6c3f5319a586f543048f26c65a",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_32"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 amplitude-modulated saturation law transfers to dom_5 with w_q as the saturation driver and w_r as the amplitude modulator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The donor's saturation shape and relative modulation strength predict all six dom_5 responses within tolerance after role alignment and output rescaling.",
+          "regime": "Transfer from dom_4 to dom_5"
+        },
+        {
+          "expected_behavior": "At fixed positive w_q, the response is affine in w_r; varying w_p at fixed w_q and w_r does not change the response.",
+          "regime": "Independent variation of the three features"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a20464f76ef0d33e443e9c9375440b99466c1c6c3f5319a586f543048f26c65a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * w_r) * c_01(k1 * w_q)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_5 reuses c_01 with its own input scale and affine amplitude modulation, without requiring the dom_4 calibration to transfer.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero for every fixed w_r.",
+          "regime": "w_q approaches zero from above"
+        },
+        {
+          "expected_behavior": "Larger w_r raises the plateau without changing the w_q required to reach a fixed fraction of that plateau.",
+          "regime": "Driver sweeps at several fixed w_r values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "a20464f76ef0d33e443e9c9375440b99466c1c6c3f5319a586f543048f26c65a",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "C + (A + B * w_r) * c_01(k1 * w_q)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.2,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant dom_5 baseline is an alternative if amplitude modulation alone does not explain the observations within tolerance.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different w_r values converge to the same fitted baseline, which need not be zero.",
+          "regime": "w_q approaches zero from above"
+        },
+        {
+          "expected_behavior": "After subtracting the baseline and normalizing by the fitted amplitude, driver sweeps at different w_r values follow the same saturation curve.",
+          "regime": "Driver sweeps at several fixed w_r values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "8949bac747334c09353d5f7634ca04f404785c58ed6225f89b7ba230a5ff42b7",
+  "started_at_utc": "2026-12-02T01:17:08.549856+00:00",
+  "ended_at_utc": "2026-12-02T01:17:57.352617+00:00"
+}

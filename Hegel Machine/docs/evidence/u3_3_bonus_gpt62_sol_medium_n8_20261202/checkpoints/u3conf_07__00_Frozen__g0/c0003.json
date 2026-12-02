@@ -1,0 +1,260 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "823f03e3d51748299103a3bc20bce607",
+  "run_id": "d612fadf1bd6bdcb",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_07_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "16bd4d9931424bb6f68f74e8f761d393bc7a423c550ac05a41bed0d18c950571",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_d612fadf1bd6bdcb_c0003_xeqpi1ai",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "823f03e3d51748299103a3bc20bce607",
+      "attempt_uuid": "d75908af6cad46d3a230f02a44c02f4f",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_07_obs_01",
+      "base_theory_sha256": "16bd4d9931424bb6f68f74e8f761d393bc7a423c550ac05a41bed0d18c950571",
+      "request_sha256": "0067fee800da81845fea142fb46d370ef6dcef1c9c52612048b9d9eb59ea4f73",
+      "known_usage": {
+        "input_tokens": 12276,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2589,
+        "scope1_v2_cost_units": 15144.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15144.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "b588742a182575bc152d2f5c19dcb0a6e15f676e52ac6d1a55251fab393c5887",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_07__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3d50ef1f798fae071ea729e23dcb32debc4ebffea59d244490db1c5382404eec",
+  "mode": "live",
+  "prompt_tokens": 12276,
+  "uncached_prompt_tokens": 3956,
+  "cached_tokens": 8320,
+  "completion_tokens": 2589,
+  "total_tokens": 14865,
+  "proxy_v1_u_025c_1o": 8625,
+  "proxy_v2_u_010c_4o": 15144,
+  "scope1_v2_cost_units": 15144.0,
+  "wall_ms": 91763.68,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new response rises smoothly and flattens as w_q increases, with no obvious systematic dependence on w_p. The validated dom_0 law has the same rising shape and also captures a decline at larger driver values. Direct transfer is the simplest test, but the near-zero first dom_1 response motivates a shifted onset. The shared-concept candidate makes a stronger test than an independent fit: the two domains must agree on the ratio of the rise and attenuation rates after calibration. The dom_1 decline is a prediction, not an observed feature of this batch.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "16bd4d9931424bb6f68f74e8f761d393bc7a423c550ac05a41bed0d18c950571",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 rise-and-attenuation law transfers directly to dom_1 with w_q as the driver.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The donor law explains the new batch within tolerance without introducing a driver shift or a dependence on w_p.",
+          "regime": "Direct transfer to the observed w_q range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "16bd4d9931424bb6f68f74e8f761d393bc7a423c550ac05a41bed0d18c950571",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * (1 - exp(-k * (w_q - d))) * exp(-h * (w_q - d))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h",
+        "d"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.05,
+          6.0
+        ],
+        "h": [
+          0.01,
+          3.0
+        ],
+        "d": [
+          -0.2,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "w_q",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Allow the onset to shift along w_q while retaining the donor's smooth rise and eventual decline. Leave the validated historical branch unchanged.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curve crosses zero at a fitted driver value near the low end of the sampled range; the small first response does not require a separate regime.",
+          "regime": "Near the low end of w_q"
+        },
+        {
+          "expected_behavior": "At sufficiently large w_q, the curve passes through a single maximum and then declines toward zero.",
+          "regime": "Extending the w_q sweep above the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "16bd4d9931424bb6f68f74e8f761d393bc7a423c550ac05a41bed0d18c950571",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_rise_attenuation(r_u)",
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use dom_0 as the reference for a reusable rise-and-attenuation law, with both rates fitted rather than copied from the incumbent.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reference curve retains both the historical rise and the declining responses in the three high-r_u query rows within tolerance.",
+          "regime": "Both dom_0 batches after joint fitting"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_attenuation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "M * (1 - exp(-K * __a0)) * exp(-H * __a0)",
+        "parameter_names": [
+          "M",
+          "K",
+          "H"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "H": [
+            0.01,
+            3.0
+          ],
+          "K": [
+            0.05,
+            6.0
+          ],
+          "M": [
+            0.01,
+            20.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_attenuation"
+    },
+    {
+      "base_theory_sha256": "16bd4d9931424bb6f68f74e8f761d393bc7a423c550ac05a41bed0d18c950571",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_attenuation(s * (w_q - d))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "d"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.2,
+          4.0
+        ],
+        "d": [
+          -0.2,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "w_q",
+          "op": "<=",
+          "value": 10
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether shifting and scaling w_q and rescaling the response suffice to reuse the dom_0 curve without changing the ratio of the rise and attenuation rates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling and shifting the driver and rescaling the response, both domains follow the same curve, including the post-peak decline in an extended dom_1 sweep.",
+          "regime": "Cross-domain comparison after calibration"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_attenuation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "0067fee800da81845fea142fb46d370ef6dcef1c9c52612048b9d9eb59ea4f73",
+  "started_at_utc": "2026-12-02T00:23:01.487076+00:00",
+  "ended_at_utc": "2026-12-02T00:24:28.091925+00:00"
+}

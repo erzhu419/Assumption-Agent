@@ -1,0 +1,242 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "ebffd6deb2154b1c86a2a043c5beada4",
+  "run_id": "a0d16f04b1b3c120",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "28ab916ed96f7104dad561863897ec5a35fed93fb01d45b91dc9109f81ace437",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a0d16f04b1b3c120_c0004_g6689y7m",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "ebffd6deb2154b1c86a2a043c5beada4",
+      "attempt_uuid": "cab8de81c9d04935ac9d6915856ffad5",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_06",
+      "base_theory_sha256": "28ab916ed96f7104dad561863897ec5a35fed93fb01d45b91dc9109f81ace437",
+      "request_sha256": "21670cf23fe5ca7fe0375ab7cf34ab0c69b01ed2e45bd21d465b795242cadb69",
+      "known_usage": {
+        "input_tokens": 20601,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2544,
+        "scope1_v2_cost_units": 23289.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 23289.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6d0f0a3d61ca709b0145266f31fc457684fc089ba924581a12f9c2fcd7763d77",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "59f58c97e5bec5b51e9f4f43d3637af5dfa6757d52d34aece789f8595f4f5cdd",
+  "mode": "live",
+  "prompt_tokens": 20601,
+  "uncached_prompt_tokens": 12281,
+  "cached_tokens": 8320,
+  "completion_tokens": 2544,
+  "total_tokens": 23145,
+  "proxy_v1_u_025c_1o": 16905,
+  "proxy_v2_u_010c_4o": 23289,
+  "scope1_v2_cost_units": 23289.0,
+  "wall_ms": 59065.03,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The linear loss in the incumbent dom_0 model fits the early range but extrapolates below zero. The extended observations instead show a positive, declining tail whose successive ratios are consistent with exponential attenuation. Multiplying the saturating rise by that attenuation preserves the near-zero behavior and gives one smooth law across the observed range. The grouped candidate separately tests whether dom_1 shares the normalized curve; the existing cross-domain links do not establish that equivalence.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "28ab916ed96f7104dad561863897ec5a35fed93fb01d45b91dc9109f81ace437",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * p_0)) * exp(-k2 * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential attenuation explains the early increase, the turnover, and the positive tail in dom_0 without an offset or a p_1 term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with a positive initial slope.",
+          "regime": "p_0 approaching zero from above"
+        },
+        {
+          "expected_behavior": "The response stays positive and its log approaches a straight line with negative slope, including across the extended p_0 query range.",
+          "regime": "p_0 beyond the turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "28ab916ed96f7104dad561863897ec5a35fed93fb01d45b91dc9109f81ace437",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_0 and dom_1 share a normalized turnover curve with the same ratio of attenuation rate to rise rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After rescaling the input and adjusting amplitude and baseline, both domains fit with one rate ratio.",
+          "regime": "Joint fit to dom_0 and dom_1 history"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_attenuated_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-q * __a0)",
+        "parameter_names": [
+          "q"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "q": [
+            0.02,
+            1.5
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "28ab916ed96f7104dad561863897ec5a35fed93fb01d45b91dc9109f81ace437",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_attenuated_rise(s * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_0 provides the broad-range test of the shared curve, with a zero baseline and domain-specific amplitude and input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same curve fits the initial rise and the extended positive tail without a regime switch.",
+          "regime": "All dom_0 batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    },
+    {
+      "base_theory_sha256": "28ab916ed96f7104dad561863897ec5a35fed93fb01d45b91dc9109f81ace437",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_1_35"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_attenuated_rise(s * k_b) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_1 may follow the same normalized curve, but its near-zero observations warrant a separate baseline as well as a separate amplitude and input scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One shared rate ratio fits both the rise at low k_b and the flattening near k_b = 2 after allowing a domain-specific baseline.",
+          "regime": "All dom_1 batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_turnover"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "21670cf23fe5ca7fe0375ab7cf34ab0c69b01ed2e45bd21d465b795242cadb69",
+  "started_at_utc": "2026-12-02T00:56:05.015816+00:00",
+  "ended_at_utc": "2026-12-02T00:57:00.600827+00:00"
+}

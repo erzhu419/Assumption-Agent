@@ -1,0 +1,238 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "0a6f97b6f8d3445aa7a80118540ada3b",
+  "run_id": "5b0751262f876824",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "74fa2ff465794e83c4df5692e486db4ed1d0e007a93124df80e9197a2679a8f6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_5b0751262f876824_c0003_lqlirdsy",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0a6f97b6f8d3445aa7a80118540ada3b",
+      "attempt_uuid": "675b865794d64d1391b28b6bb1aeab0d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_06",
+      "base_theory_sha256": "74fa2ff465794e83c4df5692e486db4ed1d0e007a93124df80e9197a2679a8f6",
+      "request_sha256": "57e3f607cf3bdb5982661f552809f47d6c9552e5c032764a2e3349c1c9c1770a",
+      "known_usage": {
+        "input_tokens": 19020,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3353,
+        "scope1_v2_cost_units": 24944.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 24944.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "aaf106d0f88f6d3ac54efd9b57f25b7f61bb525ed6f8d2bb0702b0943d9e0fb5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_04__10_StructureEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "655cecaa973b7d1a20f255387019685fb5277be7c5de735008820a2dbe073840",
+  "mode": "live",
+  "prompt_tokens": 19020,
+  "uncached_prompt_tokens": 10700,
+  "cached_tokens": 8320,
+  "completion_tokens": 3353,
+  "total_tokens": 22373,
+  "proxy_v1_u_025c_1o": 16133,
+  "proxy_v2_u_010c_4o": 24944,
+  "scope1_v2_cost_units": 24944.0,
+  "wall_ms": 76591.97,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The early dom_0 observations rise from near zero and are well explained by c_01. The intermediate query rows lie slightly below its prediction, while the extended batch shows a smooth maximum and an increasingly large deficit. Nearby observations with different v_b values do not show a consistent gain effect. The candidates therefore modify only the dom_0 mapping and test distinct shapes for the downturn against both earlier batches and the new one. Other callers have not been tested in a comparable high-drive regime, so the shared concept and their mappings remain unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "74fa2ff465794e83c4df5692e486db4ed1d0e007a93124df80e9197a2679a8f6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(v_a) - B*v_a**2",
+      "linear_parameters": [
+        "B"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Keep c_01 unchanged and add a dom_0-specific quadratic correction. It vanishes at zero, leaves the initial slope intact, and can explain the downturn over the observed range with one fitted coefficient.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response agrees with c_01 to first order, without an offset.",
+          "regime": "v_a approaches zero from above"
+        },
+        {
+          "expected_behavior": "The deficit relative to c_01 grows in proportion to v_a squared.",
+          "regime": "Upper part of the observed v_a range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "74fa2ff465794e83c4df5692e486db4ed1d0e007a93124df80e9197a2679a8f6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(v_a) - B*(v_a - t + abs(v_a - t))/2",
+      "linear_parameters": [
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "t"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          1.0
+        ],
+        "t": [
+          0.8,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the dom_0 discrepancy is a delayed, approximately linear loss from the established saturation curve. A continuous hinge is a parsimonious approximation, not evidence of a physical threshold.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response follows c_01 below the fitted onset; above it the deficit grows linearly with v_a.",
+          "regime": "A dense sweep through the fitted onset and into the upper range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "74fa2ff465794e83c4df5692e486db4ed1d0e007a93124df80e9197a2679a8f6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A*c_01(s*v_a)*exp(-d*v_a)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "d"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          3.0
+        ],
+        "s": [
+          0.5,
+          2.0
+        ],
+        "d": [
+          0.001,
+          0.2
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth alternative is a rescaled c_01 response multiplied by slow attenuation. It gives a maximum followed by a decline without introducing an onset threshold or a baseline shift.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises from zero and rolls over smoothly at a single maximum.",
+          "regime": "From low v_a through the turnover"
+        },
+        {
+          "expected_behavior": "The response stays positive and tends toward zero rather than continuing to decline at a constant slope.",
+          "regime": "v_a well beyond the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "74fa2ff465794e83c4df5692e486db4ed1d0e007a93124df80e9197a2679a8f6",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_12"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "c_01(v_a) - B*(log1p(exp(k*(v_a - t))) - log1p(exp(-k*t)))/k",
+      "linear_parameters": [
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "t",
+        "k"
+      ],
+      "parameter_constraints": {
+        "B": [
+          0.0,
+          1.0
+        ],
+        "t": [
+          0.8,
+          3.0
+        ],
+        "k": [
+          1.0,
+          12.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A smooth onset of additive loss can preserve the early saturation fit, account for the deficit in the intermediate query rows, and approach a constant rate of decline at high drive. Centering the loss at zero avoids a free offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The deficit develops gradually, with no slope discontinuity at the fitted onset.",
+          "regime": "A dense sweep between the early observations and the current batch"
+        },
+        {
+          "expected_behavior": "The response slope approaches -B as the saturation slope becomes negligible.",
+          "regime": "Upper drive range, above the fitted onset"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "57e3f607cf3bdb5982661f552809f47d6c9552e5c032764a2e3349c1c9c1770a",
+  "started_at_utc": "2026-12-02T00:15:11.440165+00:00",
+  "ended_at_utc": "2026-12-02T00:16:24.682034+00:00"
+}

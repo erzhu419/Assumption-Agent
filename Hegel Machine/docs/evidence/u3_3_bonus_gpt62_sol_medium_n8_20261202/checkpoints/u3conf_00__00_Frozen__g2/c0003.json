@@ -1,0 +1,260 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "14ae5db847f24366aad7e8ec6ce030ec",
+  "run_id": "82e4d57aca57b094",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "dec52cd78ffa3f88dcd177cf0d86ed3c0ae793bc824cb8f779cc106ecd02be4c",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_82e4d57aca57b094_c0003_uj2ln3el",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "14ae5db847f24366aad7e8ec6ce030ec",
+      "attempt_uuid": "cffaffa310d44c8ab8aaed1ae0ad2b58",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_06",
+      "base_theory_sha256": "dec52cd78ffa3f88dcd177cf0d86ed3c0ae793bc824cb8f779cc106ecd02be4c",
+      "request_sha256": "5499bbd26f9dd67056d9d39d563f2b663444dc540e9a3ee71ebb4c3b7283d1cc",
+      "known_usage": {
+        "input_tokens": 16862,
+        "cached_input_tokens": 0,
+        "output_tokens": 3536,
+        "scope1_v2_cost_units": 31006.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31006.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e3c09d473f12f858083471958a11ade57b815ddd291a1fcc62e66b43ea30a172",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_00__00_Frozen__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "533200278e1d2210b5ba56b50d5d76bd303b662ecb2d53b01b4744f10e5c2257",
+  "mode": "live",
+  "prompt_tokens": 16862,
+  "uncached_prompt_tokens": 16862,
+  "cached_tokens": 0,
+  "completion_tokens": 3536,
+  "total_tokens": 20398,
+  "proxy_v1_u_025c_1o": 20398,
+  "proxy_v2_u_010c_4o": 31006,
+  "scope1_v2_cost_units": 31006.0,
+  "wall_ms": 79631.26,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 history rises steeply with m_0, its historical query points approach a maximum, and the extended batch falls with an increasingly steady slope. The donor law is monotone in its driver at fixed amplitude, so its match to the extended batch does not establish compatibility with the full history. A saturating rise plus a negative linear trend accounts for both regimes without a boundary. The atomic alternative also tests whether the rising component resolves dom_1's historical debt, while leaving the validated dom_5 fit unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "dec52cd78ffa3f88dcd177cf0d86ed3c0ae793bc824cb8f779cc106ecd02be4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * m_0)) + B * m_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.2,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise and a negative linear trend in m_0 explain the early rise, the peak, and the extended decline with one smooth law. The low-driver observations are consistent with a zero intercept.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as m_0 approaches zero and initially rises steeply.",
+          "regime": "Low m_0"
+        },
+        {
+          "expected_behavior": "The same curve predicts the three historical query responses near the top of the rise, then turns over smoothly.",
+          "regime": "Historical query range and the transition to the extended range"
+        },
+        {
+          "expected_behavior": "The slope approaches the negative linear coefficient as the exponential contribution saturates.",
+          "regime": "High m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "dec52cd78ffa3f88dcd177cf0d86ed3c0ae793bc824cb8f779cc106ecd02be4c",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The same exponential saturation kernel can describe the rising component in dom_0 and the rise toward a plateau in dom_1, without requiring either shared rates or a shared high-driver trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting any domain-specific baseline and linear trend and rescaling input and output, the rising components follow the same concave curve.",
+          "regime": "Nonnegative driver values in both calling domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_rise"
+    },
+    {
+      "base_theory_sha256": "dec52cd78ffa3f88dcd177cf0d86ed3c0ae793bc824cb8f779cc106ecd02be4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_rise(k1 * m_0) + B * m_0",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.2,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0 the shared rise combines with a domain-specific negative linear trend; the trend dominates once the rise saturates.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One continuous response curve fits the original batch, historical query, and extended batch, with a smooth maximum followed by decline.",
+          "regime": "Full observed m_0 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_rise"
+    },
+    {
+      "base_theory_sha256": "dec52cd78ffa3f88dcd177cf0d86ed3c0ae793bc824cb8f779cc106ecd02be4c",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "D + A * c_exp_rise(k1 * p_1)",
+      "linear_parameters": [
+        "A",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.2,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, a shifted saturation curve in p_1 explains both the negative near-zero query response and the upper plateau without a linear trend.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches a negative baseline.",
+          "regime": "p_1 near zero"
+        },
+        {
+          "expected_behavior": "The response rises with diminishing slope toward a plateau, including at the two high-p_1 query points.",
+          "regime": "Moderate to high p_1"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5499bbd26f9dd67056d9d39d563f2b663444dc540e9a3ee71ebb4c3b7283d1cc",
+  "started_at_utc": "2026-12-01T23:39:27.274372+00:00",
+  "ended_at_utc": "2026-12-01T23:40:42.114702+00:00"
+}

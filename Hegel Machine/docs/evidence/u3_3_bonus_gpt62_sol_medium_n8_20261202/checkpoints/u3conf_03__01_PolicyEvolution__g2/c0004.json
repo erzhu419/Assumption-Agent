@@ -1,0 +1,245 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "4e1797cec769447db602005c1b1bd1d3",
+  "run_id": "72524479f8854418",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "7a63d6556540cba3c0cbe0a103bb78484d99ba0bba4afc4310a6963fb6306a96",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_72524479f8854418_c0004_e3hwvdif",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "4e1797cec769447db602005c1b1bd1d3",
+      "attempt_uuid": "076437af3ed245368c6f73fe6c9a9842",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_06",
+      "base_theory_sha256": "7a63d6556540cba3c0cbe0a103bb78484d99ba0bba4afc4310a6963fb6306a96",
+      "request_sha256": "93a177837cf6f9a1d6ca7cb78cf9763075059716b9bf8428243f05bb4fa6d94e",
+      "known_usage": {
+        "input_tokens": 16647,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3121,
+        "scope1_v2_cost_units": 21643.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21643.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0aa1e56c71e8f2fbc60ab3273170892052ededf0509c73f634a63837ca8e0ea4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "f6552901361737174ffa783594784d6c40c443461bf8b673e6073228c54a0317",
+  "mode": "live",
+  "prompt_tokens": 16647,
+  "uncached_prompt_tokens": 8327,
+  "cached_tokens": 8320,
+  "completion_tokens": 3121,
+  "total_tokens": 19768,
+  "proxy_v1_u_025c_1o": 13528,
+  "proxy_v2_u_010c_4o": 21643,
+  "scope1_v2_cost_units": 21643.0,
+  "wall_ms": 71364.84,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 history shows a near-linear rise from zero and a long, nearly exponential decline. That turnover rules out the monotone dom_5 donor and favors one smooth law over a regime split. The near-zero query supports omitting an offset, and the previews do not show a systematic b_v effect. The atomic alternative tests whether dom_1's similarly shaped rise is the early limb of the same law; its predicted turnover is not yet observed.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7a63d6556540cba3c0cbe0a103bb78484d99ba0bba4afc4310a6963fb6306a96",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * b_u)) * exp(-k2 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.02,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single rise-and-decay law in b_u can explain both dom_0 observational batches and the intervention queries without using b_v or adding an offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero linearly as b_u approaches zero and is unchanged by varying b_v at fixed b_u.",
+          "regime": "Near-zero b_u"
+        },
+        {
+          "expected_behavior": "After a single peak, the response decays approximately exponentially, including at the largest intervention value near b_u = 11.8.",
+          "regime": "Large b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7a63d6556540cba3c0cbe0a103bb78484d99ba0bba4afc4310a6963fb6306a96",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reusable kernel represents a saturating rise multiplied by exponential attenuation, with separate scaled arguments for the two effects.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "When both arguments increase proportionally with a nonnegative driver, the kernel starts at zero, peaks once, and returns toward zero.",
+          "regime": "Positive driver scalings"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rise_decay",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-__a1)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "7a63d6556540cba3c0cbe0a103bb78484d99ba0bba4afc4310a6963fb6306a96",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_rise_decay(k1 * b_u, k2 * b_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.02,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The shared kernel accounts for the rising and falling limbs of dom_0 with one set of domain-owned rates and one amplitude.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same curve predicts the low-driver and high-driver query responses without a separate intervention fit.",
+          "regime": "Interventions on b_u"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    },
+    {
+      "base_theory_sha256": "7a63d6556540cba3c0cbe0a103bb78484d99ba0bba4afc4310a6963fb6306a96",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_rise_decay(k1 * c_1, k2 * c_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.02,
+          1.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "c_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The concave rise in dom_1 may be the early limb of the same kernel, with c_1 as the driver and domain-specific calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Extending c_1 sufficiently beyond the observed range reveals a turnover and decline rather than a permanent plateau.",
+          "regime": "Larger c_1 at fixed c_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_rise_decay"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "93a177837cf6f9a1d6ca7cb78cf9763075059716b9bf8428243f05bb4fa6d94e",
+  "started_at_utc": "2026-12-02T01:20:21.561667+00:00",
+  "ended_at_utc": "2026-12-02T01:21:27.576024+00:00"
+}

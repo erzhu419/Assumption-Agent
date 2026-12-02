@@ -1,0 +1,247 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "dfbd2384252942ceb43ae5c99f6040b5",
+  "run_id": "9ce55061366fa22c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "119717cff4e26011f611d503814e36a8936c3f9531bc9067d7bf96ef94426b0f",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9ce55061366fa22c_c0003_rroxjcqj",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "dfbd2384252942ceb43ae5c99f6040b5",
+      "attempt_uuid": "da21fe08f05d41f8b7c8829584b85771",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_01",
+      "base_theory_sha256": "119717cff4e26011f611d503814e36a8936c3f9531bc9067d7bf96ef94426b0f",
+      "request_sha256": "47a455b4b32aae493a1c64f2426cb7fd9ae19b7b0520c1d11fcf932c2974d9ba",
+      "known_usage": {
+        "input_tokens": 12291,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2630,
+        "scope1_v2_cost_units": 15323.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 15323.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "15187516b9be0d581ec5c120bf34d75e07f01bf77c8125a41c786eb50fc5aa03",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_02__10_StructureEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "12f1e2392737906c8e234a1b7f8d967fd042c90e9f79d82dc3066946cf0bfee3",
+  "mode": "live",
+  "prompt_tokens": 12291,
+  "uncached_prompt_tokens": 3971,
+  "cached_tokens": 8320,
+  "completion_tokens": 2630,
+  "total_tokens": 14921,
+  "proxy_v1_u_025c_1o": 8681,
+  "proxy_v2_u_010c_4o": 15323,
+  "scope1_v2_cost_units": 15323.0,
+  "wall_ms": 70677.05,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_1 the response decreases smoothly as r_w rises, and its slope becomes less negative. The existing donor cannot be reused unchanged: it has a nonnegative amplitude and zero intercept, while dom_1 suggests a negative amplitude and a nonzero baseline. The independent candidate preserves the verified dom_0 theory. The atomic candidate tests whether both domains can instead share a simpler exponential kernel, with the high-f_0 intervention batch providing the key historical check.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "119717cff4e26011f611d503814e36a8936c3f9531bc9067d7bf96ef94426b0f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * r_w))",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "c0": [
+          null,
+          0.0
+        ],
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential in r_w explains the decreasing response and its progressive flattening without a contribution from r_u. A free intercept captures the apparent nonzero baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As r_w approaches zero from above, the response approaches a negative intercept rather than zero.",
+          "regime": "Near-zero r_w"
+        },
+        {
+          "expected_behavior": "The response continues to decrease, but equal increments in r_w produce progressively smaller changes. Changing r_u at fixed r_w does not change the predicted response.",
+          "regime": "Upper observed r_w range and extension beyond it"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "119717cff4e26011f611d503814e36a8936c3f9531bc9067d7bf96ef94426b0f",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Both domains may share a constant-rate exponential approach to a plateau after rescaling their drivers and responses.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increments of the rescaled driver multiply the remaining plateau gap by the same factor in both domains.",
+          "regime": "After domain-specific input and output calibration"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_sat_gap",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "119717cff4e26011f611d503814e36a8936c3f9531bc9067d7bf96ef94426b0f",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_sat_gap(k1 * f_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The historical increase in dom_0 may be explained without the quadratic term in the exponent, using the same kernel as dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One calibration fits both historical batches within their tolerances, including the three high-f_0 intervention points. The response increases toward a plateau and approaches zero as f_0 approaches zero.",
+          "regime": "Original and intervention batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "119717cff4e26011f611d503814e36a8936c3f9531bc9067d7bf96ef94426b0f",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_sat_gap(k1 * r_w)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "c0": [
+          null,
+          0.0
+        ],
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A negative output scale reverses the shared saturation curve, and an intercept permits the negative baseline in dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The shared kernel fits dom_1 within tolerance using only its own rate, amplitude, and intercept, with no dependence on r_u.",
+          "regime": "Full observed r_w range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "47a455b4b32aae493a1c64f2426cb7fd9ae19b7b0520c1d11fcf932c2974d9ba",
+  "started_at_utc": "2026-12-02T01:04:57.936237+00:00",
+  "ended_at_utc": "2026-12-02T01:06:05.112017+00:00"
+}

@@ -1,0 +1,255 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "5895defa56a54da1837ec0e8d2f5a223",
+  "run_id": "72524479f8854418",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_03_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_72524479f8854418_c0002_o_g0vetg",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5895defa56a54da1837ec0e8d2f5a223",
+      "attempt_uuid": "974c2941659f465bae41494b15b51431",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_03_obs_05",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "ced8b528db3211ad0bfda6c467d506518b3ea458b711bc6fa41b51c478f35ced",
+      "known_usage": {
+        "input_tokens": 15137,
+        "cached_input_tokens": 8320,
+        "output_tokens": 6788,
+        "scope1_v2_cost_units": 34801.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 34801.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bc3988c2d7ae99323c22f7437de8f0617b4f9ead5c9c82a45da3dc98fe408b8b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_03__01_PolicyEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "c491545d95b594cf97d02945cb73d587d26077829f04ce389203dad79edbf8bb",
+  "mode": "live",
+  "prompt_tokens": 15137,
+  "uncached_prompt_tokens": 6817,
+  "cached_tokens": 8320,
+  "completion_tokens": 6788,
+  "total_tokens": 21925,
+  "proxy_v1_u_025c_1o": 15685,
+  "proxy_v2_u_010c_4o": 34801,
+  "scope1_v2_cost_units": 34801.0,
+  "wall_ms": 166156.48,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_5 has no active node or donor. Its six observations suggest a flattening response to s_1 with gain modulation by s_2, but do not distinguish a plateau from a later turnover. The independent exponential candidate tests the plateau directly. The atomic rational alternative tests transfer to the historically observed gain-modulated dom_4 without forcing the two domains to share numerical coefficients. The downturn in the historical dom_0 query motivates keeping turnover as a possibility, not assuming that dom_0 or the other unresolved domains share the fitted law.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(c0 + A * (1 - exp(-k1 * s_1))) * (1 + k2 * s_2)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.01,
+          15.0
+        ],
+        "k2": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating response to s_1, with gain increasing in s_2, can explain dom_5 without using s_0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed s_2, the response rises with s_1 and progressively flattens.",
+          "regime": "Extend s_1 above the observed range while holding s_2 fixed."
+        },
+        {
+          "expected_behavior": "Changing s_0 alone leaves the response unchanged.",
+          "regime": "Vary s_0 at fixed s_1 and s_2."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A common rational kernel can represent both saturation and a gradual turnover, with the transition scale set by each domain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The kernel is linear near zero; if its quadratic denominator coefficient is positive, the response eventually turns down rather than approaching a positive plateau.",
+          "regime": "Sweep the nonnegative driver beyond the fitted range."
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_rational_response",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1",
+          "__a2"
+        ],
+        "output_role": "y",
+        "body_ir": "__a0 / (1 + __a1 * __a0 + __a2 * __a0**2)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "rational_gain_transfer"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "c0 + (A + B * r_w) * c_rational_response(r_u, k1, k2)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          15.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_4, r_w modulates the amplitude of the nonlinear r_u response rather than acting as a fixed additive correction.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The slope with respect to r_w is small near r_u = 0 and is larger where the driver response is larger.",
+          "regime": "Sweep r_w at several fixed r_u values."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rational_gain_transfer"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * s_2) * c_rational_response(s_1, k1, k2)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          15.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_5 can reuse the same rational kernel as dom_4 with independently fitted gain and curvature.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is affine in s_2, with its slope set by the rational response to s_1.",
+          "regime": "Sweep s_2 at several fixed s_1 values."
+        },
+        {
+          "expected_behavior": "If the fitted quadratic coefficient is positive, the response eventually declines at fixed s_2, unlike the exponential candidate.",
+          "regime": "Extend s_1 far beyond the observed range."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "rational_gain_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "ced8b528db3211ad0bfda6c467d506518b3ea458b711bc6fa41b51c478f35ced",
+  "started_at_utc": "2026-12-02T01:16:41.341148+00:00",
+  "ended_at_utc": "2026-12-02T01:19:18.560275+00:00"
+}

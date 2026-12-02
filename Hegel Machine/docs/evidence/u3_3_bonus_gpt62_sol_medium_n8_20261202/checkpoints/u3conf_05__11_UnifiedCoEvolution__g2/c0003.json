@@ -1,0 +1,242 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "16deba6b6ce44f6790e4e1c5728b8e5c",
+  "run_id": "a0d16f04b1b3c120",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "28ab916ed96f7104dad561863897ec5a35fed93fb01d45b91dc9109f81ace437",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_a0d16f04b1b3c120_c0003_doglblhf",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "16deba6b6ce44f6790e4e1c5728b8e5c",
+      "attempt_uuid": "0c54b06e5000410f89ff9560528487b9",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_06",
+      "base_theory_sha256": "28ab916ed96f7104dad561863897ec5a35fed93fb01d45b91dc9109f81ace437",
+      "request_sha256": "fa4be0d68ed0afa8d758fa0fe185b017ea3bf5fcbe422bf5ee05e6839583f299",
+      "known_usage": {
+        "input_tokens": 20253,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2487,
+        "scope1_v2_cost_units": 22713.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22713.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "05fbb5ed7927436f9674f287ad8003f5fc60d1b0b43e7a1cb82c4d39b074575a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "59f58c97e5bec5b51e9f4f43d3637af5dfa6757d52d34aece789f8595f4f5cdd",
+  "mode": "live",
+  "prompt_tokens": 20253,
+  "uncached_prompt_tokens": 11933,
+  "cached_tokens": 8320,
+  "completion_tokens": 2487,
+  "total_tokens": 22740,
+  "proxy_v1_u_025c_1o": 16500,
+  "proxy_v2_u_010c_4o": 22713,
+  "scope1_v2_cost_units": 22713.0,
+  "wall_ms": 59345.35,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The new dom_0 batch extends p_0 past the historical maximum of about 2.27. Its decline becomes shallower, and the upper tail is nearly linear on a log-response scale. That favors exponential damping over a constant linear loss. A smooth product preserves the early rise without introducing a regime boundary or a p_1 term. The grouped alternative tests whether dom_1 shares the normalized curve with a different baseline; the candidate cross-domain links are not treated as validated.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "28ab916ed96f7104dad561863897ec5a35fed93fb01d45b91dc9109f81ace437",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k * p_0)) * exp(-h * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k",
+        "h"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k": [
+          0.05,
+          8.0
+        ],
+        "h": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A saturating rise multiplied by exponential decay can explain both the early increase and the extended decline in p_0 without using p_1. Unlike the current linear-loss law, it predicts that the positive tail flattens toward zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with positive initial slope.",
+          "regime": "p_0 approaches zero from above"
+        },
+        {
+          "expected_behavior": "The decline becomes shallower in absolute units while the log-response slope approaches a negative constant.",
+          "regime": "p_0 beyond the turnover, including the extended batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "28ab916ed96f7104dad561863897ec5a35fed93fb01d45b91dc9109f81ace437",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether dom_0 and dom_1 share the same ratio of decay rate to saturation rate once input scale, output scale, and the dom_1 baseline are accounted for.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After baseline subtraction and positive rescaling of both axes, the two domains follow the same curve through the rise and turnover.",
+          "regime": "Joint fit to both domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_damped_rise",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "(1 - exp(-__a0)) * exp(-r * __a0)",
+        "parameter_names": [
+          "r"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "r": [
+            0.02,
+            1.0
+          ]
+        },
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    },
+    {
+      "base_theory_sha256": "28ab916ed96f7104dad561863897ec5a35fed93fb01d45b91dc9109f81ace437",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_damped_rise(s * p_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the shared curve in dom_0 with no baseline offset, testing its fit against both the early rise and the newly observed tail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A single input scale and amplitude account for both batches without a tail-specific term.",
+          "regime": "Small and large observed p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    },
+    {
+      "base_theory_sha256": "28ab916ed96f7104dad561863897ec5a35fed93fb01d45b91dc9109f81ace437",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_1_35"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": "c0 + A * c_damped_rise(s * k_b)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test the same normalized curve on k_b while retaining a domain-specific baseline, which is supported by the near-zero response at the smallest positive k_b.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The curve approaches the fitted baseline from above at large k_b rather than continuing a linear decline.",
+          "regime": "k_b well above the observed turnover"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_damped_rise"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fa4be0d68ed0afa8d758fa0fe185b017ea3bf5fcbe422bf5ee05e6839583f299",
+  "started_at_utc": "2026-12-02T00:55:05.824945+00:00",
+  "ended_at_utc": "2026-12-02T00:56:01.582832+00:00"
+}

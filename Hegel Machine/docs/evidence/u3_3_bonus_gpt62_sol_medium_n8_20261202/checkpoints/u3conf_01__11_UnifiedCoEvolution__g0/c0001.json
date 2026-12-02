@@ -1,0 +1,205 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "90de315ce2b64920b9453d6a23c52ca2",
+  "run_id": "617ceacd9cc8efe1",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_00",
+  "step_index": 0,
+  "domain": "dom_0",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_617ceacd9cc8efe1_c0001_lxhlayo0",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "90de315ce2b64920b9453d6a23c52ca2",
+      "attempt_uuid": "8d7bfbae6db34ccea27f6f5f60e25b94",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_00",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "03c62b79b873324f3c8da612b753191b3e7041534617630952303b457cea00ce",
+      "known_usage": {
+        "input_tokens": 10857,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2262,
+        "scope1_v2_cost_units": 12417.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 12417.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "33609189f7ae5b49daabb0e992d84af86d69497c90cb881e04c12deb86f187ec",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g0/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "824689e51031341fefd791e629c4ca24f888a829bfb9fa5f38865d0bc8a89d4a",
+  "mode": "live",
+  "prompt_tokens": 10857,
+  "uncached_prompt_tokens": 2537,
+  "cached_tokens": 8320,
+  "completion_tokens": 2262,
+  "total_tokens": 13119,
+  "proxy_v1_u_025c_1o": 6879,
+  "proxy_v2_u_010c_4o": 12417,
+  "scope1_v2_cost_units": 12417.0,
+  "wall_ms": 56926.44,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The first batch shows a smooth rise that flattens near the upper end of the n_p range, even as n_q changes sign repeatedly. The smallest-n_p rows are consistent with a response that tends to zero, although the baseline is not directly observed. The candidates test a constant rate of approach to the plateau first, then two ways for that rate to increase without introducing a regime boundary.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential approach to a plateau is the simplest explanation for the rise in y with n_p.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly in n_p and does not depend on n_q.",
+          "regime": "Near n_p = 0"
+        },
+        {
+          "expected_behavior": "The remaining gap to the plateau shrinks by the same factor for equal increments in n_p.",
+          "regime": "Toward and beyond the upper end of the observed n_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p - k2 * n_p**2))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k2": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic cumulative rate allows the gap to the plateau to close faster at larger n_p than a constant-rate exponential predicts.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts at zero with initial slope A * k1.",
+          "regime": "Near n_p = 0"
+        },
+        {
+          "expected_behavior": "If k2 is positive, the logarithm of the gap to the plateau curves downward as n_p increases.",
+          "regime": "Middle and upper n_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * n_p - k3 * n_p**3))",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.0,
+          10.0
+        ],
+        "k3": [
+          0.0,
+          10.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "n_p",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A cubic correction tests whether the faster approach to the plateau is concentrated at the upper end of the n_p range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The logarithm of the gap to the plateau is approximately linear near zero.",
+          "regime": "Small positive n_p"
+        },
+        {
+          "expected_behavior": "If k3 is positive, the downward curvature of the logarithmic gap grows in proportion to n_p rather than remaining constant.",
+          "regime": "Toward the upper end of the observed n_p range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "03c62b79b873324f3c8da612b753191b3e7041534617630952303b457cea00ce",
+  "started_at_utc": "2026-12-02T00:30:58.084075+00:00",
+  "ended_at_utc": "2026-12-02T00:31:51.622340+00:00"
+}

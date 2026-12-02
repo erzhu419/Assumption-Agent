@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "06ec22fac300488885c084f1f1ccdd17",
+  "run_id": "9c54956f9a12883b",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "d7e5c9e805e26a7c4111199def0ae5b0e51aa4a3b766a761afe3d4dde18f5b4e",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_9c54956f9a12883b_c0004_lnr3p_0t",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "06ec22fac300488885c084f1f1ccdd17",
+      "attempt_uuid": "30343d464345414aa6a430dba28a6212",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_05",
+      "base_theory_sha256": "d7e5c9e805e26a7c4111199def0ae5b0e51aa4a3b766a761afe3d4dde18f5b4e",
+      "request_sha256": "5946161e294ec7a4e70db0cc89a5ec2614fe7b202286ae80f8fb1365bdce1fda",
+      "known_usage": {
+        "input_tokens": 18540,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1432,
+        "scope1_v2_cost_units": 16780.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 16780.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "6f5348cb6eba826b725ddb2c0e459060ebc7dd8a3ac23a63191b0bf2ba873f4e",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_05__10_StructureEvolution__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "54493fdfa73f58afc243d873ac39a4773115dddf1175231cb413611aa606f689",
+  "mode": "live",
+  "prompt_tokens": 18540,
+  "uncached_prompt_tokens": 10220,
+  "cached_tokens": 8320,
+  "completion_tokens": 1432,
+  "total_tokens": 19972,
+  "proxy_v1_u_025c_1o": 13732,
+  "proxy_v2_u_010c_4o": 16780,
+  "scope1_v2_cost_units": 16780.0,
+  "wall_ms": 38372.77,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The nine dom_5 rows suggest the same gain modulation seen in dom_4: large d_l accompanies strongly negative responses when d_n is appreciable, but the historical query at d_n near zero remains close to zero despite d_l above 1.6. Test direct transfer first, then allow local calibration without revising c_01 or its earlier callers. Neither candidate assumes that the unverified wormholes into dom_4 are valid.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "d7e5c9e805e26a7c4111199def0ae5b0e51aa4a3b766a761afe3d4dde18f5b4e",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_32"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_4 mechanism is a plausible donor: d_n takes the role of u_x, and d_l takes the role of u_y as a gain modifier.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The effect of raising d_l is small near d_n = 0 and makes the response more negative where the driver curve is large.",
+          "regime": "Vary d_l at fixed d_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "d7e5c9e805e26a7c4111199def0ae5b0e51aa4a3b766a761afe3d4dde18f5b4e",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * d_l) * c_01(s * d_n)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "s": [
+          0.25,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If direct transfer is too restrictive, retain c_01 and fit a dom_5-specific baseline, input scale, and affine gain in d_l. The model does not require d_m.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline for all fixed d_l values.",
+          "regime": "d_n approaches zero from above"
+        },
+        {
+          "expected_behavior": "The response is affine in d_l, with slope B * c_01(s * d_n), regardless of d_m.",
+          "regime": "Vary d_l at fixed positive d_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "5946161e294ec7a4e70db0cc89a5ec2614fe7b202286ae80f8fb1365bdce1fda",
+  "started_at_utc": "2026-12-01T23:52:29.553720+00:00",
+  "ended_at_utc": "2026-12-01T23:53:06.303257+00:00"
+}

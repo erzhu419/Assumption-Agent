@@ -1,0 +1,288 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "d2dcf73ae9454e98b9b0ea3e06181185",
+  "run_id": "507f250052b66a5e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "bbe039d006ed43191eb71c4009f046f6e7aaf8fc9c4c81f6a13ae162825799d5",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_507f250052b66a5e_c0001_hj0gbykh",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d2dcf73ae9454e98b9b0ea3e06181185",
+      "attempt_uuid": "46efc4a7de614289b376e5ef795285d9",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_07",
+      "base_theory_sha256": "bbe039d006ed43191eb71c4009f046f6e7aaf8fc9c4c81f6a13ae162825799d5",
+      "request_sha256": "a0c9e9565ada45ab5a055082db7dee6b1b71cdb7e09f3eaade6b6058ceb53c4a",
+      "known_usage": {
+        "input_tokens": 21449,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3064,
+        "scope1_v2_cost_units": 26217.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 26217.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "06007e7cfe8abe6a7e049671d83ccae05c464f201915f00bf629f51d2a919fd8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_00__10_StructureEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9eff314fb7c3754f3c152c4d40da4e70b6da012c38e45bf7a26a411d0610c29b",
+  "mode": "live",
+  "prompt_tokens": 21449,
+  "uncached_prompt_tokens": 13129,
+  "cached_tokens": 8320,
+  "completion_tokens": 3064,
+  "total_tokens": 24513,
+  "proxy_v1_u_025c_1o": 18273,
+  "proxy_v2_u_010c_4o": 26217,
+  "scope1_v2_cost_units": 26217.0,
+  "wall_ms": 69776.04,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_6 rows are consistent with saturation along h_0 and inhibition along h_1. The one-driver donors omit this second dependence, while c_02's positive affine gain is not a direct match for inhibition. Divisive gain reuses c_01 without changing historical callers; an offset remains testable because the smallest observed h_0 is 0.15, not zero. A separate atomic candidate tests a deeper shared structure: the fitted quadratic-to-squared-linear exponent ratios in c_01 and c_02 are nearly equal, as expected if they use the same kernel at different input scales. That hypothesis needs historical re-verification and does not establish any of the candidate wormholes.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "bbe039d006ed43191eb71c4009f046f6e7aaf8fc9c4c81f6a13ae162825799d5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * h_0) / (1 + K * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "K"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.1,
+          4.0
+        ],
+        "K": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established c_01 saturation describes the response to h_0, while h_1 reduces its gain through a positive denominator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as h_0 approaches zero.",
+          "regime": "Fixed nonnegative h_1, near-zero h_0"
+        },
+        {
+          "expected_behavior": "The response approaches a plateau that decreases as h_1 increases.",
+          "regime": "Large h_0 at several fixed h_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "bbe039d006ed43191eb71c4009f046f6e7aaf8fc9c4c81f6a13ae162825799d5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * h_0) / (1 + K * h_1)",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "K"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.1,
+          4.0
+        ],
+        "K": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An additive baseline may persist independently of the h_0-driven response and its inhibition.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Near-zero h_0 measurements converge to the same fitted baseline across h_1 values; a systematic change in that baseline would reject this form.",
+          "regime": "Near-zero h_0 crossed with several h_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "bbe039d006ed43191eb71c4009f046f6e7aaf8fc9c4c81f6a13ae162825799d5",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_4_42",
+        "lift_inst_dom_5_55"
+      ],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The two-input concept can use c_01 as its saturation kernel while retaining its affine gain and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "One rescaled c_01 kernel reproduces both historical c_02 callers within their batch tolerances, including their low-driver query points.",
+          "regime": "All observed batches in dom_4 and dom_5"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_02",
+        "version": 1,
+        "input_roles": [
+          "__a0",
+          "__a1"
+        ],
+        "output_role": "y",
+        "body_ir": "p0 + (p1 + p2 * __a0) * c_01(p3 * __a1)",
+        "parameter_names": [
+          "p0",
+          "p1",
+          "p2",
+          "p3"
+        ],
+        "parameter_values": {},
+        "parameter_constraints": {
+          "p3": [
+            0.1,
+            4.0
+          ]
+        },
+        "dependency_concept_versions": {
+          "c_01": 1
+        },
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    },
+    {
+      "base_theory_sha256": "bbe039d006ed43191eb71c4009f046f6e7aaf8fc9c4c81f6a13ae162825799d5",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "A * c_01(s * h_0) / (1 + K * h_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "s",
+        "K"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.1,
+          4.0
+        ],
+        "K": [
+          0.0,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "h_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "h_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "dom_6 shares the saturation kernel with the historical domains but uses divisive inhibition rather than affine gain.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After multiplying the response by the fitted denominator, the dom_6 measurements fall on a single rescaled c_01 curve.",
+          "regime": "Crossed h_0 and h_1 measurements"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a0c9e9565ada45ab5a055082db7dee6b1b71cdb7e09f3eaade6b6058ceb53c4a",
+  "started_at_utc": "2026-12-02T00:07:32.827122+00:00",
+  "ended_at_utc": "2026-12-02T00:08:39.275626+00:00"
+}

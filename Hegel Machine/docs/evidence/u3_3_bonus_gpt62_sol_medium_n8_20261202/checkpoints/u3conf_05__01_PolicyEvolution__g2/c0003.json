@@ -1,0 +1,266 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "1cd28a422d344142bf6472842e37ef24",
+  "run_id": "3879dbade2546e86",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "f6322be7fc729ef1c328f11aae29e51244c4fc01075a4701ae7aaf5d6b24cf75",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_3879dbade2546e86_c0003_pw17bexc",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "1cd28a422d344142bf6472842e37ef24",
+      "attempt_uuid": "61b2b590686941cd8bd1a0b0b693873d",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_05",
+      "base_theory_sha256": "f6322be7fc729ef1c328f11aae29e51244c4fc01075a4701ae7aaf5d6b24cf75",
+      "request_sha256": "57f2060ed263a281a13f48a33ca7feca04db727e78ad2897472656217fd9be98",
+      "known_usage": {
+        "input_tokens": 15886,
+        "cached_input_tokens": 8320,
+        "output_tokens": 7483,
+        "scope1_v2_cost_units": 38330.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 38330.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "992cce4101b5ba28ece2126212597d9acfb5fbe9819d904ff29be50e77fefa03",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_05__01_PolicyEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "54493fdfa73f58afc243d873ac39a4773115dddf1175231cb413611aa606f689",
+  "mode": "live",
+  "prompt_tokens": 15886,
+  "uncached_prompt_tokens": 7566,
+  "cached_tokens": 8320,
+  "completion_tokens": 7483,
+  "total_tokens": 23369,
+  "proxy_v1_u_025c_1o": 17129,
+  "proxy_v2_u_010c_4o": 38330,
+  "scope1_v2_cost_units": 38330.0,
+  "wall_ms": 286224.33,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Dom_4 motivates a saturating response modulated by a second feature, but it does not establish that its fitted law transfers unchanged. In dom_5, the two rows near d_n = 0.36 differ substantially in both d_l and response, while the higher-d_n query rows extend beyond the original range of both drivers. The candidates therefore test d_n and d_l jointly across the original batch and the extended query, without adding a boundary between them. They treat d_m as a provisional distractor, not a proven non-cause, and leave the validated dom_4 node intact. The earlier unresolved domains are not merged on the strength of qualitative similarity alone.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "f6322be7fc729ef1c328f11aae29e51244c4fc01075a4701ae7aaf5d6b24cf75",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * d_l) * tanh(k1 * d_n) + C * tanh(k2 * d_l)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_5 response combines an amplitude-modulated saturation in d_n with a separate saturating contribution from d_l. The offset avoids forcing the response to zero at the origin, which was not observed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed d_l, the response approaches a plateau as d_n increases.",
+          "regime": "Sweep d_n at two distinct fixed values of d_l"
+        },
+        {
+          "expected_behavior": "Varying d_m alone does not change the mean response.",
+          "regime": "Matched observations at fixed d_n and d_l"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f6322be7fc729ef1c328f11aae29e51244c4fc01075a4701ae7aaf5d6b24cf75",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + C * d_l + (A + B * sqrt(d_l)) * tanh(k1 * (d_n - s))",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B",
+        "C"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "s"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          12.0
+        ],
+        "s": [
+          -0.5,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "d_l",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The sensitivity to d_l changes as the d_n response saturates, with a square-root contribution allowing smaller increments at large d_l. The onset of saturation need not be centered at d_n = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed d_n, the response is affine in d_l and its square root; the curvature in d_l weakens as d_l increases.",
+          "regime": "Sweep d_l across the original and queried ranges at fixed d_n"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f6322be7fc729ef1c328f11aae29e51244c4fc01075a4701ae7aaf5d6b24cf75",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + (A + B * d_l) * tanh(k1 * d_n) + (C + D * d_n) * tanh(k2 * d_l)",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.1,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Two coupled branches can distinguish a response driven by d_n and modulated by d_l from a response driven by d_l and modulated by d_n.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "As d_l approaches zero, the branch driven by d_l vanishes, leaving a single saturating response in d_n plus an offset.",
+          "regime": "Sweep d_n at progressively smaller d_l"
+        },
+        {
+          "expected_behavior": "Where the d_n branch has saturated, the other branch can still produce an approximately linear trend in d_n.",
+          "regime": "Sweep high d_n at fixed nonzero d_l"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "f6322be7fc729ef1c328f11aae29e51244c4fc01075a4701ae7aaf5d6b24cf75",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "c0 + A * sqrt(d_l) + B * d_l + (C + D * sqrt(d_l) + E * d_l) * tanh(d_n) + (F + G * sqrt(d_l) + H * d_l) * tanh(d_n)**2",
+      "linear_parameters": [
+        "c0",
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "F",
+        "G",
+        "H"
+      ],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "d_n",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "d_l",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A quadratic response surface in tanh(d_n) and sqrt(d_l) is a flexible empirical fallback for the observed ranges, not evidence for a particular coupling mechanism.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed d_n, the fitted response is quadratic in sqrt(d_l). Interior measurements can test this curvature without extrapolation.",
+          "regime": "New intermediate d_l values at several fixed d_n values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "57f2060ed263a281a13f48a33ca7feca04db727e78ad2897472656217fd9be98",
+  "started_at_utc": "2026-12-02T00:23:58.714108+00:00",
+  "ended_at_utc": "2026-12-02T00:28:29.481246+00:00"
+}

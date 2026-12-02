@@ -1,0 +1,230 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "3dc5611c072940d29f6af31d90445a54",
+  "run_id": "2a42599cf3c2791e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "116cd45bfe849b516b2836c872bf58854ddfe16314b84e96ce8f1e15da2b6588",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_2a42599cf3c2791e_c0002_y2jji1fm",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "3dc5611c072940d29f6af31d90445a54",
+      "attempt_uuid": "4c1121b7997c4048ad1cca6fe5615750",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_05",
+      "base_theory_sha256": "116cd45bfe849b516b2836c872bf58854ddfe16314b84e96ce8f1e15da2b6588",
+      "request_sha256": "f39c8538351e8bec756a8b7bc73f8410d4039b3c303f5a443a5dfd9c4026df76",
+      "known_usage": {
+        "input_tokens": 15602,
+        "cached_input_tokens": 0,
+        "output_tokens": 4019,
+        "scope1_v2_cost_units": 31678.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 31678.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "4c7e015c61b38c62f86d5ab98d1de5df2f83736be3f2903b52b7abd50253f0e4",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_04__01_PolicyEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "2c7423354d2f1012260e2cfc6ad28d2450dca0aeb424126c0031c64f35323f06",
+  "mode": "live",
+  "prompt_tokens": 15602,
+  "uncached_prompt_tokens": 15602,
+  "cached_tokens": 0,
+  "completion_tokens": 4019,
+  "total_tokens": 19621,
+  "proxy_v1_u_025c_1o": 19621,
+  "proxy_v2_u_010c_4o": 31678,
+  "scope1_v2_cost_units": 31678.0,
+  "wall_ms": 90245.39,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_5 rows are consistent with saturation in w_q and affine amplitude modulation by w_r, with no clear need for w_p or an offset. The donor match narrowly misses the stated tolerance, so direct transfer is tested rather than assumed, with a separately calibrated fallback. The shared-kernel candidate preserves the verified dom_4 functional family. The earlier histories suggest that saturation may be useful beyond these two domains, but their baselines and feature roles have not been jointly verified, so this portfolio leaves that debt open.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "116cd45bfe849b516b2836c872bf58854ddfe16314b84e96ce8f1e15da2b6588",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Transfer the dom_4 mechanism to dom_5, with w_q as the saturation driver and w_r as the amplitude modulator. The donor match is just outside tolerance, so this transfer still needs verification.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed w_r, the response rises toward a plateau as w_q increases. Changing w_r shifts the plateau but not the rate of approach.",
+          "regime": "Independent sweeps of w_q at several fixed w_r values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "116cd45bfe849b516b2836c872bf58854ddfe16314b84e96ce8f1e15da2b6588",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * w_r) * (1 - exp(-k1 * w_q))",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Fit the donor's functional form independently in dom_5. Separate amplitude coefficients and a rate allow this candidate to pass even if the donor's affine adaptation is too restrictive.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero as w_q approaches zero, regardless of w_r.",
+          "regime": "w_q near zero at fixed w_r"
+        },
+        {
+          "expected_behavior": "The response is affine in w_r and does not change with w_p when w_q and w_r are held fixed.",
+          "regime": "Independent variation of w_r or w_p at nonzero w_q"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "116cd45bfe849b516b2836c872bf58854ddfe16314b84e96ce8f1e15da2b6588",
+      "operation": "InventOperator",
+      "target_node_ids": [
+        "ext_dom_4_2"
+      ],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * c_1) * c_exp_saturation(k1 * c_0)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Factor the verified dom_4 mechanism into a reusable exponential saturation kernel and a domain-specific affine amplitude without changing the functional family.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Dividing the response by its fitted amplitude yields the same curve at every c_1 when plotted against k1 * c_0.",
+          "regime": "The observed dom_4 driver range at different c_1 levels"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_saturation"
+    },
+    {
+      "base_theory_sha256": "116cd45bfe849b516b2836c872bf58854ddfe16314b84e96ce8f1e15da2b6588",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * w_r) * c_exp_saturation(k1 * w_q)",
+      "linear_parameters": [
+        "A",
+        "B"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "w_q",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the dom_4 saturation kernel in dom_5 with independently fitted amplitude and driver scale.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After scaling each driver and dividing by the fitted amplitude, the dom_4 and dom_5 responses follow the same curve.",
+          "regime": "Overlapping scaled driver values in dom_4 and dom_5"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_saturation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "f39c8538351e8bec756a8b7bc73f8410d4039b3c303f5a443a5dfd9c4026df76",
+  "started_at_utc": "2026-12-02T00:49:42.050039+00:00",
+  "ended_at_utc": "2026-12-02T00:51:08.803979+00:00"
+}

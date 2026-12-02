@@ -1,0 +1,216 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "658bfd4c4a644bc0a4ae2874f0d3fe9e",
+  "run_id": "c6b2774d232ddc37",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "797c249f75b5e48a13c2057cc9f74bd8352a30672574f0745f4d5efda175c933",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_c6b2774d232ddc37_c0003_ogtqvh1p",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "658bfd4c4a644bc0a4ae2874f0d3fe9e",
+      "attempt_uuid": "cd6b9cd158d144c3981d8b1cc0624de8",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_01",
+      "base_theory_sha256": "797c249f75b5e48a13c2057cc9f74bd8352a30672574f0745f4d5efda175c933",
+      "request_sha256": "fe30f47cadc73c2e75dacae0fad515220abd5aac1836d06a50dc340be72e05d8",
+      "known_usage": {
+        "input_tokens": 12281,
+        "cached_input_tokens": 0,
+        "output_tokens": 2328,
+        "scope1_v2_cost_units": 21593.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21593.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "14f93b46fe4230db322d1536a1ec2bdcc179ea312f03cb458118c8cc00655ae9",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_06__01_PolicyEvolution__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "71c3ea59ff0f955c2d158ab0efc69310f2b8c930ce27d091c3622b8a0cfbb6b6",
+  "mode": "live",
+  "prompt_tokens": 12281,
+  "uncached_prompt_tokens": 12281,
+  "cached_tokens": 0,
+  "completion_tokens": 2328,
+  "total_tokens": 14609,
+  "proxy_v1_u_025c_1o": 14609,
+  "proxy_v2_u_010c_4o": 21593,
+  "scope1_v2_cost_units": 21593.0,
+  "wall_ms": 53969.5,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains flatten as their respective drivers increase: dom_0 rises with q_m, while dom_1 falls with s_1. The sign reversal is consistent with a shared response shape, not shared coefficients. The donor's fitted power is close to one, and the smallest positive inputs in both domains are consistent with a zero-origin response, making a fixed-power exponential without an offset the parsimonious joint test. The higher-q_m query is the key check on simplifying the donor.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "797c249f75b5e48a13c2057cc9f74bd8352a30672574f0745f4d5efda175c933",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the donor's saturating response can transfer to dom_1. The transfer requires binding the driver to s_1 and allowing a negative output amplitude; copying the donor's positive amplitude would fail.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near zero and approaches a negative plateau as s_1 increases. At fixed s_1, changing s_0 does not systematically change the response.",
+          "regime": "dom_1 over and beyond the observed positive s_1 range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "797c249f75b5e48a13c2057cc9f74bd8352a30672574f0745f4d5efda175c933",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single zero-origin exponential approach to saturation can account for the opposite signs if each domain has its own signed amplitude and positive rate.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Dividing the response by its signed plateau and multiplying the driver by its fitted positive rate should make both domains follow the same curve, with no systematic residual curvature.",
+          "regime": "Both domains after rate and amplitude normalization"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_response"
+    },
+    {
+      "base_theory_sha256": "797c249f75b5e48a13c2057cc9f74bd8352a30672574f0745f4d5efda175c933",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_saturation(k1 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the shared exponential with a positive amplitude in dom_0. The fitted donor power is close to one, so the simpler form is worth testing against both historical batches.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The same positive, flattening response fits the original and higher-q_m query batches within their 0.06 tolerances, without a q_n term.",
+          "regime": "Historical dom_0 observations, including the high-q_m query"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_response"
+    },
+    {
+      "base_theory_sha256": "797c249f75b5e48a13c2057cc9f74bd8352a30672574f0745f4d5efda175c933",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exp_saturation(k1 * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Use the shared exponential with a negative amplitude in dom_1. The response varies smoothly with s_1 even as s_0 changes sign.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to zero as s_1 approaches zero, then decreases with diminishing slope magnitude toward a negative plateau.",
+          "regime": "Nonnegative s_1, including near-zero and above-range measurements"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_response"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "fe30f47cadc73c2e75dacae0fad515220abd5aac1836d06a50dc340be72e05d8",
+  "started_at_utc": "2026-12-01T23:44:41.469891+00:00",
+  "ended_at_utc": "2026-12-01T23:45:32.218530+00:00"
+}

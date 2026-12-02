@@ -1,0 +1,137 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "96712d59be1c4a7c93b27f0acb9b3407",
+  "run_id": "da2b6c71a3153edc",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_05",
+  "step_index": 5,
+  "domain": "dom_5",
+  "base_theory_sha256": "395acea3b6f5462c9fd5c75f911811a708873541deb732ef15a7d1ab350301f6",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_da2b6c71a3153edc_c0003_ugv4x383",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "96712d59be1c4a7c93b27f0acb9b3407",
+      "attempt_uuid": "17e0757230e14584b3239a44e4380a13",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_05",
+      "base_theory_sha256": "395acea3b6f5462c9fd5c75f911811a708873541deb732ef15a7d1ab350301f6",
+      "request_sha256": "3e8cbf53c54b6145b0678c43e4e3bb1df62ca26e4f8ed71bf8835b72d0011de5",
+      "known_usage": {
+        "input_tokens": 18524,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1786,
+        "scope1_v2_cost_units": 18180.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 18180.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "f1bf355f6e033ef2d899c5acb56659f793b645cdd73dc6b1ceb26541893d62d1",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g2/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5d3c669c78d1a507f262b5907881632bd84f77eb588536f56e741ed511ea32d0",
+  "mode": "live",
+  "prompt_tokens": 18524,
+  "uncached_prompt_tokens": 10204,
+  "cached_tokens": 8320,
+  "completion_tokens": 1786,
+  "total_tokens": 20310,
+  "proxy_v1_u_025c_1o": 14070,
+  "proxy_v2_u_010c_4o": 18180,
+  "scope1_v2_cost_units": 18180.0,
+  "wall_ms": 42682.72,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "After allowing for a constant baseline and input rescaling, the dom_5 response divided by the established c_01 curve is consistent with an affine function of u_z. This matches dom_4's modulation structure. Test direct transfer first, then allow domain-specific calibration while leaving c_01 and its historical callers unchanged. The six rows do not establish that u_x is irrelevant or validate the older candidate links.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "395acea3b6f5462c9fd5c75f911811a708873541deb732ef15a7d1ab350301f6",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_4_43"
+      ],
+      "domain": "dom_5",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the amplitude-modulated response from dom_4 transfers to dom_5, with u_y as the response driver and u_z as the amplitude modulator.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response follows the donor's rise-and-decay shape, with a larger negative excursion at higher u_z.",
+          "regime": "Vary u_y at fixed u_z."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "395acea3b6f5462c9fd5c75f911811a708873541deb732ef15a7d1ab350301f6",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_5",
+      "proposed_expression": "(A + B * u_z) * c_01(k * u_y) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.3,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "u_y",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse c_01 with a dom_5-specific input scale, a constant baseline, and an amplitude affine in u_z. The six rows do not require a separate u_x term.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches the same baseline for every u_z because c_01 vanishes at zero.",
+          "regime": "u_y approaches zero from above."
+        },
+        {
+          "expected_behavior": "The response is affine in u_z at each fixed u_y. At fixed u_z in the sampled range, it reaches a trough and then returns toward baseline as u_y increases.",
+          "regime": "Vary u_z at fixed positive u_y, or extend u_y beyond the trough at fixed u_z."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "3e8cbf53c54b6145b0678c43e4e3bb1df62ca26e4f8ed71bf8835b72d0011de5",
+  "started_at_utc": "2026-12-02T00:39:23.936419+00:00",
+  "ended_at_utc": "2026-12-02T00:40:04.871032+00:00"
+}

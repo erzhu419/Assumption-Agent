@@ -1,0 +1,223 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "415864fa228148daaa1d8949c0e9906f",
+  "run_id": "75c6bf9d0491896d",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_05_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "b6ddfeb291da1c949908a7283dece8c347a9ea6f7e5e56405b4ac7dca7dd8556",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_75c6bf9d0491896d_c0001_fdgul00k",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "415864fa228148daaa1d8949c0e9906f",
+      "attempt_uuid": "a932ff39b79542b48bd08544f4219460",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_05_obs_07",
+      "base_theory_sha256": "b6ddfeb291da1c949908a7283dece8c347a9ea6f7e5e56405b4ac7dca7dd8556",
+      "request_sha256": "57f595f74b317048706df0e10ac90f72f855ba11c5fab9e444064952e27a18a8",
+      "known_usage": {
+        "input_tokens": 21199,
+        "cached_input_tokens": 8320,
+        "output_tokens": 4594,
+        "scope1_v2_cost_units": 32087.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 32087.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "2626e0885d8609f6676c33e59e774b152fda96c1c85cf730cc217e9b27b0a2c8",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_05__11_UnifiedCoEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "4caf4e18d05527dd34a927a80dd7c005864cbcdc32887f7836dfdd5d1f7396db",
+  "mode": "live",
+  "prompt_tokens": 21199,
+  "uncached_prompt_tokens": 12879,
+  "cached_tokens": 8320,
+  "completion_tokens": 4594,
+  "total_tokens": 25793,
+  "proxy_v1_u_025c_1o": 19553,
+  "proxy_v2_u_010c_4o": 32087,
+  "scope1_v2_cost_units": 32087.0,
+  "wall_ms": 102522.04,
+  "raw_patches_returned": 3,
+  "valid_patches_parsed": 3,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "No donor offers both a positive rise-and-decay response in the primary driver and a suppressive secondary effect. The simplest candidate reuses c_01 without changing its validated callers and adds a local b_v term. The alternatives test whether any remaining mismatch comes from a different pulse shape or from modulation of pulse amplitude. The six rows vary both drivers together, so matched sweeps are needed to distinguish those explanations.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "b6ddfeb291da1c949908a7283dece8c347a9ea6f7e5e56405b4ac7dca7dd8556",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * c_01(s * b_u) - B * b_v",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.2,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established rise-and-decay pulse describes the dependence on b_u, while b_v lowers the response additively. The six rows support testing a fitted baseline rather than forcing the response to vanish at b_u = 0.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Equal increases in b_v produce equal decreases in response at low, intermediate, and high b_u.",
+          "regime": "Vary b_v at fixed b_u within the observed ranges."
+        },
+        {
+          "expected_behavior": "The response rises and then falls, with the peak at the same b_u for all b_v.",
+          "regime": "Sweep b_u at two fixed values of b_v."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b6ddfeb291da1c949908a7283dece8c347a9ea6f7e5e56405b4ac7dca7dd8556",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 + A * (1 - exp(-k1 * b_u)) * exp(-k2 * b_u) - B * b_v",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.1,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The rise and decay in dom_6 may have a different rate ratio from c_01 even if b_v acts as a purely additive suppressor.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Curves at different b_v differ by a constant, but the peak and tail need not match a rescaled c_01 pulse.",
+          "regime": "Sample matched b_u values on both sides of the peak at two fixed b_v levels."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "b6ddfeb291da1c949908a7283dece8c347a9ea6f7e5e56405b4ac7dca7dd8556",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "c0 - B * b_v + (A + C * b_v) * c_01(s * b_u)",
+      "linear_parameters": [
+        "A",
+        "B",
+        "C",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "s"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "B": [
+          0.0,
+          null
+        ],
+        "s": [
+          0.2,
+          5.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "b_u",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "As an alternative to a different pulse shape, b_v may change the pulse amplitude as well as the baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "If the interaction coefficient is nonzero, the response difference between two b_v levels varies with b_u and departs most from its near-zero value near the pulse peak.",
+          "regime": "Compare two fixed b_v levels near b_u = 0 and near the peak."
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "57f595f74b317048706df0e10ac90f72f855ba11c5fab9e444064952e27a18a8",
+  "started_at_utc": "2026-12-02T00:57:11.107499+00:00",
+  "ended_at_utc": "2026-12-02T00:58:48.302291+00:00"
+}

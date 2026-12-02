@@ -1,0 +1,217 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "636ae0f8dee041b29635c794e38986fc",
+  "run_id": "6b702c9898be905c",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_00_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "38946c8536ddad2e83fd2ce77084580735dba34a7b541d3746f53e4c5d6ba953",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6b702c9898be905c_c0003_qci6go73",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "636ae0f8dee041b29635c794e38986fc",
+      "attempt_uuid": "5bc4a49b7ecb48739e3ae2ae5fcf6510",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_00_obs_01",
+      "base_theory_sha256": "38946c8536ddad2e83fd2ce77084580735dba34a7b541d3746f53e4c5d6ba953",
+      "request_sha256": "60d6f54587c661c829b0ef18e8ada788471628955942d1e37dad79f2c34db1f7",
+      "known_usage": {
+        "input_tokens": 12304,
+        "cached_input_tokens": 0,
+        "output_tokens": 2602,
+        "scope1_v2_cost_units": 22712.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 22712.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e1a3f2e0b05b092548d82c983d89e94d6357c649fef32ed3895e71ef7e30387b",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_00__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "3f510137adf26a416695c53b3885afb6f81355a09dc727fd0602b2b044f2e846",
+  "mode": "live",
+  "prompt_tokens": 12304,
+  "uncached_prompt_tokens": 12304,
+  "cached_tokens": 0,
+  "completion_tokens": 2602,
+  "total_tokens": 14906,
+  "proxy_v1_u_025c_1o": 14906,
+  "proxy_v2_u_010c_4o": 22712,
+  "scope1_v2_cost_units": 22712.0,
+  "wall_ms": 60496.3,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "Both domains show a rising, flattening response to one apparent driver. Test direct donor transfer first. The shared-operator alternative tests whether the quadratic term in dom_0 can be dropped while allowing the dom_1 baseline to differ. Both dom_0 batches, including the higher-driver active query, must support that simplification.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "38946c8536ddad2e83fd2ce77084580735dba34a7b541d3746f53e4c5d6ba953",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The dom_0 node is a plausible donor: both domains show a rising response that flattens, with p_1 the apparent driver in dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The donor transfer meets the dom_1 tolerance without breaking either verified dom_0 batch. Systematic residuals at small p_1 would count against direct transfer.",
+          "regime": "All three observed batches"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "38946c8536ddad2e83fd2ce77084580735dba34a7b541d3746f53e4c5d6ba953",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single exponential gap-closure operator is a candidate for both domains after domain-specific calibration.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After subtracting the domain baseline and dividing by its amplitude, both responses start at zero and approach one with the same exponential shape in their scaled driver.",
+          "regime": "Nonnegative scaled driver in either domain"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_exp_gap",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_gap"
+    },
+    {
+      "base_theory_sha256": "38946c8536ddad2e83fd2ce77084580735dba34a7b541d3746f53e4c5d6ba953",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_0_11"
+      ],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_exp_gap(k1 * m_0)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, a constant gap-closure rate may suffice without the donor's quadratic exponent or an output offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "A single amplitude and rate meet the tolerance for both the original batch and the higher-m_0 active query; the response approaches zero as m_0 approaches zero.",
+          "regime": "Original and active-query ranges of m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_gap"
+    },
+    {
+      "base_theory_sha256": "38946c8536ddad2e83fd2ce77084580735dba34a7b541d3746f53e4c5d6ba953",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_exp_gap(k1 * p_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_1, the same operator can act on p_1 with its own amplitude, rate, and baseline. The steep low-end rise makes a forced zero baseline questionable.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response rises with decreasing slope and tends toward A + c0; changing p_0 while holding p_1 fixed does not change the prediction.",
+          "regime": "Nonnegative p_1, including the observed flattening"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_exp_gap"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "60d6f54587c661c829b0ef18e8ada788471628955942d1e37dad79f2c34db1f7",
+  "started_at_utc": "2026-12-01T23:30:32.189579+00:00",
+  "ended_at_utc": "2026-12-01T23:31:29.486423+00:00"
+}

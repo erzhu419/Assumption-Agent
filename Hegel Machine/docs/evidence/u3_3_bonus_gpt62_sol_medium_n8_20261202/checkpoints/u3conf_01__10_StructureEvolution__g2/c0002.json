@@ -1,0 +1,236 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "0a585265736c450d9ea18c9ff97a04da",
+  "run_id": "bb7c549d20b6f84e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "4231cf6501f04a3262235a74fc9d900cb19b9610ba1fc4ccf10c63ee79041da4",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_bb7c549d20b6f84e_c0002_iur7em8o",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "0a585265736c450d9ea18c9ff97a04da",
+      "attempt_uuid": "744ffe31e8db44cb9105dd26f45ff619",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_04",
+      "base_theory_sha256": "4231cf6501f04a3262235a74fc9d900cb19b9610ba1fc4ccf10c63ee79041da4",
+      "request_sha256": "e90ac1cf872088865cbf0cffc2989efec21b4383af887b92b62cbc8da1af8b5c",
+      "known_usage": {
+        "input_tokens": 16576,
+        "cached_input_tokens": 0,
+        "output_tokens": 3016,
+        "scope1_v2_cost_units": 28640.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 28640.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "e3a383f3eda27f30ba5136e3a60836a7f114eccf41415f3917195c7bf8863193",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_01__10_StructureEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d425d66138482089f32213c72326465deed1187ee91dbaff2e2a23d9ce5230e5",
+  "mode": "live",
+  "prompt_tokens": 16576,
+  "uncached_prompt_tokens": 16576,
+  "cached_tokens": 0,
+  "completion_tokens": 3016,
+  "total_tokens": 19592,
+  "proxy_v1_u_025c_1o": 19592,
+  "proxy_v2_u_010c_4o": 28640,
+  "scope1_v2_cost_units": 28640.0,
+  "wall_ms": 75285.95,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "A unary transfer alone cannot explain dom_4: rows at similar p_0 show large, systematic differences with p_1. Those differences are smaller near zero, consistent with modulation of the validated c_01 response rather than an additive p_1 effect. A common offset accounts for the nonzero response in the near-zero query. The joint candidate tests the same concept on the rise and decline in dom_2 and the sign-reversed trough in dom_3, without changing the validated callers.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "4231cf6501f04a3262235a74fc9d900cb19b9610ba1fc4ccf10c63ee79041da4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * p_1) * c_01(k1 * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The established rise-and-decay response applies to p_0, with a gain that varies affinely with p_1 and a common output offset.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Responses at different p_1 values converge to the same nonzero offset.",
+          "regime": "p_0 approaches zero"
+        },
+        {
+          "expected_behavior": "At fixed positive p_0, the response becomes more negative linearly in p_1. The magnitude of that slope rises and then falls as p_0 increases.",
+          "regime": "Sweeps of p_1 at multiple fixed p_0 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "4231cf6501f04a3262235a74fc9d900cb19b9610ba1fc4ccf10c63ee79041da4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * p_1) * c_01(k1 * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The current domain reuses c_01 with a gain controlled by p_1, while the two unresolved historical domains reuse it with constant gains.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "Increasing p_1 changes the depth but not the p_0 location of the minimum; the p_1 effect vanishes as p_0 approaches zero.",
+          "regime": "Fixed-p_1 sweeps of p_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "c01_joint_transfer"
+    },
+    {
+      "base_theory_sha256": "4231cf6501f04a3262235a74fc9d900cb19b9610ba1fc4ccf10c63ee79041da4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k1 * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "An affine adaptation of c_01 on s_0 explains the initial rise and the decline in the historical query without requiring s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response is negative near zero, rises to one maximum, then decreases across the high-s_0 query range.",
+          "regime": "Sweep of s_0 across the historical range"
+        },
+        {
+          "expected_behavior": "Changing s_1 does not systematically change the response.",
+          "regime": "Fixed s_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "c01_joint_transfer"
+    },
+    {
+      "base_theory_sha256": "4231cf6501f04a3262235a74fc9d900cb19b9610ba1fc4ccf10c63ee79041da4",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k1 * m_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.5,
+          2.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The five historical rows are consistent with a sign-reversed affine adaptation of c_01 on m_1, without an m_0 effect.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response turns upward after the observed trough and approaches its near-zero-driver offset from below.",
+          "regime": "m_1 extends above the historical range at fixed m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "c01_joint_transfer"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "e90ac1cf872088865cbf0cffc2989efec21b4383af887b92b62cbc8da1af8b5c",
+  "started_at_utc": "2026-12-01T23:35:36.763949+00:00",
+  "ended_at_utc": "2026-12-01T23:36:48.874356+00:00"
+}

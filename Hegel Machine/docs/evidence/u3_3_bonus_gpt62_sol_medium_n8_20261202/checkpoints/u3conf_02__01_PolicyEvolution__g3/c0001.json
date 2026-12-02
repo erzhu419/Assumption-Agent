@@ -1,0 +1,290 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 1,
+  "call_uuid": "6d7ad5eb7f0f4de9a5f588ee5b523482",
+  "run_id": "7c71474606e824b6",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_07",
+  "step_index": 7,
+  "domain": "dom_6",
+  "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_7c71474606e824b6_c0001_cfqwls9v",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "6d7ad5eb7f0f4de9a5f588ee5b523482",
+      "attempt_uuid": "cb2900d41aaf419399d869c27a0e2d9e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_07",
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "request_sha256": "67c697c018134f95eea12ea9d5583f903a7c34aa6ba27922a27921dfd6f0fbad",
+      "known_usage": {
+        "input_tokens": 17085,
+        "cached_input_tokens": 0,
+        "output_tokens": 6500,
+        "scope1_v2_cost_units": 43085.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 43085.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "7a8c14c9bf0c69dbd8c79a589763f43b0390d212a592d23c14df8adca92d4fa5",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_02__01_PolicyEvolution__g3/c0001_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "5662c761418c5a591a8a6bff1e183b6af8e47c6912a69e8e3e98dcb8b77eebe3",
+  "mode": "live",
+  "prompt_tokens": 17085,
+  "uncached_prompt_tokens": 17085,
+  "cached_tokens": 0,
+  "completion_tokens": 6500,
+  "total_tokens": 23585,
+  "proxy_v1_u_025c_1o": 23585,
+  "proxy_v2_u_010c_4o": 43085,
+  "scope1_v2_cost_units": 43085.0,
+  "wall_ms": 155745.34,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "In dom_6, the low responses at high m_1 recur at different m_0 levels, motivating attenuation rather than a boundary in m_0. The standalone candidate tests this directly. The atomic alternative shares only the reciprocal attenuation factor with dom_0, where the controlled queries support a near-zero response at low f_0 and the extended observations reveal a smooth turnover. It does not force the two domains to share a response curve or claim to resolve the other historical domains.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(c0 + A * (1 - exp(-k1 * m_0))) / (1 + k2 * m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "c0": [
+          0.0,
+          4.0
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The response rises toward a plateau with m_0, while m_1 attenuates both the baseline and the rising component.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response increases with diminishing slope and approaches a finite plateau.",
+          "regime": "Increasing m_0 at fixed m_1"
+        },
+        {
+          "expected_behavior": "A nonzero baseline remains at m_0 = 0 and decreases as m_1 increases.",
+          "regime": "Near-zero m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reciprocal attenuation operator can be shared even when the domains differ in what drives attenuation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The reciprocal of the attenuation factor increases linearly with load.",
+          "regime": "Nonnegative effective load"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_reciprocal_load",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 / (1 + __a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_6",
+      "proposed_expression": "(c0 + A * (1 - exp(-k1 * m_0))) * c_reciprocal_load(k2 * m_1)",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          10.0
+        ],
+        "c0": [
+          0.0,
+          4.0
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ],
+        "k2": [
+          0.01,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_6, the second observed variable supplies the attenuation load independently of the saturating first-variable response.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The ratio of responses at the two m_1 levels is independent of m_0.",
+          "regime": "Two fixed m_1 levels swept across m_0"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    },
+    {
+      "base_theory_sha256": "7389eed7f69a6c015a91ce724efaf44f1486d36ec8fd07366957834d608334b2",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * f_0 * c_reciprocal_load(k1 * f_0 + k2 * f_0**2 + k3 * f_0**3)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          12.0
+        ],
+        "k1": [
+          0.0,
+          2.0
+        ],
+        "k2": [
+          0.1,
+          0.5
+        ],
+        "k3": [
+          -0.012,
+          0.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "f_0",
+          "op": ">=",
+          "value": 0
+        },
+        {
+          "field": "f_0",
+          "op": "<=",
+          "value": 8
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, the driver supplies both the initial linear rise and the nonlinear attenuation that produces the later turnover.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly in f_0, with no systematic shift as f_1 varies.",
+          "regime": "Near-zero f_0, including controlled queries"
+        },
+        {
+          "expected_behavior": "A single smooth curve passes through a broad maximum and then declines over the upper observed f_0 range.",
+          "regime": "From the original driver range through the later high-driver batch"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_attenuation"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "67c697c018134f95eea12ea9d5583f903a7c34aa6ba27922a27921dfd6f0fbad",
+  "started_at_utc": "2026-12-01T23:38:46.792277+00:00",
+  "ended_at_utc": "2026-12-01T23:41:14.534641+00:00"
+}

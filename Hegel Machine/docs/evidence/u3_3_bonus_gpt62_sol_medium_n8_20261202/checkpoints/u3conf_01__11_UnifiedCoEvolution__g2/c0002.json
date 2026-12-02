@@ -1,0 +1,237 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 2,
+  "call_uuid": "5ebad7455bf848e895e9aa97d1be7f47",
+  "run_id": "da2b6c71a3153edc",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_01_obs_04",
+  "step_index": 4,
+  "domain": "dom_4",
+  "base_theory_sha256": "a4551a96e1d08febabec4d3ca1785aec8e1b63e0d3e6d9f7819cf60fe01a29f9",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_da2b6c71a3153edc_c0002_kl4id1g9",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "5ebad7455bf848e895e9aa97d1be7f47",
+      "attempt_uuid": "dd62a26807e44e2e94e8f09d68b65b6c",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_01_obs_04",
+      "base_theory_sha256": "a4551a96e1d08febabec4d3ca1785aec8e1b63e0d3e6d9f7819cf60fe01a29f9",
+      "request_sha256": "a2ea6c0de49c9908f4faf59ad20d2d006d8e67deeccfd9f02634273e19568fb4",
+      "known_usage": {
+        "input_tokens": 16585,
+        "cached_input_tokens": 8320,
+        "output_tokens": 3178,
+        "scope1_v2_cost_units": 21809.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21809.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "bf73c9e79a637b3b21ee6c7013b2d1869c9b087a04c0d7423535a2a04ee16a3a",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_01__11_UnifiedCoEvolution__g2/c0002_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "d425d66138482089f32213c72326465deed1187ee91dbaff2e2a23d9ce5230e5",
+  "mode": "live",
+  "prompt_tokens": 16585,
+  "uncached_prompt_tokens": 8265,
+  "cached_tokens": 8320,
+  "completion_tokens": 3178,
+  "total_tokens": 19763,
+  "proxy_v1_u_025c_1o": 13523,
+  "proxy_v2_u_010c_4o": 21809,
+  "scope1_v2_cost_units": 21809.0,
+  "wall_ms": 77015.35,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_4 query rows show that p_1 has little effect near zero p_0 but a substantial effect at large p_0. The response also weakens beyond the apparent trough, favoring amplitude modulation of the established rise-and-decay law over either a one-driver transfer or monotone saturation. The near-zero query supports retaining a baseline. The first candidate also tests transfer to dom_2 and dom_3 without changing either validated caller; the fallback tests whether dom_4 needs a different ratio of rise and decay rates.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "a4551a96e1d08febabec4d3ca1785aec8e1b63e0d3e6d9f7819cf60fe01a29f9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * p_1) * c_01(k * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.3,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Reuse the established rise-and-decay response on p_0, with p_1 modulating its amplitude and a constant baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "At fixed p_1 the response falls to a minimum and then recovers toward the baseline; changing p_1 changes the depth without shifting the minimum.",
+          "regime": "Sweep p_0 at fixed p_1"
+        },
+        {
+          "expected_behavior": "At fixed p_0 the response is affine in p_1, and its slope tends to zero as p_0 tends to zero.",
+          "regime": "Intervene on p_1 at several fixed p_0 values, including near zero"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_rise_decay"
+    },
+    {
+      "base_theory_sha256": "a4551a96e1d08febabec4d3ca1785aec8e1b63e0d3e6d9f7819cf60fe01a29f9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_2",
+      "proposed_expression": "A * c_01(k * s_0) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.3,
+          2.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The s_0 response is consistent with a scaled and shifted instance of c_01, without a detectable contribution from s_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response starts near a negative baseline, rises to one maximum, and declines over the upper queried s_0 range.",
+          "regime": "Sweep s_0 from near zero through the upper query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_rise_decay"
+    },
+    {
+      "base_theory_sha256": "a4551a96e1d08febabec4d3ca1785aec8e1b63e0d3e6d9f7819cf60fe01a29f9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_3",
+      "proposed_expression": "A * c_01(k * m_1) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k"
+      ],
+      "parameter_constraints": {
+        "k": [
+          0.3,
+          3.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "m_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "The trough in m_1 is consistent with a sign-reversed instance of c_01 with a domain-specific scale and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response recovers toward its baseline beyond the observed trough, with no change from varying m_0 at fixed m_1.",
+          "regime": "Extend the m_1 sweep above the observed range and vary m_0 independently"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "reuse_rise_decay"
+    },
+    {
+      "base_theory_sha256": "a4551a96e1d08febabec4d3ca1785aec8e1b63e0d3e6d9f7819cf60fe01a29f9",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_4",
+      "proposed_expression": "(A + B * p_1) * (1 - exp(-k1 * p_0)) * exp(-k2 * p_0) + c0",
+      "linear_parameters": [
+        "A",
+        "B",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "k1": [
+          0.3,
+          5.0
+        ],
+        "k2": [
+          0.05,
+          1.5
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "p_0",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If the transferred rate ratio is too restrictive, fit separate rise and decay rates while retaining affine amplitude modulation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The trough location is independent of p_1, but the ratio of the rise and decay rates need not match c_01.",
+          "regime": "Measure both sides of the trough at multiple fixed p_1 values"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "a2ea6c0de49c9908f4faf59ad20d2d006d8e67deeccfd9f02634273e19568fb4",
+  "started_at_utc": "2026-12-02T00:38:11.115316+00:00",
+  "ended_at_utc": "2026-12-02T00:39:24.617441+00:00"
+}

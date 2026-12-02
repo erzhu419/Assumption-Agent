@@ -1,0 +1,251 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 4,
+  "call_uuid": "8a70b18de065471d859a3098ce3813e8",
+  "run_id": "b577038a74d85fd9",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_06_obs_06",
+  "step_index": 6,
+  "domain": "dom_0",
+  "base_theory_sha256": "60d9f7d7e716e3e7439b50a9557ae297754545cdb3369f57799be44db7d23cca",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_b577038a74d85fd9_c0004_sd8mm9b4",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "8a70b18de065471d859a3098ce3813e8",
+      "attempt_uuid": "19d600f99a264256af8b14d9ce9e91ac",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_06_obs_06",
+      "base_theory_sha256": "60d9f7d7e716e3e7439b50a9557ae297754545cdb3369f57799be44db7d23cca",
+      "request_sha256": "21a1038232ed89a8914a44a016f2a29fcd7b77d592806b6ca358d4e7cd67c598",
+      "known_usage": {
+        "input_tokens": 17280,
+        "cached_input_tokens": 8320,
+        "output_tokens": 2966,
+        "scope1_v2_cost_units": 21656.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 21656.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "900703979aa82b3639fc9d8fa0f0a5ed2f584edacd09d6acf8ea8d56eb181caf",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_06__00_Frozen__g2/c0004_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "9f7a2b888ac565e8c62c755f9ad4253deb44bdd0872e836383fbc7f60f013667",
+  "mode": "live",
+  "prompt_tokens": 17280,
+  "uncached_prompt_tokens": 8960,
+  "cached_tokens": 8320,
+  "completion_tokens": 2966,
+  "total_tokens": 20246,
+  "proxy_v1_u_025c_1o": 14006,
+  "proxy_v2_u_010c_4o": 21656,
+  "scope1_v2_cost_units": 21656.0,
+  "wall_ms": 71295.95,
+  "raw_patches_returned": 4,
+  "valid_patches_parsed": 4,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_0 history shows a steep rise from near zero, a broad maximum, and a sustained decline. The near-zero queries show nearly identical responses at the same q_m despite different q_n values. The dom_5 donor's current positive baseline and modulated saturation do not capture that combination, so the low current-batch transfer error is not sufficient evidence for unification. The first candidate tests a continuous law over all dom_0 batches. The atomic alternative tests a shared saturation kernel against both dom_0 and dom_1 while allowing attenuation only in dom_0. The observed tail does not clearly distinguish exponential from reciprocal attenuation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "60d9f7d7e716e3e7439b50a9557ae297754545cdb3369f57799be44db7d23cca",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * (1 - exp(-k1 * q_m)) * exp(-k2 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.001,
+          0.3
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "In dom_0, saturation in q_m followed by slower exponential attenuation explains the early rise, broad maximum, and later decline. Neither an intercept nor a q_n term is needed.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero approximately linearly and is unchanged by varying q_n at fixed q_m.",
+          "regime": "q_m near zero"
+        },
+        {
+          "expected_behavior": "The response passes through a single broad maximum and then declines without changing sign.",
+          "regime": "From the turnover through and beyond the upper observed q_m range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "60d9f7d7e716e3e7439b50a9557ae297754545cdb3369f57799be44db7d23cca",
+      "operation": "InventOperator",
+      "target_node_ids": [],
+      "domain": "*",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A signed output scale and a positive input scale can adapt the same zero-origin saturation kernel to the rising portion of dom_0 and the negative approach to saturation in dom_1.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "After input and output rescaling and accounting for any domain-specific attenuation, the saturation components follow the same rising, concave curve.",
+          "regime": "Nonnegative driver values in the two calling domains"
+        }
+      ],
+      "concept_spec": {
+        "concept_id": "c_origin_saturation",
+        "version": 1,
+        "input_roles": [
+          "__a0"
+        ],
+        "output_role": "y",
+        "body_ir": "1 - exp(-__a0)",
+        "parameter_names": [],
+        "parameter_values": {},
+        "parameter_constraints": {},
+        "dependency_concept_versions": {},
+        "applicability_guard": [],
+        "preservation_contract": {},
+        "source_evidence_ids": [],
+        "source_wormhole_ids": [],
+        "verification_receipt_ids": [],
+        "epistemic_status": "candidate"
+      },
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation_test"
+    },
+    {
+      "base_theory_sha256": "60d9f7d7e716e3e7439b50a9557ae297754545cdb3369f57799be44db7d23cca",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_0",
+      "proposed_expression": "A * c_origin_saturation(k1 * q_m) / (1 + k2 * q_m)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1",
+        "k2"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ],
+        "k2": [
+          0.001,
+          0.4
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "q_m",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A reciprocal attenuation factor is an alternative explanation for the dom_0 turnover, with the initial rise supplied by the shared saturation kernel.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response remains insensitive to q_n and ultimately falls approximately as 1/q_m rather than exponentially.",
+          "regime": "q_m well beyond the observed maximum"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation_test"
+    },
+    {
+      "base_theory_sha256": "60d9f7d7e716e3e7439b50a9557ae297754545cdb3369f57799be44db7d23cca",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "A * c_origin_saturation(k1 * s_1)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          null,
+          0.0
+        ],
+        "k1": [
+          0.05,
+          6.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "s_1",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Dom_1 can be explained by the shared saturation kernel with a negative output scale and no attenuation over its observed range.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response decreases toward a negative plateau as s_1 increases, with no systematic dependence on s_0 at fixed s_1.",
+          "regime": "Nonnegative s_1, including the historical query range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": "shared_saturation_test"
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "21a1038232ed89a8914a44a016f2a29fcd7b77d592806b6ca358d4e7cd67c598",
+  "started_at_utc": "2026-12-02T00:58:08.973055+00:00",
+  "ended_at_utc": "2026-12-02T00:59:16.712195+00:00"
+}

@@ -1,0 +1,149 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "31a3638d8c8642d79450505855ab836e",
+  "run_id": "ad7d25315fec1ef1",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_04_obs_09",
+  "step_index": 9,
+  "domain": "dom_7",
+  "base_theory_sha256": "0baa2a0ef890720451df6e5b54a26adfa511bb2974cf16fbf682a1774adf9768",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_ad7d25315fec1ef1_c0003_1a38jpti",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "31a3638d8c8642d79450505855ab836e",
+      "attempt_uuid": "9a94d78e09ff436d839ad25af315eacf",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_04_obs_09",
+      "base_theory_sha256": "0baa2a0ef890720451df6e5b54a26adfa511bb2974cf16fbf682a1774adf9768",
+      "request_sha256": "40296177ea6b3350403d11aa30a46b1f0ae435ae50fdaa30d5a464e60d1e4358",
+      "known_usage": {
+        "input_tokens": 20870,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1078,
+        "scope1_v2_cost_units": 17694.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 17694.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "20d6ee02d920642c456aa5e7db56d14b6357e539a9284fb35e272f238f2e219c",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_04__01_PolicyEvolution__g3/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "51c8c296eff5e93ce4fba5cfbe378328670428148c36a173b1ce602c3ae2e802",
+  "mode": "live",
+  "prompt_tokens": 20870,
+  "uncached_prompt_tokens": 12550,
+  "cached_tokens": 8320,
+  "completion_tokens": 1078,
+  "total_tokens": 21948,
+  "proxy_v1_u_025c_1o": 15708,
+  "proxy_v2_u_010c_4o": 17694,
+  "scope1_v2_cost_units": 17694.0,
+  "wall_ms": 32204.89,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The extended dom_7 batch shows nearly equally spaced zero crossings near r_u = 1.25, 2.49, and 3.74, with extrema near \u00b12.2. The implied sinusoid has an initial slope near 5.5, consistent with the five historical low-input rows. This supports one smooth law rather than a guarded exception. The proposed cross-domain role permutations do not account for repeated sign reversals, so the patches leave the donor domains unchanged.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "0baa2a0ef890720451df6e5b54a26adfa511bb2974cf16fbf682a1774adf9768",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_7_8"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * r_u)",
+      "linear_parameters": [
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          2.3,
+          2.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A single sinusoid explains both dom_7 batches. The earlier near-proportional response is the small-input limit of the same oscillation.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches zero with slope A * k1 and reaches its first positive maximum near r_u = 0.62, in the gap between the two batches.",
+          "regime": "Low inputs and the gap between batches"
+        },
+        {
+          "expected_behavior": "Successive zero crossings are equally spaced, successive peaks have equal magnitude, and varying r_w at fixed r_u does not change the predicted response.",
+          "regime": "Extended input range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "0baa2a0ef890720451df6e5b54a26adfa511bb2974cf16fbf682a1774adf9768",
+      "operation": "Generalize",
+      "target_node_ids": [
+        "ext_dom_7_8"
+      ],
+      "domain": "dom_7",
+      "proposed_expression": "A * sin(k1 * r_u) + c0",
+      "linear_parameters": [
+        "A",
+        "c0"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          2.3,
+          2.8
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "A constant-offset sinusoid tests whether the oscillation is centered slightly away from zero without introducing a regime boundary.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response tends to c0. The fitted c0 must also equal the midpoint between the positive peaks and negative troughs in the extended range.",
+          "regime": "Near-zero inputs and full oscillation cycles"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "40296177ea6b3350403d11aa30a46b1f0ae435ae50fdaa30d5a464e60d1e4358",
+  "started_at_utc": "2026-12-02T00:57:24.404319+00:00",
+  "ended_at_utc": "2026-12-02T00:57:54.855685+00:00"
+}

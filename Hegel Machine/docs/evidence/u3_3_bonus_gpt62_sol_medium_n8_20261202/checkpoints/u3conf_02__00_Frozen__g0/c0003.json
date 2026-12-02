@@ -1,0 +1,136 @@
+{
+  "cost_policy_version": "hegel_cost_policy_v2_m961_call_uuid_conserved",
+  "call_count": 1,
+  "call_seq": 3,
+  "call_uuid": "d3880b038f894168bad9fb7eb377e228",
+  "run_id": "6790a7fddec64e6e",
+  "arm": "FullHegel",
+  "evidence_id": "u3conf_02_obs_01",
+  "step_index": 1,
+  "domain": "dom_1",
+  "base_theory_sha256": "aa2e322d2365eb99ade277a73aef826f8e9f4373ac1c1ade0f9176a63f2535fa",
+  "sandbox_dir": "/tmp/hegel_m11_3_sandbox_6790a7fddec64e6e_c0003_wo15gxha",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "status": "ok",
+  "attempt_count": 1,
+  "usage_unknown_attempt_count": 0,
+  "usage_known": true,
+  "attempt_receipts": [
+    {
+      "call_uuid": "d3880b038f894168bad9fb7eb377e228",
+      "attempt_uuid": "338b24e8ecdd43ce87d22a76fa6fc37e",
+      "attempt_index": 1,
+      "evidence_id": "u3conf_02_obs_01",
+      "base_theory_sha256": "aa2e322d2365eb99ade277a73aef826f8e9f4373ac1c1ade0f9176a63f2535fa",
+      "request_sha256": "4085afff5dd67cfffd51b3045798cf480480044449af88c563ebb414ceec0fdb",
+      "known_usage": {
+        "input_tokens": 12283,
+        "cached_input_tokens": 8320,
+        "output_tokens": 1326,
+        "scope1_v2_cost_units": 10099.0
+      },
+      "usage_known": true,
+      "scope1_v2_cost_units": 10099.0,
+      "returncode": 0,
+      "timed_out": false,
+      "bwrap_kernel_isolated": true,
+      "raw_event_sha256": "0960e4390dd0084e2ed34a1d426a78e3c0786e65165546efd571e0415528f919",
+      "raw_event_path": "/home/erzhu419/mine_code/Asumption Agent/.worktrees/hegel-unified-dialectical-system/Hegel Machine/docs/evidence/u3_3_bonus_gpt62_sol_medium_n8_20261202/raw_events/u3conf_02__00_Frozen__g0/c0003_a01.jsonl",
+      "status": "ok",
+      "error_message": ""
+    }
+  ],
+  "observation_digest": "12f1e2392737906c8e234a1b7f8d967fd042c90e9f79d82dc3066946cf0bfee3",
+  "mode": "live",
+  "prompt_tokens": 12283,
+  "uncached_prompt_tokens": 3963,
+  "cached_tokens": 8320,
+  "completion_tokens": 1326,
+  "total_tokens": 13609,
+  "proxy_v1_u_025c_1o": 7369,
+  "proxy_v2_u_010c_4o": 10099,
+  "scope1_v2_cost_units": 10099.0,
+  "wall_ms": 33474.15,
+  "raw_patches_returned": 2,
+  "valid_patches_parsed": 2,
+  "rejected_patches_count": 0,
+  "scientific_rationale": "The dom_1 response falls smoothly as r_w increases, with a flattening slope and no clear dependence on r_u. Its curvature is consistent with the dom_0 saturation mechanism after reversing and shifting the output, but the unadapted donor predicts the wrong sign and baseline. Test reuse first; the separate fit tests whether a single exponential rate suffices without changing the historical dom_0 explanation.",
+  "proposed_patches": [
+    {
+      "base_theory_sha256": "aa2e322d2365eb99ade277a73aef826f8e9f4373ac1c1ade0f9176a63f2535fa",
+      "operation": "Unify",
+      "target_node_ids": [
+        "ext_dom_0_13"
+      ],
+      "domain": "dom_1",
+      "proposed_expression": null,
+      "linear_parameters": [],
+      "nonlinear_parameters": [],
+      "parameter_constraints": {},
+      "basis_terms": [],
+      "proposed_guard": null,
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "Test whether the existing saturation mechanism can transfer to dom_1 by using r_w as the driver and adapting the output sign and baseline.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "With r_w held fixed, changing r_u does not change the mean response. As r_w increases, the response decreases with diminishing slope magnitude.",
+          "regime": "Matched r_w values and extension above the observed r_w range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    },
+    {
+      "base_theory_sha256": "aa2e322d2365eb99ade277a73aef826f8e9f4373ac1c1ade0f9176a63f2535fa",
+      "operation": "Specialize",
+      "target_node_ids": [],
+      "domain": "dom_1",
+      "proposed_expression": "c0 - A * (1 - exp(-k1 * r_w))",
+      "linear_parameters": [
+        "c0",
+        "A"
+      ],
+      "nonlinear_parameters": [
+        "k1"
+      ],
+      "parameter_constraints": {
+        "A": [
+          0.0,
+          null
+        ],
+        "k1": [
+          0.05,
+          8.0
+        ]
+      },
+      "basis_terms": [],
+      "proposed_guard": [
+        {
+          "field": "r_w",
+          "op": ">=",
+          "value": 0
+        }
+      ],
+      "requested_dependencies": [],
+      "feature_role_map": {},
+      "claim": "If donor reuse cannot accommodate the sign and baseline changes, fit a separate exponential saturation law driven by r_w. The low-r_w observations favor fitting an intercept rather than forcing the response through zero.",
+      "falsifiable_predictions": [
+        {
+          "expected_behavior": "The response approaches c0 near zero and approaches c0 - A at large r_w. The gap to the plateau decays exponentially at a constant fractional rate.",
+          "regime": "Nonnegative r_w, including values outside the observed range"
+        }
+      ],
+      "concept_spec": null,
+      "wormhole_specs": [],
+      "compound_group_id": null
+    }
+  ],
+  "bwrap_kernel_isolated": true,
+  "error_message": "",
+  "request_sha256": "4085afff5dd67cfffd51b3045798cf480480044449af88c563ebb414ceec0fdb",
+  "started_at_utc": "2026-12-02T00:35:34.177409+00:00",
+  "ended_at_utc": "2026-12-02T00:36:05.941738+00:00"
+}
