@@ -1394,34 +1394,65 @@ def _extract_balanced_json_object(text: str) -> str | None:
     return None
 
 
+def _fsync_directory(dir_path: Path) -> None:
+    """Fsync parent directory so atomic renames survive power/process crash."""
+    dfd = os.open(str(dir_path), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+
+
 def _parse_bare_live_json_response(raw_text: str) -> dict[str, Any]:
-    """Parse Bare-GPT JSON payload, gracefully stripping Markdown code fences when present."""
+    """Parse Bare-GPT JSON object, stripping Markdown code fences without unwrapping JSON arrays."""
     if not isinstance(raw_text, str) or not raw_text.strip():
         raise json.JSONDecodeError("Empty Bare-GPT response", str(raw_text), 0)
     stripped = raw_text.strip()
-    candidates: list[str] = [stripped]
-    for m in _FENCED_JSON_RE.finditer(stripped):
-        inner = m.group(1).strip()
-        if inner and inner not in candidates:
-            candidates.append(inner)
-    balanced = _extract_balanced_json_object(stripped)
-    if balanced and balanced not in candidates:
-        candidates.append(balanced)
 
-    last_err: Exception | None = None
-    for cand in candidates:
+    # 1. Try raw payload directly; if valid JSON but not an object (e.g. JSON array), reject immediately
+    try:
+        parsed_raw = json.loads(stripped)
+    except json.JSONDecodeError as raw_exc:
+        last_err: Exception = raw_exc
+    else:
+        if isinstance(parsed_raw, dict):
+            return parsed_raw
+        raise _BareSchemaValidationError(
+            f"Expected top-level JSON object in Bare-GPT response, got {type(parsed_raw).__name__}"
+        )
+
+    # 2. Try fenced Markdown JSON blocks; if a fenced block parses as valid non-dict JSON, reject immediately
+    fenced_blocks = [m.group(1).strip() for m in _FENCED_JSON_RE.finditer(stripped) if m.group(1).strip()]
+    for inner in fenced_blocks:
         try:
-            parsed = json.loads(cand)
+            parsed_fenced = json.loads(inner)
         except json.JSONDecodeError as exc:
             last_err = exc
             continue
-        if isinstance(parsed, dict):
-            return parsed
-        last_err = ValueError(f"Expected JSON object in Bare-GPT response, got {type(parsed).__name__}")
+        if isinstance(parsed_fenced, dict):
+            return parsed_fenced
+        raise _BareSchemaValidationError(
+            f"Expected fenced JSON object in Bare-GPT response, got {type(parsed_fenced).__name__}"
+        )
+
+    # 3. Prose wrapper fallback: only if raw/fenced text was not valid JSON and not an array wrapper
+    if not fenced_blocks and not stripped.startswith("["):
+        balanced = _extract_balanced_json_object(stripped)
+        if balanced:
+            try:
+                parsed_bal = json.loads(balanced)
+            except json.JSONDecodeError as exc:
+                last_err = exc
+            else:
+                if isinstance(parsed_bal, dict):
+                    return parsed_bal
+                raise _BareSchemaValidationError(
+                    f"Expected JSON object in Bare-GPT response, got {type(parsed_bal).__name__}"
+                )
 
     if isinstance(last_err, json.JSONDecodeError):
         raise last_err
-    raise ValueError(str(last_err or "Failed to parse Bare-GPT JSON object"))
+    raise ValueError(str(last_err))
 
 
 class _BareSchemaValidationError(ValueError):
@@ -1442,6 +1473,7 @@ class BareCallJournal:
     def save_intent(self, seq: int, payload: Mapping[str, Any]) -> None:
         path = self.intents_dir / f"i{seq:04d}.json"
         write_json_checkpoint(path, dict(payload), base=path, allow_nan=False)
+        _fsync_directory(path.parent)
 
     def load_intents(self) -> list[dict[str, Any]]:
         return [read_json_checkpoint(p) for p in sorted(self.intents_dir.glob("i*.json"))]
@@ -1449,6 +1481,7 @@ class BareCallJournal:
     def save_call(self, seq: int, payload: Mapping[str, Any]) -> None:
         path = self.calls_dir / f"c{seq:04d}.json"
         write_json_checkpoint(path, dict(payload), base=path, allow_nan=False)
+        _fsync_directory(path.parent)
 
     def load_calls(self) -> list[dict[str, Any]]:
         return [read_json_checkpoint(p) for p in sorted(self.calls_dir.glob("c*.json"))]
@@ -1564,7 +1597,16 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
                 for a in atts
                 if bool(a.get("usage_known")) and isinstance(a.get("known_usage"), Mapping)
             ]
-            unknown_count = (len(atts) - len(known_usages)) if atts else 1
+            dispatched_att_uuids: list[str] = [
+                str(x) for x in (intent.get("dispatched_attempt_uuids") or ()) if str(x)
+            ]
+            active_att_uuid = str(intent.get("active_attempt_uuid") or "")
+            if active_att_uuid and active_att_uuid not in dispatched_att_uuids:
+                dispatched_att_uuids.append(active_att_uuid)
+            missing_dispatched = [au for au in dispatched_att_uuids if au not in dedup_atts]
+            unknown_count = (len(atts) - len(known_usages)) + len(missing_dispatched)
+            if not atts and not missing_dispatched:
+                unknown_count = 1
             all_known = bool(atts) and unknown_count == 0
 
             prompt_tok = sum(int(u.get("input_tokens", 0)) for u in known_usages)
@@ -1601,7 +1643,7 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
                         if (
                             not bool(last_att.get("timed_out"))
                             and int(last_att.get("returncode") or 0) == 0
-                            and bool(last_att.get("bwrap_kernel_isolated"))
+                            and last_att.get("bwrap_kernel_isolated") is True
                             and not last_att.get("response_read_error")
                             and isinstance(last_att.get("response"), str)
                         ):
@@ -1831,11 +1873,23 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
             )
 
             # Persist durable pre-dispatch intent BEFORE any external/mock call runs
+            dispatched_attempt_uuids: list[str] = []
             self.journal.save_intent(call_seq, intent_payload)
 
             max_total_attempts = 1 + self.max_retries
             for attempt_idx in range(max_total_attempts):
                 attempt_uuid = uuid4().hex
+                dispatched_attempt_uuids.append(attempt_uuid)
+                self.journal.save_intent(
+                    call_seq,
+                    {
+                        **intent_payload,
+                        "status": "in_flight",
+                        "active_attempt_index": attempt_idx + 1,
+                        "active_attempt_uuid": attempt_uuid,
+                        "dispatched_attempt_uuids": list(dispatched_attempt_uuids),
+                    },
+                )
                 transport_error: Exception | None = None
                 output = bridge._CliAttemptOutput()
                 usage: dict[str, Any] | None = None
@@ -1923,16 +1977,17 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
                             )
                         parsed_resp = cand_parsed
                     else:
+                        if output.bwrap_kernel_isolated is not True:
+                            status = "isolation_error"
+                            raise RuntimeError(
+                                f"Live Bare-GPT call completed without strict bwrap kernel isolation "
+                                f"(bwrap_kernel_isolated={output.bwrap_kernel_isolated!r})"
+                            )
                         if output.timed_out:
                             raise subprocess.TimeoutExpired("codex", self.timeout_seconds)
                         if output.returncode:
                             detail = "; ".join(cli_errors) or output.stderr.strip()[-400:]
                             raise subprocess.CalledProcessError(output.returncode, "codex", stderr=detail)
-                        if not output.bwrap_kernel_isolated:
-                            status = "isolation_error"
-                            raise RuntimeError(
-                                "Live Bare-GPT call completed without bwrap kernel isolation (bwrap_kernel_isolated=False)"
-                            )
                         if output.response_read_error:
                             raise ValueError(output.response_read_error)
                         if output.response is None:
@@ -2027,7 +2082,7 @@ class IsolatedBareGPTClient(IsolatedGPTTheoryProposer):
                 rejected_patches_count=0,
                 scientific_rationale=str(parsed_resp.get("scientific_rationale", "")),
                 proposed_patches=(),
-                bwrap_kernel_isolated=all(bool(a["bwrap_kernel_isolated"]) for a in call_attempts) if call_attempts else False,
+                bwrap_kernel_isolated=all(a["bwrap_kernel_isolated"] is True for a in call_attempts) if call_attempts else False,
                 error_message=err_msg,
                 request_sha256=req_sha,
                 started_at_utc=started_utc,
@@ -2169,10 +2224,13 @@ def execute_bare_stream(
                 obs_prefix = [o for _, o in obs_prefix_with_gen]
                 step_max_g = max((int(o.step_index) for o in obs_prefix), default=0)
 
-                # Reserve 1 call per remaining future generation when budget permits so late generations aren't starved
+                # Reserve 1 call per remaining future generation when budget permits so late generations aren't starved;
+                # on the final generation in matched-budget mode, allow unused calls from earlier early-exits to roll over.
                 remaining_future_gens = max(0, spec.generations - 1 - g_idx)
                 available_now = max_calls_lineage - calls_dispatched
-                if available_now > remaining_future_gens:
+                if remaining_future_gens == 0 and protocol.get("call_budget_mode", "fixed") != "fixed":
+                    gen_round_cap = available_now
+                elif available_now > remaining_future_gens:
                     gen_round_cap = min(self_refine_rounds, available_now - remaining_future_gens)
                 else:
                     gen_round_cap = min(self_refine_rounds, available_now)
@@ -2360,7 +2418,7 @@ SCIENTIFIC_BARE_MANIFEST_KEYS: tuple[str, ...] = (
 
 
 def _write_text_atomic(path: Path, text: str) -> None:
-    """Atomically write UTF-8 text via sibling temporary file + fsync + os.replace."""
+    """Atomically write UTF-8 text via sibling temporary file + file fsync + os.replace + dir fsync."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.parent / f".{path.name}.{os.getpid()}.{uuid4().hex}.tmp"
@@ -2370,6 +2428,7 @@ def _write_text_atomic(path: Path, text: str) -> None:
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp_path, path)
+        _fsync_directory(path.parent)
     except Exception:
         tmp_path.unlink(missing_ok=True)
         raise
@@ -2813,9 +2872,13 @@ def _extract_valid_stream_scores(
             cg_err = cg_det.get("engine_error_count") if isinstance(cg_det, Mapping) else None
             cg_st = cg_det.get("status") if isinstance(cg_det, Mapping) else None
             if (
-                isinstance(cg_det, Mapping)
-                and (cg_st != "ok" or type(cg_err) is not int or cg_err != 0)
-            ) or type(cg_v) not in (int, float) or not math.isfinite(float(cg_v)):
+                not isinstance(cg_det, Mapping)
+                or cg_st != "ok"
+                or type(cg_err) is not int
+                or cg_err != 0
+                or type(cg_v) not in (int, float)
+                or not math.isfinite(float(cg_v))
+            ):
                 invalid_cg_by_arm[arm].append(
                     {
                         "lineage_id": lid,
@@ -3407,10 +3470,12 @@ def run_bare_gpt_suite(
         context_label="U3 Bare-GPT baseline partition",
         named_partition_ledgers={"arms": by_arm_ledger.values(), "streams": by_stream_ledger},
     )
-    if unresolved_intents_total > 0 or orphaned_raw_attempts_total > 0:
+    unknown_usage_attempts = int(total_ledger.get("usage_unknown_attempt_count", 0) or 0)
+    if unresolved_intents_total > 0 or orphaned_raw_attempts_total > 0 or unknown_usage_attempts > 0:
         conservation = {
             **conservation,
             "conserved": False,
+            "unknown_usage_attempt_count": unknown_usage_attempts,
             "unresolved_intents_count": unresolved_intents_total,
             "orphaned_raw_attempts_count": orphaned_raw_attempts_total,
         }
@@ -3490,13 +3555,18 @@ def run_bare_gpt_suite(
         return summary
 
     all_files = [
-        p for p in sorted(out_dir.rglob("*")) if p.is_file() and p.name != "SHA256SUMS.txt" and not p.name.endswith(".tmp")
+        p for p in sorted(out_dir.rglob("*")) if p.is_file() and p.name != "SHA256SUMS.txt"
     ]
+    sums_path = out_dir / "SHA256SUMS.txt"
     _write_text_atomic(
-        out_dir / "SHA256SUMS.txt",
+        sums_path,
         "".join(f"{sha256_bytes(p)}  {p.relative_to(out_dir).as_posix()}\n" for p in all_files),
     )
-    u3._verify_sealed_sha256_manifest(out_dir)
+    try:
+        u3._verify_sealed_sha256_manifest(out_dir)
+    except Exception:
+        sums_path.unlink(missing_ok=True)
+        raise
     return summary
 
 

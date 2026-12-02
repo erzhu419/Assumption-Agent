@@ -379,6 +379,11 @@ def _make_synthetic_u3_summary(specs: list[u3.LineageSpec], path: Path) -> dict[
                     "status": "completed",
                     "Y_terminal": y_val,
                     "secondary_cross_grid_utility": round(min(1.0, y_val + 0.02), 6),
+                    "secondary_cross_grid_details": {
+                        "status": "ok",
+                        "engine_error_count": 0,
+                        "scientific_abstention_count": 0,
+                    },
                     "terminal_holdout_details": {
                         "status": "ok",
                         "engine_error_count": 0,
@@ -1051,3 +1056,221 @@ def test_p2_2_self_refine_vs_direct_contrast_labels() -> None:
     assert sr_vs_dir["decision_outcome"] != "hegel_11_superior"
     assert sr_vs_dir["mean_Bare_GPT_SelfRefine"] == pytest.approx(0.71, abs=1e-6)
     assert sr_vs_dir["mean_Bare_GPT_Direct"] == pytest.approx(0.41, abs=1e-6)
+
+
+def test_codex_round2_all_six_edge_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    specs = bare.build_lineage_specs("confirmation", generations=4, lineage_indices="0,1")
+    spec0 = specs[0]
+
+    # 1. P0: Crash during retry (attempt 1 known usage + attempt 2 in-flight missing raw event) -> fail closed & conserved=False
+    out_retry_crash = tmp_path / "retry_crash_suite"
+    stream_key = f"{spec0.lineage_id}__Bare_GPT_Direct"
+    j_rc = bare.BareCallJournal(out_retry_crash, stream_key)
+    crash_cu = "cafebabe" * 4
+    j_rc.save_intent(
+        1,
+        {
+            "call_seq": 1,
+            "call_uuid": crash_cu,
+            "request_sha256": "req_crash",
+            "base_theory_sha256": "ctx_crash",
+            "call_tag": f"{spec0.lineage_id}__direct__all",
+            "step_index": 0,
+            "domain_tag": "all_explore",
+            "started_at_utc": "2026-12-02T00:00:00+00:00",
+            "status": "in_flight",
+            "active_attempt_index": 2,
+            "active_attempt_uuid": "att_uuid_2_in_flight",
+            "dispatched_attempt_uuids": ["att_uuid_1_failed_known", "att_uuid_2_in_flight"],
+        },
+    )
+    # Persist ONLY attempt 1 (failed with known usage); attempt 2 vanished mid-flight
+    (j_rc.raw_dir / "att1.json").write_text(
+        json.dumps(
+            {
+                "call_seq": 1,
+                "call_uuid": crash_cu,
+                "attempt_uuid": "att_uuid_1_failed_known",
+                "attempt_index": 1,
+                "evidence_id": f"{spec0.lineage_id}__direct__all",
+                "request_sha256": "req_crash",
+                "base_theory_sha256": "ctx_crash",
+                "known_usage": {"input_tokens": 120, "cached_input_tokens": 0, "output_tokens": 20, "scope1_v2_cost_units": 200.0},
+                "usage_known": True,
+                "returncode": 0,
+                "timed_out": False,
+                "bwrap_kernel_isolated": True,
+                "response": "NOT JSON",
+                "status": "malformed_json",
+            }
+        ),
+        encoding="utf-8",
+    )
+    sum_rc = bare.run_bare_gpt_suite(
+        out_dir=out_retry_crash,
+        transport="mock",
+        suite="confirmation",
+        lineage_indices=[0],
+        generations=4,
+        arms=("Bare_GPT_Direct",),
+        workers=1,
+    )
+    assert sum_rc["status"] == "paused_unknown_usage"
+    assert sum_rc["cost"]["conservation"]["conserved"] is False
+    assert sum_rc["cost"]["total"]["call_count"] == 1
+    assert sum_rc["cost"]["total"]["usage_unknown_attempt_count"] == 1
+    assert not (out_retry_crash / "SHA256SUMS.txt").exists()
+
+    # 2. P1 #1: Early exit on g0 rolls unused matched calls over to final gen g3 -> uses ALL 14 matched calls
+    u3_path = tmp_path / "u3_rollover.json"
+    u3_p = _make_synthetic_u3_summary(specs, u3_path)
+    for s in u3_p["streams"]:
+        if s["arm"] == "11_UnifiedCoEvolution":
+            s["costs"] = [{"generation_index": 0, "call_ledger": {"call_count": 14}}]
+            s["query_telemetry"] = {"succeeded": 2}
+    u3_path.write_text(json.dumps(u3_p, indent=2), encoding="utf-8")
+    good_mock = bare.make_bare_gpt_mock_response_fn()
+
+    def _g0_pass_rest_fail_mock(sb: Path, ctx: dict[str, Any]) -> dict[str, Any]:
+        if int(ctx["generation_index"]) == 0:
+            return good_mock(sb, ctx)
+        return {
+            "response": {
+                "scientific_rationale": f"g{ctx['generation_index']} r{ctx['refine_round']}",
+                "domain_expressions": [
+                    {
+                        "domain": d["domain"],
+                        "expression": "p0",
+                        "param_init": [{"param": "p0", "value": 0.0}],
+                        "param_bounds": [{"param": "p0", "low": -1.0, "high": 1.0}],
+                    }
+                    for d in ctx["observed_domains"]
+                ],
+                "transfer_expressions": [],
+            },
+            "usage": {"prompt_tokens": 200, "cached_tokens": 0, "completion_tokens": 40},
+        }
+
+    proto_roll = {
+        **bare.build_bare_protocol_manifest(
+            [spec0],
+            suite="confirmation",
+            transport="mock",
+            model="gpt-6.2-sol",
+            reasoning_effort="high",
+            workers=1,
+            max_workers_per_account=8,
+            codex_accounts=None,
+            worker_stagger_sec=0.0,
+            timeout_seconds=1200.0,
+            self_refine_rounds=4,
+            max_calls_per_lineage=12,
+            call_budget_mode="match_u3_per_lineage",
+            per_lineage_max_calls={spec0.lineage_id: 14},
+        ),
+        "run_nonce": "rollover_14_nonce",
+    }
+    row_roll, client_roll = bare.execute_bare_stream(
+        spec0,
+        "Bare_GPT_SelfRefine",
+        protocol=proto_roll,
+        out_dir=tmp_path / "rollover_stream",
+        mock_response_fn=_g0_pass_rest_fail_mock,
+        use_bwrap_isolation=False,
+    )
+    assert row_roll["status"] == "completed"
+    assert len(client_roll.call_receipts) == 14
+
+    # 3. P1 #2: Numeric cross-grid score with missing/malformed secondary_cross_grid_details MUST NOT certify valid
+    bare_base = bare.run_bare_gpt_suite(
+        out_dir=tmp_path / "cg_missing_bare",
+        transport="mock",
+        suite="confirmation",
+        lineage_indices=[0, 1],
+        generations=4,
+        workers=2,
+    )
+    u3_missing_cg_det = deepcopy(u3_p)
+    for s in u3_missing_cg_det["streams"]:
+        if s["arm"] == "11_UnifiedCoEvolution" and s["lineage_id"] == "u3conf_00":
+            s.pop("secondary_cross_grid_details", None)
+    cmp_missing = bare.compare_bare_to_u3_summary(bare_base, u3_missing_cg_det)
+    cg_res = cmp_missing["secondary_cross_grid_contrasts"]["11_UnifiedCoEvolution_minus_Bare_GPT_Direct"]
+    assert cg_res["status"] == "invalid_cross_grid_engine_error"
+    assert cg_res["complete_pairs_valid"] is False
+
+    # 4. P1 #4: Plain and fenced JSON arrays containing a valid dict MUST be rejected (not unwrapped!)
+    inner_obj = {"scientific_rationale": "x", "domain_expressions": [], "transfer_expressions": []}
+    with pytest.raises(bare._BareSchemaValidationError):
+        bare._parse_bare_live_json_response(json.dumps([inner_obj]))
+    with pytest.raises(bare._BareSchemaValidationError):
+        bare._parse_bare_live_json_response("```json\n" + json.dumps([inner_obj]) + "\n```")
+
+    # 5. P1 #5: In-bundle `--comparison-output comparison.tmp` is sealed cleanly (not skipped -> broken manifest!)
+    out_tmp_cmp = tmp_path / "seal_dot_tmp"
+    bare.main(
+        [
+            "--mode",
+            "mock",
+            "--suite",
+            "confirmation",
+            "--lineage-indices",
+            "0,1",
+            "--generations",
+            "4",
+            "--workers",
+            "2",
+            "--output-dir",
+            str(out_tmp_cmp),
+            "--compare-to-u3-summary",
+            str(u3_path),
+            "--comparison-output",
+            str(out_tmp_cmp / "comparison.tmp"),
+        ]
+    )
+    assert (out_tmp_cmp / "comparison.tmp").is_file()
+    assert "comparison.tmp" in (out_tmp_cmp / "SHA256SUMS.txt").read_text(encoding="utf-8")
+    u3._verify_sealed_sha256_manifest(out_tmp_cmp)
+
+    # 6. P2 #1: Truthy string bwrap_kernel_isolated="yes" AND nonzero exit with bwrap=False both fail closed immediately
+    pub_ctx = bare.build_bare_public_context(
+        arm="Bare_GPT_Direct",
+        lineage_id=spec0.lineage_id,
+        observations_by_gen=spec0.explore,
+        generation_index=3,
+        refine_round=0,
+        remaining_calls=1,
+    )
+    usage_jsonl = json.dumps(
+        {"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 0, "output_tokens": 20}}
+    )
+    for tag, bad_out in (
+        (
+            "truthy_str",
+            bare.bridge._CliAttemptOutput(
+                returncode=0, stdout=usage_jsonl, stderr="", response=json.dumps(inner_obj), bwrap_kernel_isolated="yes"  # type: ignore[arg-type]
+            ),
+        ),
+        (
+            "nonzero_no_bwrap",
+            bare.bridge._CliAttemptOutput(
+                returncode=1, stdout=usage_jsonl, stderr="boom", response=None, bwrap_kernel_isolated=False
+            ),
+        ),
+    ):
+        jc = bare.BareCallJournal(tmp_path / f"iso_{tag}", "s0")
+        cli = bare.IsolatedBareGPTClient(
+            arm="Bare_GPT_Direct",
+            model="gpt-6.2-sol",
+            reasoning_effort="high",
+            mode="live",
+            run_id=f"iso_{tag}",
+            journal=jc,
+            forbidden_strings=bare.lineage_forbidden_strings(spec0),
+            max_retries=2,
+        )
+        monkeypatch.setattr(cli, "_invoke_codex_sandbox", lambda o=bad_out, **_: o)
+        with pytest.raises(bare.InfraExecutionPausedError, match="strict bwrap kernel isolation"):
+            cli.invoke_bare_call(call_tag=tag, step_index=10, domain_tag="all_explore", public_context=pub_ctx)
+        assert cli.call_receipts[0].status == "isolation_error"
+        assert cli.call_receipts[0].attempt_count == 1
