@@ -573,13 +573,17 @@ def test_external_partial_resume_at_cap_and_query_caps(tmp_path):
     assert replay["non_llm_work"]["actual_prompt_tokens_sent"] == replay["call_ledger"]["prompt_tokens"]
 
 
-def test_replacement_must_preserve_undeclared_sibling_arity_and_fit():
+@pytest.mark.parametrize("indirect", [False, True])
+def test_replacement_must_preserve_undeclared_sibling_arity_and_fit(indirect):
     xs = np.arange(4, dtype=float)
     prefix = {d: [_make_obs(d, d, ("x0",), xs, xs)] for d in ("d_00", "d_01")}
     state = u4b.U4MemoryArchiveState()
     state.register_shared_model("line", expression="v0 + v1", input_vars=["v0", "v1"])
-    for d in prefix:
-        state.set_domain_model(d, feature_names=["x0"], family_id="line", expression="line(x0, 0)")
+    state.set_domain_model("d_00", feature_names=["x0"], family_id="line", expression="line(x0, 0)")
+    if indirect:
+        state.register_shared_model("wrapper", expression="line(v0, 0)", input_vars=["v0"])
+    state.set_domain_model("d_01", feature_names=["x0"], family_id="wrapper" if indirect else "line",
+                           expression="wrapper(x0)" if indirect else "line(x0, 0)")
     prefix["d_01"] = [replace(prefix["d_01"][0], tolerance=1e-11)]
     before = state.state_digest()
     for inputs, expression, wrapper in ((["v0"], "p * v0", "line(x0)"),
@@ -599,16 +603,20 @@ def test_replacement_must_preserve_undeclared_sibling_arity_and_fit():
     assert state.calibrate_on_observation(prefix["d_01"][0])["mode"] == "invalid_incumbent"
 
 
-def test_archive_slope_eighteen_and_nested_fit_accounting(monkeypatch):
+@pytest.mark.parametrize("slope", [18., 30.])
+def test_hegel_and_archive_local_affine_slope_parity(slope):
     import run_u4_empowered_dialectical_benchmark as runner
     x = np.array([[0., 0.], [1., .5], [2., -.5], [3., 1.]])
-    obs = _make_obs("steep", "d_00", ("x0", "x1"), x, 18*x[:, 0])
+    obs = _make_obs("steep", "d_00", ("x0", "x1"), x, slope*x[:, 0])
     state = u4b.U4MemoryArchiveState()
     fit = state.calibrate_on_observation(obs, max_nfev=80)
     hegel = runner._calibrate_theory_slice_readonly(GlobalTheoryState(), obs, allow_concepts=False)
     pred = hegel.predict_rows_detailed(obs.domain, obs.feature_names, obs.x_rows).values
-    assert fit["rmse"] < 1e-8
-    np.testing.assert_allclose(pred, state.predict_domain(obs.domain, obs.feature_names, x), atol=1e-8)
+    assert fit["rmse"] < 1e-12
+    assert np.sqrt(np.mean((np.array(pred) - obs.y_values)**2)) < 1e-12
+
+
+def test_nested_archive_fit_accounting(monkeypatch):
     n = 0
     original = u4b.fit_symbolic_regularized
     def counted(*args, **kwargs):
@@ -637,3 +645,23 @@ def test_partial_usage_preserves_observed_charge_on_disk(tmp_path, monkeypatch, 
     receipt = json.loads(next((tmp_path / "checkpoints/calls").glob("*/c*.json")).read_text())["receipt"]
     assert receipt["status"] == "unknown_usage" and receipt["usage_known"] is False
     assert (receipt["prompt_tokens"], receipt["cached_tokens"], receipt["completion_tokens"], receipt["scope1_v2_cost_units"]) == (100, 10, 20, 171)
+
+@pytest.mark.parametrize("arm", ["Strong_Online_MemoryArchive", "Online_PrefixFullHistory"])
+def test_at_cap_ambiguous_incumbent_does_not_close_episode(tmp_path, arm):
+    spec = u4w.build_u4_lineage("pilot", 0, scale="small")
+    original, = spec.episodes[0].observations
+    x = np.arange(4.)
+    obs = replace(original, x_rows=tuple(zip(x, np.zeros_like(x))), y_values=tuple(x))
+    repeat = replace(obs, evidence_id="u4_repeat", step_index=1)
+    eps = tuple(replace(ep, observations=(o,)) for ep, o in zip(spec.episodes, (obs, repeat)))
+    spec = replace(spec, episodes=eps, nested_calibration_tasks=())
+    def propose(*args):
+        update = dict(domain=obs.domain, family_id=None, expression=obs.feature_names[0], scope_mode="replace",
+                      local_param_names=[], param_bounds=[], scope_guards=[])
+        return {"response": dict(scientific_rationale="linear", shared_model_updates=[], domain_updates=[update]),
+                "usage": dict(prompt_tokens=10, cached_tokens=0, completion_tokens=2)}
+    row = u4b.run_u4_external_stream(spec, arm, protocol={"max_active_queries_per_lineage": 0}, max_calls_per_lineage=1,
+                                     out_dir=tmp_path, mock_response_fn=propose)
+    first, last = row["episode_timeline"]
+    assert first["llm_calls_in_episode"] == 1 and last["llm_calls_in_episode"] == 0
+    assert last["step_valid"] and last["zero_call_gate_passed"] is False and last["zero_call_closed"] is False

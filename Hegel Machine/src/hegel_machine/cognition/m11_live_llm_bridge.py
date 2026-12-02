@@ -72,6 +72,7 @@ from .m11_contracts import (
 )
 from .m11_os_isolation import BwrapCodexIsolationWrapper, _router_script
 from .m11_revision_blanket import ConflictDiagnosis
+from .m11_theory_state import GlobalTheoryState
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -520,6 +521,65 @@ def _build_patch_output_json_schema_base(
     }
 
 
+def _prefix_filtered_theory(theory: GlobalTheoryState, step_index: int) -> GlobalTheoryState:
+    """Project the restored theory onto the public step without modifying the live graph."""
+    prefix = copy(theory)
+    prefix.obligations = {
+        eid: obl for eid, obl in theory.obligations.items() if obl.observation.step_index <= step_index
+    }
+    future_ids = {
+        nid for nid, node in theory.nodes.items() if int(node.metadata.get("created_step", 0) or 0) > step_index
+    }
+    if not future_ids:
+        return prefix
+
+    prefix.nodes = {}
+    for nid, node in theory.nodes.items():
+        if nid in future_ids:
+            continue
+        visible = copy(node)
+        visible.wormhole_peer_ids = [peer for peer in node.wormhole_peer_ids if peer not in future_ids]
+        visible.child_node_ids = [child for child in node.child_node_ids if child not in future_ids]
+        visible.parent_node_ids = [parent for parent in node.parent_node_ids if parent not in future_ids]
+        if node.limiting_case_of in future_ids:
+            visible.limiting_case_of = None
+        deps = node.metadata.get("dependency_node_ids")
+        if deps and future_ids.intersection(deps):
+            visible.metadata = {**node.metadata, "dependency_node_ids": [d for d in deps if d not in future_ids]}
+        prefix.nodes[nid] = visible
+
+    prefix.wormholes = {
+        wid: wh for wid, wh in theory.wormholes.items()
+        if wh.source_node_id not in future_ids and wh.target_node_id not in future_ids
+    }
+    forest = prefix.forest = copy(theory.forest)
+    hidden = future_ids | {f"mid_port:{nid}" for nid in future_ids}
+    forest.horizontal_wormhole_edges = {}
+    kept_ports, removed_ports = set(), set()
+    for wid, edge in theory.forest.horizontal_wormhole_edges.items():
+        endpoints = (edge["node_a_id"], edge["node_b_id"])
+        if hidden.isdisjoint(endpoints):
+            forest.horizontal_wormhole_edges[wid] = edge
+            kept_ports.update(endpoints)
+        else:
+            removed_ports.update(endpoints)
+    # Linking a non-mid visible node to its first peer also creates a synthetic port on the visible side.
+    hidden.update(port for port in removed_ports - kept_ports if port.startswith("mid_port:"))
+    forest.nodes = {nid: node for nid, node in forest.nodes.items() if nid not in hidden}
+    forest.local_implication_edges = [
+        e for e in forest.local_implication_edges if e["stronger_node_id"] not in hidden and e["weaker_node_id"] not in hidden
+    ]
+    forest.coarse_graining_edges = [
+        e for e in forest.coarse_graining_edges if e["fine_node_id"] not in hidden and e["coarse_node_id"] not in hidden
+    ]
+    return prefix
+
+
+def prefix_filtered_theory_sha256(theory: GlobalTheoryState, step_index: int) -> str:
+    """Return the patch base published by the U4 bridge at this step."""
+    return _prefix_filtered_theory(theory, step_index).theory_sha256()
+
+
 def build_public_proposer_context(
     *,
     public_state: Any,
@@ -547,26 +607,7 @@ def build_public_proposer_context(
         raise ValueError(f"Zero-leakage violation: obs.noise_std_hint is not None ({obs.evidence_id})")
 
     if u4_empowered_context:
-        public_state = copy(public_state)
-        public_state.obligations = {
-            eid: obl for eid, obl in public_state.obligations.items()
-            if obl.observation.step_index <= obs.step_index
-        }
-        future_ids = {nid for nid, nd in public_state.nodes.items()
-                      if int(nd.metadata.get("created_step", 0) or 0) > obs.step_index}
-        if future_ids:
-            public_state.nodes = {nid: nd for nid, nd in public_state.nodes.items() if nid not in future_ids}
-            public_state.wormholes = {wid: wh for wid, wh in public_state.wormholes.items()
-                                      if wh.source_node_id not in future_ids and wh.target_node_id not in future_ids}
-            forest = public_state.forest = copy(public_state.forest)
-            hidden = future_ids | {f"mid_port:{nid}" for nid in future_ids}
-            forest.nodes = {nid: nd for nid, nd in forest.nodes.items() if nid not in hidden}
-            forest.local_implication_edges = [e for e in forest.local_implication_edges
-                                              if e["stronger_node_id"] not in hidden and e["weaker_node_id"] not in hidden]
-            forest.coarse_graining_edges = [e for e in forest.coarse_graining_edges
-                                            if e["fine_node_id"] not in hidden and e["coarse_node_id"] not in hidden]
-            forest.horizontal_wormhole_edges = {k: e for k, e in forest.horizontal_wormhole_edges.items()
-                                                if e["node_a_id"] not in hidden and e["node_b_id"] not in hidden}
+        public_state = _prefix_filtered_theory(public_state, obs.step_index)
 
     base_sha = public_state.theory_sha256()
     history = sorted((public_state.obligations or {}).values(),
@@ -1801,13 +1842,15 @@ class IsolatedGPTTheoryProposer:
         diagnosis: ConflictDiagnosis,
         blanket: RevisionBlanketResult | None = None,
     ) -> dict[str, Any]:
+        engine_override = getattr(public_state, "_u4_direct_full_theory_allowed", None)
+        effective_direct = bool(self.u4_direct_full_theory_allowed) and (engine_override is None or bool(engine_override))
         public_context = build_public_proposer_context(
             public_state=public_state, obs=obs, diagnosis=diagnosis, blanket=blanket,
             allowed_operations=self.allowed_operations, max_patches=self.max_patches,
             allow_concept_invention=self.allow_concept_invention,
             dialectical_context=self.dialectical_context, generation_context=self.generation_context,
             u4_empowered_context=self.u4_empowered_context,
-            u4_direct_full_theory_allowed=getattr(public_state, "_u4_direct_full_theory_allowed", self.u4_direct_full_theory_allowed),
+            u4_direct_full_theory_allowed=effective_direct,
         )
         output_schema = build_patch_output_json_schema(
             self.allowed_operations, allow_concept_invention=self.allow_concept_invention,

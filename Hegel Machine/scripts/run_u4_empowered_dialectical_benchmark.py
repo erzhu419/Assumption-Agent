@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 import numpy as np
-
 for _p in (Path(__file__).resolve().parents[1] / "src", Path(__file__).resolve().parents[1] / "scripts"):
     if str(_p) not in sys.path: sys.path.insert(0, str(_p))
 from hegel_machine.cognition import experiment_runtime, cost_policy  # noqa: E402
@@ -31,7 +30,6 @@ from run_u1_unified_kernel_validation import exact_sign_test_two_sided, exact_wi
 from u4_benchmark_worlds import evaluate_u4_gates, verify_u4_timeline_causality, U4_CANARY_FORBIDDEN_STRINGS, U4_NESTED_CAL_SIZES, U4LineageSpec, assert_u4_zero_leakage, build_u4_confirmation_suite, build_u4_dev_suite, build_u4_pilot_suite, build_u4_scale_ladder_suite, estimate_serialized_prefix_tokens  # noqa: E402
 from run_u3_recursive_coevolution import parse_lineage_indices, source_code_digest, _verify_sealed_sha256_manifest, U3ProtocolError
 import u4_external_baselines as external
-
 IsolatedGPTPatchProposer = IsolatedGPTTheoryProposer
 U4_HEGEL_ARMS: tuple[str, ...] = ("00_U4_LocalFixed", "10_U4_StructureFixed", "01_U4_LocalPolicy", "11_U4_FullHegel")
 U4_HEGEL_ARM_FLAGS: dict[str, dict[str, bool]] = {
@@ -46,7 +44,6 @@ ALLOWED_CODEX_ACCOUNTS = frozenset({*DEFAULT_CODEX_ACCOUNTS, *RETIRED_CODEX_ACCO
 DEFAULT_TIMEOUT_SECONDS, DEFAULT_MAX_CALLS_PER_LINEAGE = 1200.0, 24
 U4_BUDGET_DEFAULTS: dict[str, Any] = {"max_calls_per_lineage": DEFAULT_MAX_CALLS_PER_LINEAGE, "max_retries": 1, "max_patches": 4,
                                       "max_active_queries_per_step": 1, "max_active_queries_per_generation": 2, "max_active_queries_per_lineage": 6, "active_query_points_per_call": 4}
-
 class U4ProtocolError(RuntimeError, ValueError):
     """Raised on Stage U4 scientific, isolation, conservation, or account-safety contract violations."""
 def _json_sha256(payload: Any) -> str: return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")).hexdigest()
@@ -73,9 +70,7 @@ def build_u4_suite_specs(suite: str, *, lineage_indices: str | Sequence[int] | N
     all_specs, idxs = builders[suite](), parse_lineage_indices(lineage_indices)
     if idxs is not None and any(i >= len(all_specs) for i in idxs): raise ValueError(f"Lineage index out of bounds for suite {suite!r} (len={len(all_specs)})")
     return all_specs if idxs is None else [all_specs[i] for i in idxs]
-
 score_u4_predictions_fallback = external.score_u4_predictions_on_probe
-
 def _predict_theory(theory: GlobalTheoryState, probe: EvaluationProbe) -> dict[str, Any]:
     pred = theory.predict_rows_detailed(probe.domain, probe.feature_names, probe.x_rows, is_interventional=probe.is_interventional, intervened_var=probe.intervened_var, allow_extrapolation=True)
     st = str(pred.execution_status)
@@ -92,7 +87,6 @@ def _evaluate_probes_readonly(theory, policy, probes, *, verify_digest=True):
     if verify_digest and theory.full_checkpoint_digest(policy) != pre: raise U4ProtocolError("Read-only probe evaluation mutated training state digest!")
     return {"utility": external.probe_utility(records), "per_probe": {p["probe_id"]: p for p in records}, "producing_state_digest": digest,
             "abstentions": sum(p["classification"] == "scientific_abstention" for p in records), "errors": sum(p["classification"] == "engine_contract_error" for p in records)}
-
 def build_u4_calibrated_initial_policy() -> LearnedRevisionPolicy:
     base = LearnedRevisionPolicy()
     n, zero = len(base.feature_names), {fam: [0.0] * (len(base.feature_names) + 1) for fam in base.operator_families}
@@ -104,7 +98,6 @@ def build_u4_calibrated_initial_policy() -> LearnedRevisionPolicy:
         if fam in lifted.operator_families:
             lifted.empirical_pass_prior[fam], lifted.empirical_utility_over_cost_prior[fam] = p_val, roi_val
     return lifted
-
 def make_u4_hegel_engine(arm: str, policy: LearnedRevisionPolicy, *, oracle: Any = None, external_proposer: Any = None, transport: str = "mock",
                          budget: Mapping[str, Any] | None = None, active_query_ledger_baseline_ids: tuple[str, ...] | frozenset[str] = ()) -> PolicyGuidedRevisionEngine:
     if arm not in U4_HEGEL_ARMS: raise ValueError(f"Unknown Hegel U4 arm {arm!r}")
@@ -119,7 +112,6 @@ def make_u4_hegel_engine(arm: str, policy: LearnedRevisionPolicy, *, oracle: Any
         concept_proposal_mode="deterministic_grammar" if transport == "zero_token" else "open_dialectical",
         concept_evolution_enabled=struct_on, concept_instantiation_enabled=struct_on, concept_refutation_cascade_enabled=True, retrospective_relifting_enabled=struct_on,
         u4_empowered_mode=True, u4_zero_call_closure_enabled=True, u4_direct_full_theory_enabled=True, u4_partial_pooling_enabled=True), mode="learned", learned_policy=policy)
-
 def _patch_item(*, op: str, dom: str, tgt: list[str], expr: str | None, lin: list[str], nlin: list[str], bnds: list[tuple[str, float, float]],
                 claim: str, allow_c: bool, guard: list[dict[str, Any]] | None = None, cspec: dict[str, Any] | None = None, gid: str | None = None) -> dict[str, Any]:
     d: dict[str, Any] = {"operation": op, "target_node_ids": tgt, "domain": dom, "proposed_expression": expr, "linear_parameters": lin, "nonlinear_parameters": nlin,
@@ -127,7 +119,6 @@ def _patch_item(*, op: str, dom: str, tgt: list[str], expr: str | None, lin: lis
                          "requested_dependencies": [], "feature_role_map": [], "claim": claim, "falsifiable_predictions": [{"regime": "public_in_scope", "expected_behavior": claim}], "compound_group_id": gid}
     if allow_c: d["concept_spec"] = cspec
     return d
-
 def make_u4_mock_response_fn(*, allow_concept_invention: bool) -> Callable[[Path, dict[str, Any]], dict[str, Any]]:
     def _mock(sandbox_dir: Path, _host_ctx: dict[str, Any]) -> dict[str, Any]:
         pub = json.loads((sandbox_dir / "public_context.json").read_text(encoding="utf-8"))
@@ -224,7 +215,6 @@ def make_u4_mock_response_fn(*, allow_concept_invention: bool) -> Callable[[Path
             raise AssertionError(f"Mock U4 patch portfolio failed output schema on {dom}")
         return {"patches": structured["patches"], "usage": {"prompt_tokens": 900 + 25 * len(pub.get("historical_prefix_summary", [])), "cached_tokens": 200 if pub.get("historical_prefix_summary") else 0, "completion_tokens": 180}}
     return _mock
-
 class U4JournaledProposer(IsolatedGPTTheoryProposer):
     def __init__(self, *, stream_key: str, allow_concept_invention: bool, transport: str, model: str = "gpt-6.2-astra", reasoning_effort: str = "high",
                  timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS, max_calls_per_lineage: int = DEFAULT_MAX_CALLS_PER_LINEAGE, max_retries: int = 1, max_patches: int = 4,
@@ -269,18 +259,14 @@ class U4JournaledProposer(IsolatedGPTTheoryProposer):
         if self.calls_dir is not None:
             for rec in self.call_receipts[start_idx:]:
                 d = rec.to_dict() if isinstance(rec, ProposerCallReceipt) else dict(rec)
-                seq = d["call_seq"]
-                if not (path := self.calls_dir / f"c{seq:04d}.json").exists():
+                if not (path := self.calls_dir / f"c{d['call_seq']:04d}.json").exists():
                     write_json_checkpoint(path, d, base=path, allow_nan=False)
     def __call__(self, public_state: Any, obs: WorldObservation, diagnosis: Any, blanket: Any = None) -> list[Any]:
-        if any((not r.usage_known) or r.usage_unknown_attempt_count > 0 for r in self.call_receipts):
+        if self.orphan_intent or any((not r.usage_known) or r.usage_unknown_attempt_count > 0 for r in self.call_receipts):
             self.budget_exhaustion = "unknown_usage_unbounded"
             return []
         completed, bundle = self.find_completed_call(public_state, obs, diagnosis, blanket)
         if completed and completed.request_sha256 != bundle["req_sha"]: completed = None
-        if self.orphan_intent:
-            self.budget_exhaustion = "unknown_usage_unbounded"
-            return []
         if any(_isolation_failed(r.to_dict(), self.mode) for r in self.call_receipts): return []
         left = _attempts_left(self.call_receipts, self.max_calls_per_lineage, self.retry_limit)
         self.max_retries = min(self.retry_limit, max(0, left - 1))
@@ -295,7 +281,6 @@ class U4JournaledProposer(IsolatedGPTTheoryProposer):
         if any((not r.usage_known) or r.usage_unknown_attempt_count > 0 for r in self.call_receipts):
             self.budget_exhaustion = "unknown_usage_unbounded"
         return out
-
 def _receipt_count(th, kind): return th.verification_receipts.counts().get(kind, 0)
 def _format_ledger(raw_calls: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     agg = cost_policy.aggregate_call_usages([dict(c) for c in raw_calls], deduplicate_uuid=True)
@@ -305,8 +290,8 @@ def _upsert_mech_node(th: GlobalTheoryState, nid: str, dom: str, expr: str, lin_
     meta: dict[str, Any] = {"symbolic_mechanism": SymbolicMechanism(expression=expr, linear_parameters=tuple(lin_p), nonlinear_parameters=tuple(nlin_p), parameter_constraints={k: v for k, v in (constraints or {}).items() if k in params}, parameter_values={k: float(v) for k, v in params.items()}).to_dict()}
     if bcv: meta["bound_concept_versions"] = dict(bcv)
     th.upsert_node(TheoryNode(node_id=nid, domain=dom, layer_role="mid_mechanism", claim=expr, metadata=meta))
-
-def _calibrate_theory_slice_readonly(theory: GlobalTheoryState, cal_obs: WorldObservation, *, allow_concepts: bool) -> GlobalTheoryState:
+def _calibrate_theory_slice_readonly(theory: GlobalTheoryState, cal_obs: WorldObservation, *, allow_concepts: bool, fit_fn=None) -> GlobalTheoryState:
+    fit_fn = fit_fn or fit_symbolic_regularized
     th_c = _light_structural_clone(theory)
     fnames, x_mat, y_vec = cal_obs.feature_names, np.asarray(cal_obs.x_rows, dtype=float), np.asarray(cal_obs.y_values, dtype=float)
     n_rows, tol, sigma = len(cal_obs.x_rows), max(float(cal_obs.tolerance), 1e-6), max(compute_observation_noise_scale(cal_obs), 1e-6)
@@ -319,14 +304,14 @@ def _calibrate_theory_slice_readonly(theory: GlobalTheoryState, cal_obs: WorldOb
             for ord_f in orders:
                 args_s = ", ".join(f"loc_s * maximum({f}, 0.0)" if idx == 0 else f for idx, f in enumerate(ord_f))
                 expr, c_p, loc_p = f"loc_a * {cid}({args_s}) + loc_c", tuple(c_obj.parameter_names), ("loc_s", "loc_a", "loc_c")
-                bnds = {**c_obj.parameter_constraints, "loc_s": (0.35, 2.5), "loc_a": (-20.0, 20.0), "loc_c": (-10.0, 10.0)}
+                bnds = {**c_obj.parameter_constraints, "loc_s": (0.35, 2.5), "loc_a": external._DEFAULT_BOUNDS["loc_a"], "loc_c": (-10.0, 10.0)}
                 a0, c0 = 1.0, 0.0
                 try:
                     env0 = {f: x_mat[:, idx] for idx, f in enumerate(fnames)}
                     g0 = np.asarray(np.broadcast_to(evaluate_basis_term(f"{cid}({args_s})", {**env0, **c_obj.parameter_values, "loc_s": 1.0}, strict=True, concept_registry=c_idx), y_vec.shape), dtype=float)
                     if np.all(np.isfinite(g0)) and float(np.std(g0)) > 1e-8:
                         sol0 = np.linalg.lstsq(np.column_stack([g0, np.ones_like(g0)]), y_vec, rcond=None)[0]
-                        a0, c0 = float(np.clip(sol0[0], -18.0, 18.0)), float(np.clip(sol0[1], -8.0, 8.0))
+                        a0, c0 = float(np.clip(sol0[0], *bnds["loc_a"])), float(np.clip(sol0[1], -8.0, 8.0))
                 except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError, np.linalg.LinAlgError):
                     pass
                 init = {**c_obj.parameter_values, "loc_s": 1.0, "loc_a": a0, "loc_c": c0}
@@ -335,7 +320,7 @@ def _calibrate_theory_slice_readonly(theory: GlobalTheoryState, cal_obs: WorldOb
                 if c_p and n_rows >= 4:
                     modes.append((None, {**c_obj.parameter_values, "loc_s": 1.0}, {**{p: 0.45 for p in c_p}, "loc_s": 0.35}))
                 for frz, p_mean, p_prec in modes:
-                    fit = fit_symbolic_regularized(expr, fnames, x_mat, y_vec, (*c_p, *loc_p), param_bounds=bnds, param_init=init, prior_mean=p_mean, prior_precision_sqrt=p_prec,
+                    fit = fit_fn(expr, fnames, x_mat, y_vec, (*c_p, *loc_p), param_bounds=bnds, param_init=init, prior_mean=p_mean, prior_precision_sqrt=p_prec,
                                                    prior_param_names=tuple(p_mean or ()), frozen_params=frz, noise_sigma=sigma, concept_registry=c_idx, max_nfev=80, compute_support_summary=False)
                     if fit.get("ok"):
                         sub, ver = _light_structural_clone(th_c), int(c_obj.version)
@@ -351,7 +336,7 @@ def _calibrate_theory_slice_readonly(theory: GlobalTheoryState, cal_obs: WorldOb
             continue
         sm = SymbolicMechanism.from_dict(sm_raw)
         if all_p := tuple(dict.fromkeys([*sm.linear_parameters, *sm.nonlinear_parameters])):
-            fit_d = fit_symbolic_regularized(sm.expression, fnames, x_mat, y_vec, all_p, param_bounds={p: sm.parameter_constraints.get(p, (-25.0, 25.0)) for p in all_p}, param_init=sm.parameter_values,
+            fit_d = fit_fn(sm.expression, fnames, x_mat, y_vec, all_p, param_bounds={p: sm.parameter_constraints.get(p, (-25.0, 25.0)) for p in all_p}, param_init=sm.parameter_values,
                                              prior_mean=sm.parameter_values, prior_precision_sqrt={p: 0.35 for p in all_p}, prior_param_names=all_p, noise_sigma=sigma, max_nfev=80, compute_support_summary=False)
             if fit_d.get("ok"):
                 sub = _light_structural_clone(th_c)
@@ -363,9 +348,9 @@ def _calibrate_theory_slice_readonly(theory: GlobalTheoryState, cal_obs: WorldOb
         if n_rows >= 6:
             templates += [(f"loc_a * sin(loc_w * maximum({d_f}, 0.0)) * exp(-0.22 * maximum({d_f}, 0.0)) + loc_b * {z_f} + loc_c", ("loc_a", "loc_w", "loc_b", "loc_c"), {"loc_a": 2.0, "loc_w": 2.0, "loc_b": 0.5, "loc_c": 0.0}, {"loc_w": 2.0}, {"loc_w": 0.25}),
                           (f"loc_a * maximum({d_f}, 0.0) * exp(-loc_k * maximum({d_f}, 0.0)) + loc_b * {z_f} + loc_c", ("loc_a", "loc_k", "loc_b", "loc_c"), {"loc_a": 3.5, "loc_k": 0.9, "loc_b": -0.5, "loc_c": 0.0}, {"loc_k": 0.9}, {"loc_k": 0.25})]
-        fb_bnds = {"loc_a": (-20.0, 20.0), "loc_b": (-10.0, 10.0), "loc_c": (-10.0, 10.0), "loc_w": (0.4, 5.0), "loc_k": (0.05, 4.0)}
+        fb_bnds = {**external._DEFAULT_BOUNDS, "loc_c": (-10.0, 10.0)}
         for t_expr, t_p, t_init, pm, ps in templates:
-            fit_l = fit_symbolic_regularized(t_expr, fnames, x_mat, y_vec, t_p, param_bounds={p: fb_bnds[p] for p in t_p}, param_init=t_init,
+            fit_l = fit_fn(t_expr, fnames, x_mat, y_vec, t_p, param_bounds={p: fb_bnds[p] for p in t_p}, param_init=t_init,
                                              prior_mean=pm, prior_precision_sqrt=ps, prior_param_names=tuple(pm or ()), noise_sigma=sigma, max_nfev=80, compute_support_summary=False)
             if fit_l.get("ok"):
                 sub, lin_p = _light_structural_clone(th_c), tuple(p for p in t_p if p in {"loc_a", "loc_b", "loc_c"})
@@ -373,26 +358,23 @@ def _calibrate_theory_slice_readonly(theory: GlobalTheoryState, cal_obs: WorldOb
                 cands.append((score_fn(float(fit_l["rmse"]), int(fit_l["effective_dof"])), float(fit_l["rmse"]), sub))
     return min(cands, key=lambda item: (item[0], item[1]))[2] if cands else th_c
 def evaluate_nested_calibration_on_theory(theory: GlobalTheoryState, policy: LearnedRevisionPolicy, spec: U4LineageSpec, arm: str = "11_U4_FullHegel") -> dict[str, Any]:
-    pre_dig, roles = str(theory.full_checkpoint_digest(policy)), spec.private_truth.nested_task_roles
-    by_n_vals, good_vals, bad_vals = ({n: [] for n in U4_NESTED_CAL_SIZES} for _ in range(3))
-    errors = abstentions = 0
-    per_task, allow_c = {}, bool(U4_HEGEL_ARM_FLAGS.get(arm, {"structure_growth": True})["structure_growth"])
-    for task in spec.nested_calibration_tasks:
-        per_task[task.task_id], t_role = {}, roles.get(task.task_id, "")
-        for n_cal in U4_NESTED_CAL_SIZES:
-            th_cal = _calibrate_theory_slice_readonly(theory, task.calibration_by_n[n_cal], allow_concepts=allow_c)
-            scored = _evaluate_probes_readonly(th_cal, policy, task.probes, verify_digest=False)
-            errors, abstentions = errors + scored["errors"], abstentions + scored["abstentions"]
-            u_val = float(scored["utility"] or 0.0)
-            per_task[task.task_id][str(n_cal)] = u_val
-            by_n_vals[n_cal].append(u_val)
-            (good_vals[n_cal] if t_role == "good_prior" else bad_vals[n_cal]).append(u_val)
-    if str(theory.full_checkpoint_digest(policy)) != pre_dig:
-        raise U4ProtocolError("Nested calibration mutated terminal state digest!")
-    by_n_cal = {str(n): round(float(np.mean(by_n_vals[n])), 6) if by_n_vals[n] else 0.0 for n in U4_NESTED_CAL_SIZES}
-    return {"engine_error_count": errors, "scientific_abstention_count": abstentions, "by_n_cal": by_n_cal, "utilities_by_n": dict(by_n_cal), "per_task": per_task, "state_digest_unchanged": True,
-            "good_prior_by_n_cal": {str(n): round(float(np.mean(good_vals[n])), 6) if good_vals[n] else None for n in U4_NESTED_CAL_SIZES},
-            "bad_prior_by_n_cal": {str(n): round(float(np.mean(bad_vals[n])), 6) if bad_vals[n] else None for n in U4_NESTED_CAL_SIZES}}
+    pre_dig, started = theory.full_checkpoint_digest(policy), time.process_time()
+    work = {"fits": 0, "verifications": 0, "fit_cpu_ms": 0.0}
+    def counted_fit(*args, **kwargs):
+        work["fits"] += 1
+        result = fit_symbolic_regularized(*args, **kwargs)
+        work["fit_cpu_ms"] += result.get("fit_cpu_ms", 0.0)
+        return result
+    def score(task, n):
+        allow = U4_HEGEL_ARM_FLAGS.get(arm, {"structure_growth": True})["structure_growth"]
+        trial = _calibrate_theory_slice_readonly(theory, task.calibration_by_n[n], allow_concepts=allow, fit_fn=counted_fit)
+        result = _evaluate_probes_readonly(trial, policy, task.probes, verify_digest=False)
+        work["verifications"] += len(task.probes)
+        return dict(result, engine_error_count=result["errors"], scientific_abstention_count=result["abstentions"])
+    curve = external.nested_calibration_curve(spec, score)
+    if theory.full_checkpoint_digest(policy) != pre_dig: raise U4ProtocolError("Nested calibration mutated terminal state digest!")
+    work["cpu_ms"] = (time.process_time() - started) * 1000
+    return dict(curve, non_llm_work=work)
 def _build_state_snapshot(theory: GlobalTheoryState, policy: LearnedRevisionPolicy) -> dict[str, Any]:
     active_nodes = [{"node_id": nd.node_id, "domain": nd.domain, "layer_role": nd.layer_role, "version": int(nd.version),
                      "epistemic_tier": str((nd.metadata or {}).get("epistemic_tier", "local_verified")), "scope_guard": list(nd.scope_guard)}
@@ -541,7 +523,8 @@ def run_u4_hegel_stream(spec: U4LineageSpec, arm: str, *, protocol: Mapping[str,
     q_succ = sum(1 for q in q_attempts if q.get("status") == "succeeded")
     zc_rate = round(sum(1 for e in episode_timeline if e["zero_call_closed"]) / len(episode_timeline), 6) if episode_timeline else 0.0
     tok_est = estimate_serialized_prefix_tokens(observed)
-    non_llm_work = {"fits": int(sum(int(e["fits_in_episode"]) for e in episode_timeline)), "verifications": int(sum(int(e["verifications_in_episode"]) for e in episode_timeline)),
+    nested_work = nested_curve.get("non_llm_work", {})
+    non_llm_work = {**nested_work, **{k: nested_work.get(k, 0) + sum(e[f"{k}_in_episode"] for e in episode_timeline) for k in ("fits", "verifications")},
                     "cpu_ms": round((time.process_time() - t0_cpu) * 1000, 3), "actual_prompt_tokens_sent": sum(r["prompt_tokens"] for r in raw_receipts), "serialized_prefix_tokens": int(tok_est["approx_bpe_tokens"]), "serialized_prefix_token_details": tok_est,
                     "v_blanket_over_v_full": round(float(np.mean(blanket_ratios)), 6) if blanket_ratios else None, "active_query_attempts": len(q_attempts),
                     "active_query_succeeded": q_succ, "active_query_failed": len(q_attempts) - q_succ,
@@ -636,9 +619,10 @@ def _usage_vector(r):
     return tuple(r.get(k) for k in ("call_uuid", "prompt_tokens", "cached_tokens", "completion_tokens", "scope1_v2_cost_units", "usage_known"))
 def _isolation_failed(receipt, mode):
     live = mode == "live" or receipt.get("mode") == "live"
-    return any(r.get("status") in {"isolation_failure", "isolation_error"} or
+    failed = {"isolation_failure", "isolation_error"}
+    return receipt.get("status") in failed or any(r.get("status") in failed or
                ((live or r.get("mode") == "live") and r.get("bwrap_kernel_isolated") is not True)
-               for r in (receipt, *receipt.get("attempt_receipts", ())))
+               for r in (receipt.get("attempt_receipts") or (receipt,)))
 def _attempts_left(receipts, calls, retries):
     return calls * (1 + retries) - sum(max(r.attempt_count, len(r.attempt_receipts)) for r in receipts)
 def _disk_pause(out_dir, spec, arm, account, mode, calls, retries, *, hold=False):
@@ -651,11 +635,16 @@ def _disk_pause(out_dir, spec, arm, account, mode, calls, retries, *, hold=False
     raw = list(map(read_json_checkpoint, (Path(out_dir) / "raw_events" / key).glob("*.json")))
     intents = (directory / "intents", root / "intents" / key)
     unknown = sum(max(int(r.get("usage_unknown_attempt_count", 0)), int(not r.get("usage_known", True))) for r in receipts)
+    orphan_events = {}
     for event in [*raw, *(read_json_checkpoint(p) for folder in intents for p in folder.glob("*.json"))]:
         ids = {v for v in [event.get("attempt_uuid"), event.get("active_attempt_uuid"), *event.get("dispatched_attempt_uuids", ())] if v}
         uid = event.get("call_uuid")
         if uid not in attempts or not ids <= attempts[uid]: unknown = max(1, unknown)
-    if any(_isolation_failed(r, mode) for r in receipts + raw): status = "paused_isolation_failure"
+    for event in raw:
+        uid, aid = event.get("call_uuid"), event.get("attempt_uuid")
+        if event.get("status") != "in_flight" and aid not in attempts.get(uid, ()):
+            orphan_events[uid, aid] = event
+    if any(_isolation_failed(r, mode) for r in [*receipts, *orphan_events.values()]): status = "paused_isolation_failure"
     elif unknown: status = "paused_unknown_usage"
     elif len(receipts) > calls or sum(max(r.get("attempt_count", 0), len(r.get("attempt_receipts", ()))) for r in receipts) > calls * (1 + retries): status = "paused_attempt_budget"
     elif hold and receipts:
@@ -663,6 +652,17 @@ def _disk_pause(out_dir, spec, arm, account, mode, calls, retries, *, hold=False
         if saved.exists(): return read_json_checkpoint(saved)["result"]
         status = "paused"
     else: return None
+    by_call = {r["call_uuid"]: r for r in receipts}
+    for (uid, aid), event in orphan_events.items():
+        call = by_call.setdefault(uid, {"call_uuid": uid, "attempt_receipts": [], "attempt_count": 0})
+        usage = event.get("known_usage")
+        if usage is None:
+            p, c, o, *_ = IsolatedGPTTheoryProposer._parse_codex_usage_events(event.get("stdout"))
+            usage = IsolatedGPTTheoryProposer._usage_fields(p, c, o)
+        external.add_known_usage(call, [usage])
+        call.update(status="uncommitted", usage_known=False, usage_unknown_attempt_count=max(1, call.get("usage_unknown_attempt_count", 0)),
+                    attempt_count=call.get("attempt_count", 0) + 1, attempt_receipts=[*call.get("attempt_receipts", ()), {"attempt_uuid": aid, "known_usage": usage, "bwrap_kernel_isolated": event.get("bwrap_kernel_isolated")}])
+    receipts.extend(r for uid, r in by_call.items() if uid not in attempts)
     return {"lineage_id": spec.lineage_id, "arm": arm, "is_online": arm != "Offline_FullHistoryBatch", "assigned_account": account,
             "status": status, "unknown_usage_count": unknown, "call_ledger": _format_ledger(receipts), "raw_call_receipts": receipts,
             "episode_timeline": [], "non_llm_work": {}, "online_utility_mean": None, "online_utility_mean_exact": None, "terminal_utility": None}
@@ -796,7 +796,7 @@ def _run_locked(*, out_dir: Path, stage1_dir: Path | None = None, suite: str = "
         verify_u4_sha256sums(stage1_dir)
         prior = read_json_checkpoint(Path(stage1_dir) / "u4_summary.json")
         match = ("transport", "model", "reasoning_effort", "lineage_ids", "source_code_digest", "world_prefix_digest", "scoring_truth_digest", "budget", "use_bwrap_isolation")
-        if mode == "live" and (prior.get("n_lineages", 0) < 4 or len(set(prior["protocol"]["lineage_ids"])) < 4): raise U4ProtocolError("Live Stage 2 requires at least four screened Stage 1 lineages")
+        if mode == "live" and (prior["protocol"].get("suite") != "pilot" or prior.get("n_lineages", 0) < 4 or len(set(prior["protocol"]["lineage_ids"])) < 4): raise U4ProtocolError("Live Stage 2 requires at least four screened Stage 1 pilot lineages")
         if prior.get("status") != "completed" or prior["gates"]["contract_integrity_gate"]["passed"] is not True or prior["protocol"]["stage"] != "stage1_external" or prior["gates"]["stage1_investment_screening_gate"]["passed"] is not True or any(prior["protocol"].get(k) != manifest[k] for k in match):
             raise U4ProtocolError("Stage 1 gate or protocol mismatch")
         inherited = {r["lineage_id"]: r["online_utility_mean_exact"] for r in prior["streams"] if r["arm"] == "11_U4_FullHegel" and r["status"] == "completed"}
@@ -820,7 +820,7 @@ def _run_locked(*, out_dir: Path, stage1_dir: Path | None = None, suite: str = "
     by_id = {s.lineage_id: s for s in specs}
     for row in rows:
         if row["status"] == "completed" and (unsafe := _disk_pause(out_dir, by_id[row["lineage_id"]], row["arm"], row.get("assigned_account"), mode, max_calls_per_lineage, budget["max_retries"])):
-            row.update({k: unsafe[k] for k in ("status", "unknown_usage_count", "online_utility_mean", "online_utility_mean_exact", "terminal_utility")})
+            row.update({k: unsafe[k] for k in ("status", "unknown_usage_count", "online_utility_mean", "online_utility_mean_exact", "terminal_utility", "raw_call_receipts", "call_ledger")})
     all_receipts = [{**dict(c), "lineage_id": r["lineage_id"], "arm_label": r["arm"]} for r in rows for c in (r.get("raw_call_receipts") or ())]
     stream_ledgers = [_format_ledger(r.get("raw_call_receipts") or ()) for r in rows]
     total_ledger, by_arm_ledger = _format_ledger(all_receipts), {a: _format_ledger(c for c in all_receipts if c["arm_label"] == a) for a in arms}

@@ -379,12 +379,16 @@ def test_b_terminal_range_tracks_each_domains_reveal():
 
 def test_timeline_requires_distinct_steps_and_lowercase_sha256():
     base = dict(observation_time_step=0, revision_time_step=1, prediction_time_step=2, scoring_time_step=3,
-                state_version=0, producing_state_version=0, prediction_digest="f"*64)
+                state_version=0, producing_state_version=0, producing_state_digest="e"*64,
+                **u4w.episode_prediction_digests([{"probe_id": "p", "prediction_digest": "f"*64}]))
     check = lambda item: u4w.verify_u4_timeline_causality({"episode_timeline": [item]})
     assert not check(base)
     for key, value in (("revision_time_step", 0), ("prediction_time_step", 1), ("scoring_time_step", 2)):
         assert "non_causal_episode_timestamps" in check(base | {key: value})
-    for digest in ("?"*64, "F"*64, "a"*63):
+    for patch in ({"probe_prediction_digests": {}}, {"probe_prediction_digests": []}, {"producing_state_digest": "G"*64},
+                  u4w.episode_prediction_digests([{"probe_id": "p", "prediction_digest": "A"*64}])):
+        assert "missing_prediction_provenance" in check(base | patch)
+    for digest in ("?"*64, "F"*64, "a"*63, "a"*64):
         assert "missing_prediction_provenance" in check(base | {"prediction_digest": digest})
 
 
@@ -410,3 +414,15 @@ def test_drift_and_reemergence_certificates_reject_counterexamples():
     assert not invalid["passed"]
     assert any(reason.startswith("drift_unidentified") for reason in invalid["failures"])
     assert any(reason.startswith("reemergence_unidentified") for reason in invalid["failures"])
+
+def test_scheduled_reemergence_cannot_borrow_later_revisit_rows():
+    from dataclasses import replace
+    spec = u4w.build_u4_lineage("pilot", 0)
+    episodes = list(spec.episodes)
+    idx = spec.private_truth.episode_regimes.index("superseded_reemergence")
+    obs, = episodes[idx].observations
+    assert any(o.domain == obs.domain for ep in episodes[idx+1:] for o in ep.observations)
+    episodes[idx] = replace(episodes[idx], observations=(replace(obs, x_rows=obs.x_rows[:1], y_values=obs.y_values[:1]),))
+    report = u4w.verify_public_identifiability(replace(spec, episodes=tuple(episodes)))
+    assert not report["passed"] and not report["superseded_reemergence"][obs.domain]["identified"]
+    assert f"reemergence_unidentified:{obs.domain}" in report["failures"]

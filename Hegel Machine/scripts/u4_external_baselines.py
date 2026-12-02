@@ -22,7 +22,6 @@ from hegel_machine.cognition.m11_theory_state import (  # noqa: E402
 )
 import run_u3_bare_gpt_baseline as u3_bare  # noqa: E402
 from u4_benchmark_worlds import episode_prediction_digests, prediction_digest, U4_CANARY_FORBIDDEN_STRINGS, U4_NESTED_CAL_SIZES, U4ActiveQueryOracle, U4LineageSpec, assert_u4_zero_leakage, estimate_serialized_prefix_tokens  # noqa: E402
-
 U4_EXTERNAL_ARMS: tuple[str, ...] = ("Strong_Online_MemoryArchive", "Online_PrefixFullHistory", "Online_SelfRefine", "Offline_FullHistoryBatch")
 U4_ONLINE_EXTERNAL_ARMS: tuple[str, ...] = ("Strong_Online_MemoryArchive", "Online_PrefixFullHistory", "Online_SelfRefine")
 _CANONICAL_SLOTS: tuple[str, ...] = ("v0", "v1", "v2")
@@ -31,7 +30,6 @@ _DEFAULT_BOUNDS: dict[str, tuple[float | None, float | None]] = {
     "p2": (0.05, 8.0), "p3": (-200.0, 200.0), "p4": (-200.0, 200.0), "loc_s": (0.35, 2.50), "loc_a": (-200.0, 200.0), "loc_c": (-200.0, 200.0),
     "loc_d": (-200.0, 200.0), "loc_z0": (-0.60, 0.80), "loc_w": (0.4, 5.0), "loc_k": (0.05, 4.0), "loc_b": (-200.0, 200.0),
 }
-
 def score_u4_predictions_on_probe(preds: np.ndarray | Sequence[float] | None, probe: EvaluationProbe, *, status: str = "valid", error_message: str = "") -> dict[str, Any]:
     if status == "abstained":
         return {"passed": False, "rmse": None, "loss": 10.0, "normalized_loss": 10.0, "utility": 0.0, "classification": "scientific_abstention", "error_record": None}
@@ -51,26 +49,25 @@ class _VarSubst(ast.NodeTransformer):
         self.arg_map = arg_map
     def visit_Name(self, node: ast.Name) -> ast.AST:
         return deepcopy(self.arg_map[node.id]) if node.id in self.arg_map else node
-
-def _expand_shared_calls(expression: str, shared_models: Mapping[str, Mapping[str, Any]], _depth: int = 0) -> str:
+def _expand_shared_calls(expression: str, shared_models: Mapping[str, Mapping[str, Any]], _depth: int = 0, *, dependencies=None) -> str:
     if _depth > 6: raise ValueError("Shared function call depth exceeded")
     ck = (expression, tuple((k, str(v.get("expression", "")), tuple(v.get("input_vars") or ())) for k, v in sorted(shared_models.items()))) if _depth == 0 else None
-    if ck in _EXPAND_CACHE: return _EXPAND_CACHE[ck]
+    if dependencies is None and ck in _EXPAND_CACHE: return _EXPAND_CACHE[ck]
     class _Expander(ast.NodeTransformer):
         def visit_Call(self, node: ast.Call) -> ast.AST:
             tx_args = [self.visit(a) for a in node.args]
             if isinstance(node.func, ast.Name) and node.func.id in shared_models and node.func.id not in _ALLOWED_AST_CALLS:
+                if dependencies is not None: dependencies.add(node.func.id)
                 fam = shared_models[node.func.id]
                 in_vars = list(fam.get("input_vars") or _CANONICAL_SLOTS[: len(tx_args)])
                 if len(tx_args) != len(in_vars):
                     raise ValueError(f"Shared function {node.func.id!r} expects {len(in_vars)} args, got {len(tx_args)}")
                 body = _VarSubst(dict(zip(in_vars, tx_args))).visit(ast.parse(str(fam["expression"]).strip(), mode="eval").body)
-                return ast.parse(_expand_shared_calls(ast.unparse(body), shared_models, _depth + 1), mode="eval").body
+                return ast.parse(_expand_shared_calls(ast.unparse(body), shared_models, _depth + 1, dependencies=dependencies), mode="eval").body
             return ast.Call(func=deepcopy(node.func), args=tx_args, keywords=[])
     res = ast.unparse(ast.Expression(body=_Expander().visit(ast.parse(expression.strip(), mode="eval").body)))
     if ck is not None and len(_EXPAND_CACHE) < 4096: _EXPAND_CACHE[ck] = res
     return res
-
 def _norm_bounds_dict(raw: Any) -> dict[str, tuple[float | None, float | None]]:
     out: dict[str, tuple[float | None, float | None]] = {}
     if isinstance(raw, Mapping):
@@ -82,7 +79,6 @@ def _norm_bounds_dict(raw: Any) -> dict[str, tuple[float | None, float | None]]:
             if isinstance(it, Mapping) and "param" in it:
                 out[str(it["param"])] = (None if it.get("low") is None else float(it["low"]), None if it.get("high") is None else float(it["high"]))
     return out
-
 def _json_clean(val: Any) -> Any:
     if hasattr(val, "to_dict") and callable(val.to_dict):
         return _json_clean(val.to_dict())
@@ -92,7 +88,6 @@ def _json_clean(val: Any) -> Any:
     if isinstance(val, Mapping): return {str(k): _json_clean(v) for k, v in val.items()}
     if isinstance(val, (list, tuple, np.ndarray)): return [_json_clean(x) for x in val]
     return val
-
 def _ols_affine_init(expr_unit: str, fnames: Sequence[str], x_mat: np.ndarray, y_vec: np.ndarray, base_params: Mapping[str, float], rmap: Mapping[str, str] | None = None) -> tuple[float, float]:
     try:
         env = {**build_feature_env(tuple(fnames), x_mat, dict(rmap) if rmap else None), **base_params, "loc_s": 1.0, "loc_a": 1.0, "loc_c": 0.0}
@@ -103,7 +98,6 @@ def _ols_affine_init(expr_unit: str, fnames: Sequence[str], x_mat: np.ndarray, y
     except Exception:  # noqa: BLE001
         pass
     return 1.0, 0.0
-
 def _align_prior(sh_u: tuple[str, ...], frz_c: Mapping[str, float], p_mean: Mapping[str, float] | None, p_sqrt: Any, p_names: Sequence[str]) -> tuple[dict[str, float] | None, Any, tuple[str, ...]]:
     if p_mean is None or p_sqrt is None: return None, None, ()
     if isinstance(p_sqrt, Mapping):
@@ -120,7 +114,6 @@ def _align_prior(sh_u: tuple[str, ...], frz_c: Mapping[str, float], p_mean: Mapp
             ord_k = tuple(base_ord[i] for i in keep)
             return {p: float(p_mean[p]) for p in ord_k}, np.diag(np.sqrt(np.where(ev > 1e-12, ev, 0.0))) @ evec.T, ord_k
     return None, None, ()
-
 class U4MemoryArchiveState:
     """Equal-power plain-dict memory archive using canonical `m11_theory_state` fitters (`Z01`)."""
     def __init__(self, *, shared_models: Mapping[str, Mapping[str, Any]] | None = None, domain_models: Mapping[str, Mapping[str, Any]] | None = None, archived_models: Sequence[Mapping[str, Any]] = (), version: int = 0, fit_count: int = 0, verify_count: int = 0, cpu_ms: float = 0.0) -> None:
@@ -323,7 +316,6 @@ class U4MemoryArchiveState:
             sh_ov = {k: float(win["params"][k]) for k in win["shared_param_names"] if w_fid and k in win["params"] and abs(float(win["params"][k]) - float(base_sh.get(k, 0.0))) > 0.0}
             self.set_domain_model(obs.domain, feature_names=fnames, expression=win["raw_expression"], family_id=w_fid, local_param_names=win["local_param_names"], local_params={k: v for k, v in win["params"].items() if k not in sh_set}, shared_param_overrides=sh_ov, param_bounds=win["param_bounds"], role_map=win["role_map"], support_summary=win["support_summary"])
         return {**win, "candidates": candidates}
-
 def u4_lineage_forbidden_strings(spec: U4LineageSpec, *, upto_episode: int | None = None) -> tuple[str, ...]:
     tokens: set[str] = set(U4_CANARY_FORBIDDEN_STRINGS)
     for ep in spec.episodes:
@@ -334,17 +326,14 @@ def u4_lineage_forbidden_strings(spec: U4LineageSpec, *, upto_episode: int | Non
     for t in spec.nested_calibration_tasks:
         tokens.update([t.task_id, t.domain, *(c.evidence_id for c in t.calibration_by_n.values()), *(p.probe_id for p in t.probes)])
     return tuple(sorted(tok for tok in tokens if tok))
-
 def build_u4_external_json_schema() -> dict[str, Any]:
     b_item = {"type": "object", "additionalProperties": False, "required": ["param", "low", "high"], "properties": {"param": {"type": "string"}, "low": {"type": ["number", "null"]}, "high": {"type": ["number", "null"]}}}
     g_item = {"type": "object", "additionalProperties": False, "required": ["field", "op", "value"], "properties": {"field": {"type": "string"}, "op": {"type": "string", "enum": ["<", "<=", ">", ">=", "=="]}, "value": {"type": "number"}}}
     sh_item = {"type": "object", "additionalProperties": False, "required": ["family_id", "input_vars", "expression", "shared_param_names", "param_bounds", "member_domains", "gauge_anchor_domain"], "properties": {"family_id": {"type": "string"}, "input_vars": {"type": "array", "items": {"type": "string"}}, "expression": {"type": "string"}, "shared_param_names": {"type": "array", "items": {"type": "string"}}, "param_bounds": {"type": "array", "items": b_item}, "member_domains": {"type": "array", "items": {"type": "string"}}, "gauge_anchor_domain": {"type": "string"}}}
     dom_item = {"type": "object", "additionalProperties": False, "required": ["domain", "family_id", "expression", "local_param_names", "param_bounds", "scope_guards", "scope_mode"], "properties": {"domain": {"type": "string"}, "family_id": {"type": ["string", "null"]}, "expression": {"type": "string"}, "local_param_names": {"type": "array", "items": {"type": "string"}}, "param_bounds": {"type": "array", "items": b_item}, "scope_guards": {"type": "array", "items": g_item}, "scope_mode": {"type": "string", "enum": ["replace", "append_branch"]}}}
     return {"type": "object", "additionalProperties": False, "required": ["scientific_rationale", "shared_model_updates", "domain_updates"], "properties": {"scientific_rationale": {"type": "string"}, "shared_model_updates": {"type": "array", "items": sh_item}, "domain_updates": {"type": "array", "items": dom_item}}}
-
 def build_u4_external_instructions(arm: str) -> str:
     return f"Autonomous scientific baseline ({arm}) in read-only sandbox (`public_context.json`, `patch_schema.json`, `instructions.txt`). Grammar: `+ - * / **`, `sin cos tanh exp log1p sqrt abs maximum minimum`. Propose `shared_model_updates` & `domain_updates` JSON."
-
 @contextmanager
 def _bind_u4_schema_and_forbidden(client: Any | None = None, extra_forbidden: tuple[str, ...] = ()):
     orig_s, orig_i, orig_f = u3_bare.build_bare_gpt_output_json_schema, u3_bare.build_bare_gpt_instructions, (client.canary_forbidden_strings if client is not None else ())
@@ -356,7 +345,10 @@ def _bind_u4_schema_and_forbidden(client: Any | None = None, extra_forbidden: tu
     finally:
         u3_bare.build_bare_gpt_output_json_schema, u3_bare.build_bare_gpt_instructions = orig_s, orig_i
         if client is not None and extra_forbidden: client.canary_forbidden_strings = orig_f
-
+def add_known_usage(call, usages):
+    tokens = {k: call.get(k, 0) + sum(u[src] for u in usages) for k, src in
+              (("prompt_tokens", "input_tokens"), ("cached_tokens", "cached_input_tokens"), ("completion_tokens", "output_tokens"))}
+    call.update(cost_policy.score_single_call_usage(**tokens, wall_ms=call.get("wall_ms", 0)), scope1_v2_cost_units=bridge.compute_scope1_v2_cost_units(**tokens))
 class U4CallJournal(u3_bare.BareCallJournal):
     def save_call(self, seq, payload):
         receipt = payload["receipt"]
@@ -365,10 +357,8 @@ class U4CallJournal(u3_bare.BareCallJournal):
         receipt.update(parsed_proposals=count, valid_patches_parsed=count, raw_patches_returned=count)
         if not receipt["usage_known"]:
             partial = [a["known_usage"] for a in receipt["attempt_receipts"] if not a["usage_known"] and a.get("known_usage")]
-            tokens = {k: receipt[k] + sum(u[src] for u in partial) for k, src in
-                      (("prompt_tokens", "input_tokens"), ("cached_tokens", "cached_input_tokens"), ("completion_tokens", "output_tokens"))}
-            receipt.update(cost_policy.score_single_call_usage(**tokens, wall_ms=receipt["wall_ms"]), status="unknown_usage",
-                           scope1_v2_cost_units=bridge.compute_scope1_v2_cost_units(**tokens))
+            add_known_usage(receipt, partial)
+            receipt["status"] = "unknown_usage"
         super().save_call(seq, payload)
 class IsolatedU4ExternalGPTClient(u3_bare.IsolatedBareGPTClient):
     def __init__(self, *, mode: str, mock_response_fn: Callable[[Path, dict[str, Any]], dict[str, Any]] | None = None, **kwargs: Any) -> None:
@@ -575,14 +565,13 @@ def _apply_external_proposal(state: U4MemoryArchiveState, parsed: Mapping[str, A
         domains = [d for d in parsed.get("domain_updates", ()) if d["domain"] in prefix_by_dom]
         revised = set()
         for family in parsed.get("shared_model_updates", ()):
-            staged = work.clone()
-            try:
-                if _fit_proposed_family(staged, family, domains, prefix_by_dom):
-                    work = staged
-                    revised.add(family["family_id"])
-            except _PROPOSAL_ERRORS:
-                pass
-            work.fit_count, work.verify_count, work.cpu_ms = staged.fit_count, staged.verify_count, staged.cpu_ms
+            with work.counted_trial() as staged:
+                try:
+                    if _fit_proposed_family(staged, family, domains, prefix_by_dom):
+                        work = staged
+                        revised.add(family["family_id"])
+                except _PROPOSAL_ERRORS:
+                    pass
         rejected = {f["family_id"] for f in parsed.get("shared_model_updates", ())} - revised
         for dom in dict.fromkeys(d["domain"] for d in domains):
             items = [d for d in domains if d["domain"] == dom and d.get("family_id") not in rejected and (not d.get("family_id") or d["family_id"] in work.shared_models)]
@@ -637,15 +626,19 @@ def _fit_proposed_family(work, sh_raw, domains, prefix_by_dom):
     work.shared_models[fid]["core_domains"] = list(members)
     for md in members:
         work.set_domain_model(md, feature_names=ds_by_d[md][0].feature_names, expression=expr_by_d[md], family_id=fid, local_param_names=lps_by_d[md], local_params=j_res["local_params_by_domain"][md], param_bounds={**sh_bnds, **local_bounds.get(md, {})}, scope_guards=guards.get(md), support_summary=j_res["support_summary"])
-    siblings = set((prev_fam or {}).get("member_domains", ())) | {
-        d for d, model in work.domain_models.items() if any(b.get("family_id") == fid for b in (model.get("scoped_branches") or [model]))}
+    direct = set((prev_fam or {}).get("member_domains", ())) | set(members)
+    siblings = set(direct)
+    for dom, model in work.domain_models.items():
+        branches = model.get("scoped_branches") or [model]
+        dependencies = {b.get("family_id") for b in branches}
+        if fid in dependencies: direct.add(dom)
+        for branch in branches:
+            _expand_shared_calls(branch["expression"], work.shared_models, dependencies=dependencies)
+        if fid in dependencies: siblings.add(dom)
     for dom in siblings:
-        model = work.domain_models.get(dom)
-        if not model or not prefix_by_dom.get(dom): return False
-        for branch in model.get("scoped_branches") or [model]:
-            work._resolve_branch(branch)
+        if dom not in work.domain_models or not prefix_by_dom.get(dom): return False
         if not _domain_batches_pass(work, dom, prefix_by_dom[dom] if prev_fam or dom not in members else ds_by_d[dom], margin=1.0)[0]: return False
-    work.shared_models[fid]["member_domains"] = sorted(siblings | set(members))
+    work.shared_models[fid]["member_domains"] = sorted(direct)
     return True
 def _fit_domain_candidates(work, dom, cand_list, batches, revised_families):
     cur_fid = (work.domain_models.get(dom) or {}).get("family_id")
@@ -718,23 +711,29 @@ def _evaluate_probes_readonly(state: U4MemoryArchiveState, probes: Sequence[Eval
             "engine_error_count": sum(p["classification"] == "engine_contract_error" for p in records),
             "scientific_abstention_count": sum(p["classification"] == "scientific_abstention" for p in records)}
 def _evaluate_nested_calibration_readonly(state: U4MemoryArchiveState, spec: U4LineageSpec) -> dict[str, Any]:
-    pre_dig, per_task, eng_errs, abstentions = state.state_digest(), {}, 0, 0
-    by_n_vals, good_vals, bad_vals = ({n: [] for n in U4_NESTED_CAL_SIZES} for _ in range(3))
+    pre_dig = state.state_digest()
+    def score(task, n):
+        with state.counted_trial() as trial:
+            trial.calibrate_on_observation(task.calibration_by_n[n], max_nfev=80, compute_support=False)
+        return _evaluate_probes_readonly(trial, task.probes, check_digest=False)
+    curve = nested_calibration_curve(spec, score)
+    if state.state_digest() != pre_dig: raise AssertionError("Nested calibration mutated frozen U4MemoryArchiveState!")
+    return curve
+def nested_calibration_curve(spec, score):
+    per_task, errors, abstentions = {}, 0, 0
     for task in spec.nested_calibration_tasks:
-        per_task[task.task_id], t_role = {}, spec.private_truth.nested_task_roles.get(task.task_id, "")
-        for n_cal in U4_NESTED_CAL_SIZES:
-            with state.counted_trial() as cal_state:
-                cal_state.calibrate_on_observation(task.calibration_by_n[n_cal], allow_shared_freeze=True, allow_partial_pooling=True, allow_local_fallback=True, max_nfev=80, commit=True, compute_support=False)
-            pr_eval = _evaluate_probes_readonly(cal_state, task.probes, check_digest=False)
-            u_val = float(pr_eval["utility"] or 0.0)
-            eng_errs, abstentions = eng_errs + int(pr_eval["engine_error_count"]), abstentions + int(pr_eval["scientific_abstention_count"])
-            per_task[task.task_id][str(n_cal)] = u_val
-            by_n_vals[n_cal].append(u_val)
-            (good_vals if t_role == "good_prior" else bad_vals)[n_cal].append(u_val)
-    if state.state_digest() != pre_dig:
-        raise AssertionError("Nested calibration mutated frozen U4MemoryArchiveState!")
-    by_n_cal = {str(n): round(float(np.mean(by_n_vals[n])), 6) if by_n_vals[n] else 0.0 for n in U4_NESTED_CAL_SIZES}
-    return {"by_n_cal": by_n_cal, "utilities_by_n": dict(by_n_cal), "good_prior_by_n_cal": {str(n): round(float(np.mean(good_vals[n])), 6) if good_vals[n] else None for n in U4_NESTED_CAL_SIZES}, "bad_prior_by_n_cal": {str(n): round(float(np.mean(bad_vals[n])), 6) if bad_vals[n] else None for n in U4_NESTED_CAL_SIZES}, "per_task": per_task, "state_digest_unchanged": True, "engine_error_count": eng_errs, "scientific_abstention_count": abstentions}
+        values = per_task[task.task_id] = {}
+        for n in U4_NESTED_CAL_SIZES:
+            result = score(task, n)
+            values[str(n)] = float(result["utility"] or 0.0)
+            errors += result["engine_error_count"]
+            abstentions += result["scientific_abstention_count"]
+    def means(tasks, default=None):
+        return {str(n): round(float(np.mean([per_task[t][str(n)] for t in tasks])), 6) if tasks else default for n in U4_NESTED_CAL_SIZES}
+    good = [t for t in per_task if spec.private_truth.nested_task_roles.get(t) == "good_prior"]
+    by_n = means(per_task, 0.0)
+    return {"by_n_cal": by_n, "utilities_by_n": dict(by_n), "good_prior_by_n_cal": means(good), "bad_prior_by_n_cal": means([t for t in per_task if t not in good]),
+            "per_task": per_task, "state_digest_unchanged": True, "engine_error_count": errors, "scientific_abstention_count": abstentions}
 def _compute_selective_propagation_metrics(spec: U4LineageSpec, term_probes_scored: Sequence[Mapping[str, Any]], ep_probe_records: Sequence[tuple[int, Sequence[Mapping[str, Any]]]]) -> dict[str, float | None]:
     roles, sent_ep = spec.private_truth.domain_roles, int(spec.private_truth.sentinel_episode_index)
     mean_r = lambda rset: (round(float(np.mean(vs)), 6) if (vs := [float(p["utility"]) for p in term_probes_scored if roles.get(str(p["domain"])) in rset]) else None)
@@ -841,7 +840,7 @@ def run_u4_external_stream(spec: U4LineageSpec, arm: str, *, protocol: dict[str,
                         else:
                             full_r = arm == "Online_PrefixFullHistory"
                             _propose_and_apply(f"{f_obs.evidence_id}", obs_step, None if full_r else f_obs.domain, full_r, ep.episode_index)
-                    elif not _domain_batches_pass(state, f_obs.domain, prefix_by_dom[f_obs.domain], margin=1.0)[0]:
+                    elif not (ok_z := _domain_batches_pass(state, f_obs.domain, prefix_by_dom[f_obs.domain], margin=1.0)[0]):
                         _maybe_active_query_disambiguate(oracle, f_obs, prefix_by_dom, aq_stats, max_queries_allowed=cap, points_per_query=aq_pts, force_high_regime=need_hi)
                         for r_i in range(1 if eff_transport == "zero_token" else 2):
                             _propose_and_apply(f"{f_obs.evidence_id}_r{r_i}", obs_step, f_obs.domain, False, ep.episode_index, r_i)
@@ -860,7 +859,7 @@ def run_u4_external_stream(spec: U4LineageSpec, arm: str, *, protocol: dict[str,
                         if rk in best_regime_u:
                             max_forgetting_drop = max(max_forgetting_drop, best_regime_u[rk] - uc)
                         best_regime_u[rk] = max(best_regime_u.get(rk, 0.0), uc)
-                    episode_timeline.append({"episode_index": int(ep.episode_index), "generation_index": int(ep.generation_index), "domain": f_obs.domain, "prediction_time_step": obs_step * 4 + 2, "observation_time_step": obs_step * 4, "revision_time_step": obs_step * 4 + 1, **episode_prediction_digests(all_ep_pr), "producing_state_version": state.version, "state_version": int(state.version), "scoring_time_step": obs_step * 4 + 3, "producing_state_digest": scored["producing_state_digest"], "state_digest": scored["producing_state_digest"], "episode_utility": probe_utility(all_ep_pr[:len(ep.eval_probes)]), "retention_utility": probe_utility(all_ep_pr[len(ep.eval_probes):]), "step_valid": step_valid, "zero_call_closed": calls_ep == 0 and step_valid, "llm_calls_in_episode": int(calls_ep), "active_queries_in_episode": int(aq_stats["attempts"] - aq_b), "fits_in_episode": int(state.fit_count - fits_b), "verifications_in_episode": int(state.verify_count - ver_b)})
+                    episode_timeline.append({"episode_index": int(ep.episode_index), "generation_index": int(ep.generation_index), "domain": f_obs.domain, "prediction_time_step": obs_step * 4 + 2, "observation_time_step": obs_step * 4, "revision_time_step": obs_step * 4 + 1, **episode_prediction_digests(all_ep_pr), "producing_state_version": state.version, "state_version": int(state.version), "scoring_time_step": obs_step * 4 + 3, "producing_state_digest": scored["producing_state_digest"], "state_digest": scored["producing_state_digest"], "episode_utility": probe_utility(all_ep_pr[:len(ep.eval_probes)]), "retention_utility": probe_utility(all_ep_pr[len(ep.eval_probes):]), "step_valid": step_valid, "zero_call_gate_passed": bool(ok_z), "zero_call_closed": bool(calls_ep == 0 and step_valid and ok_z), "llm_calls_in_episode": int(calls_ep), "active_queries_in_episode": int(aq_stats["attempts"] - aq_b), "fits_in_episode": int(state.fit_count - fits_b), "verifications_in_episode": int(state.verify_count - ver_b)})
             else:
                 all_pub = spec.public_observations()
                 for o in all_pub:

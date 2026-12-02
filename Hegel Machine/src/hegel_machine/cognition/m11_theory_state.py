@@ -13,7 +13,7 @@ wrapping `PhilosophicalForest` without mutating legacy M0-M10 modules:
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import asdict, replace
 from functools import lru_cache
@@ -5863,29 +5863,27 @@ class GlobalTheoryState:
             _collect(c)
         return canonical_json_hash(tokens)
 
-    def node_semantic_digest(self, node_id: str, *, ignore_backlinks: bool = False) -> str:
-        """Hash the node and its semantic inputs, retaining outbound adjacency for legacy certificates."""
-        seen: dict[str, dict[str, Any] | None] = {}
+    def iter_semantic_inputs(
+        self, node_id: str, *, follow_wormholes: bool,
+    ) -> Iterator[tuple[str, TheoryNode | None, GeneralizedWormhole | None]]:
+        """Visit each semantic input once, including missing references in the digest scope."""
+        seen: set[str] = set()
         c_nid_map = self.concept_node_id_map()
         pending = [node_id]
         while pending:
             current_id = pending.pop()
             if current_id in seen:
                 continue
+            seen.add(current_id)
             node = self.nodes.get(current_id)
             if node is None:
-                seen[current_id] = None
+                yield current_id, None, None
                 continue
-            nd_dict = node.to_dict()
-            if ignore_backlinks:
-                nd_dict.pop("wormhole_peer_ids", None)
-                nd_dict.pop("child_node_ids", None)
             wid = node.metadata.get("bound_wormhole_id")
-            if wid is not None and str(wid) in self.wormholes:
-                wormhole = self.wormholes[str(wid)]
-                nd_dict["_bound_wormhole"] = wormhole.to_dict()
+            wormhole = self.wormholes.get(str(wid)) if wid is not None else None
+            yield current_id, node, wormhole
+            if follow_wormholes and wormhole is not None:
                 pending.append(wormhole.source_node_id)
-            seen[current_id] = nd_dict
             pending.extend(node.parent_node_ids)
             pending.extend(node.metadata.get("dependency_node_ids", ()))
             pending.extend(node.metadata.get("requested_dependencies", ()))
@@ -5900,7 +5898,22 @@ class GlobalTheoryState:
                 for cid in extract_node_called_concepts(node):
                     if cid in c_nid_map:
                         pending.append(c_nid_map[cid])
-        return canonical_json_hash(seen, length=64)
+
+    def node_semantic_digest(self, node_id: str, *, ignore_backlinks: bool = False) -> str:
+        """Hash legacy node inputs, or bind donors and omit downstream backlinks for v3."""
+        inputs = {}
+        for nid, node, wormhole in self.iter_semantic_inputs(node_id, follow_wormholes=ignore_backlinks):
+            if node is None:
+                inputs[nid] = None
+                continue
+            payload = node.to_dict()
+            if ignore_backlinks:
+                payload.pop("wormhole_peer_ids", None)
+                payload.pop("child_node_ids", None)
+            if wormhole is not None:
+                payload["_bound_wormhole"] = wormhole.to_dict()
+            inputs[nid] = payload
+        return canonical_json_hash(inputs, length=64)
 
     def theory_sha256(self) -> str:
         """Identity of the structural theory a proposal is authorized to change (`0` legacy drift when `wormholes`/concepts empty!)."""

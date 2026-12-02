@@ -49,6 +49,7 @@ from hegel_machine.cognition.m11_contracts import (
 from hegel_machine.cognition.m11_dialectical_engine import (
     CandidateProposal,
     DialecticalRevisionEngine,
+    build_conservative_extension_certificate,
 )
 from hegel_machine.cognition.m11_revision_blanket import (
     _obligation_passes_retention,
@@ -1106,12 +1107,17 @@ def test_legacy_generalize_certificate_matches_round_two_audit_digest() -> None:
     assert is_certificate_currently_valid(theory, cert)
 
 
-@pytest.mark.parametrize("verifier_version", ["m11_v2", "m11_v3"])
-def test_certificate_tracks_synchronized_donor_and_target(verifier_version) -> None:
-    theory = GlobalTheoryState()
+def test_bound_generalize_certificate_replays_legacy_digest_and_tracks_donor() -> None:
+    prior = GlobalTheoryState()
+    parent = prior.upsert_node(TheoryNode(
+        "parent", "dst", "scoped_branch", "local law", basis_terms=["x"], weights=[2],
+        scope_guard=[{"field": "x", "op": "<", "value": 0.4}],
+    ))
+    history = prior.explain_obligation(_obs("low", "dst", ("x",), [[0.1], [0.2]], [0.2, 0.4]))
+    theory = prior.clone()
     theory.upsert_node(TheoryNode("donor", "src", "mid_mechanism", "source", basis_terms=["x"], weights=[2]))
-    theory.upsert_node(TheoryNode(
-        "law", "dst", "mid_mechanism", "borrowed law", basis_terms=["x"], weights=[1],
+    node = theory.upsert_node(TheoryNode(
+        "law", "dst", "abstract_principle", "borrowed law", basis_terms=["x"], weights=[1],
         metadata={"bound_wormhole_id": "w", "wormhole_sync_donor": True},
     ))
     theory.register_wormhole(GeneralizedWormhole(
@@ -1120,32 +1126,79 @@ def test_certificate_tracks_synchronized_donor_and_target(verifier_version) -> N
         input_mapping={"role_map": {"x": "x"}}, output_mapping={"scale": 1.0, "shift": 0.0},
         epistemic_status="validated",
     ))
-    node = theory.nodes["law"]
-    ignore_backlinks = verifier_version == "m11_v3"
-    cert = ConservativeExtensionCert(
-        certificate_id="cert", action="Generalize", candidate_node_id="law", parent_node_ids=[],
-        old_success_preservation=1, residual_explanation_gain=1, limiting_case_reduction_fidelity=1,
-        mdl_compression_delta=-1, novel_prediction_readiness=1, max_historical_regression=0,
-        relation_types=[], approved=True, candidate_node_version=node.version,
-        candidate_semantic_digest=theory.node_semantic_digest("law", ignore_backlinks=ignore_backlinks),
-        candidate_guard_digest=node.guard_digest(), verifier_version=verifier_version,
+    obs = _obs("high", "dst", ("x",), [[1], [2]], [2, 4], step_index=1)
+    legacy = build_conservative_extension_certificate(
+        action="Generalize", prior_theory=prior, candidate_theory=theory, candidate_node=node,
+        parent_nodes=[parent], domain_obligations=[history], new_obs=obs,
     )
-    assert is_certificate_currently_valid(theory, cert)
+    assert legacy.approved
+    assert legacy.verifier_version == "m11_v2"
+    # Both hashes were issued by the eae26fa42 builder on this bound-wormhole fixture.
+    assert legacy.candidate_semantic_digest == "8ede57c70d654372dfbf6a7fe396d1e9da39093d4197d1f4afd52c1428c4d013"
+    assert legacy.certificate_hash == "aafa124d4644fa7590f2804233cca6ec5fa9b1b967adba88e81b9e4a3de56069"
+    assert "candidate:donor" in legacy.bound_node_digests
+    v3 = replace(
+        legacy, verifier_version="m11_v3", certificate_hash="",
+        candidate_semantic_digest=theory.node_semantic_digest("law", ignore_backlinks=True),
+    )
+    plain_binding = replace(
+        legacy, bound_node_digests={"donor": theory.node_semantic_digest("donor")}, certificate_hash="",
+    )
+    unbound = replace(legacy, bound_node_digests={}, certificate_hash="")
+    assert not is_certificate_currently_valid(theory, unbound)
+    certs = (legacy, plain_binding, v3)
+    assert all(is_certificate_currently_valid(theory, cert) for cert in certs)
+    node = theory.nodes["law"]
     for backlinks in (node.wormhole_peer_ids, node.child_node_ids):
         backlinks.append("downstream")
-        assert is_certificate_currently_valid(theory, cert) is ignore_backlinks
+        assert not is_certificate_currently_valid(theory, legacy)
+        assert is_certificate_currently_valid(theory, v3)
         backlinks.pop()
 
     node.weights[0] = 3
-    assert not is_certificate_currently_valid(theory, cert)
+    assert all(not is_certificate_currently_valid(theory, cert) for cert in certs)
     node.weights[0] = 1.0
-    assert is_certificate_currently_valid(theory, cert)
-    obs = _obs("ev", "dst", ("x",), [[1]], [2])
+    assert all(is_certificate_currently_valid(theory, cert) for cert in certs)
     assert theory.predict_observation_detailed(obs).values[0] == 2
     theory.upsert_node(replace(theory.nodes["donor"], weights=[7]))
     assert theory.predict_observation_detailed(obs).values[0] == 7
-    assert theory.node_semantic_digest("law", ignore_backlinks=ignore_backlinks) != cert.candidate_semantic_digest
+    assert theory.node_semantic_digest("law") == legacy.candidate_semantic_digest
+    assert theory.node_semantic_digest("law", ignore_backlinks=True) != v3.candidate_semantic_digest
+    assert all(not is_certificate_currently_valid(theory, cert) for cert in certs)
+
+
+def test_legacy_certificate_checks_each_synchronized_donor_in_chain() -> None:
+    theory = GlobalTheoryState()
+    for nid in ("source", "relay", "target"):
+        theory.upsert_node(TheoryNode(nid, nid, "mid_mechanism", nid, basis_terms=["x"], weights=[2]))
+    for src, dst in (("source", "relay"), ("relay", "target")):
+        wid = f"{src}_to_{dst}"
+        theory.register_wormhole(GeneralizedWormhole(
+            wormhole_id=wid, source_node_id=src, target_node_id=dst,
+            input_mapping={"role_map": {"x": "x"}},
+        ))
+        theory.nodes[dst].metadata.update(bound_wormhole_id=wid, wormhole_sync_donor=True)
+
+    target = theory.nodes["target"]
+    cert = ConservativeExtensionCert(
+        certificate_id="chain", action="Generalize", candidate_node_id="target", parent_node_ids=[],
+        old_success_preservation=1, residual_explanation_gain=1, limiting_case_reduction_fidelity=1,
+        mdl_compression_delta=-1, novel_prediction_readiness=1, max_historical_regression=0,
+        relation_types=[], approved=True, candidate_node_version=target.version,
+        candidate_guard_digest=target.guard_digest(), candidate_semantic_digest=theory.node_semantic_digest("target"),
+        bound_node_digests={nid: theory.node_semantic_digest(nid) for nid in ("relay", "source")},
+    )
+    assert is_certificate_currently_valid(theory, cert)
+    source = theory.nodes["source"]
+    source.weights[0] = 7
     assert not is_certificate_currently_valid(theory, cert)
+    # A fresh digest cannot authorize a source version different from the edge's pinned version.
+    source.version += 1
+    rebound = replace(
+        cert, bound_node_digests={**cert.bound_node_digests, "source": theory.node_semantic_digest("source")},
+        certificate_hash="",
+    )
+    assert not is_certificate_currently_valid(theory, rebound)
 
 
 @pytest.mark.parametrize("account,home,error", [

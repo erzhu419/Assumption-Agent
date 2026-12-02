@@ -3556,7 +3556,7 @@ class DialecticalRevisionEngine:
                     else [ones_k, sx_mom if has_mom else np.full(k, 2.0), np.full(k, 0.5)]
                 )
                 l3_lsq_kw = (
-                    {"max_nfev": 28, "ftol": 1e-6, "xtol": 1e-6, "gtol": 1e-6}
+                    {"max_nfev": 28, "ftol": 1e-12, "xtol": 1e-12, "gtol": 1e-12}
                     if self.u4_empowered_mode
                     else {"max_nfev": 45}
                 )
@@ -8366,6 +8366,7 @@ class DialecticalRevisionEngine:
         items = raw if isinstance(raw, list) else [raw]
         proposals: list[CandidateProposal] = []
         base = theory.theory_sha256()
+        prefix_base = None
 
         # Parse items and preserve independent singletons (`compound_group_id is None`) while grouping
         # patches sharing a non-empty `compound_group_id` into atomic dependency-closed transactions (`G1`).
@@ -8383,7 +8384,12 @@ class DialecticalRevisionEngine:
                 else:
                     raise ValueError("External proposers may only return TheoryPatch")
                 if patch.base_theory_sha256 != base:
-                    raise ValueError("Patch base is stale")
+                    if self.u4_empowered_mode and prefix_base is None:
+                        from .m11_live_llm_bridge import prefix_filtered_theory_sha256
+
+                        prefix_base = prefix_filtered_theory_sha256(theory, obs.step_index)
+                    if not self.u4_empowered_mode or patch.base_theory_sha256 != prefix_base:
+                        raise ValueError("Patch base is stale")
                 gid = patch.compound_group_id
                 if gid is None:
                     ordered_units.append((None, [patch]))
@@ -8853,7 +8859,7 @@ class DialecticalRevisionEngine:
         return tuple(vars_found)
 
     @staticmethod
-    def _proposal_structure(proposal: CandidateProposal) -> tuple[Any, ...]:
+    def _proposal_structure(proposal: CandidateProposal, *, normalize_guard_zeros: bool = False) -> tuple[Any, ...]:
         node = proposal.candidate_theory.nodes.get(proposal.primary_node_id)
         if node is None:
             return (proposal.action,)
@@ -8878,6 +8884,16 @@ class DialecticalRevisionEngine:
             wh_sig = canonical_json_hash(
                 (wh_sig, [(cid, all_c[cid].semantic_digest() if cid in all_c else "") for cid in trans_c])
             )
+        guard = node.scope_guard
+        if normalize_guard_zeros and guard:
+            def guard_value(value: Any) -> Any:
+                if isinstance(value, (tuple, list)):
+                    return [guard_value(v) for v in value]
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    return float(value) or 0.0
+                return value
+
+            guard = [{**rule, "value": guard_value(rule["value"])} if "value" in rule else rule for rule in guard]
         return (
             proposal.action,
             node.domain,
@@ -8886,7 +8902,7 @@ class DialecticalRevisionEngine:
             tuple(node.causal_parents),
             tuple(node.causal_edges),
             canonical_json_hash(node.to_dict()["metadata"].get("structural_equations")),
-            node.guard_digest(),
+            canonical_json_hash(guard),
             canonical_json_hash(node.feature_role_map),
             canonical_json_hash(node.metadata.get("domain_role_maps", {})),
             sym_expr,
@@ -8898,14 +8914,14 @@ class DialecticalRevisionEngine:
         return proposal.objective_score, INTRINSIC_ACTION_COSTS.get(proposal.action, 1.0)
 
     def _closure_law_key(self, proposal: CandidateProposal) -> tuple[Any, ...]:
-        key = self._proposal_structure(proposal)[1:]
+        key = self._proposal_structure(proposal, normalize_guard_zeros=self.u4_empowered_mode)[1:]
         node = proposal.candidate_theory.nodes.get(proposal.primary_node_id)
         if not self.u4_empowered_mode or node is None:
             return key
         symbolic = node.metadata.get("symbolic_mechanism") or {}
         params = symbolic.parameter_values if isinstance(symbolic, SymbolicMechanism) else symbolic.get("parameter_values", {})
-        return (*key, tuple(node.basis_terms), tuple(round(float(w), 6) for w in node.weights),
-                tuple(sorted((k, round(float(v), 6)) for k, v in params.items())))
+        return (*key, tuple(node.basis_terms), tuple(float(w) or 0.0 for w in node.weights),
+                tuple(sorted((k, float(v) or 0.0) for k, v in params.items())))
 
     @staticmethod
     def _unidentified_extrapolation(best: CandidateProposal, obs: WorldObservation | None) -> bool:
@@ -9114,7 +9130,7 @@ class DialecticalRevisionEngine:
             "g_uncertainty": g_uncertainty,
             "has_tied_disagreement": bool(has_tied_disagreement),
             "distinct_passing_count": n_distinct,
-            "max_disagreement": round(float(max_disagreement), 6),
+            "max_disagreement": max_disagreement if self.u4_empowered_mode else round(max_disagreement, 6),
             "best_action": str(best.action),
             "best_rmse": round(float(best.new_rmse), 6) if math.isfinite(float(best.new_rmse)) else None,
         }

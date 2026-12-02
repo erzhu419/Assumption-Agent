@@ -1732,9 +1732,32 @@ def is_certificate_currently_valid(theory: GlobalTheoryState, cert: Conservative
     ):
         return False
     try:
-        return cert.candidate_semantic_digest == theory.node_semantic_digest(
-            node.node_id, ignore_backlinks=cert.verifier_version == "m11_v3",
-        )
+        is_v3 = cert.verifier_version == "m11_v3"
+        if cert.candidate_semantic_digest != theory.node_semantic_digest(node.node_id, ignore_backlinks=is_v3):
+            return False
+        if is_v3 or not theory.wormholes:
+            return True
+        # v2 bound donor snapshots separately from the candidate's semantic digest.
+        for _, target, wh in theory.iter_semantic_inputs(node.node_id, follow_wormholes=True):
+            if target is None or wh is None:
+                continue
+            src_id = wh.source_node_id
+            donor = theory.nodes.get(src_id)
+            if donor is None or donor.version != wh.source_node_version:
+                return False
+            key = f"candidate:{src_id}"
+            if key in cert.bound_node_digests:
+                digest = canonical_json_hash(TheoryNode.from_dict(donor.to_dict()).to_dict())
+            elif src_id in cert.bound_node_digests:
+                key = src_id
+                digest = theory.node_semantic_digest(src_id)
+            elif target.metadata.get("wormhole_sync_donor"):
+                return False
+            else:
+                continue
+            if digest != cert.bound_node_digests[key]:
+                return False
+        return True
     except KeyError:
         return False
 

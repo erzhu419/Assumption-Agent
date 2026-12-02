@@ -708,7 +708,7 @@ def test_z12_timeline_causality_and_end_to_end_stage1_stage2_resume_seal_and_sca
             episodes = r["episode_timeline"]
             assert r["online_utility_mean_exact"] == u4ext.exact_mean(e["episode_utility"] for e in episodes)
             assert all(len(e["producing_state_digest"]) == 64 for e in episodes)
-            if r["arm"] == "11_U4_FullHegel":
+            if r["arm"] in ("11_U4_FullHegel", "Strong_Online_MemoryArchive", "Online_PrefixFullHistory"):
                 assert all(e["zero_call_closed"] == (not e["llm_calls_in_episode"] and e["step_valid"] and e["zero_call_gate_passed"]) for e in episodes)
             assert len(r["episode_timeline"]) == 8
             assert r["online_utility_mean"] is not None
@@ -758,14 +758,18 @@ def test_z12_timeline_causality_and_end_to_end_stage1_stage2_resume_seal_and_sca
         assert sc[k]["verifications"] > 0
 
 
+def _prediction_evidence():
+    return {"producing_state_digest": "b"*64, **u4w.episode_prediction_digests([{"probe_id": "p", "prediction_digest": "a"*64}])}
+
+
 def test_exact_screen_and_gate_evidence():
     primary = "11_U4_FullHegel_minus_Strong_Online_MemoryArchive"
     secondary = "11_U4_FullHegel_minus_Online_PrefixFullHistory"
     timeline = [{"observation_time_step": 4*i, "revision_time_step": 4*i+1, "prediction_time_step": 4*i+2,
                  "scoring_time_step": 4*i+3, "state_version": i+1, "producing_state_version": i+1,
-                 "prediction_digest": "a"*64, "zero_call_closed": True} for i in range(2)]
+                 **_prediction_evidence(), "zero_call_closed": True} for i in range(2)]
     row = {"arm": "11_U4_FullHegel", "status": "completed", "episode_timeline": timeline,
-           "structural_revision_count": 1, "call_ledger": {"call_count": 1}}
+           "structural_revision_count": 1, "state_snapshot": {"validated_wormhole_count": 1}, "call_ledger": {"call_count": 1}}
     def gates(row, values, expected=1):
         contrasts = {primary: u4r.compute_u4_paired_contrast(values, [0]*4), secondary: {"per_lineage": [-1]*4, "mean": -1}}
         return u4r.evaluate_u4_gates([row], {"conserved": True}, contrasts, {primary: 1}, expected_streams=expected)
@@ -834,7 +838,7 @@ def test_stage2_imports_only_sealed_passing_stage1_pairs(tmp_path, monkeypatch):
             online = not arm.startswith("Offline_")
             timeline = [{"observation_time_step": 4*i, "revision_time_step": 4*i+1, "prediction_time_step": 4*i+2,
                          "scoring_time_step": 4*i+3, "state_version": i+1, "producing_state_version": i+1,
-                         "prediction_digest": "a"*64, "step_valid": True, "fits_in_episode": 1} for i in range(len(spec.episodes))]
+                         **_prediction_evidence(), "step_valid": True, "fits_in_episode": 1} for i in range(len(spec.episodes))]
             call = {"call_uuid": f"{spec.lineage_id}-{arm}", "usage_known": True, "prompt_tokens": 10, "cached_tokens": 0,
                     "completion_tokens": 0, "scope1_v2_cost_units": 10, "attempt_count": 1, "attempt_receipts": [], "bwrap_kernel_isolated": True}
             path = Path(out) / "checkpoints/calls" / f"{spec.lineage_id}__{arm}" / "c0001.json"
@@ -867,6 +871,12 @@ def test_stage2_imports_only_sealed_passing_stage1_pairs(tmp_path, monkeypatch):
     u4r.run_u4_benchmark(out_dir=live_prior, seal=True, **live_opts)
     with pytest.raises(u4r.U4ProtocolError, match="four screened"):
         u4r.run_u4_benchmark(out_dir=tmp_path / "live2", stage="stage2_ablations", stage1_dir=live_prior, **live_opts)
+    four_dev = dict(live_opts, lineage_indices="0,1,2,3")
+    dev_seal = tmp_path / "four_dev"
+    prior = u4r.run_u4_benchmark(out_dir=dev_seal, seal=True, **four_dev)
+    assert prior["n_lineages"] == 4 and prior["gates"]["stage1_investment_screening_gate"]["passed"]
+    with pytest.raises(u4r.U4ProtocolError, match="pilot"):
+        u4r.run_u4_benchmark(out_dir=tmp_path / "blocked_dev", stage="stage2_ablations", stage1_dir=dev_seal, **four_dev)
     isolation_failures.add("11_U4_FullHegel")
     unsafe = u4r.run_u4_benchmark(out_dir=tmp_path / "live_isolation_failure", **live_opts)
     assert unsafe["status"] == "paused_isolation_failure"
@@ -1030,11 +1040,30 @@ def test_sixteen_inactive_streams_fail_integrity():
         for arm in u4r.U4_STAGE_ARMS["stage1_external"]:
             online = not arm.startswith("Offline")
             episode = dict(observation_time_step=0, revision_time_step=1, prediction_time_step=2, scoring_time_step=3,
-                           state_version=0, producing_state_version=0, prediction_digest="a"*64, step_valid=True, fits_in_episode=1)
+                           state_version=0, producing_state_version=0, **_prediction_evidence(), step_valid=True, fits_in_episode=1)
             rows.append(dict(arm=arm, lineage_id=str(i), status="completed", is_online=online, episode_timeline=[episode] if online else []))
     gate = u4r.evaluate_u4_gates(rows, {"conserved": True}, {}, {}, expected_streams=16)["contract_integrity_gate"]
     assert not gate["timeline_violations"]
     assert not gate["activation_passed"] and not gate["passed"]
+    def activated():
+        return u4r.evaluate_u4_gates(rows, {"conserved": True}, {}, {}, expected_streams=len(rows))["contract_integrity_gate"]["activation_passed"]
+    for row in rows:
+        row.update(call_ledger={"call_count": int(row["arm"] != "Strong_Online_MemoryArchive")}, structural_revision_count=2)
+        if row["episode_timeline"]: row["episode_timeline"][0]["zero_call_closed"] = True
+    assert not activated()
+    full, strong, prefix, offline = rows[:4]
+    full["state_snapshot"] = {"active_concepts": {"c": 1}}
+    assert not activated()  # Prefix and offline calls cannot substitute for the Strong arm.
+    strong["call_ledger"]["call_count"] = 1
+    assert activated()
+    full["state_snapshot"] = {}
+    assert not activated()  # Local revisions and zero-call closures cannot substitute for shared structure.
+    full["state_snapshot"] = {"validated_wormhole_count": 1}
+    assert activated()
+    rows[:] = [full, prefix, offline]
+    assert activated()
+    prefix["call_ledger"]["call_count"] = 0
+    assert not activated()
 
 
 @pytest.mark.parametrize("hegel", [True, False])
@@ -1097,3 +1126,93 @@ def test_timeline_tracks_scoring_theory_version_even_without_revision(monkeypatc
     result = u4r.run_u4_hegel_stream(spec, "11_U4_FullHegel", transport="zero_token")
     assert len(observed) == 3
     assert [(e["producing_state_version"], e["producing_state_digest"]) for e in result["episode_timeline"]] == observed
+
+def test_healthy_live_hegel_intent_and_receipt_complete_on_resume(tmp_path, monkeypatch):
+    spec = u4w.build_u4_lineage("pilot", 0, scale="small")
+    spec = replace(spec, episodes=spec.episodes[:1], nested_calibration_tasks=())
+    arm = "11_U4_FullHegel"
+    monkeypatch.setattr(u4r, "build_u4_suite_specs", lambda *a, **kw: [spec])
+    monkeypatch.setitem(u4r.U4_STAGE_ARMS, "stage1_external", (arm,))
+    def reply(*args, **kwargs):
+        usage = dict(input_tokens=100, cached_input_tokens=10, output_tokens=20)
+        return u4ext.bridge._CliAttemptOutput(returncode=0, bwrap_kernel_isolated=True, response=json.dumps({"scientific_rationale": "public", "patches": []}),
+                                              stdout=json.dumps({"type": "turn.completed", "usage": usage}))
+    monkeypatch.setattr(u4r.U4JournaledProposer, "_invoke_codex_sandbox", reply)
+    opts = dict(out_dir=tmp_path, mode="live", workers=1, max_calls_per_lineage=1, max_retries=0)
+    first = u4r.run_u4_benchmark(**opts)
+    path, = (tmp_path / "checkpoints/calls").glob("*/c*.json")
+    call = json.loads(path.read_text())
+    attempt, = call["attempt_receipts"]
+    intent, = (tmp_path / "raw_events").glob("*/intent_*.json")
+    record = json.loads(intent.read_text())
+    assert record["status"] == "in_flight" and record["attempt_uuid"] == attempt["attempt_uuid"]
+    assert call["bwrap_kernel_isolated"] is attempt["bwrap_kernel_isolated"] is True
+    monkeypatch.setattr(u4r.U4JournaledProposer, "_invoke_codex_sandbox", lambda *a, **kw: pytest.fail("redispatch"))
+    for result in (first, u4r.run_u4_benchmark(resume=True, **opts)):
+        assert result["status"] == result["streams"][0]["status"] == "completed"
+        assert result["cost"]["conservation"]["conserved"] and result["cost"]["total"]["call_count"] == 1
+
+
+def test_resume_rejects_only_nested_scoring_roles_changed(tmp_path, monkeypatch):
+    spec = u4w.build_u4_lineage("pilot", 0, scale="small")
+    spec = replace(spec, episodes=())
+    arm = "Strong_Online_MemoryArchive"
+    monkeypatch.setattr(u4r, "build_u4_suite_specs", lambda *a, **kw: [spec])
+    monkeypatch.setitem(u4r.U4_STAGE_ARMS, "stage1_external", (arm,))
+    opts = dict(out_dir=tmp_path, mode="zero_token", workers=1)
+    first = u4r.run_u4_benchmark(**opts)
+    assert first["streams"][0]["nested_calibration_curve"]["good_prior_by_n_cal"]["2"] is not None
+    spec.private_truth.nested_task_roles = dict.fromkeys(spec.private_truth.nested_task_roles, "bad_prior")
+    with pytest.raises(u4r.U4ProtocolError, match="scoring_truth_digest"):
+        u4r.run_u4_benchmark(resume=True, **opts)
+
+
+@pytest.mark.parametrize("stdout_only", [False, True])
+def test_crash_after_external_raw_event_retains_known_charge(tmp_path, monkeypatch, stdout_only):
+    spec = u4w.build_u4_lineage("pilot", 0, scale="small")
+    arm = "Offline_FullHistoryBatch"
+    monkeypatch.setattr(u4r, "build_u4_suite_specs", lambda *a, **kw: [spec])
+    monkeypatch.setitem(u4r.U4_STAGE_ARMS, "stage1_external", (arm,))
+    usage = dict(input_tokens=100, cached_input_tokens=10, output_tokens=20)
+    def reply(*a, **kw):
+        return u4ext.bridge._CliAttemptOutput(returncode=0, bwrap_kernel_isolated=True,
+                response=json.dumps(dict(scientific_rationale="none", shared_model_updates=[], domain_updates=[])),
+                stdout=json.dumps({"type": "turn.completed", "usage": usage}))
+    def crash(*a, **kw):
+        raise RuntimeError("interrupted before receipt commit")
+    monkeypatch.setattr(u4ext.IsolatedU4ExternalGPTClient, "_invoke_codex_sandbox", reply)
+    monkeypatch.setattr(u4ext.U4CallJournal, "save_call", crash)
+    opts = dict(out_dir=tmp_path, mode="live", workers=1, max_retries=0)
+    with pytest.raises(RuntimeError, match="interrupted before receipt commit"):
+        u4r.run_u4_benchmark(**opts)
+    raw, = (tmp_path / "raw_events").glob("*/*.json")
+    event = json.loads(raw.read_text())
+    assert event["bwrap_kernel_isolated"] and event["known_usage"]["scope1_v2_cost_units"] == 171
+    if stdout_only:
+        del event["known_usage"]
+        u4r.write_json_checkpoint(raw, event)
+    assert not list((tmp_path / "checkpoints/calls").glob("*/c*.json"))
+    monkeypatch.setattr(u4r, "_dispatch_u4_jobs_bounded", lambda *a, **kw: pytest.fail("redispatch"))
+    resumed = u4r.run_u4_benchmark(resume=True, **opts)
+    stream, = resumed["streams"]
+    assert resumed["status"] == stream["status"] == "paused_unknown_usage"
+    assert resumed["cost"]["conservation"]["conserved"] is False
+    for ledger in (stream["call_ledger"], resumed["cost"]["by_arm"][arm], resumed["cost"]["total"]):
+        assert [ledger[k] for k in ("call_count", "prompt_tokens", "cached_tokens", "completion_tokens", "scope1_v2_known")] == [1, 100, 10, 20, 171]
+
+
+def test_terminal_hegel_counts_each_nested_fit_and_probe(monkeypatch):
+    spec = replace(u4w.build_u4_lineage("pilot", 0, scale="small"), episodes=())
+    numerical_fit = u4r.fit_symbolic_regularized
+    fits = []
+    def counted(*a, **kw):
+        result = numerical_fit(*a, **kw)
+        fits.append(result["fit_cpu_ms"])
+        return result
+    monkeypatch.setattr(u4r, "fit_symbolic_regularized", counted)
+    row = u4r.run_u4_hegel_stream(spec, "11_U4_FullHegel", transport="zero_token")
+    work = row["non_llm_work"]
+    assert work["fits"] == len(fits) == 36
+    assert work["verifications"] == sum(len(t.probes) * len(t.calibration_by_n) for t in spec.nested_calibration_tasks)
+    assert work["fit_cpu_ms"] == pytest.approx(sum(fits))
+    assert 0 < row["nested_calibration_curve"]["non_llm_work"]["cpu_ms"] <= work["cpu_ms"] + .001
