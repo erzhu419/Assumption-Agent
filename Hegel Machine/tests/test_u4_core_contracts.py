@@ -1424,3 +1424,46 @@ def test_u4_l3_wormhole_fit_handles_large_min_abs_sx_bounds() -> None:
         theory, c_node, ["v0", "v1"], ["__r0", "__r1"], ("x0", "x1"), [obs_tiny]
     )
     assert res is None or isinstance(res, tuple)
+
+
+def test_u4_canonicalize_and_concept_lift_skip_out_of_bounds_params() -> None:
+    """Regression: `_canonicalize_node_to_concept_spec` and `_propose_concept_lift` must reject out-of-bounds params."""
+    theory = GlobalTheoryState()
+    nd_sym = TheoryNode(
+        node_id="node_huge_sym",
+        domain="d_00",
+        layer_role="mid_mechanism",
+        claim="y = a * x0 / (1 + b * x0)",
+        version=1,
+        epistemic_status="active",
+        metadata={
+            "symbolic_mechanism": SymbolicMechanism(
+                expression="a * x0 / (1.0 + b * x0)",
+                linear_parameters=("a",),
+                nonlinear_parameters=("b",),
+                parameter_values={"a": -2847.347, "b": 0.5},
+            ).to_dict(),
+        },
+    )
+    nd_lin = TheoryNode(
+        node_id="node_huge_lin",
+        domain="d_01",
+        layer_role="mid_mechanism",
+        claim="y = -500 * x0 + 300",
+        basis_terms=["x0", "1"],
+        weights=[-500.0, 300.0],
+        version=1,
+        epistemic_status="active",
+    )
+    assert DialecticalRevisionEngine._canonicalize_node_to_concept_spec(nd_sym, allow_linear=True) is None
+    assert DialecticalRevisionEngine._canonicalize_node_to_concept_spec(nd_lin, allow_linear=True) is None
+
+    theory.upsert_node(nd_sym)
+    x_a = np.array([[1.0], [2.0], [3.0], [4.0]], dtype=float)
+    obs_a = _obs("ev_a", "d_00", ("x0",), x_a, -2847.347 * x_a[:, 0] / (1.0 + 0.5 * x_a[:, 0]), step_index=0, tolerance=0.5)
+    theory.explain_obligation(obs_a)
+    obs_b = _obs("ev_b", "d_02", ("x0",), x_a, 2.0 * x_a[:, 0], step_index=1, tolerance=0.05)
+    theory.append_obligation(obs_b)
+    engine = DialecticalRevisionEngine(u4_empowered_mode=True)
+    props = engine._propose_concept_lift(theory, obs_b, initial_rmse=5.0, from_unify=True)
+    assert isinstance(props, list)

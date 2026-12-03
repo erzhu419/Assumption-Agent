@@ -4600,10 +4600,16 @@ class DialecticalRevisionEngine:
                 ):
                     return None
                 p_vals = {p_names[i]: float(mech.parameter_values[all_p[i]]) for i in range(len(all_p))}
-                p_bounds = {
-                    p_names[i]: mech.parameter_constraints.get(all_p[i], (-200.0, 200.0))
-                    for i in range(len(all_p))
-                }
+                p_bounds: dict[str, tuple[float | None, float | None]] = {}
+                for i in range(len(all_p)):
+                    pn = p_names[i]
+                    fv = p_vals[pn]
+                    if not math.isfinite(fv):
+                        return None
+                    lo_b, hi_b = mech.parameter_constraints.get(all_p[i], (-200.0, 200.0))
+                    if (lo_b is not None and fv < float(lo_b) - 1e-12) or (hi_b is not None and fv > float(hi_b) + 1e-12):
+                        return None
+                    p_bounds[pn] = (lo_b, hi_b)
                 return s_vars, in_roles, rew_body, p_names, p_vals, p_bounds, 1.0, 0.0
             except (TypeError, ValueError, SyntaxError, KeyError):
                 return None
@@ -4630,9 +4636,11 @@ class DialecticalRevisionEngine:
         if allow_linear and len(non_const_terms) == 1 and non_const_terms[0] in s_vars_list:
             # Parameterized affine concept `p0 * __a0 + p1` (`U24-G5` B1 — never bare identity `C(x)=x`!)
             w_lin = float(non_const_weights[0])
-            if abs(w_lin) < 1e-9:
+            if not math.isfinite(w_lin) or abs(w_lin) < 1e-9 or abs(w_lin) > 200.0:
                 return None
             if abs(out_shift) > 1e-9:
+                if not math.isfinite(out_shift) or abs(out_shift) > 200.0:
+                    return None
                 return (
                     tuple(s_vars_list),
                     ("__a0",),
@@ -4675,7 +4683,7 @@ class DialecticalRevisionEngine:
                             rate_val = float(add_part.left.value)
                         elif isinstance(add_part.right, ast.Constant) and isinstance(add_part.right.value, (int, float)):
                             rate_val = float(add_part.right.value)
-                if rate_val is not None and rate_val > 1e-6:
+                if rate_val is not None and math.isfinite(rate_val) and 1e-4 <= rate_val <= 200.0:
                     denom_sym = "abs(__a0)" if uses_abs else "__a0"
                     body_ir = f"(__a0 / (1.0 + p0 * {denom_sym}))"
                     return (
@@ -5335,27 +5343,30 @@ class DialecticalRevisionEngine:
                     continue
                 donor_rows, donor_eids = self._donor_support_info(theory, src_nd)
                 cid = self._next_concept_id(theory)
-                c_cand = ConceptContract(
-                    concept_id=cid,
-                    version=1,
-                    input_roles=in_roles,
-                    output_role="y",
-                    body_ir=body_ir,
-                    parameter_names=p_names,
-                    parameter_values=p_vals,
-                    parameter_constraints=p_bounds,
-                    epistemic_status="semantically_verified",
-                    source_evidence_ids=donor_eids,
-                    **(
-                        {
-                            "introduced_generation": int(theory.generation_index),
-                            "minted_by": "host",
-                            "metadata": {"generation_lineage_provenance": {"lifted_from_domain": src_nd.domain}},
-                        }
-                        if (theory.generation_index > 0 or bool(theory.lineage_id))
-                        else {}
-                    ),
-                )
+                try:
+                    c_cand = ConceptContract(
+                        concept_id=cid,
+                        version=1,
+                        input_roles=in_roles,
+                        output_role="y",
+                        body_ir=body_ir,
+                        parameter_names=p_names,
+                        parameter_values=p_vals,
+                        parameter_constraints=p_bounds,
+                        epistemic_status="semantically_verified",
+                        source_evidence_ids=donor_eids,
+                        **(
+                            {
+                                "introduced_generation": int(theory.generation_index),
+                                "minted_by": "host",
+                                "metadata": {"generation_lineage_provenance": {"lifted_from_domain": src_nd.domain}},
+                            }
+                            if (theory.generation_index > 0 or bool(theory.lineage_id))
+                            else {}
+                        ),
+                    )
+                except ValueError:
+                    continue
 
                 # Test whether `obs.domain` (`target_batches`) instantiates `c_cand` via L3 wormhole morphism
                 probe_th = theory.clone()
@@ -5905,25 +5916,28 @@ class DialecticalRevisionEngine:
             earliest_p = min((int(b.step_index) for b in b_use_p), default=0)
             caller_step_domains.append((earliest_p, p_dom))
             if external_patch.proposed_expression:
-                p_mech = SymbolicMechanism(
-                    external_patch.proposed_expression,
-                    external_patch.linear_parameters,
-                    external_patch.nonlinear_parameters,
-                    external_patch.parameter_constraints,
-                    parameter_values={
-                        **{lp: 0.0 for lp in external_patch.linear_parameters},
-                        **{
-                            np_k: float(
-                                0.5
-                                * (
-                                    (-10.0 if external_patch.parameter_constraints.get(np_k, (None, None))[0] is None else float(external_patch.parameter_constraints[np_k][0]))  # type: ignore[index]
-                                    + (10.0 if external_patch.parameter_constraints.get(np_k, (None, None))[1] is None else float(external_patch.parameter_constraints[np_k][1]))  # type: ignore[index]
+                try:
+                    p_mech = SymbolicMechanism(
+                        external_patch.proposed_expression,
+                        external_patch.linear_parameters,
+                        external_patch.nonlinear_parameters,
+                        external_patch.parameter_constraints,
+                        parameter_values={
+                            **{lp: 0.0 for lp in external_patch.linear_parameters},
+                            **{
+                                np_k: float(
+                                    0.5
+                                    * (
+                                        (-10.0 if external_patch.parameter_constraints.get(np_k, (None, None))[0] is None else float(external_patch.parameter_constraints[np_k][0]))  # type: ignore[index]
+                                        + (10.0 if external_patch.parameter_constraints.get(np_k, (None, None))[1] is None else float(external_patch.parameter_constraints[np_k][1]))  # type: ignore[index]
+                                    )
                                 )
-                            )
-                            for np_k in external_patch.nonlinear_parameters
+                                for np_k in external_patch.nonlinear_parameters
+                            },
                         },
-                    },
-                )
+                    )
+                except ValueError:
+                    return None
                 free_v = set(extract_basis_variables([p_mech.expression])) - (
                     set(p_mech.linear_parameters) | set(p_mech.nonlinear_parameters)
                 )
