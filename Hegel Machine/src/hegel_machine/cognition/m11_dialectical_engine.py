@@ -9288,7 +9288,8 @@ class DialecticalRevisionEngine:
         # Build ordered candidate query regimes: observational + candidate single-variable interventions (`active_03`)
         candidate_regimes: list[tuple[bool, str | None]] = [(False, None)]
         if (
-            not obs.is_interventional
+            not self.u4_empowered_mode
+            and not obs.is_interventional
             and vars_1
             and vars_2
             and set(vars_1) != set(vars_2)

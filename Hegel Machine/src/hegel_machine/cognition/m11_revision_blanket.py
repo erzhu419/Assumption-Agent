@@ -1960,8 +1960,21 @@ def audit_blanket_with_fault_injection(
     def _obligation_is_fresh(eid: str) -> bool:
         if eid not in fresh_ledger:
             saved = cand_clone.obligations.get(eid)
-            if saved is None or not saved.is_currently_validated:
+            if saved is None:
                 fresh_ledger[eid] = False
+            elif not saved.is_currently_validated:
+                prior_obl = prior_clone.obligations.get(eid)
+                current = cand_clone.explain_obligation(saved, update_ledger=False)
+                fresh_ledger[eid] = (
+                    prior_obl is not None
+                    and not prior_obl.is_currently_validated
+                    and not current.is_currently_validated
+                    and saved.certificate_hash == current.certificate_hash
+                    and saved.bound_guard_digest == current.bound_guard_digest
+                    and saved.bound_node_versions == current.bound_node_versions
+                    and saved.bound_concept_versions == current.bound_concept_versions
+                    and _predictions_equal(saved.prediction_result, current.prediction_result)
+                )
             else:
                 current = cand_clone.explain_obligation(saved, update_ledger=False)
                 fresh_ledger[eid] = (

@@ -580,3 +580,76 @@ def test_u4_wormhole_repair_guards_nonfinite_lipschitz_with_concepts():
     # Must never crash with ValueError("preservation_contract numeric bounds must be finite and valid").
     props = eng._propose_unify(th, obs, initial_rmse=1.0)
     assert isinstance(props, list)
+
+
+def test_u4_strict_box_check_expands_ambiguous_few_shot_axis_for_fractional_power():
+    # When n<=4 and no axis has shown negative samples yet, axes with hi<=1.25 could be signed [-1,1].
+    ok_ambig = transport.strict_expression_valid_on_box(
+        "b + a * x0 ** r + c * x1",
+        ("x0", "x1"),
+        ((0.88, 0.25), (0.52, 0.49)),
+        {"b": 1.0, "a": 1.0, "r": 2.21, "c": 0.5},
+    )
+    assert ok_ambig is False
+    # Once x1 is already observed negative, x0 is known non-negative and log1p(k*x0) stays valid.
+    ok_known = transport.strict_expression_valid_on_box(
+        "b + a * log1p(k * x0) + c * x1",
+        ("x0", "x1"),
+        ((0.25, -0.15), (0.85, 0.45)),
+        {"b": 1.0, "a": 1.0, "k": 1.2, "c": 0.5},
+    )
+    assert ok_known is True
+
+
+def test_u4_empowered_active_query_stays_observational_for_patch_fitting():
+    from hegel_machine.cognition.m11_contracts import SymbolicMechanism, TheoryNode, WorldObservation
+    from hegel_machine.cognition.m11_dialectical_engine import CandidateProposal, DialecticalRevisionEngine
+    from hegel_machine.cognition.m11_theory_state import GlobalTheoryState
+    import numpy as np
+
+    obs = WorldObservation("ev_aq", 2, "d0", ("x0", "x1"), ((0.5, 0.2), (1.0, -0.3), (1.5, 0.4)), (1.0, 2.0, 3.0), 0.05)
+    t1, t2 = GlobalTheoryState(), GlobalTheoryState()
+    t1.upsert_node(TheoryNode("n1", "d0", "mid_mechanism", "m1", metadata={"symbolic_mechanism": SymbolicMechanism("a * x0", ("a",), (), {}, {"a": 2.0}).to_dict()}))
+    t2.upsert_node(TheoryNode("n2", "d0", "mid_mechanism", "m2", metadata={"symbolic_mechanism": SymbolicMechanism("a * x0 + b * x1", ("a", "b"), (), {}, {"a": 2.0, "b": 1.5}).to_dict()}))
+    c1 = CandidateProposal(action="Specialize", candidate_theory=t1, primary_node_id="n1")
+    c2 = CandidateProposal(action="Specialize", candidate_theory=t2, primary_node_id="n2")
+    pool = np.asarray([[0.5, -0.8], [3.0, 0.9], [4.0, -0.9]], dtype=float)
+    eng_u4 = DialecticalRevisionEngine(arm="FullHegel", u4_empowered_mode=True)
+    _, _, _, q_is_int, q_int_var = eng_u4._pair_probe_disagreement(obs, pool, c1, c2)
+    assert q_is_int is False and q_int_var is None
+
+
+def test_u4_blanket_audit_tolerates_prior_unvalidated_unrelated_obligation():
+    from hegel_machine.cognition.m11_contracts import ConservativeExtensionCert, SymbolicMechanism, TheoryNode, WorldObservation
+    from hegel_machine.cognition.m11_revision_blanket import audit_blanket_with_fault_injection
+    from hegel_machine.cognition.m11_theory_state import GlobalTheoryState
+
+    prior = GlobalTheoryState()
+    n_a = TheoryNode("n_a", "d_a", "mid_mechanism", "ma", metadata={"symbolic_mechanism": SymbolicMechanism("a * x0", ("a",), (), {}, {"a": 2.0}).to_dict()})
+    prior.upsert_node(n_a)
+    obs_a = WorldObservation("ev_a", 1, "d_a", ("x0",), ((1.0,), (2.0,)), (2.0, 4.0), 0.05)
+    obs_u = WorldObservation("ev_u", 2, "d_u", ("x0",), ((1.0,), (2.0,)), (5.0, 9.0), 0.05)
+    prior.append_observation(obs_a)
+    prior.explain_obligation(obs_a, update_ledger=True)
+    prior.append_observation(obs_u)
+    prior.explain_obligation(obs_u, update_ledger=True)
+    cert = ConservativeExtensionCert(
+        certificate_id="cert:Generalize:n_a", action="Generalize", candidate_node_id="n_a",
+        parent_node_ids=[], old_success_preservation=1.0, residual_explanation_gain=1.0,
+        limiting_case_reduction_fidelity=1.0, mdl_compression_delta=0.0,
+        novel_prediction_readiness=1.0, max_historical_regression=0.0, relation_types=["generalizes"],
+        candidate_node_version=1, verifier_version="m11_v3",
+        candidate_guard_digest=n_a.guard_digest(),
+        candidate_semantic_digest=prior.node_semantic_digest("n_a", ignore_backlinks=True),
+        bound_evidence_digests={"ev_a": obs_a.observation_digest(), "ev_u": obs_u.observation_digest()},
+        approved=True,
+    )
+    prior.certificates.append(cert)
+    cand = prior.clone()
+    n_a2 = cand.nodes["n_a"]
+    n_a2.version = 2
+    n_a2.claim = "ma_v2"
+    cand.upsert_node(n_a2)
+    cand.explain_obligation(obs_a, update_ledger=True)
+    aud = audit_blanket_with_fault_injection(prior, cand, fault_mode="none")
+    assert aud["audit_passed"] is True and not aud["stale_certificate_ids"]
