@@ -1384,3 +1384,43 @@ def test_u4_unify_skips_composing_revoked_wormhole_chain() -> None:
     engine = DialecticalRevisionEngine(u4_empowered_mode=True)
     proposals = engine._propose_unify(theory, obs_c, initial_rmse=5.0)
     assert isinstance(proposals, list)
+
+
+def test_u4_l3_wormhole_fit_handles_large_min_abs_sx_bounds() -> None:
+    """Regression: Tier 2.5 `least_squares` must not raise ValueError when `min_abs_sx[0] >= 15.0`."""
+    theory = GlobalTheoryState()
+    c_node = TheoryNode(
+        node_id="concept_tiny_x",
+        domain="*",
+        layer_role="concept",
+        claim="C(v0, v1) = v0 + v1",
+        version=1,
+        epistemic_status="active",
+        metadata={
+            "concept_id": "c_tiny",
+            "symbolic_mechanism": SymbolicMechanism(
+                expression="v0 + v1",
+            ).to_dict(),
+        },
+    )
+    theory.upsert_node(c_node)
+    # Huge donor scale vs tiny target x0 forces min_abs_sx[0] >= 15.0
+    obs_donor = _obs(
+        "ev_donor", "d_00", ("x0", "x1"),
+        np.array([[1000.0, 1.0], [2000.0, 2.0], [3000.0, 3.0], [4000.0, 4.0]], dtype=float),
+        np.array([1001.0, 2002.0, 3003.0, 4004.0], dtype=float),
+        step_index=0, tolerance=0.05,
+    )
+    theory.append_obligation(obs_donor)
+    obs_tiny = _obs(
+        "ev_tiny", "d_01", ("x0", "x1"),
+        np.array([[1e-5, 0.1], [2e-5, 0.2], [3e-5, 0.3], [4e-5, 0.4], [5e-5, 0.5]], dtype=float),
+        np.array([5.0, 1.0, 4.0, 2.0, 3.0], dtype=float),
+        step_index=1, tolerance=0.05,
+    )
+    theory.append_obligation(obs_tiny)
+    engine = DialecticalRevisionEngine(u4_empowered_mode=True)
+    res = engine._fit_l3_wormhole_morphism(
+        theory, c_node, ["v0", "v1"], ["__r0", "__r1"], ("x0", "x1"), [obs_tiny]
+    )
+    assert res is None or isinstance(res, tuple)

@@ -3504,6 +3504,8 @@ class DialecticalRevisionEngine:
 
                     starts_25 = [1.0, 0.85, float(np.clip(sx_mom[0], 0.35, 6.0))] if has_mom else [1.0, 0.85, 1.2]
                     lo_25, hi_25 = (0.35, 3.5) if use_sparse_prior else (max(0.15, float(min_abs_sx[0])), 15.0)
+                    if not (math.isfinite(lo_25) and math.isfinite(hi_25) and lo_25 + 2e-3 < hi_25):
+                        continue
                     seen_25: set[float] = set()
                     for s0_v in starts_25:
                         s0_c = float(np.clip(s0_v, lo_25 + 1e-3, hi_25 - 1e-3))
@@ -5020,6 +5022,8 @@ class DialecticalRevisionEngine:
                 return np.full(n_rows, 1e3, dtype=float)
             return (proj[0] - y_cat) * row_w
 
+        if not (np.all(np.isfinite(lo_arr)) and np.all(np.isfinite(hi_arr)) and np.all(lo_arr < hi_arr)):
+            return None
         seed_arr = np.asarray(seed_list, dtype=float)
         starts: list[np.ndarray] = []
         seen_starts: set[tuple[float, ...]] = set()
@@ -6448,6 +6452,8 @@ class DialecticalRevisionEngine:
                 )
                 for idx, p in enumerate(p_names_try)
             ] + [sp[5] for sp in extra_theta_specs]
+            if not (np.all(np.isfinite(lo_vec)) and np.all(np.isfinite(hi_vec)) and np.all(lo_vec < hi_vec)):
+                return None
             seed_vec = np.clip(np.asarray(seed_vals, dtype=float), lo_vec + eps_b, hi_vec - eps_b)
 
             def _res_joint(theta: np.ndarray) -> np.ndarray:
