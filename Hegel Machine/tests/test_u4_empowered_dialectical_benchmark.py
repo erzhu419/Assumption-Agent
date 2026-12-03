@@ -1222,3 +1222,51 @@ def test_terminal_hegel_counts_each_nested_fit_and_probe(monkeypatch):
     assert work["verifications"] == sum(len(t.probes) * len(t.calibration_by_n) for t in spec.nested_calibration_tasks)
     assert work["fit_cpu_ms"] == pytest.approx(sum(fits))
     assert 0 < row["nested_calibration_curve"]["non_llm_work"]["cpu_ms"] <= work["cpu_ms"] + .001
+
+
+def test_nested_calibration_handles_abstract_role_vars_and_unbound_features():
+    """Regression: `_calibrate_theory_slice_readonly` must handle wormhole `__r0/__r1` & unbound features."""
+    from hegel_machine.cognition.m11_contracts import SymbolicMechanism, TheoryNode, WorldObservation
+    from hegel_machine.cognition.m11_theory_state import GlobalTheoryState
+    import numpy as np
+
+    th = GlobalTheoryState()
+    # Node 1: wormhole expression using abstract __r0/__r1 with valid feature_role_map
+    th.upsert_node(TheoryNode(
+        node_id="wh_node_mapped",
+        domain="d_00",
+        layer_role="mid_mechanism",
+        claim="a0 * __r0 + a1 * __r1 + c0",
+        feature_role_map={"__r0": "x0", "__r1": "x1"},
+        metadata={"symbolic_mechanism": SymbolicMechanism(
+            expression="a0 * __r0 + a1 * __r1 + c0",
+            linear_parameters=("a0", "a1", "c0"),
+            parameter_values={"a0": 2.0, "a1": -1.0, "c0": 0.5},
+        ).to_dict()},
+    ))
+    # Node 2: expression referencing unbound variable (__r0 without role_map, or ctx_t)
+    th.upsert_node(TheoryNode(
+        node_id="wh_node_unmapped",
+        domain="d_01",
+        layer_role="mid_mechanism",
+        claim="a0 * __r0 + a1 * ctx_t",
+        metadata={"symbolic_mechanism": SymbolicMechanism(
+            expression="a0 * __r0 + a1 * ctx_t",
+            linear_parameters=("a0", "a1"),
+            parameter_values={"a0": 1.0, "a1": 1.0},
+        ).to_dict()},
+    ))
+    x = np.array([[0.5, -0.3], [1.0, 0.2], [1.5, -0.1], [2.0, 0.4]], dtype=float)
+    y = 2.0 * x[:, 0] - 1.0 * x[:, 1] + 0.5
+    cal_obs = WorldObservation(
+        evidence_id="ev_ncal",
+        step_index=10,
+        domain="d_cal",
+        feature_names=("x0", "x1"),
+        x_rows=tuple(tuple(float(v) for v in row) for row in x),
+        y_values=tuple(float(v) for v in y),
+        tolerance=0.05,
+    )
+    winner = u4r._calibrate_theory_slice_readonly(th, cal_obs, allow_concepts=True)
+    preds, _, _ = winner.predict_rows("d_cal", ("x0", "x1"), x)
+    assert np.allclose(preds, y, atol=1e-2)

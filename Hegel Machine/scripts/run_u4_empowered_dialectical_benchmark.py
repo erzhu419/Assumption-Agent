@@ -286,10 +286,10 @@ def _format_ledger(raw_calls: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     agg = cost_policy.aggregate_call_usages([dict(c) for c in raw_calls], deduplicate_uuid=True)
     tenths = int(agg["scope1_v2_known_tenths"])
     return {**agg, "scope1_v2_known": round(tenths / 10.0, 1), "scope1_v2_display": f"{tenths // 10}.{tenths % 10}"}
-def _upsert_mech_node(th: GlobalTheoryState, nid: str, dom: str, expr: str, lin_p: Sequence[str], nlin_p: Sequence[str], params: Mapping[str, float], bcv: Mapping[str, int] | None = None, constraints=None) -> None:
+def _upsert_mech_node(th: GlobalTheoryState, nid: str, dom: str, expr: str, lin_p: Sequence[str], nlin_p: Sequence[str], params: Mapping[str, float], bcv: Mapping[str, int] | None = None, constraints=None, role_map: Mapping[str, str] | None = None) -> None:
     meta: dict[str, Any] = {"symbolic_mechanism": SymbolicMechanism(expression=expr, linear_parameters=tuple(lin_p), nonlinear_parameters=tuple(nlin_p), parameter_constraints={k: v for k, v in (constraints or {}).items() if k in params}, parameter_values={k: float(v) for k, v in params.items()}).to_dict()}
     if bcv: meta["bound_concept_versions"] = dict(bcv)
-    th.upsert_node(TheoryNode(node_id=nid, domain=dom, layer_role="mid_mechanism", claim=expr, metadata=meta))
+    th.upsert_node(TheoryNode(node_id=nid, domain=dom, layer_role="mid_mechanism", claim=expr, feature_role_map=dict(role_map or {}), metadata=meta))
 def _calibrate_theory_slice_readonly(theory: GlobalTheoryState, cal_obs: WorldObservation, *, allow_concepts: bool, fit_fn=None) -> GlobalTheoryState:
     fit_fn = fit_fn or fit_symbolic_regularized
     th_c = _light_structural_clone(theory)
@@ -299,7 +299,10 @@ def _calibrate_theory_slice_readonly(theory: GlobalTheoryState, cal_obs: WorldOb
     score_fn = lambda r, k: (r / tol) ** 2 + 0.03 * max(k, 1) / max(n_rows, 1)
     def record(fit, node_args, concept_update=None):
         reg = {**c_idx, concept_update[0].concept_id: replace(concept_update[0], version=concept_update[1], parameter_values=concept_update[2])} if concept_update else c_idx
-        if u4_transport.strict_expression_valid_on_box(node_args[2], fnames, x_mat, fit["params"], concept_registry=reg): cands.append((score_fn(float(fit["rmse"]), int(fit["effective_dof"])), float(fit["rmse"]), (node_args, concept_update)))
+        if u4_transport.strict_expression_valid_on_box(node_args[2], fnames, x_mat, fit["params"], role_map=(node_args[8] if len(node_args) > 8 else None), concept_registry=reg): cands.append((score_fn(float(fit["rmse"]), int(fit["effective_dof"])), float(fit["rmse"]), (node_args, concept_update)))
+    def _safe_fit(*args, **kwargs):
+        try: return fit_fn(*args, **kwargs)
+        except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError): return {"ok": False}
     if allow_concepts:
         for cid, c_obj in list(c_idx.items())[:4]:
             arity = len(c_obj.input_roles)
@@ -315,33 +318,27 @@ def _calibrate_theory_slice_readonly(theory: GlobalTheoryState, cal_obs: WorldOb
                     if np.all(np.isfinite(g0)) and float(np.std(g0)) > 1e-8:
                         sol0 = np.linalg.lstsq(np.column_stack([g0, np.ones_like(g0)]), y_vec, rcond=None)[0]
                         a0, c0 = float(np.clip(sol0[0], *bnds["loc_a"])), float(np.clip(sol0[1], *bnds["loc_c"]))
-                except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError, np.linalg.LinAlgError):
-                    pass
+                except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError, np.linalg.LinAlgError): pass
                 init = {**c_obj.parameter_values, "loc_s": 1.0, "loc_a": a0, "loc_c": c0}
                 modes = [({**c_obj.parameter_values, "loc_s": 1.0}, None, None)] if n_rows <= 3 else []
                 modes.append((c_obj.parameter_values if c_p else None, {"loc_s": 1.0} if n_rows <= 4 else None, {"loc_s": 0.35} if n_rows <= 4 else None))
                 if c_p and n_rows >= 4:
                     modes.append((None, {**c_obj.parameter_values, "loc_s": 1.0}, {**{p: 0.45 for p in c_p}, "loc_s": 0.35}))
                 for frz, p_mean, p_prec in modes:
-                    fit = fit_fn(expr, fnames, x_mat, y_vec, (*c_p, *loc_p), param_bounds=bnds, param_init=init, prior_mean=p_mean, prior_precision_sqrt=p_prec,
-                                                   prior_param_names=tuple(p_mean or ()), frozen_params=frz, noise_sigma=sigma, concept_registry=c_idx, max_nfev=80, compute_support_summary=False)
+                    fit = _safe_fit(expr, fnames, x_mat, y_vec, (*c_p, *loc_p), param_bounds=bnds, param_init=init, prior_mean=p_mean, prior_precision_sqrt=p_prec, prior_param_names=tuple(p_mean or ()), frozen_params=frz, noise_sigma=sigma, concept_registry=c_idx, max_nfev=80, compute_support_summary=False)
                     if fit.get("ok"):
                         ver, update = int(c_obj.version), None
-                        if c_p and (frz is None or any(p not in frz for p in c_p)):
-                            ver += 1
-                            update = (c_obj, ver, {p: float(fit["params"][p]) for p in c_p})
+                        if c_p and (frz is None or any(p not in frz for p in c_p)): ver, update = ver + 1, (c_obj, ver + 1, {p: float(fit["params"][p]) for p in c_p})
                         record(fit, (f"ncal_{cal_obs.domain}", cal_obs.domain, expr, ("loc_a", "loc_c"), ("loc_s",), {k: fit["params"][k] for k in loc_p}, {cid: ver}, bnds), update)
     for item in th_c.retrieve_executable_hypotheses(cal_obs, include_archived=True, max_candidates=8)[:3]:
         nd = th_c.nodes.get(str(item.get("node_id", "")))
         sm_raw = (nd.metadata or {}).get("symbolic_mechanism") if nd is not None else None
-        if not isinstance(sm_raw, dict) or any(cid in str(sm_raw.get("expression", "")) for cid in c_idx):
-            continue
+        if not isinstance(sm_raw, dict) or any(cid in str(sm_raw.get("expression", "")) for cid in c_idx): continue
         sm = SymbolicMechanism.from_dict(sm_raw)
+        rmap = {k: v for k, v in (nd.feature_role_map or {}).items() if v in fnames} if nd is not None else {}
         if all_p := tuple(dict.fromkeys([*sm.linear_parameters, *sm.nonlinear_parameters])):
-            fit_d = fit_fn(sm.expression, fnames, x_mat, y_vec, all_p, param_bounds={p: sm.parameter_constraints.get(p, (-25.0, 25.0)) for p in all_p}, param_init=sm.parameter_values,
-                                             prior_mean=sm.parameter_values, prior_precision_sqrt={p: 0.35 for p in all_p}, prior_param_names=all_p, noise_sigma=sigma, max_nfev=80, compute_support_summary=False)
-            if fit_d.get("ok"):
-                record(fit_d, (f"ncal_d_{cal_obs.domain}", cal_obs.domain, sm.expression, sm.linear_parameters, sm.nonlinear_parameters, {p: fit_d["params"][p] for p in all_p}, None, sm.parameter_constraints))
+            fit_d = _safe_fit(sm.expression, fnames, x_mat, y_vec, all_p, param_bounds={p: sm.parameter_constraints.get(p, (-25.0, 25.0)) for p in all_p}, param_init=sm.parameter_values, feature_role_map=rmap or None, prior_mean=sm.parameter_values, prior_precision_sqrt={p: 0.35 for p in all_p}, prior_param_names=all_p, noise_sigma=sigma, max_nfev=80, compute_support_summary=False)
+            if fit_d.get("ok"): record(fit_d, (f"ncal_d_{cal_obs.domain}", cal_obs.domain, sm.expression, sm.linear_parameters, sm.nonlinear_parameters, {p: fit_d["params"][p] for p in all_p}, None, sm.parameter_constraints, rmap or None))
     if min((c[1] for c in cands), default=float("inf")) > tol and len(fnames) >= 2 and n_rows >= 2:
         d_f, z_f = (fnames[1], fnames[0]) if float(np.min(x_mat[:, 0])) < -0.05 and float(np.min(x_mat[:, 1])) >= 0.0 else (fnames[0], fnames[1])
         templates = [(f"loc_a * {d_f} + loc_b * {z_f} + loc_c", ("loc_a", "loc_b", "loc_c"), {"loc_a": 1.0, "loc_b": 0.5, "loc_c": 0.0}, None, None)]
@@ -350,8 +347,7 @@ def _calibrate_theory_slice_readonly(theory: GlobalTheoryState, cal_obs: WorldOb
                           (f"loc_a * maximum({d_f}, 0.0) * exp(-loc_k * maximum({d_f}, 0.0)) + loc_b * {z_f} + loc_c", ("loc_a", "loc_k", "loc_b", "loc_c"), {"loc_a": 3.5, "loc_k": 0.9, "loc_b": -0.5, "loc_c": 0.0}, {"loc_k": 0.9}, {"loc_k": 0.25})]
         fb_bnds = dict(external._DEFAULT_BOUNDS)
         for t_expr, t_p, t_init, pm, ps in templates:
-            fit_l = fit_fn(t_expr, fnames, x_mat, y_vec, t_p, param_bounds={p: fb_bnds[p] for p in t_p}, param_init=t_init,
-                                             prior_mean=pm, prior_precision_sqrt=ps, prior_param_names=tuple(pm or ()), noise_sigma=sigma, max_nfev=80, compute_support_summary=False)
+            fit_l = _safe_fit(t_expr, fnames, x_mat, y_vec, t_p, param_bounds={p: fb_bnds[p] for p in t_p}, param_init=t_init, prior_mean=pm, prior_precision_sqrt=ps, prior_param_names=tuple(pm or ()), noise_sigma=sigma, max_nfev=80, compute_support_summary=False)
             if fit_l.get("ok"):
                 lin_p = tuple(p for p in t_p if p in {"loc_a", "loc_b", "loc_c"})
                 record(fit_l, (f"ncal_l_{cal_obs.domain}", cal_obs.domain, t_expr, lin_p, [p for p in t_p if p not in lin_p], {p: fit_l["params"][p] for p in t_p}, None, fb_bnds))
