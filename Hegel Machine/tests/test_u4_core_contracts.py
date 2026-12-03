@@ -1327,3 +1327,60 @@ def test_u3_lineage_with_disabled_u4_matches_pre_u4_digest() -> None:
     assert U4_V4_OPTIONAL_KEYS.isdisjoint(config)
     assert normalize_replay_execution_config({**config, **flags}) == config
     assert compute_replay_config_digest(execution_config=config) == digest
+
+
+def test_u4_unify_skips_composing_revoked_wormhole_chain() -> None:
+    """Regression: `_propose_unify` must not raise ValueError when `incoming_wh_ab` is effectively revoked."""
+    theory = GlobalTheoryState()
+    n_a = TheoryNode(
+        node_id="node_a",
+        domain="d_00",
+        layer_role="mid_mechanism",
+        claim="y = 2 * x0",
+        basis_terms=["x0"],
+        weights=[2.0],
+        version=1,
+        epistemic_status="active",
+    )
+    n_b = TheoryNode(
+        node_id="node_b",
+        domain="d_01",
+        layer_role="mid_mechanism",
+        claim="y = 2 * x0",
+        basis_terms=["x0"],
+        weights=[2.0],
+        version=1,
+        epistemic_status="active",
+        metadata={"bound_wormhole_id": "wh_ab"},
+    )
+    theory.upsert_node(n_a)
+    theory.upsert_node(n_b)
+    theory.register_wormhole(
+        GeneralizedWormhole(
+            wormhole_id="wh_ab",
+            version=1,
+            source_node_id="node_a",
+            source_node_version=1,
+            target_node_id="node_b",
+            target_node_version=1,
+            morphism_kind="role_permutation",
+            input_mapping={"role_map": {"__r0": "x0"}, "scales": {}, "shifts": {}},
+            output_mapping={"scale": 1.0, "shift": 0.0},
+            preservation_contract={"hop_error_budget": 0.05, "lipschitz_factor": 1.0},
+            permission_tier="local_solver_guidance",
+            epistemic_status="validated",
+        )
+    )
+    # Force an effectively revoked upstream component (stored status still 'validated', component missing)
+    theory.wormholes["wh_ab"] = replace(
+        theory.wormholes["wh_ab"],
+        composed_from_ids=("missing_upstream_leg",),
+    )
+    assert theory._effective_wormhole_status(theory.wormholes["wh_ab"]) == "revoked"
+
+    x_c = np.array([[1.0], [2.0], [3.0], [4.0]], dtype=float)
+    obs_c = _obs("ev_c", "d_02", ("x0",), x_c, 2.0 * x_c[:, 0], step_index=2, tolerance=0.05)
+    theory.append_obligation(obs_c)
+    engine = DialecticalRevisionEngine(u4_empowered_mode=True)
+    proposals = engine._propose_unify(theory, obs_c, initial_rmse=5.0)
+    assert isinstance(proposals, list)

@@ -3864,7 +3864,8 @@ class DialecticalRevisionEngine:
             if src_b_wid is not None and str(src_b_wid) in theory.wormholes:
                 cand_w_ab = theory.wormholes[str(src_b_wid)]
                 if (
-                    cand_w_ab.epistemic_status == "validated"
+                    cand_w_ab.target_node_id == src_nd.node_id
+                    and theory._effective_wormhole_status(cand_w_ab) == "validated"
                     and cand_w_ab.source_node_id in theory.nodes
                     and theory.nodes[cand_w_ab.source_node_id].domain != obs.domain
                 ):
@@ -3873,7 +3874,7 @@ class DialecticalRevisionEngine:
                 for cand_w_ab in theory.wormholes.values():
                     if (
                         cand_w_ab.target_node_id == src_nd.node_id
-                        and cand_w_ab.epistemic_status == "validated"
+                        and theory._effective_wormhole_status(cand_w_ab) == "validated"
                         and cand_w_ab.source_node_id in theory.nodes
                         and theory.nodes[cand_w_ab.source_node_id].domain != obs.domain
                     ):
@@ -4151,8 +4152,20 @@ class DialecticalRevisionEngine:
                     cand_th.nodes[dt.node_id].limiting_case_of = target_id
                     cand_th.upsert_node(cand_th.nodes[dt.node_id])
 
-                # Determine underlying donor node (`node_A` if 2-hop chain `A -> B -> C`, else `src_nd`)
-                root_donor = cand_th.nodes[incoming_wh_ab.source_node_id] if incoming_wh_ab is not None else cand_th.nodes[src_nd.node_id]
+                # Determine underlying donor node (`node_A` if 2-hop chain `A -> B -> C`, else `src_nd`).
+                # Demoting active target-domain nodes above may transitively revoke an upstream wormhole leg.
+                live_incoming_wh_ab = (
+                    incoming_wh_ab
+                    if (
+                        incoming_wh_ab is not None
+                        and incoming_wh_ab.wormhole_id in cand_th.wormholes
+                        and cand_th._effective_wormhole_status(cand_th.wormholes[incoming_wh_ab.wormhole_id]) != "revoked"
+                        and incoming_wh_ab.source_node_id in cand_th.nodes
+                        and incoming_wh_ab.source_node_id != target_id
+                    )
+                    else None
+                )
+                root_donor = cand_th.nodes[live_incoming_wh_ab.source_node_id] if live_incoming_wh_ab is not None else cand_th.nodes[src_nd.node_id]
                 root_sym = root_donor.metadata.get("symbolic_mechanism")
                 root_terms: list[str] = []
                 root_weights: list[float] = []
@@ -4225,7 +4238,17 @@ class DialecticalRevisionEngine:
                 )
                 cand_th.register_wormhole(wh_bc)
 
-                if incoming_wh_ab is not None:
+                can_compose_l3 = (
+                    live_incoming_wh_ab is not None
+                    and live_incoming_wh_ab.wormhole_id in cand_th.wormholes
+                    and wid_bc in cand_th.wormholes
+                    and cand_th._effective_wormhole_status(cand_th.wormholes[live_incoming_wh_ab.wormhole_id]) != "revoked"
+                    and cand_th._effective_wormhole_status(cand_th.wormholes[wid_bc]) != "revoked"
+                    and cand_th.wormholes[live_incoming_wh_ab.wormhole_id].target_node_id == cand_th.wormholes[wid_bc].source_node_id
+                    and cand_th.wormholes[live_incoming_wh_ab.wormhole_id].source_node_id != cand_th.wormholes[wid_bc].target_node_id
+                )
+                if can_compose_l3:
+                    assert live_incoming_wh_ab is not None
                     # L4 2-hop composition `A -> B -> C` with non-transitive Lipschitz error amplification!
                     lip_c = estimate_node_lipschitz_bound(target_node, np.asarray(obs.x_rows, dtype=float), obs.feature_names)
                     if not math.isfinite(lip_c) or lip_c <= 0.0:
@@ -4235,18 +4258,22 @@ class DialecticalRevisionEngine:
                         preservation_contract={**wh_bc.preservation_contract, "lipschitz_factor": max(1.0, lip_c)},
                     )
                     cand_th.register_wormhole(wh_bc_updated)
-                    wh_ac = cand_th.compose_wormhole_chain_edge(
-                        incoming_wh_ab.wormhole_id,
-                        wid_bc,
-                        target_tolerance=obs.tolerance,
-                        new_wormhole_id=f"wh_chain:{incoming_wh_ab.source_node_id}->{src_nd.node_id}->{target_id}",
-                    )
-                    target_node.feature_role_map = dict(wh_ac.input_mapping["role_map"])
-                    target_node.metadata["wormhole_input_mapping"] = deepcopy(wh_ac.input_mapping)
-                    target_node.metadata["wormhole_output_mapping"] = deepcopy(wh_ac.output_mapping)
-                    target_node.metadata["bound_wormhole_id"] = wh_ac.wormhole_id
-                    target_node.lipschitz_bound = max(1.0, float(wh_ac.preservation_contract["lipschitz_factor"]))
-                    cand_th.upsert_node(target_node)
+                    if (
+                        cand_th._effective_wormhole_status(cand_th.wormholes[live_incoming_wh_ab.wormhole_id]) != "revoked"
+                        and cand_th._effective_wormhole_status(cand_th.wormholes[wid_bc]) != "revoked"
+                    ):
+                        wh_ac = cand_th.compose_wormhole_chain_edge(
+                            live_incoming_wh_ab.wormhole_id,
+                            wid_bc,
+                            target_tolerance=obs.tolerance,
+                            new_wormhole_id=f"wh_chain:{live_incoming_wh_ab.source_node_id}->{src_nd.node_id}->{target_id}",
+                        )
+                        target_node.feature_role_map = dict(wh_ac.input_mapping["role_map"])
+                        target_node.metadata["wormhole_input_mapping"] = deepcopy(wh_ac.input_mapping)
+                        target_node.metadata["wormhole_output_mapping"] = deepcopy(wh_ac.output_mapping)
+                        target_node.metadata["bound_wormhole_id"] = wh_ac.wormhole_id
+                        target_node.lipschitz_bound = max(1.0, float(wh_ac.preservation_contract["lipschitz_factor"]))
+                        cand_th.upsert_node(target_node)
                 else:
                     lip_t = estimate_node_lipschitz_bound(target_node, np.asarray(obs.x_rows, dtype=float), obs.feature_names)
                     if math.isfinite(lip_t) and lip_t > 0.0:
@@ -4472,7 +4499,15 @@ class DialecticalRevisionEngine:
                         ),
                         sync_forest=False,
                     )
-                    if incoming_wh_ab is not None:
+                    if (
+                        incoming_wh_ab is not None
+                        and incoming_wh_ab.wormhole_id in cand_th.wormholes
+                        and wid_leg in cand_th.wormholes
+                        and cand_th._effective_wormhole_status(cand_th.wormholes[incoming_wh_ab.wormhole_id]) != "revoked"
+                        and cand_th._effective_wormhole_status(cand_th.wormholes[wid_leg]) != "revoked"
+                        and cand_th.wormholes[incoming_wh_ab.wormhole_id].target_node_id == cand_th.wormholes[wid_leg].source_node_id
+                        and cand_th.wormholes[incoming_wh_ab.wormhole_id].source_node_id != cand_th.wormholes[wid_leg].target_node_id
+                    ):
                         cand_th.compose_wormhole_chain_edge(
                             incoming_wh_ab.wormhole_id,
                             wid_leg,
