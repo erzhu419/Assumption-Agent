@@ -43,7 +43,14 @@ def strict_expression_valid_on_box(
             corners = np.asarray(list(product(*((float(lo[j]), float(hi[j])) for j in range(d)))), dtype=float)
         else:
             corners = np.vstack([lo, hi])
-        probe_x = np.vstack([arr, corners])
+        mid = 0.5 * (lo + hi)
+        axis_slices = []
+        for j in range(d):
+            if hi[j] > lo[j]:
+                grid = np.repeat(mid.reshape(1, -1), 257, axis=0)
+                grid[:, j] = np.linspace(float(lo[j]), float(hi[j]), 257)
+                axis_slices.append(grid)
+        probe_x = np.vstack([arr, corners, *axis_slices]) if axis_slices else np.vstack([arr, corners])
         env = {**build_feature_env(tuple(feature_names), probe_x, dict(role_map) if role_map else None), **params}
         vals = np.asarray(
             np.broadcast_to(

@@ -653,3 +653,14 @@ def test_u4_blanket_audit_tolerates_prior_unvalidated_unrelated_obligation():
     cand.explain_obligation(obs_a, update_ledger=True)
     aud = audit_blanket_with_fault_injection(prior, cand, fault_mode="none")
     assert aud["audit_passed"] is True and not aud["stale_certificate_ids"]
+
+
+def test_u4_strict_box_check_catches_narrow_interior_rational_log1p_pole():
+    # Pole at x0=-1/3 with narrow singular strip (-0.3333, -0.3125) inside [-1.25, 1.25].
+    ok = transport.strict_expression_valid_on_box(
+        "b + a * log1p(k * x0 / (1 + h * x0)) + c * x1",
+        ("x0", "x1"),
+        ((-0.5, 0.2), (0.5, 1.0), (0.8, 2.0), (-0.8, 3.0), (0.1, 4.0)),
+        {"b": 1.0, "a": 0.1, "k": 0.2, "h": 3.0, "c": 1.0},
+    )
+    assert ok is False
