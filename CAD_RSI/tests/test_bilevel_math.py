@@ -7,10 +7,13 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from scipy.optimize import OptimizeResult
+from scipy.integrate import quad
+from scipy.optimize import OptimizeResult, linprog
+from scipy.special import ndtr
 
 from cad_rsi import solver_bilevel
-from cad_rsi.data_matrix import get_info_quality_specs
+from cad_rsi.baselines import run_arm
+from cad_rsi.data_matrix import _apply_measurement_model, get_info_quality_specs
 from cad_rsi.priors_and_experts import build_prior_contracts
 from cad_rsi.worlds import get_world
 
@@ -25,6 +28,7 @@ from cad_rsi.solver_bilevel import (
     solve_inner_variational_detailed,
 )
 from cad_rsi.types import (
+    ArmName,
     DataProvenance,
     DiagnosisCause,
     GateMode,
@@ -220,6 +224,10 @@ def test_validity_tracker_blocks_theory_simulation_and_never_releases_unknown() 
     sim_obs = _make_obs(4, scope_id="omega_0", provenance=DataProvenance.THEORY_SIMULATION)
     with pytest.raises(ProvenanceViolationError):
         tracker.update_from_residuals("p1", "omega_0", sim_obs, np.ones(4) * 5.0, noise_scale=0.1)
+    with pytest.raises(ProvenanceViolationError):
+        tracker.update_composite_null_batch("p1", "omega_0", sim_obs, np.ones(4), 0.1)
+    with pytest.raises(ValueError, match="scope"):
+        tracker.update_composite_null_batch("p1", "omega_0", _make_obs(4, "omega_1"), np.ones(4), 0.1)
 
     # Shadow price never mutates state or score
     p0 = tracker.get_posterior("p1", "omega_0")
@@ -328,6 +336,142 @@ def test_outdated_world_a_conditional_e_factor_under_biased_contamination(condit
         prior.prior_id, tile.scope_id, obs * 5, np.full(5, 1.2), 0.05, prior.tolerance,
     )
     assert tracker.has_crossed(prior.prior_id, tile.scope_id)
+
+
+@pytest.mark.parametrize("condition", ["LH", "LL"])
+def test_world_c_live_composite_batch_conditional_null_mean(condition, monkeypatch) -> None:
+    world = get_world("world_c_growth")
+    quality, gate = PriorQuality.OUTDATED, GateMode.STANDARD
+    prior = build_prior_contracts(world, quality, gate)[0]
+    spec = get_info_quality_specs()[condition]
+    original = SequentialValidityTracker.update_composite_null_batch
+    valid_batches = []
+    seen = set()
+
+    def observe(self, prior_id, scope_id, real_obs_batch, min_null_residuals,
+                noise_scale, tolerance=0.0, alt_residuals=None):
+        assert all(p.scope_id == scope_id for p in real_obs_batch)
+        assert not seen.intersection(map(id, real_obs_batch))
+        seen.update(map(id, real_obs_batch))
+        ramp = self.batch_ramp_parameters(prior_id, scope_id, noise_scale, tolerance)
+        before = self.get_log_e_reject(prior_id, scope_id)
+        state = original(self, prior_id, scope_id, real_obs_batch, min_null_residuals,
+                         noise_scale, tolerance, alt_residuals)
+        if scope_id == "omega_0":
+            valid_batches.append((real_obs_batch[:], np.array(min_null_residuals), ramp,
+                                  self.get_log_e_reject(prior_id, scope_id) - before,
+                                  self._bounded_bet_null_mean(*ramp, tolerance)))
+        return state
+
+    monkeypatch.setattr(SequentialValidityTracker, "update_composite_null_batch", observe)
+    result = run_arm(world, ArmName.F_FULL_BIDIRECTIONAL, quality, gate, spec, seed=0)
+    assert world.fit_call_count == result.budget["used_evals"]
+    assert valid_batches, "The live run must exercise the formerly miscalibrated valid scope."
+
+    rng = np.random.default_rng(731)
+    probe = get_world(world.world_id)
+    for points, observed_residuals, ramp, log_factor, null_mean in valid_batches:
+        X = np.array([pt.x for pt in points])
+        y = np.array([pt.y for pt in points])
+        truth = probe.eval_ground_truth(X, ["omega_0"] * len(points), quality, gate)
+        center, start, width = ramp
+
+        def score(residuals):
+            return np.clip((abs(residuals - center) - start) / width, 0.0, 1.0)
+
+        log_den = len(points) * math.log1p(null_mean * math.expm1(1.6))
+        assert log_factor == pytest.approx(1.6 * sum(score(observed_residuals)) - log_den)
+        assert sum(score(observed_residuals)) <= sum(score(y - truth)) + 1e-12
+
+        # Hold the actual live batch calibration and query locations fixed.
+        # Draw fresh responses under the shipped noise, bias and contamination
+        # law and refit the composite null separately for every replicate.
+        factors = []
+        for _ in range(512):
+            y_new = np.array([_apply_measurement_model(t, spec, rng)[0] for t in truth])
+            theta, _, _ = probe.fit_mechanism(prior.base_mech_id, X, y_new, null_ramp=ramp)
+            minimum = sum(score(y_new - probe.eval_mechanism(prior.base_mech_id, theta, X)))
+            assert minimum <= sum(score(y_new - truth)) + 1e-12
+            factors.append(math.exp(1.6 * minimum - log_den))
+        assert np.mean(factors) < 1.0
+
+        # Independent deterministic bound: integrate the true-parameter
+        # numerator against the clean Gaussian; an arbitrary outlier can
+        # contribute at most exp(lambda). The batch infimum is no larger.
+        def integrand(u):
+            threshold = start + width * u
+            bias = spec.measurement_bias - center
+            tail = (ndtr((bias - threshold) / spec.noise_std)
+                    + ndtr((-bias - threshold) / spec.noise_std))
+            return 1.6 * math.exp(1.6 * u) * tail
+
+        integral, error = quad(integrand, 0.0, 1.0)
+        clean_mgf = 1.0 + integral + error
+        upper = (1 - spec.outlier_rate) * clean_mgf + spec.outlier_rate * math.exp(1.6)
+        assert upper ** len(points) * math.exp(-log_den) < 1.0
+
+
+def test_composite_batch_power_on_identifiable_growth_alternatives() -> None:
+    world = get_world("world_c_growth")
+    prior = build_prior_contracts(world, PriorQuality.OUTDATED, GateMode.STANDARD)[0]
+    tracker = SequentialValidityTracker([prior.prior_id], prior.claimed_scopes)
+    info = get_info_quality_specs()["LH"]
+    rng = np.random.default_rng(1234)
+    # Use stronger signals within the shipped invalid mechanism families.
+    # The OUTDATED evaluator's tile label alone does not imply detectability.
+    for scope, mech, params, x in [
+        ("omega_1", "c_allee_logistic", (16.0, 1.2, 0.08), 0.27),
+        ("omega_2", "c_power_harvest", (4.0, 0.65, 3.0, 2.5), 1.44),
+    ]:
+        X = np.column_stack((np.full(4, x), np.arange(4)))
+        signal = world.eval_mechanism(mech, params, X)
+        for _ in range(3):
+            y = np.array([_apply_measurement_model(t, info, rng)[0] for t in signal])
+            points = [ObservationPoint(tuple(row), yy, scope, DataProvenance.REAL_OBSERVATION)
+                      for row, yy in zip(X, y)]
+            ramp = tracker.batch_ramp_parameters(prior.prior_id, scope, 0.05, prior.tolerance)
+            theta, _, _ = world.fit_mechanism(prior.base_mech_id, X, y, null_ramp=ramp)
+            residual = y - world.eval_mechanism(prior.base_mech_id, theta, X)
+            tracker.update_composite_null_batch(prior.prior_id, scope, points, residual,
+                                                0.05, prior.tolerance)
+            if tracker.has_crossed(prior.prior_id, scope):
+                break
+        assert tracker.has_crossed(prior.prior_id, scope)
+        assert tracker.get_log_e_reject(prior.prior_id, scope) >= math.log(1 / tracker.alpha_kj)
+
+
+@pytest.mark.parametrize("mech", ["b_ideal_gas", "b_wrong_linear_v"])
+def test_composite_batch_infimum_matches_independent_linear_programs(mech) -> None:
+    world = get_world("world_b_eos")
+    X = np.column_stack((np.ones(5), np.arange(1.0, 6.0)))
+    y = np.array([2.41, 3.57, 3.80, 5.67, 41.50])
+    center, start, width = 0.17, 0.21, 0.90
+    bounds = world.get_mechanism_spec(mech, GateMode.STANDARD).param_bounds
+    design = np.column_stack([world.eval_mechanism(mech, p, X) for p in np.eye(len(bounds))])
+
+    # Paying 1 for a saturated observation removes its uncapped hinge loss.
+    # For each possible saturation set the remaining objective is an LP in
+    # theta and the nonnegative hinge slacks. This does not use ramp vertices.
+    n = len(y)
+    inequalities = np.block([[design, -np.eye(n)], [-design, -np.eye(n)]])
+    limits = np.r_[y - center + start, center - y + start]
+    expected = float(n)
+    for mask in range(1 << n):
+        keep = np.array([not mask & (1 << i) for i in range(n)])
+        objective = np.r_[np.zeros(len(bounds)), keep / width]
+        lp = linprog(objective, A_ub=inequalities, b_ub=limits,
+                     bounds=[*bounds, *([(0.0, None)] * n)])
+        assert lp.success
+        expected = min(expected, mask.bit_count() + lp.fun)
+
+    def cost(theta):
+        residual = y - center - world.eval_mechanism(mech, theta, X)
+        return np.clip((abs(residual) - start) / width, 0, 1).sum()
+
+    theta_fit, _, _ = world.fit_mechanism(mech, X, y - center)
+    theta_ramp, _, _ = world.fit_mechanism(mech, X, y, null_ramp=(center, start, width))
+    assert cost(theta_fit) > expected + 0.1
+    assert cost(theta_ramp) == pytest.approx(expected, abs=1e-12)
 
 
 # ---------------------------------------------------------------------------
@@ -452,6 +596,40 @@ def test_mi_invariant_under_rescaling_and_bounded_by_discrete_entropy() -> None:
         assert result["ig_M"] == pytest.approx(0.0, abs=1e-8)
         values.append(result["ig_total"])
     assert max(values) - min(values) < 1e-10
+
+
+@pytest.mark.parametrize("distance", [6.09e9, 1e10])
+@pytest.mark.parametrize("scale", [1e-12, 1.0, 1e12])
+def test_mi_separated_modes_at_all_scales(distance, scale, monkeypatch) -> None:
+    def unexpected_quadrature(*args, **kwargs):
+        pytest.fail("Separated singleton components should use their closed-form entropies.")
+
+    monkeypatch.setattr(solver_bilevel, "_eval_gmm_pdf_and_logpdf", unexpected_quadrature)
+    scope = ScopeRegion("s", "w", "", ("x",), ((0.0, 1.0),))
+    result = select_joint_mi_experiment(
+        [(np.zeros(1), scope)], lambda x, sid: np.array([distance * scale, 0.0]),
+        z_configs_by_scope={"s": [(1.0, np.array([0.5, 0.5]), scale)]},
+    )
+    assert result["ig_total"] == pytest.approx(math.log(2.0), abs=1e-6)
+    assert result["ig_M"] == pytest.approx(math.log(2.0), abs=1e-6)
+
+
+def test_entropy_locally_integrates_connected_clusters() -> None:
+    entropy = solver_bilevel._gaussian_mixture_entropy_1d
+    means = np.array([0.0, 50.0, 55.0])
+    stds = np.array([1.0, 1.0, 10.0])
+    # The broad third component connects both narrow components.
+    weights = np.array([0.2, 0.3, 0.5])
+    def density_entropy(x):
+        scaled = (x - means) / stds
+        density = weights @ (np.exp(-0.5 * scaled**2) / stds) / math.sqrt(2 * math.pi)
+        return -density * math.log(density)
+
+    within, _ = quad(density_entropy, -120, 215, points=means)
+    masses = np.array([0.7, 0.3])
+    actual = entropy(np.r_[masses[0] * weights, masses[1] * weights],
+                     np.r_[means, means + 1e10], np.tile(stds, 2))
+    assert actual == pytest.approx(within - masses @ np.log(masses), abs=1e-8)
 
 
 def test_mi_quadrature_rejects_unverified_adaptive_error(monkeypatch) -> None:

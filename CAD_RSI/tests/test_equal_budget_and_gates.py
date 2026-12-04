@@ -8,6 +8,7 @@ import hashlib
 import itertools
 import json
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -15,7 +16,7 @@ import pytest
 from cad_rsi import baselines
 from cad_rsi.baselines import run_arm
 from cad_rsi.data_matrix import get_info_quality_specs
-from cad_rsi.metrics_and_gates import evaluate_kill_gates, holm_bonferroni, paired_bootstrap_stats
+from cad_rsi.metrics_and_gates import evaluate_kill_gates, evaluate_run_metrics, holm_bonferroni, paired_bootstrap_stats
 from cad_rsi.priors_and_experts import (
     build_expert_grammar,
     build_prior_contracts,
@@ -24,24 +25,25 @@ from cad_rsi.priors_and_experts import (
     score_candidate_with_grammar,
 )
 from cad_rsi.runner import run_experiment_matrix
-from cad_rsi.types import ArmName, BudgetExceededError, BudgetLedger, GateMode, PriorQuality
+from cad_rsi.types import ArmName, BudgetExceededError, BudgetLedger, FittedHypothesis, GateMode, PriorQuality, RevisionOperator
 from cad_rsi.worlds import Microworld, get_world, list_worlds
 
 
 @pytest.mark.parametrize("gate", tuple(GateMode))
-def test_independent_fit_spy_reconciles_all_arms_and_comparator_samples(monkeypatch, gate):
+@pytest.mark.parametrize("world_id", list_worlds())
+def test_independent_fit_spy_reconciles_all_arms_and_comparator_samples(monkeypatch, gate, world_id):
     original_fit = Microworld.fit_mechanism
     calls = []
 
-    def counted_fit(self, mech_id, X, y, rng=None):
+    def counted_fit(self, mech_id, X, y, rng=None, **kwargs):
         calls.append((self, mech_id, np.array(X, copy=True), np.array(y, copy=True)))
-        return original_fit(self, mech_id, X, y, rng=rng)
+        return original_fit(self, mech_id, X, y, rng=rng, **kwargs)
 
     monkeypatch.setattr(Microworld, "fit_mechanism", counted_fit)
     info = get_info_quality_specs("full")["HH"]
     for arm in ArmName:
         calls.clear()
-        learner = get_world("world_a_dynamics")
+        learner = get_world(world_id)
         heldout, _ = learner.heldout_grid()
         heldout_rows = set(map(tuple, heldout))
         run = run_arm(
@@ -68,6 +70,56 @@ def test_independent_fit_spy_reconciles_all_arms_and_comparator_samples(monkeypa
                 )
         else:
             assert not comparator_fits
+
+
+@pytest.mark.parametrize("world_id", list_worlds())
+def test_formula_rag_arm_skips_corpus_and_retrieval_under_gate_a(monkeypatch, world_id):
+    build = Mock(wraps=build_rag_corpus)
+    retrieve = Mock(wraps=retrieve_from_rag_corpus)
+    monkeypatch.setattr(baselines, "build_rag_corpus", build)
+    monkeypatch.setattr(baselines, "retrieve_from_rag_corpus", retrieve)
+
+    world = get_world(world_id)
+    info = get_info_quality_specs()["HH"]
+    run_arm(world, ArmName.B_FORMULA_RAG, PriorQuality.OUTDATED, GateMode.GATE_A_FORMULA_STRIPPED,
+            info, seed=3, max_obs_budget=26, max_candidate_evals=60)
+    build.assert_not_called()
+    retrieve.assert_not_called()
+
+    run_arm(world, ArmName.B_FORMULA_RAG, PriorQuality.OUTDATED, GateMode.STANDARD,
+            info, seed=3, max_obs_budget=26, max_candidate_evals=60)
+    build.assert_called_once_with(world)
+    retrieve.assert_called_once()
+    query, corpus, _ = retrieve.call_args.args
+    assert query and corpus
+
+
+@pytest.mark.parametrize(("world_id", "quality", "origin", "op", "changed_tiles", "adapted"), [
+    ("world_a_dynamics", PriorQuality.WRONG_PLAUSIBLE, "trajectory", RevisionOperator.MECHANISM_REPLACEMENT, 3, 1.0),
+    ("world_c_growth", PriorQuality.OUTDATED, "b0_explore", None, 2, 0.0),
+    ("world_c_growth", PriorQuality.OUTDATED, "b0_explore", RevisionOperator.MECHANISM_REPLACEMENT, 2, 1.0),
+])
+def test_gate_b_exact_counterfactual_winner(world_id, quality, origin, op, changed_tiles, adapted):
+    world = get_world(world_id)
+    gate = GateMode.GATE_B_COUNTERFACTUAL_HISTORY
+    mechs, params, _ = world.ground_truth_spec(quality, gate)
+    if world_id == "world_a_dynamics":
+        std_mechs, std_params, _ = world.ground_truth_spec(quality, GateMode.STANDARD)
+        assert mechs["omega_0"] == std_mechs["omega_0"]
+        assert (std_params["omega_0"][-1], params["omega_0"][-1]) == (3.2, 3.5)
+
+    winner = FittedHypothesis(
+        mech_id=mechs["omega_0"], primitives=world.get_mechanism_spec(mechs["omega_0"]).primitives,
+        params=params["omega_0"], scope_mechanisms=mechs, scope_params=params,
+        train_mse=0.0, bic_score=0.0, origin=origin, revision_op=op,
+    )
+    metrics, diagnostics = evaluate_run_metrics(
+        world, winner, [], {}, {}, build_prior_contracts(world, quality, gate), quality, gate, {}, {},
+    )
+    assert diagnostics["gate_b_changed_tiles"] == changed_tiles
+    assert diagnostics["gate_b_replayed_textbook_rate"] == 0.0
+    assert metrics.counterfactual_adapted == adapted
+    assert metrics.recovery_under_bad_prior == 1.0
 
 
 def test_adversarial_missing_cell_bad_prior_collapse_and_gate_b_evidence():
@@ -466,12 +518,14 @@ def test_f_stage2_checks_live_and_final_frozen_predictions(monkeypatch) -> None:
     def fit(world, spec, obs, *args, **kwargs):
         hyp = original_fit(world, spec, obs, *args, **kwargs)
         if hyp is not None:
-            fitted_on[id(hyp)] = {pt.x for pt in obs}
+            fitted_on[id(hyp)] = tuple(obs)
         return hyp
 
     def check_map(world, refs, points, residuals):
         for ref, point, residual in zip(refs, points, residuals, strict=True):
-            assert point.x not in fitted_on[id(ref)]
+            training = fitted_on[id(ref)]
+            assert training and all(pt.scope_id == point.scope_id for pt in training)
+            assert point.x not in {pt.x for pt in training}
             pred = original_predict(world, ref, np.array([point.x]), [point.scope_id])
             assert point.y - pred[0] == pytest.approx(residual)
         if len(points) >= 3:

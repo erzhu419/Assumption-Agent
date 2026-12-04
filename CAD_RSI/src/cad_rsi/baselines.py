@@ -26,10 +26,9 @@ Resolves ALL Round-1 Codex forensic findings (P0-1 through P0-10, P1-3):
 - [P0-6] Dynamic label-blind Gate C search: every arm starts from
   `world.base_candidate_library(gate_mode)` (NO pre-assembled Gate C triples!)
   and synthesizes 3-primitive candidates via `compose_mechanism_from_primitives`.
-- [P0-8 & P0-9] Leak-free out-of-sample e-process (predictor frozen BEFORE
-  observing each new real observation; empirical MAD noise scale ONLY — NEVER
-  simulator `info_spec.noise_std`); observable Stage-2 implementation & feature
-  permutation mapping checks; pair-specific release via `confirm_release`.
+- [P0-8 & P0-9] Composite-null e-process on fresh scope-local batches with
+  past-only calibration. Stage 2 checks the implementation and feature
+  permutations with scope-local predictors frozen before each observation.
 - [P0-10] Multi-configuration `z` acquisition mixture with explicit all-off
   floor `eta0` under `Q_explore` (uniform exploration seed); `MetaScheduler`
   genuinely routes eval/query allocation from held-out validation marginal gains.
@@ -40,6 +39,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import math
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -187,12 +187,15 @@ def _budgeted_fit(
     branch: str,
     rng: np.random.Generator,
     note: str = "",
+    *,
+    null_ramp: tuple[float, float, float] | None = None,
 ) -> tuple[tuple[float, ...], float, float] | None:
     """THE ONLY path allowed to call `world.fit_mechanism`. Strict P0-1 fit accounting!"""
     if ledger.remaining_evals(branch) <= 0 or X.shape[0] == 0:
         return None
     ledger.charge_eval(1, branch=branch, note=note or f"fit:{mech_id}")
-    params, train_mse, bic = world.fit_mechanism(mech_id, X, y, rng=rng)
+    options = {} if null_ramp is None else {"null_ramp": null_ramp}
+    params, train_mse, bic = world.fit_mechanism(mech_id, X, y, rng=rng, **options)
     return tuple(float(p) for p in params), float(train_mse), float(bic)
 
 
@@ -485,15 +488,34 @@ def _build_violation_matrix_fit_free(
     return np.array(rows, dtype=np.float64), pairs, np.array(tols, dtype=np.float64)
 
 
-def _implementation_check_ok(world: Any, pt: ObservationPoint, prediction: np.ndarray) -> bool:
-    """Check the observed input's declared domain and the frozen predictor's output."""
+def _observation_in_scope(world: Any, pt: ObservationPoint) -> bool:
     x = np.asarray(pt.x)
     bounds = {sc.scope_id: sc.bounds for sc in world.scopes}.get(pt.scope_id)
     if bounds is None or x.shape != (len(bounds),) or not np.isfinite(pt.y):
         return False
     lo, hi = np.asarray(bounds).T
-    return bool(np.all((lo <= x) & (x <= hi)) and prediction.shape == (1,)
+    return bool(np.all((lo <= x) & (x <= hi)))
+
+
+def _implementation_check_ok(world: Any, pt: ObservationPoint, prediction: np.ndarray) -> bool:
+    """Check the observed input's declared domain and the frozen predictor's output."""
+    return bool(_observation_in_scope(world, pt) and prediction.shape == (1,)
                 and np.all(np.isfinite(prediction)))
+
+
+@dataclass
+class _ScopeEvidence:
+    """Past local training data, pre-query diagnostics and the unfinished null batch."""
+
+    past: list[ObservationPoint]
+    reference: FittedHypothesis | None = None
+    ramp: tuple[float, float, float] | None = None
+    diagnostic_points: list[ObservationPoint] = field(default_factory=list)
+    diagnostic_refs: list[FittedHypothesis] = field(default_factory=list)
+    diagnostic_residuals: list[float] = field(default_factory=list)
+    implementation_error: bool = False
+    batch: list[ObservationPoint] = field(default_factory=list)
+    alt_residuals: list[float] = field(default_factory=list)
 
 
 def _compute_mapping_perm_gain(
@@ -1027,16 +1049,19 @@ def run_arm(
     # ARM B: B_FORMULA_RAG (Frozen Lexical Corpus Retrieval Seeding Shared Search)
     # ==================================================================
     elif arm == ArmName.B_FORMULA_RAG:
-        rag_corpus = build_rag_corpus(world)
-        query_text = " ".join(
-            f"{p.formula_name} {p.formula_text}".strip()
-            for p in priors
-            if (p.formula_name.strip() or p.formula_text.strip())
-        ).strip()
-        retrieved_ids = retrieve_from_rag_corpus(query_text, rag_corpus, base_specs)
+        if gate_mode == GateMode.GATE_A_FORMULA_STRIPPED:
+            rag_corpus = []
+            retrieved_ids = []
+        else:
+            rag_corpus = build_rag_corpus(world)
+            query_text = " ".join(
+                f"{p.formula_name} {p.formula_text}".strip()
+                for p in priors
+                if (p.formula_name.strip() or p.formula_text.strip())
+            ).strip()
+            retrieved_ids = retrieve_from_rag_corpus(query_text, rag_corpus, base_specs)
 
-        # Seed the EXACT same shared budgeted search with retrieved IDs first;
-        # under Gate A (query_text == "" -> retrieved_ids == []), uses neutral shuffled order (NOT crippled!)
+        # Without a retrieval seed the shared search starts from the shuffled library.
         rest = [base_specs[int(i)] for i in arm_rng.permutation(len(base_specs)) if base_specs[int(i)].mech_id not in retrieved_ids]
         seeded_specs = [spec_registry[mid] for mid in retrieved_ids if mid in spec_registry] + rest
 
@@ -1285,73 +1310,93 @@ def run_arm(
         )
         hyps_dirty = False
 
-        # Helper: freeze prior-compliant reference hypothesis BEFORE observing new real data (P0-8!)
-        def _freeze_pair_references(
-            hyps_l: list[FittedHypothesis],
-            losses_l: np.ndarray,
-            G_m: np.ndarray,
-            pairs_l: list[tuple[str, str]],
-            tols_v: np.ndarray,
-        ) -> tuple[dict[tuple[str, str], FittedHypothesis], FittedHypothesis]:
-            best_alt = hyps_l[int(np.argmin(losses_l))]
-            refs: dict[tuple[str, str], FittedHypothesis] = {}
-            for row_i, (pid, sid) in enumerate(pairs_l):
-                tol_k = float(tols_v[row_i])
-                comp = [i for i in range(len(hyps_l)) if G_m[row_i, i] <= tol_k + 1e-6]
-                if comp:
-                    best_i = min(comp, key=lambda i: float(losses_l[i]))
-                else:
-                    best_i = int(np.argmin(G_m[row_i]))
-                refs[(pid, sid)] = hyps_l[best_i]
-            return refs, best_alt
+        evidence = {
+            pair: _ScopeEvidence([pt for pt in warm_obs if pt.scope_id == pair[1]])
+            for pair in pairs_cur
+        }
+        # This seed scale predates every batch. The tracker subsequently raises
+        # it using only the alternative residuals from completed local batches.
+        initial_noise_scale = emp_scale
 
-        oos_obs_by_scope: dict[str, list[ObservationPoint]] = {sid: [] for sid in scope_ids}
-        oos_res_by_pair: dict[tuple[str, str], list[float]] = {pair: [] for pair in pairs_cur}
-        oos_refs_by_pair: dict[tuple[str, str], list[FittedHypothesis]] = {pair: [] for pair in pairs_cur}
-        implementation_errors: set[tuple[str, str]] = set()
+        def prepare_scope(sid: str) -> None:
+            for prior in priors:
+                pair = (prior.prior_id, sid)
+                if pair not in evidence:
+                    continue
+                local = evidence[pair]
+                if not local.batch:
+                    local.ramp = tracker.batch_ramp_parameters(*pair, initial_noise_scale, prior.tolerance)
+                if (not local.batch or local.reference is None) and local.past and ledger.remaining_evals("main") > 1:
+                    local.reference = _fit_global_hypothesis(
+                        world, spec_registry[prior.base_mech_id], local.past, ledger,
+                        "main", "scope_reference", arm_rng,
+                    )
 
-        def record_observation(
-            pt: ObservationPoint,
-            refs: dict[tuple[str, str], FittedHypothesis],
-            alt: FittedHypothesis,
-            scale: float,
-        ) -> None:
-            sid = pt.scope_id
-            oos_obs_by_scope[sid].append(pt)
-            X = np.array([pt.x], dtype=np.float64)
-            alt_res = pt.y - predict_hypothesis(world, alt, X, [sid])
-            for pair, ref in refs.items():
-                if pair[1] != sid:
-                    continue
-                prediction = predict_hypothesis(world, ref, X, [sid])
-                ok = _implementation_check_ok(world, pt, prediction)
-                r = float(pt.y - prediction[0]) if ok else float("nan")
-                oos_refs_by_pair[pair].append(ref)
-                oos_res_by_pair[pair].append(r)
-                if not ok:
-                    implementation_errors.add(pair)
-                    continue
-                tracker.update_from_residuals(
-                    prior_id=pair[0], scope_id=sid, real_obs=[pt], residuals_under_prior=np.array([r]),
-                    noise_scale=scale, tolerance=priors_by_id[pair[0]].tolerance, alt_residuals=alt_res,
+        def score_null_batch(pair: tuple[str, str]) -> None:
+            pid, sid = pair
+            local = evidence[pair]
+            prior = priors_by_id[pid]
+            X, y, _ = _obs_to_arrays(local.batch)
+            if local.ramp is None:
+                raise RuntimeError("Batch calibration must be frozen before the first observation.")
+            fit = _budgeted_fit(
+                world, prior.base_mech_id, X, y, ledger, "main", arm_rng,
+                note=f"null_batch:{pid}:{sid}", null_ramp=local.ramp,
+            )
+            if fit is not None:
+                residuals = y - world.eval_mechanism(prior.base_mech_id, fit[0], X)
+                tracker.update_composite_null_batch(
+                    pid, sid, local.batch, residuals, initial_noise_scale, prior.tolerance,
+                    alt_residuals=np.asarray(local.alt_residuals),
                 )
+            local.batch = []
+            local.alt_residuals = []
+            local.ramp = None
+
+        def record_observation(pt: ObservationPoint, alt: FittedHypothesis) -> None:
+            assert_real_provenance([pt])
+            sid = pt.scope_id
+            if not _observation_in_scope(world, pt):
+                raise ValueError(f"Invalid real observation in scope {sid}.")
+            X = np.array([pt.x], dtype=np.float64)
+            alt_res = pt.y - predict_hypothesis(world, alt, X, [sid])[0]
+            for prior in priors:
+                pair = (prior.prior_id, sid)
+                if pair not in evidence:
+                    continue
+                local = evidence[pair]
+                ref = local.reference
+                if ref is not None:
+                    prediction = predict_hypothesis(world, ref, X, [sid])
+                    ok = _implementation_check_ok(world, pt, prediction)
+                    local.diagnostic_points.append(pt)
+                    local.diagnostic_refs.append(ref)
+                    local.diagnostic_residuals.append(float(pt.y - prediction[0]) if ok else math.nan)
+                    local.implementation_error |= not ok
+
+                local.past.append(pt)
+                local.batch.append(pt)
+                local.alt_residuals.append(float(alt_res))
+                if len(local.batch) == 4:
+                    score_null_batch(pair)
 
         def diagnose_pair(pair: tuple[str, str], shadow: float, scale: float, phase: str) -> None:
             pid, sid = pair
             if tracker.get_state(pid, sid) == ValidityState.INAPPLICABLE:
                 return
-            if pair not in implementation_errors and not tracker.has_crossed(pid, sid):
+            local = evidence[pair]
+            if not local.implementation_error and not tracker.has_crossed(pid, sid):
                 return
             prior = priors_by_id[pid]
-            res_map = {s: np.asarray(oos_res_by_pair[(pid, s)]) for s in prior.claimed_scopes}
-            pts = oos_obs_by_scope[sid]
-            frozen = oos_refs_by_pair[pair]
+            res_map = {s: np.asarray(evidence[(pid, s)].diagnostic_residuals) for s in prior.claimed_scopes}
+            pts = local.diagnostic_points
+            frozen = local.diagnostic_refs
             ok = all(
                 _implementation_check_ok(world, point, predict_hypothesis(
                     world, ref, np.array([point.x]), [sid]
                 ))
                 for ref, point in zip(frozen, pts, strict=True)
-            ) and pair not in implementation_errors
+            ) and not local.implementation_error
             diag = diagnose_conflict(
                 prior=prior, scope_id=sid, shadow_price=max(shadow, tracker.get_max_shadow_price(pid, sid)),
                 real_obs_in_scope=pts, residuals_in_scope=res_map[sid], noise_scale=scale,
@@ -1365,10 +1410,12 @@ def run_arm(
                 tracker.confirm_release(pid, sid)
 
         warm_losses = np.array([_score_hyp_empirical(world, h, warm_obs, emp_scale) for h in hyps_list])
-        warm_refs, warm_alt = _freeze_pair_references(hyps_list, warm_losses, G_cur, pairs_cur, tols_cur)
+        warm_alt = hyps_list[int(np.argmin(warm_losses))]
+        mask_before_query = tracker.get_active_mask(pairs_cur)
         for pt_h in held_init_obs:
             mask_before_query = tracker.get_active_mask(pairs_cur)
-            record_observation(pt_h, warm_refs, warm_alt, emp_scale)
+            prepare_scope(pt_h.scope_id)
+            record_observation(pt_h, warm_alt)
 
         step = 0
         dynamic_expanded = False
@@ -1406,7 +1453,7 @@ def run_arm(
                 tracker.record_shadow_price(pid, sid, float(lambdas[idx_p]))
 
             # FREEZE reference predictors BEFORE observing the next real observation! (P0-8!)
-            frozen_refs, frozen_alt = _freeze_pair_references(hyps_list, losses, G_cur, pairs_cur, tols_cur)
+            frozen_alt = hyps_list[int(np.argmin(losses))]
             frozen_noise_scale = emp_scale
 
             s_up, s_down, s_both = _scheduler_gains(
@@ -1500,7 +1547,7 @@ def run_arm(
             ig_totals["ig_M"] += mi_pick["ig_M"]
             ig_totals["ig_z"] += mi_pick["ig_z"]
 
-            # Query NEW real observation & immediately score OUT-OF-SAMPLE against FROZEN predictors! (P0-8)
+            prepare_scope(world.classify_scope(mi_pick["x"])[0])
             pt = query_real_experiment(
                 world, mi_pick["x"], prior_quality, gate_mode, info_spec, arm_rng, source_tag="joint_mi"
             )
@@ -1508,10 +1555,14 @@ def run_arm(
             train_obs.append(pt)
             main_obs.append(pt)
             mask_before_query = active_mask.copy()
-            record_observation(pt, frozen_refs, frozen_alt, frozen_noise_scale)
+            record_observation(pt, frozen_alt)
             for idx_p, pair in enumerate(pairs_cur):
                 if pair[1] == pt.scope_id:
                     diagnose_pair(pair, float(lambdas[idx_p]), frozen_noise_scale, "live")
+
+        for pair, local in evidence.items():
+            if len(local.batch) >= 3 and ledger.remaining_evals("main") > 0:
+                score_null_batch(pair)
 
         # --- Final Full-Data Refit + Dynamic Composition + Authorized Aufhebung ---
         if not dynamic_expanded and ledger.remaining_evals("main") >= len(world.scopes) * 3 + 4:

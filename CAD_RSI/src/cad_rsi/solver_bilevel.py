@@ -11,9 +11,8 @@ Implements:
      distinguishing `feasible`, `infeasible`, and `numerical_failure`.
    - Constraint-respecting point hypothesis selection from the Gibbs mixture.
 2. Outer level (`SequentialValidityTracker`):
-   - Out-of-sample bounded linear-betting supermartingale calibrated for
-     bounded systematic bias, Gaussian inliers and arbitrary contamination
-     (`E_{H_0}[e_t | F_{t-1}] <= 1`, anytime-valid by Ville's inequality).
+   - Point-null linear betting and composite-null exponential batch betting
+     calibrated for bounded bias, Gaussian inliers and arbitrary contamination.
    - Purely empirical MAD noise calibration (`estimate_robust_noise_scale`),
      never requiring simulator oracle `noise_std`.
    - Fail-closed `assert_real_provenance` guard on every update; shadow prices
@@ -423,6 +422,7 @@ def estimate_robust_noise_scale(
 _NULL_BIAS_MAX = 0.30
 _NULL_INLIER_SD_MAX = 0.30
 _NULL_CONTAMINATION_MAX = 0.18
+_BATCH_LAMBDA = 1.6
 
 
 def _integrated_normal_cdf(z: float) -> float:
@@ -441,6 +441,7 @@ class _PairValidityRecord:
     exceedance_sum: float = 0.0
     past_locations: list[float] = field(default_factory=list)
     past_alt_residuals: list[float] = field(default_factory=list)
+    batch_observations: dict[int, ObservationPoint] = field(default_factory=dict)
     crossing_reached: bool = False
     last_shadow_price: float = 0.0  # Stage-1 diagnostic metadata ONLY; never mutates z!
 
@@ -448,16 +449,18 @@ class _PairValidityRecord:
 class SequentialValidityTracker:
     """Multiplicity-controlled anytime-valid bounded betting e-process for z_{k,j}.
 
-    Under the protocol null, the frozen reference differs from the noiseless
-    response by at most the prior tolerance. Measurement bias lies in [0, .30],
+    Under the composite null, some parameter in the prior family predicts the
+    noiseless response within tolerance. Measurement bias lies in [0, .30],
     inlier Gaussian SD is at most .30, and contamination probability at most
     .18. These common bounds apply before the fidelity condition is known.
     Centering uses only past real residuals. For a bounded ramp score X in
     [0, 1], E[X] is the integral of its tail probability from 0 to 1.
     The worst folded-normal inlier tail plus the full contamination probability
-    bounds that integral conditionally for each query. A positive linear bet
-    on X minus this upper bound has conditional mean at most one. Ville's
-    inequality and the pairwise alpha allocation then control any crossing.
+    bounds that integral conditionally for each query. Point-null updates bet
+    on the residual of a specified predictor. For composite-null updates the
+    minimized batch score is at most the score at the true parameter. The
+    exponential bet on that score is bounded by the product of normalized
+    pointwise bets, each with conditional mean at most one by convexity.
 
     Strict Release Discipline (P0-8 & P0-9):
       - `assert_real_provenance(real_obs)` runs fail-closed before every update.
@@ -533,15 +536,18 @@ class SequentialValidityTracker:
     def get_max_shadow_price(self, prior_id: str, scope_id: str) -> float:
         return self._get_record(prior_id, scope_id).last_shadow_price
 
-    def _bounded_bet(
-        self, residual: float, center: float, noise_scale: float, tolerance: float,
-    ) -> tuple[float, float]:
-        """Return the bounded score and its one-step conditionally valid factor."""
+    def _ramp_limits(self, center: float, noise_scale: float, tolerance: float) -> tuple[float, float]:
+        if not np.isfinite([noise_scale, tolerance]).all() or noise_scale < 0 or tolerance < 0:
+            raise ValueError("noise_scale and tolerance must be finite and nonnegative.")
         offset = tolerance + max(center, _NULL_BIAS_MAX - center)
         mad = max(0.05, noise_scale)
         start = max(offset, tolerance + self.kappa_0 * max(mad, _NULL_INLIER_SD_MAX))
         width = (self.kappa_1 - self.kappa_0) * mad
-        score = float(np.clip((abs(residual - center) - start) / width, 0.0, 1.0))
+        return start, width
+
+    def _bounded_bet_null_mean(self, center: float, start: float, width: float, tolerance: float) -> float:
+        """Upper bound the conditional mean of one bounded ramp under the null."""
+        offset = tolerance + max(center, _NULL_BIAS_MAX - center)
 
         # For t >= |mean| a Gaussian two-sided tail increases with its SD,
         # and for fixed SD increases with |mean|. Integrate its worst tail
@@ -553,10 +559,77 @@ class SequentialValidityTracker:
 
         clean_bound = integrated_tail(offset) + integrated_tail(-offset)
         bound = _NULL_CONTAMINATION_MAX + (1.0 - _NULL_CONTAMINATION_MAX) * clean_bound
-        null_mean = max(self.mu_0, math.nextafter(bound, 1.0))
+        return max(self.mu_0, math.nextafter(bound, 1.0))
+
+    def _bounded_bet(
+        self, residual: float, center: float, noise_scale: float, tolerance: float,
+    ) -> tuple[float, float]:
+        """Return the bounded score and its point-null linear betting factor."""
+        start, width = self._ramp_limits(center, noise_scale, tolerance)
+        score = float(np.clip((abs(residual - center) - start) / width, 0.0, 1.0))
+        null_mean = self._bounded_bet_null_mean(center, start, width, tolerance)
         # Preserve the positive margin 1/eta - mu_0 as calibration increases.
         margin = 1.0 / self.eta - self.mu_0
         return score, (margin + score) / (margin + null_mean)
+
+    def batch_ramp_parameters(
+        self, prior_id: str, scope_id: str, noise_scale: float, tolerance: float = 0.0,
+    ) -> tuple[float, float, float]:
+        """Freeze (center, start, width) for both the batch fit and its e-factor."""
+        rec = self._get_record(prior_id, scope_id)
+        center = float(np.median(rec.past_locations)) if rec.past_locations else 0.0
+        if len(rec.past_alt_residuals) >= 3:
+            noise_scale = max(noise_scale, estimate_robust_noise_scale(rec.past_alt_residuals))
+        return center, *self._ramp_limits(center, noise_scale, tolerance)
+
+    def update_composite_null_batch(
+        self,
+        prior_id: str,
+        scope_id: str,
+        real_obs_batch: list[ObservationPoint] | tuple[ObservationPoint, ...],
+        min_null_residuals: np.ndarray,
+        noise_scale: float,
+        tolerance: float = 0.0,
+        alt_residuals: np.ndarray | None = None,
+    ) -> ValidityState:
+        """Accumulate one disjoint batch at its globally minimizing null parameter.
+
+        The caller freezes noise_scale before acquiring the batch and supplies
+        the uncentered residuals y - f(theta_min) at the joint ramp minimum.
+        For s in [0,1], exp(lambda*s) <= 1 + s*expm1(lambda). Thus under
+        every fixed true parameter the product of pointwise normalized bets
+        has conditional mean <= 1. The batch factor is pathwise no larger.
+        """
+        assert_real_provenance(real_obs_batch)
+        rec = self._get_record(prior_id, scope_id)
+        residuals = np.asarray(min_null_residuals, dtype=float).ravel()
+        n = len(real_obs_batch)
+        if residuals.size != n or not np.isfinite(residuals).all():
+            raise ValueError("Each batch observation needs one finite minimized null residual.")
+        if any(pt.scope_id != scope_id for pt in real_obs_batch):
+            raise ValueError("A validity batch must contain only observations from its tested scope.")
+        points = {id(pt): pt for pt in real_obs_batch}
+        if len(points) != n or any(key in rec.batch_observations for key in points):
+            raise ValueError("Validity batches must contain fresh, disjoint observations.")
+        alt = None if alt_residuals is None else np.asarray(alt_residuals, dtype=float).ravel()
+        if alt is not None and alt.size != n:
+            raise ValueError("Each alternative residual must correspond to one real observation.")
+        if n == 0:
+            return rec.state
+
+        center, start, width = self.batch_ramp_parameters(prior_id, scope_id, noise_scale, tolerance)
+        null_mean = self._bounded_bet_null_mean(center, start, width, tolerance)
+        total = float(np.clip((np.abs(residuals - center) - start) / width, 0.0, 1.0).sum())
+        rec.log_e_reject += _BATCH_LAMBDA * total - n * math.log1p(null_mean * math.expm1(_BATCH_LAMBDA))
+        rec.exceedance_sum += total
+        rec.n_obs += n
+        rec.batch_observations.update(points)
+        rec.past_locations.extend(np.clip(residuals, 0.0, _NULL_BIAS_MAX).tolist())
+        if alt is not None:
+            rec.past_alt_residuals.extend(alt[np.isfinite(alt)].tolist())
+        if rec.n_obs >= self.min_obs_reject and rec.log_e_reject >= self.log_reject_threshold:
+            rec.crossing_reached = True
+        return self._update_state(rec)
 
     def update_from_residuals(
         self,
@@ -605,6 +678,9 @@ class SequentialValidityTracker:
             if rec.n_obs >= self.min_obs_reject and rec.log_e_reject >= self.log_reject_threshold:
                 rec.crossing_reached = True
 
+        return self._update_state(rec)
+
+    def _update_state(self, rec: _PairValidityRecord) -> ValidityState:
         # Calibrated logistic summary score (strictly diagnostic — NEVER used to bypass crossing!)
         init_logit = math.log(self.prior_init_prob / (1.0 - self.prior_init_prob))
         logit_val = float(np.clip(init_logit - rec.log_e_reject, -12.0, 12.0))
@@ -894,9 +970,10 @@ def _gaussian_mixture_entropy_1d(
 ) -> float:
     """Error-controlled differential entropy H(Y) of a 1D Gaussian mixture (P1-2).
 
-    Integrate in mixture-standard-deviation units at each component's local
-    breakpoints. Check convergence by halving the panels and checking mass,
-    then use error-controlled adaptive integration when refinement disagrees.
+    Split components at gaps between their 16-SD intervals before choosing
+    coordinates. The discarded Gaussian tails are below float64 precision
+    in the entropy. Within a cluster, check quadrature by halving the panels
+    and checking mass, with adaptive integration when refinement disagrees.
     """
     w = np.asarray(weights, dtype=np.float64)
     mu = np.asarray(means, dtype=np.float64)
@@ -911,10 +988,33 @@ def _gaussian_mixture_entropy_1d(
     if np.any(sd <= 0.0):
         raise ValueError("Mixture component stds must be strictly positive.")
 
-    mask = w > 0.0
-    w = w[mask] / float(np.sum(w[mask]))
-    mu = mu[mask]
-    sd = sd[mask]
+    active = np.flatnonzero(w > 0.0)
+    order = active[np.argsort(mu[active])]
+    w = w[order] / float(np.sum(w[order]))
+    mu = mu[order]
+    sd = sd[order]
+    if w.size == 1:
+        return 0.5 * (1.0 + _NORM_LOG_2PI) + math.log(sd[0])
+
+    right = np.maximum.accumulate(mu + 16.0 * sd)
+    # A broad component farther to the right can bridge two narrower ones.
+    left = np.minimum.accumulate((mu - 16.0 * sd)[::-1])[::-1]
+    cuts = np.flatnonzero(left[1:] > right[:-1]) + 1
+    if not cuts.size:
+        return _gaussian_cluster_entropy(w, mu, sd)
+
+    entropy = 0.0
+    begin = 0
+    for end in (*cuts, w.size):
+        mass = float(np.sum(w[begin:end]))
+        within = _gaussian_cluster_entropy(w[begin:end] / mass, mu[begin:end], sd[begin:end])
+        entropy += mass * (within - math.log(mass))
+        begin = end
+    return entropy
+
+
+def _gaussian_cluster_entropy(w: np.ndarray, mu: np.ndarray, sd: np.ndarray) -> float:
+    """Entropy of a connected cluster with normalized weights, in its local units."""
     if w.size == 1 or (np.all(mu == mu[0]) and np.all(sd == sd[0])):
         return 0.5 * (1.0 + _NORM_LOG_2PI) + math.log(sd[0])
 

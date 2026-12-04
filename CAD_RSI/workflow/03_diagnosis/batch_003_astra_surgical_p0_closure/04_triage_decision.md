@@ -1,0 +1,11 @@
+# Round 3 Triage Decision (`batch_003_astra_surgical_p0_closure`)
+
+- **Audited Commit**: `649bbaf1cf44e22487ed0477e15f117662c25e4e` (`paper2/constructive-admissibility-rsi`)
+- **Independent Codex `read-only` Confirmation Verdict**: `BLOCK` — **10 of 14 items RESOLVED** (`P0-1`, `P0-2`, `P0-3`, `P0-6`, `P0-7`, `P0-9`, `P0-10`, `P0-11`, `P1-1`, `P1-3`), **ONLY 3 P0s + 1 P1 remain** (`P0-4`, `P0-5`, `P0-8`, `P1-2`).
+- **Neon Root-Cause Diagnosis & Approved Final 4 Fixes (Round 4)**:
+  1. **`P0-4`**: Do not pass populated `rag_corpus` under Gate A in `baselines.py:1030`; scrub `ideal-gas`, `virial`, `logistic`, `Allee` from `ScopeRegion.description` in `worlds.py`.
+  2. **`P0-5`**: In `metrics_and_gates.py:267`, fix parameter-shift counterfactual replay detection (`is_replay` false when predictor strictly beats textbook comparator MSE and validates) and exclude unattributed `B_0` fallback (`origin == "b0_explore" and revision_op is None`) from Gate B trajectory-operator adaptation credit.
+  3. **`P0-8`**: Root cause confirmed via live trace: globally-fitted `c_base_logistic` on World C `OUTDATED` `LH` was corrupted by invalid `omega_1`/`omega_2` (`|pred-yt| = 1.136` on valid `omega_0`), and any finite-sample point plug-in violates composite-null validity under `LH`/`LL` noise. Upgrade `SequentialValidityTracker` + `baselines.py` to an exact **Composite-Null Universal-Inference Convex-MGF Batch E-Process** on scope-local disjoint batches $B_b$:
+     $$E_{B_b} = \exp\!\left(\lambda \inf_{\theta \in \Theta_0} \sum_{i \in B_b} S_i(\theta) - \sum_{i \in B_b} \log(1 - \mu_i + \mu_i e^\lambda)\right)$$
+     which satisfies $\mathbb{E}_{\theta^\star}[E_{B_b} \mid \mathcal{F}_{b-1}] \le 1.0$ **unconditionally for every $\theta^\star \in \Theta_0$** via pathwise dominance + convexity of $e^{\lambda s}$ on $[0,1]$, with every batch infimum fit strictly charged to `BudgetLedger`.
+  4. **`P1-2`**: Add exact disjoint-cluster decomposition to `_gaussian_mixture_entropy_1d` (clustering components whose $[\mu_c - 15\sigma_c, \mu_c + 15\sigma_c]$ supports overlap and applying $H(Y)=\sum_G W_G(H(p_G)-\log W_G)$ with closed-form singleton Gaussian entropy), solving arbitrary mode separation (`means=(0, 1e10)`) at any scale (`1e-12` to `1e12`) to machine precision.

@@ -54,6 +54,59 @@ def _bic(n: int, k: int, mse: float) -> float:
     return float(n * np.log(safe_mse) + k * np.log(max(n, 2)))
 
 
+def minimize_null_ramp(
+    design: np.ndarray,
+    y: np.ndarray,
+    param_bounds: tuple[tuple[float, float], ...],
+    center: float,
+    start: float,
+    width: float,
+) -> np.ndarray:
+    """Globally minimize the sum of clipped absolute-residual ramps on a box.
+
+    Each ramp changes slope on four hyperplanes. On each polytope cut out by
+    these planes and the parameter box the sum is affine, so some vertex is a
+    global minimizer. All shipped prior references have one or two linear
+    coefficients. Including the box faces also covers rank-deficient designs.
+    """
+    design = np.asarray(design, dtype=np.longdouble)
+    target = np.asarray(y, dtype=np.longdouble).ravel() - center
+    bounds = np.asarray(param_bounds, dtype=np.longdouble)
+    if design.ndim != 2 or design.shape[0] != target.size or design.shape[1] not in (1, 2):
+        raise ValueError("Batch null minimization requires one or two linear coefficients.")
+    dim = design.shape[1]
+    if bounds.shape != (dim, 2) or np.any(bounds[:, 0] > bounds[:, 1]):
+        raise ValueError("Each coefficient needs an ordered pair of bounds.")
+    if (not np.isfinite(design).all() or not np.isfinite(target).all()
+            or not np.isfinite(bounds).all() or not np.isfinite([start, width]).all()
+            or start < 0 or width <= 0):
+        raise ValueError("The bounded ramp fit needs finite data, start >= 0 and width > 0.")
+
+    # Each boundary is normal @ theta = rhs. Add both box faces per axis.
+    offsets = np.array([-(start + width), -start, start, start + width])
+    normals = np.vstack([np.repeat(design, 4, axis=0), np.repeat(np.eye(dim), 2, axis=0)])
+    rhs = np.concatenate([(target[:, None] + offsets).ravel(), bounds.ravel()])
+    if dim == 1:
+        nonzero = normals[:, 0] != 0
+        vertices = (rhs[nonzero] / normals[nonzero, 0])[:, None]
+    else:
+        i, j = np.triu_indices(len(rhs), k=1)
+        a, b = normals.T
+        det = a[i] * b[j] - a[j] * b[i]
+        nonparallel = det != 0
+        i, j, det = i[nonparallel], j[nonparallel], det[nonparallel]
+        vertices = np.column_stack([
+            (rhs[i] * b[j] - rhs[j] * b[i]) / det,
+            (a[i] * rhs[j] - a[j] * rhs[i]) / det,
+        ])
+    # Clipping keeps boundary vertices affected by roundoff. Exterior
+    # intersections merely supply additional feasible candidates.
+    vertices = np.clip(vertices, bounds[:, 0], bounds[:, 1])
+    residuals = target[:, None] - design @ vertices.T
+    scores = np.clip((np.abs(residuals) - start) / width, 0.0, 1.0).sum(axis=0)
+    return np.asarray(vertices[np.argmin(scores)], dtype=float)
+
+
 def _bounded_linear_fit(
     design: np.ndarray,
     y: np.ndarray,
@@ -435,6 +488,8 @@ class Microworld:
         X: np.ndarray,
         y: np.ndarray,
         rng: np.random.Generator | None = None,
+        *,
+        null_ramp: tuple[float, float, float] | None = None,
     ) -> tuple[tuple[float, ...], float, float]:
         impl = self._lookup_impl(mech_id)
         self.fit_call_count += 1
@@ -442,6 +497,13 @@ class Microworld:
         y_arr = np.asarray(y, dtype=float).reshape(-1)
         if X_arr.shape[0] != y_arr.shape[0]:
             raise ValueError(f"Mismatched X ({X_arr.shape[0]}) and y ({y_arr.shape[0]}) lengths")
+        if null_ramp is not None:
+            if impl.design_fn is None:
+                raise ValueError("A composite-null fit requires a linear prior mechanism.")
+            design = impl.design_fn(X_arr)
+            theta = minimize_null_ramp(design, y_arr, impl.spec.param_bounds, *null_ramp)
+            mse = float(np.mean((y_arr - design @ theta) ** 2))
+            return tuple(theta), mse, _bic(len(y_arr), len(theta), mse)
         if impl.design_fn is not None:
             design = impl.design_fn(X_arr)
             return _bounded_linear_fit(design, y_arr, impl.spec.param_bounds)
@@ -598,7 +660,7 @@ def _build_world_a() -> Microworld:
         ScopeRegion(
             scope_id="omega_0",
             world_id=world_id,
-            description="Small amplitude, low velocity linear regime",
+            description="Small displacement, low speed regime",
             feature_names=feat,
             bounds=((-0.5, 0.5), (-0.5, 0.5), (0.0, TWO_PI)),
             exp_cost=1.0,
@@ -607,7 +669,7 @@ def _build_world_a() -> Microworld:
         ScopeRegion(
             scope_id="omega_1",
             world_id=world_id,
-            description="High velocity dissipation / forcing regime",
+            description="Small displacement, high speed regime",
             feature_names=feat,
             bounds=((-0.5, 0.5), (1.2, 3.0), (0.0, TWO_PI)),
             exp_cost=1.5,
@@ -616,7 +678,7 @@ def _build_world_a() -> Microworld:
         ScopeRegion(
             scope_id="omega_2",
             world_id=world_id,
-            description="Large displacement nonlinear / driven regime",
+            description="Large displacement regime",
             feature_names=feat,
             bounds=((1.2, 2.6), (-1.5, 1.5), (0.0, TWO_PI)),
             exp_cost=2.0,
@@ -1084,7 +1146,7 @@ def _build_world_b() -> Microworld:
         ScopeRegion(
             scope_id="omega_0",
             world_id=world_id,
-            description="Low density, high temperature ideal-gas regime",
+            description="Low density, high temperature regime",
             feature_names=feat,
             bounds=((4.0, 8.0), (3.0, 6.0)),
             exp_cost=1.0,
@@ -1093,7 +1155,7 @@ def _build_world_b() -> Microworld:
         ScopeRegion(
             scope_id="omega_1",
             world_id=world_id,
-            description="Moderate density intermolecular interaction regime",
+            description="Moderate density, intermediate temperature regime",
             feature_names=feat,
             bounds=((1.55, 2.35), (2.0, 4.5)),
             exp_cost=1.5,
@@ -1102,7 +1164,7 @@ def _build_world_b() -> Microworld:
         ScopeRegion(
             scope_id="omega_2",
             world_id=world_id,
-            description="High density near-condensation / strong virial regime",
+            description="High density, lower temperature regime",
             feature_names=feat,
             bounds=((0.95, 1.40), (1.5, 3.5)),
             exp_cost=2.0,
@@ -1588,7 +1650,7 @@ def _build_world_c() -> Microworld:
         ScopeRegion(
             scope_id="omega_0",
             world_id=world_id,
-            description="Mid-density logistic baseline regime",
+            description="Mid-density population regime",
             feature_names=feat,
             bounds=((0.35, 0.80), (0.0, TWO_PI)),
             exp_cost=1.0,
@@ -1597,7 +1659,7 @@ def _build_world_c() -> Microworld:
         ScopeRegion(
             scope_id="omega_1",
             world_id=world_id,
-            description="Low-density Allee threshold / seasonal regime",
+            description="Low-density population regime",
             feature_names=feat,
             bounds=((0.04, 0.28), (0.0, TWO_PI)),
             exp_cost=1.5,
@@ -1606,7 +1668,7 @@ def _build_world_c() -> Microworld:
         ScopeRegion(
             scope_id="omega_2",
             world_id=world_id,
-            description="High-density nonlinear saturation / forcing regime",
+            description="High-density population regime",
             feature_names=feat,
             bounds=((0.90, 1.45), (0.0, TWO_PI)),
             exp_cost=2.0,

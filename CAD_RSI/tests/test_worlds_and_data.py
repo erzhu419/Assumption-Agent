@@ -296,6 +296,8 @@ def test_gate_a_every_string_and_executable_alias(world_id: str) -> None:
         r"coulomb|holling|verhulst|malthus|oscillator|pressure|harvest|spring|volume|therm|seasonal|=",
         re.IGNORECASE,
     )
+    for scope in world.scopes:
+        assert not forbidden.search(scope.description), scope.description
     priors = [build_prior_contracts(world, pq, gate)[0] for pq in PriorQuality]
     evaluator = get_world(priors[0].world_id)
     assert evaluator is not world and evaluator.world_id == world_id

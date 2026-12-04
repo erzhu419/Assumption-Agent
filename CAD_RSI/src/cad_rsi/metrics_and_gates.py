@@ -261,12 +261,11 @@ def evaluate_run_metrics(
             training_rng = np.random.default_rng(54321)
             n_replayed = 0
             n_adapted_tiles = 0
+            unconstrained_fallback = hyp.origin == "b0_explore" and hyp.revision_op is None
             for sid in changed_scopes:
                 tb_mech = evaluator.get_textbook_revision_mech(sid, prior_quality)
                 tb_params = _fit_textbook_comparator(evaluator, tb_mech, sid, prior_quality, training_rng)
                 arm_mech = hyp.scope_mechanisms.get(sid, hyp.mech_id)
-                if arm_mech == tb_mech:
-                    n_replayed += 1
 
                 s_idx = [i for i, s in enumerate(scope_ids_hold) if s == sid]
                 X_t = X_hold[s_idx]
@@ -275,13 +274,13 @@ def evaluate_run_metrics(
                 arm_mse_t = _safe_mse(y_t, y_pred[s_idx])
                 tb_mse_t = _safe_mse(y_t, evaluator.eval_mechanism(tb_mech, tb_params, X_t))
 
-                # Uniform rule: adapted iff NOT replaying textbook mech, beats textbook MSE,
-                # AND achieves validated accuracy on the counterfactual tile!
-                if (
-                    arm_mech != tb_mech
-                    and arm_mse_t < 0.75 * tb_mse_t
+                validated_improvement = (
+                    arm_mse_t < 0.75 * tb_mse_t
                     and (arm_mse_t / y_t_var) <= discovery_nmse_threshold
-                ):
+                )
+                if arm_mech == tb_mech and not validated_improvement:
+                    n_replayed += 1
+                elif validated_improvement and not unconstrained_fallback:
                     n_adapted_tiles += 1
 
             replayed_textbook_rate = n_replayed / float(len(changed_scopes))
