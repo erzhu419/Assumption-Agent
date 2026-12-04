@@ -763,3 +763,26 @@ def test_online_prequential_meta_scheduler_routing() -> None:
     for _ in range(4):
         sched.record_prequential(ll_con=-3.0, ll_all_off=-0.5, ll_grammar=-1.0, ll_prev=-3.0, cost=1.0)
     assert sched.decide_online(2, has_contested_scope=False, all_scopes_covered=True, can_construct=False) == "data_fallback"
+
+    # Codex P1-B regression: alternating frozen predictors must NOT produce hindsight S_both > 0
+    # or trigger bidirectional when can_construct=False!
+    sched_alt = MetaScheduler(delta=0.05, min_gain=1e-4, lambda_cost=0.02)
+    for i in range(6):
+        if i % 2 == 0:
+            sched_alt.record_prequential(ll_con=-0.5, ll_all_off=-2.0, ll_grammar=-5.0, ll_prev=-1.0, cost=1.0)
+        else:
+            sched_alt.record_prequential(ll_con=-5.0, ll_all_off=-2.0, ll_grammar=-0.5, ll_prev=-1.0, cost=1.0)
+    act_alt = sched_alt.decide_online(7, has_contested_scope=False, all_scopes_covered=True, can_construct=False)
+    assert act_alt != "bidirectional"
+    assert sched_alt.trace[-1]["S_both"] < 0.0
+
+    # Codex P1-C regression: high-variance [-10, 12] in another scope must NOT pass cross-scope constant bias guard
+    prior = _make_prior()
+    obs5 = _make_obs(5, "omega_0")
+    diag_bias = diagnose_conflict(
+        prior, "omega_0", 0.5, obs5, np.ones(5), 0.2,
+        {"omega_0": np.ones(5), "omega_1": np.array([-10.0, 12.0])},
+        tracker_log_e_reject=6.0, alpha_kj=0.01,
+    )
+    assert diag_bias["stage2_cause"] != DiagnosisCause.MEASUREMENT_BIAS.value
+    assert diag_bias["stage3_authorize_aufhebung"] is True

@@ -634,9 +634,9 @@ def _prequential_log_density(
         if pred.size != 1 or not math.isfinite(float(pred[0])):
             continue
         z = (float(pt.y) - float(pred[0])) / sig
-        # Huber-capped squared error so isolated LH/LL outliers don't blow up log density
-        z2 = min(z * z, 25.0)
-        log_terms.append(math.log(float(w_h)) - 0.5 * z2 - math.log(sig))
+        # Normalized Student-t (df=3) predictive log-density: finite unit integral & heavy-tail robust
+        log_norm = math.lgamma(2.0) - math.lgamma(1.5) - 0.5 * math.log(3.0 * math.pi) - math.log(sig)
+        log_terms.append(math.log(float(w_h)) + log_norm - 2.0 * math.log1p((z * z) / 3.0))
     if not log_terms:
         return -10.0
     m = max(log_terms)
@@ -1883,7 +1883,8 @@ def run_arm(
         all_train_obs = list(main_obs) + list(b0_obs)
         emp_scale_all = _estimate_obs_noise_scale(all_train_obs, hyps_list, world)
 
-        # Refit main_selected's structure on all_train_obs if budget permits
+        # Refit main_selected's structure on all_train_obs ONLY if the refit preserves admissibility
+        # under all retained active constraints (never silently bypass retained constraints!).
         main_final = main_selected
         if ledger.remaining_evals("main") >= 1 and main_selected.mech_id in spec_registry:
             m_ref = _fit_global_hypothesis(
@@ -1892,7 +1893,18 @@ def run_arm(
             )
             if m_ref is not None:
                 candidate_pool.append(m_ref)
-                main_final = m_ref
+                active_idx_m = np.flatnonzero(active_mask_fin)
+                admissible_mref = True
+                if active_idx_m.size > 0:
+                    for check_obs in (main_obs, all_train_obs):
+                        G_chk, _, tols_chk = _build_violation_matrix_fit_free(
+                            world, priors, [m_ref], check_obs, prior_base_hyps_f, arm_rng
+                        )
+                        if float(np.max(G_chk[active_idx_m, 0] - tols_chk[active_idx_m])) > 1e-6:
+                            admissible_mref = False
+                            break
+                if admissible_mref:
+                    main_final = m_ref
 
         # Stage 3 Hegelian Aufhebung on explicitly released INAPPLICABLE scopes (refit on all_train_obs!)
         released_scopes = sorted(

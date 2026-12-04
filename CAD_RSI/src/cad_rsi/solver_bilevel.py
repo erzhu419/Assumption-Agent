@@ -909,14 +909,17 @@ def diagnose_conflict(
             # A genuine global additive measurement bias must be near-constant within the scope
             # AND consistent in sign & magnitude across >= 1 other tested scope (never a local
             # structural mismatch that already broke the composite-null bias envelope!).
-            other_means = [
-                float(np.mean(arr[np.isfinite(arr)]))
+            other_stats = [
+                (float(np.mean(arr[np.isfinite(arr)])), float(np.std(arr[np.isfinite(arr)])))
                 for sid, arr in scope_residuals_map.items()
                 if sid != scope_id and np.sum(np.isfinite(arr)) >= 2
             ]
             consistent_global_offset = (
-                bool(other_means)
-                and all(abs(m - res_mean) <= 0.35 * abs(res_mean) for m in other_means)
+                bool(other_stats)
+                and all(
+                    abs(m - res_mean) <= 0.35 * abs(res_mean) and s <= 1.35 * sigma_eff
+                    for m, s in other_stats
+                )
             )
             is_additive_bias = (
                 res.size >= 5
@@ -1370,10 +1373,13 @@ class MetaScheduler:
         vals = (ll_con, ll_all_off, ll_grammar, ll_prev, cost)
         if not all(math.isfinite(v) for v in vals):
             return
-        # Clip individual log-density diffs to [-10, 10] so single LH/LL outliers don't explode variance
+        # Strictly pre-query 50/50 predictive mixture log-density for joint bidirectional score
+        # (NEVER hindsight max(ll_con, ll_grammar) after observing y!)
+        ll_hi, ll_lo = (ll_con, ll_grammar) if ll_con >= ll_grammar else (ll_grammar, ll_con)
+        ll_mix_both = math.log(0.5) + ll_hi + math.log1p(math.exp(ll_lo - ll_hi))
         d_up = float(np.clip(ll_grammar - ll_prev, -10.0, 10.0))
         d_down = float(np.clip(ll_con - ll_all_off, -10.0, 10.0))
-        d_both = float(np.clip(max(ll_con, ll_grammar) - ll_prev, -10.0, 10.0))
+        d_both = float(np.clip(ll_mix_both - ll_prev, -10.0, 10.0))
         d_fb = float(np.clip(ll_all_off - ll_con, -10.0, 10.0))
         self._deltas_up.append(d_up)
         self._deltas_down.append(d_down)
@@ -1409,7 +1415,7 @@ class MetaScheduler:
             action = "exclude"
         elif len(self._deltas_fallback) >= 3 and all_scopes_covered and s_fallback > self.delta:
             action = "data_fallback"
-        elif s_both > max(s_up, s_down) + self.delta and s_both > self.min_gain:
+        elif can_construct and s_both > max(s_up, s_down) + self.delta and s_both > self.min_gain:
             action = "bidirectional"
         elif can_construct and s_up > s_down + self.delta and s_up > self.min_gain:
             action = "construct"

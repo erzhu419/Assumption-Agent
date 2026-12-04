@@ -991,3 +991,69 @@ def test_nested_cluster_regime_summary_and_markdown_rendering() -> None:
     assert "## 4b. Pre-Registered Orthogonal Phase Summary" in md
     assert "`LOW_q_fid (LH+LL)`" in md and "`HIGH_q_fid (HH+HL)`" in md
     assert "### Per-World Heterogeneity" in md
+
+
+def test_codex_round6_regressions_admissibility_dialectical_and_local_truth_domain() -> None:
+    """Verify Codex Round 6 P0-1, P0-2, and P1-A regressions directly."""
+    world = get_world("world_a_dynamics")
+
+    # P0-1: World A / F / LL / CORRECT_IN_SCOPE / seed=0 / N=48 / evals=60 must not bypass retained constraints
+    res = run_arm(
+        world, ArmName.F_FULL_BIDIRECTIONAL, PriorQuality.CORRECT_IN_SCOPE, GateMode.STANDARD,
+        get_info_quality_specs("full")["LL"], seed=0,
+        max_obs_budget=48, max_candidate_evals=60, b0_share=0.25,
+    )
+    assert res.metrics.provenance_violations == 0
+
+    # P0-2: Arm E winner with revision_op=None & is_elevated=False gets model_adapt=1.0 but dialectical=0.0
+    gm_b = GateMode.GATE_B_COUNTERFACTUAL_HISTORY
+    pq_w = PriorQuality.WRONG_PLAUSIBLE
+    mechs_b, params_b, _ = world.ground_truth_spec(pq_w, gm_b)
+    hyp_e_unrevised = FittedHypothesis(
+        mech_id=mechs_b["omega_0"],
+        primitives=world.get_mechanism_spec(mechs_b["omega_0"]).primitives,
+        params=params_b["omega_0"],
+        scope_mechanisms=mechs_b,
+        scope_params=params_b,
+        train_mse=0.0, bic_score=0.0, origin="trajectory", revision_op=None, is_elevated=False,
+    )
+    m_e, d_e = evaluate_run_metrics(
+        world, hyp_e_unrevised, [], {}, {}, build_prior_contracts(world, pq_w, gm_b),
+        pq_w, gm_b, {"total_exp_cost": 40.0}, {},
+    )
+    assert d_e["counterfactual_model_adaptation"] == 1.0
+    assert d_e["dialectical_revision_adaptation"] == 0.0
+    assert m_e.counterfactual_adapted == 0.0
+
+    # P1-A: Exact on tested tile omega_0 (wrong on untested omega_2) -> far_local=0, far_scope=0, uncertifiable=1
+    pq_o = PriorQuality.CORRECT_OUT_OF_SCOPE
+    gm_s = GateMode.STANDARD
+    mechs_s, params_s, _ = world.ground_truth_spec(pq_o, gm_s)
+    wrong_spec = world.get_mechanism_spec("a_wrong_positive_spring")
+    hyp_local_ok = FittedHypothesis(
+        mech_id="piecewise:local_ok",
+        primitives=world.get_mechanism_spec(mechs_s["omega_0"]).primitives,
+        params=params_s["omega_0"],
+        scope_mechanisms={**mechs_s, "omega_2": wrong_spec.mech_id},
+        scope_params={**params_s, "omega_2": (5.0, 0.2)},
+        train_mse=0.0, bic_score=0.0, origin="grammar",
+    )
+    _, d_loc = evaluate_run_metrics(
+        world, hyp_local_ok, [], {}, {}, build_prior_contracts(world, pq_o, gm_s),
+        pq_o, gm_s, {"total_exp_cost": 40.0}, {},
+        is_certified=False,
+        cert_details={
+            "local_certified": True,
+            "scope_certified": True,
+            "global_certified": False,
+            "val_global_nmse": 0.001,
+            "val_global_ucb": 0.002,
+            "val_scope_nmses": {"omega_0": 0.001},
+            "val_scope_counts": {"omega_0": 4},
+            "uncertifiable_reason": "incomplete_scope_coverage",
+        },
+    )
+    assert d_loc["far_local"] == 0.0
+    assert d_loc["far_scope"] == 0.0
+    assert d_loc["far_global"] == 0.0
+    assert d_loc["uncertifiable"] == 1.0

@@ -349,6 +349,7 @@ def run_experiment_matrix(
                     for prior_quality in prior_list:
                         for seed in seed_list:
                             for arm in arm_list:
+                                world.reset_fit_counter()
                                 res = run_arm(
                                     world=world,
                                     arm=arm,
