@@ -1,6 +1,6 @@
 \documentclass[11pt]{article}
 
-\usepackage[margin=1.0in]{geometry}
+\usepackage[margin=0.95in,headheight=22pt]{geometry}
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
@@ -11,13 +11,14 @@
 \usepackage{xcolor}
 \usepackage{enumitem}
 \usepackage[authoryear,round]{natbib}
-\usepackage[colorlinks=true,linkcolor=teal!75!black,citecolor=blue!65!black,urlcolor=teal!75!black]{hyperref}
+\usepackage[colorlinks=true,linkcolor=HegelNavy,citecolor=HegelSteel,urlcolor=HegelSage]{hyperref}
 \usepackage{caption}
 \usepackage{subcaption}
 \usepackage[most]{tcolorbox}
 \usepackage{algorithm}
 \usepackage{algpseudocode}
 \usepackage{placeins}
+\usepackage{fancyhdr}
 
 \renewcommand{\topfraction}{0.92}
 \renewcommand{\bottomfraction}{0.85}
@@ -27,39 +28,62 @@
 \setcounter{bottomnumber}{3}
 \setcounter{totalnumber}{6}
 
-\captionsetup{font=small,labelfont=bf}
+\definecolor{HegelNavy}{HTML}{1E3A5F}
+\definecolor{HegelInk}{HTML}{243447}
+\definecolor{HegelSage}{HTML}{2B6E63}
+\definecolor{HegelSageBg}{HTML}{EBF4F2}
+\definecolor{HegelPlum}{HTML}{5A5296}
+\definecolor{HegelPlumBg}{HTML}{F1EFFA}
+\definecolor{HegelSteel}{HTML}{4B7299}
+\definecolor{HegelSurface}{HTML}{F6F8FB}
+\definecolor{HegelBorder}{HTML}{D4DCE6}
+\definecolor{HegelMuted}{HTML}{5A6B7D}
+
+\DeclareCaptionLabelSeparator{bar}{\;\textbar\;}
+\captionsetup{font=small,labelfont={bf,color=HegelNavy},labelsep=bar}
 \setlength{\parskip}{0.42em}
 \setlength{\parindent}{0pt}
 \emergencystretch=2.2em
 \newcommand{\ub}{\_\allowbreak}
 \newcommand{\code}[1]{{\small\texttt{#1}}}
 
-\definecolor{HegelTeal}{HTML}{0D9488}
-\definecolor{HegelTealBg}{HTML}{F0FDFA}
-\definecolor{HegelViolet}{HTML}{7C3AED}
-\definecolor{HegelVioletBg}{HTML}{F5F3FF}
-\definecolor{HegelSlate}{HTML}{334155}
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{HegelBorder}\leaders\hrule height \headrulewidth\hfill}}
+\fancyhead[C]{\footnotesize\color{HegelMuted}\itshape The Hegel Machine: Recursive Self-Improvement Where the History of Assumptions Is the Assumption Itself}
+\fancyfoot[C]{\small\color{HegelMuted}\thepage}
+
+\newtcolorbox{abstractbox}{%
+  colback=HegelSurface,
+  colframe=HegelBorder,
+  boxrule=0.6pt,
+  borderline west={2.4pt}{0pt}{HegelSage},
+  arc=3pt,
+  left=10pt,right=10pt,top=7pt,bottom=7pt,
+  before skip=2pt,after skip=8pt
+}
 
 \newtcolorbox{insightbox}[2][]{%
-  colback=HegelTealBg,
-  colframe=HegelTeal,
+  colback=HegelSageBg,
+  colframe=HegelSage,
   coltitle=white,
   fonttitle=\bfseries\small,
   title=#2,
   arc=3pt,
-  boxrule=0.8pt,
+  boxrule=0.75pt,
   left=8pt,right=8pt,top=6pt,bottom=6pt,
   #1
 }
 
 \newtcolorbox{guidebox}[2][]{%
-  colback=HegelVioletBg,
-  colframe=HegelViolet,
+  colback=HegelPlumBg,
+  colframe=HegelPlum,
   coltitle=white,
   fonttitle=\bfseries\small,
   title=#2,
   arc=3pt,
-  boxrule=0.8pt,
+  boxrule=0.75pt,
   left=8pt,right=8pt,top=6pt,bottom=6pt,
   #1
 }
@@ -67,23 +91,27 @@
 \newtheorem{definition}{Definition}
 \newtheorem{proposition}{Proposition}
 
-\title{\vspace{-1.4em}\bfseries\Large The Hegel Machine:\\[0.25em]
-\large The History of Assumptions Is the Assumption Itself}
+\title{\vspace{-2.0em}{\color{HegelNavy}\rule{\textwidth}{1.5pt}}\\[0.55em]
+\bfseries\LARGE\color{HegelNavy} The Hegel Machine:\\[0.24em]
+\large\color{HegelInk} Recursive Self-Improvement Where the History of Assumptions Is the Assumption Itself}
 
 \author{%
-  Anonymous Authors\thanks{Full-story arXiv preprint prepared for open scientific dissemination and modular distillation into top machine-learning conference venues (see Appendix~\ref{app:conference-guide}). All empirical results are backed by cryptographically sealed (\texttt{SHA256SUMS.txt}) Stage~U4 and Stage~U3 experimental ledgers.}
+  \color{HegelInk}Anonymous Authors\thanks{Full-story arXiv preprint prepared for open scientific dissemination and modular distillation into top machine-learning conference venues (see Appendix~\ref{app:conference-guide}). All empirical results are backed by cryptographically sealed (\texttt{SHA256SUMS.txt}) Stage~U4 and Stage~U3 experimental ledgers.}
 }
-\date{\vspace{-0.4em}December 2026\vspace{-0.8em}}
+\date{\vspace{-0.45em}\small\color{HegelMuted}December 2026\vspace{-0.9em}}
 
 \begin{document}
 \maketitle
+\thispagestyle{plain}
+\vspace{-1.0em}
 
-\begin{abstract}
-\small\noindent
-Current large language model (LLM) agents treat continual scientific discovery either as stateless prompt-history conditioning or as flat episodic memory retrieval. Both paradigms break down under non-stationary regime shifts: raw prefix conditioning inflates token cost and suffers catastrophic forgetting, while flat memory archives cannot retroactively lift historical laws when a deeper shared mechanism is discovered. We introduce the \textbf{Hegel Machine}, an executable continual-discovery architecture grounded in an epistemic adaptation of Hegel's dictum---\emph{the history of assumptions is the assumption itself}. Tracing an intellectual arc from robust uncertainty sets and the assumption--tractability duality, through the alternating fixed-point bootstrapping shared with reinforcement learning ($Q^* \leftrightarrow \pi^*$) and cross-domain structural isomorphism (Le Chatelier $\leftrightarrow$ Lenz), to computational cognitive science (\emph{Bayesian Models of Cognition}; \citealt{griffiths2024bayesian}), we represent scientific knowledge as a \textbf{living, versioned theory tree} $(\mathcal{H}_t, \pi_t)$. Upon falsification, operational Hegelian \emph{Aufhebung} (sublation) simultaneously negates the over-broad scope of a prior law, preserves it intact as a zero-call limiting case, and elevates shared concepts (\texttt{ConceptContract}) and typed morphisms (\texttt{GeneralizedWormhole}), verified locally inside a fault-audited \textbf{Dynamic Revision Blanket} ($B_{\mathrm{edit}} \subseteq B_{\mathrm{verify}} \subseteq B_{\mathrm{inspect}}$).
+\begin{abstractbox}
+\small\setlength{\parskip}{0.32em}\noindent\textbf{\color{HegelNavy}Abstract.}\quad
+Current large language model (LLM) agents treat continual scientific discovery and recursive self-improvement (RSI) either as stateless prompt-history conditioning or as flat episodic memory retrieval over isolated candidates. Both paradigms break down under non-stationary regime shifts: raw prefix conditioning inflates token cost and suffers catastrophic forgetting, while flat archives cannot retroactively lift historical laws when a deeper shared mechanism is discovered. We introduce the \textbf{Hegel Machine}, an \textbf{epistemic recursive self-improvement} architecture grounded in Hegel's dictum---\emph{the history of assumptions is the assumption itself}. Tracing an intellectual arc from robust uncertainty sets and the assumption--tractability duality, through the alternating fixed-point bootstrapping shared with reinforcement learning ($Q^* \leftrightarrow \pi^*$) and cross-domain structural isomorphism (Le Chatelier $\leftrightarrow$ Lenz), to computational cognitive science (\emph{Bayesian Models of Cognition}; \citealt{griffiths2024bayesian}), we represent scientific knowledge as a \textbf{three-layer living, versioned theory tree} $(\mathcal{H}_t, \pi_t)$. Upon falsification, a 2D revision phase diagram balances minimum variational free energy / corroboration-MDL expansion against maximum-entropy minimal commitment; operational Hegelian \emph{Aufhebung} (sublation) simultaneously negates the over-broad scope of a prior law, preserves it intact as a zero-call limiting case, and elevates shared concepts (\texttt{ConceptContract}) and typed morphisms (\texttt{GeneralizedWormhole}), verified locally inside a fault-audited \textbf{Dynamic Revision Blanket} ($B_{\mathrm{edit}} \subseteq B_{\mathrm{verify}} \subseteq B_{\mathrm{inspect}}$).
 
+\vspace{0.35em}\noindent
 We evaluate the Hegel Machine on \textbf{Stage~U4}, a zero-leakage, OS-isolated (\texttt{bwrap}), Call-UUID-conserved continual discovery benchmark spanning four regimes, 15 episode modes, and equal-power baselines sharing the identical canonical optimizer (\texttt{max\_abs\_diff}$=0.0$). On flagship \texttt{gpt-6.2-astra @ ultra} ($N=16$), Hegel achieves $0.8671$ online utility, outperforming \texttt{Strong\_Online\_MemoryArchive} ($+1.59$ pp, 95\% CI $[+0.23, +3.01]$ pp) at $45.0\%$ fewer calls ($0.859\times$ cost) and dominating bare \texttt{Online\_PrefixFullHistory} ($+10.48$ pp, $16/16$ wins, $p=3.05\times 10^{-5}$, $0.397\times$ cost) with $54.2\%$ zero-call closure. On full confirmation \texttt{gpt-6.2-sol @ high} ($N=24$, 192 paired streams), Hegel reaches $0.8526$, outperforming \texttt{Strong} ($+3.58$ pp, $p=0.00390$, $-43.0\%$ calls), \texttt{Online\_SelfRefine} ($+3.66$ pp, $19/24$ wins, $p=9.63\times 10^{-4}$, $-44.7\%$ calls), and bare prefix prompting ($+16.81$ pp, $23/24$ wins, $p=2.38\times 10^{-7}$). Strikingly, \textbf{architectural scaling beats model scaling}: on matched $N=16$ lineages, \texttt{gpt-6.2-sol + Hegel} ($0.8573$) surpasses flagship \texttt{gpt-6.2-astra @ ultra} with \texttt{Strong} ($0.8512$) or bare prompting ($0.7623$). A paired $2\times 2$ ablation ($N=24$) isolates living theory structure $\mathcal{H}_t$ as the decisive driver ($+24.16$ pp, $24/24$ wins, $p=1.19\times 10^{-7}$), while transparently reporting that the learned policy $\pi_t$ yields a secondary, statistically inconclusive gain ($+1.44$ pp, $p=0.169$). Diagnostic probes confirm $4.3\times$ lower collateral forgetting, $11.9\times$--$80.6\times$ higher 4-shot zero-call transfer, $0.982$ bad-prior immunity, and sublinear blanket scaling ($v_{\mathrm{blanket}}/v_{\mathrm{full}}=0.640$ at 256 episodes / $100.1\mathrm{k}$ prefix tokens). Across all four model tiers (\texttt{gpt-6-luna}, \texttt{gpt-6.1-terra}, \texttt{gpt-6.2-sol}, \texttt{gpt-6.2-astra}; 384 sealed confirmation streams, $5,617$ conserved calls), Hegel universally rescues bare LLMs ($+10.48$ to $+19.49$ pp, $p \le 0.00418$) at strictly lower cost than \texttt{Strong} ($0.720\times$--$0.974\times$), charting a clean symbolic-synthesis crossover from a $-5.77$ pp gap on \texttt{luna} and an $8/16$ tie on \texttt{terra} ($p=0.404$, $-28.0\%$ cost) to strict Pareto dominance at the frontier.
-\end{abstract}
+\end{abstractbox}
 
 % ============================================================================
 \section{Introduction and Intellectual Genesis}
@@ -131,10 +159,11 @@ Synthesizing Pillars 1--4 yields the central architectural shift of this paper. 
 
 \begin{figure}[!htbp]
   \centering
-  \includegraphics[width=\textwidth]{figures/fig1_genesis_and_architecture.pdf}
-  \caption{\textbf{Intellectual Genesis and Operational Architecture of the Hegel Machine.}
+  \includegraphics[width=\textwidth]{figures/fig1_epistemic_rsi_overview.pdf}
+  \caption{\textbf{The Hegel Machine Paradigm: First-Principles Genesis, Three-Layer Living Theory Graph, and Epistemic RSI Trajectory.}
   \textbf{(a)} The five-step conceptual progression from robust uncertainty sets, assumption--tractability duality, and RL alternating bootstrapping ($Q^* \leftrightarrow \pi^*$) to cross-domain structural isomorphism and Hegel's principle (\emph{the history of assumptions is the assumption itself}).
-  \textbf{(b)} Operational Hegelian \emph{Aufhebung} on the living theory tree $(\mathcal{H}_t, \pi_t)$. When a high-regime counterexample arrives at sentinel $D_{\mathrm{sent}}$, fault localization defines a dashed \textbf{Dynamic Revision Blanket} ($B_{\mathrm{edit}} \subseteq B_{\mathrm{verify}} \subseteq B_{\mathrm{inspect}}$) that attributes upward to ancestor $C_0$, propagates horizontally across verified \texttt{GeneralizedWormhole} peers ($M_{\mathrm{worm}}$), and inserts explicit cut boundaries ($\times$) shielding unrelated Family~B ($B_0$) and localized exceptions ($D_{\mathrm{exc}}$). Synthesis elevates $C_1$ (\texttt{v2}) while preserving $C_0$ (\texttt{v1}) as a zero-call limiting case.}
+  \textbf{(b)} Structural contrast between a conventional \emph{Tree of Hypotheses} (where nodes are isolated candidates and losers are discarded) and the Hegel Machine's \emph{Tree as a Hypothesis}: a unified three-layer executable graph $\mathcal{H}_t=(V_t,E_t,W_t,G_t)$ coupling semantic hypothesis refinement and typed horizontal wormholes (Layer~1), shared parameter and obligation dependencies (Layer~2), and sandboxed symbolic execution (Layer~3).
+  \textbf{(c)} Ideal epistemic recursive self-improvement (RSI) trajectory: rather than monotonically bloating node count, explained scope climbs steadily while theory complexity follows a \emph{sawtooth compression curve}---rising during local splits and dropping sharply upon \texttt{ConceptLift} unification and \texttt{Collapse}---driving amortized LLM cost toward zero.}
   \label{fig:hero}
 \end{figure}
 
@@ -215,52 +244,92 @@ where:
 \end{itemize}
 \end{definition}
 
-\subsection{Corroboration-Aware MDL, Identifiability, and Noise-Tolerant Retention}
+\subsection{Branch vs.\ Reweight: 2D Revision Phase Diagram, Variational Free Energy, and Maximum-Entropy Expansion}
 \label{sec:mdl}
 
-Every candidate revision $\mathcal{H}'$ proposed during episode $t$ is scored deterministically inside a pure-Python verification sandbox (zero LLM judgment in scoring).
+A foundational design principle of epistemic RSI is that \textbf{encountering a counterexample must not reflexively spawn a new branch}. Blind branching turns a theory into a fragmented lookup table that overfits noise and fails out-of-distribution. Every anomaly instead triggers a two-stage structural diagnosis (Figure~\ref{fig:phase-free-energy}a--c) scored deterministically inside a pure-Python verification sandbox (zero LLM judgment in scoring).
 
-\paragraph{Corroboration-Aware MDL Objective.}
-Following Bayesian Occam's razor and MDL principles \citep{mackay2003information,grunwald2019mdl}, candidate quality balances predictive fit against structural complexity and parameter degrees of freedom:
+\paragraph{Part~II-A: The 2D Revision Phase Diagram and External Diagnostic Pre-Gate.}
+As illustrated in Figure~\ref{fig:phase-free-energy}a, systematic anomalies are partitioned along two orthogonal axes---(i) \emph{residual scope across domains} (narrow vs.\ broad) and (ii) \emph{residual explainability by existing parameters} (low vs.\ high)---yielding four distinct epistemic operations:
+\begin{itemize}[leftmargin=1.5em,itemsep=1.5pt]
+  \item \textbf{Quantitative Revisions (No Branching):} When existing functional forms explain the residual, the engine performs \texttt{AncestorReweight} ($W \to W'$, updating shared ancestor parameters across domains) or \texttt{LocalRefit} ($\theta_d \to \theta'_d$, refitting a single domain's local parameters).
+  \item \textbf{Qualitative Structural Revisions:} When existing parameters cannot explain the systematic residual, narrow anomalies trigger \texttt{LocalSplit} / \texttt{Specialize} (carving a guarded exception child while preserving the shared ancestor intact), whereas cross-domain anomalies trigger \texttt{ConceptLift} / \texttt{Generalize} (expanding the representation space via a new reusable symbolic operator or shared ancestor).
+\end{itemize}
+Crucially, three non-structural failure modes sit \emph{outside} the 2D phase plane inside an \textbf{External Diagnostic Pre-Gate}: (1) stochastic noise or Schur rank deficiency routes to calibrated \texttt{NoChange}; (2) non-stationary temporal shifts carrying explicit $\texttt{ctx\_t}$ coordinates route to time-window guards (\code{scope\ub guard\ub for\ub time\ub window}) rather than overwriting stationary spatial laws; and (3) underdetermined prefixes ($z=0$) route to Popperian max-disagreement active probing (\texttt{AcquireObservation}).
+
+\paragraph{Part~II-B: How to Expand the Next Layer---Minimum Variational Free Energy vs.\ Maximum-Entropy Minimal Commitment.}
+Deciding \emph{whether and how} to expand the next tree layer balances two complementary variational principles (Figure~\ref{fig:phase-free-energy}b):
+\begin{enumerate}[leftmargin=1.6em,itemsep=2pt]
+  \item \textbf{Maximum-Entropy Minimal Commitment (When Not to Split):} When residual magnitude lies within tolerance ($\mathrm{RMSE} \le \tau_t$) or candidate parameters fail Schur-complement identifiability (\texttt{Z06}), the principle of maximum entropy dictates minimal structural commitment: never invent unsupported splits or spurious guards to fit noise; retain the broadest valid scope guard or execute calibrated \texttt{NoChange} abstention. This directly enforces our Assumption--Tractability boundary between laws and few-shot delusions.
+  \item \textbf{Minimum Variational Free Energy and Corroboration-MDL (When to Expand or Elevate):} Conceptually, expanding candidate structural hypotheses minimizes the variational free energy $\mathcal{F}_\eta(q) = \mathbb{E}_q[\eta\,U(v) + L_{\mathrm{struct}}(v)] + D_{\mathrm{KL}}(q \| p_0)$ over the candidate grammar. In Stage~U4, every concrete revision $\mathcal{H}'$ competes under a deterministic corroboration-aware MDL objective \citep{mackay2003information,grunwald2019mdl}:
+  \begin{equation}
+  \mathcal{J}_{\mathrm{MDL}}(\mathcal{H}'; \mathcal{D}_t)
+  = \sum_{o \in B_{\mathrm{verify}}} \mathcal{L}_{\mathrm{NLL}}\!\bigl(o \mid \mathcal{H}'\bigr)
+  + \lambda_{\mathrm{dof}}\, k_{\mathrm{eff}}(\mathcal{H}')
+  + \lambda_{\mathrm{struct}}\, \mathrm{DL}_{\mathrm{struct}}(\mathcal{H}')
+  - \lambda_{\mathrm{corr}}\, \mathrm{Corrob}(\mathcal{H}'),
+  \label{eq:mdl}
+  \end{equation}
+  where $k_{\mathrm{eff}}$ counts effective free parameters (accounting for frozen shared concept shapes and MAP partial-pooling shrinkage), $\mathrm{DL}_{\mathrm{struct}}$ penalizes redundant nodes, duplicate skeletons, and gratuitous guards, and $\mathrm{Corrob}(\mathcal{H}')$ rewards cross-domain support backed by independent verified obligations. Equivalently, an action $a$ is committed only when validation log-likelihood gain exceeds structural and edit cost ($S(a) = \Delta\ell_{\mathrm{val}}(a) - \lambda\Delta L(\mathcal{H}') - \mu C_{\mathrm{edit}}(a) > 0$) while passing hard retention gates. When sample size is tiny ($n_t \le k + 1$), small-sample $\mathrm{AIC}_c$ degenerates and our verifier returns $(\texttt{not\_applicable}, \texttt{None})$ rather than a spuriously negative penalty (\texttt{Z06}).
+  \item \textbf{Max-Disagreement Expected Information Gain (Active Probing):} When rival hypotheses $h_1, h_2$ tie on passive observations (e.g., an underdetermined $z=0$ prefix), neither passive splitting nor blind waiting resolves identifiability; the agent queries $x^* = \arg\max_{x \in \mathcal{B}_t} |h_1(x) - h_2(x)|$ inside revealed public bounds to collapse posterior uncertainty in a single experiment.
+\end{enumerate}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig2_branch_reweight_phase_and_free_energy.pdf}
+  \caption{\textbf{Branch vs.\ Reweight: 2D Revision Phase Diagram, Variational Free Energy vs.\ Maximum-Entropy Expansion, and Residual-Driven Concept Elevation.}
+  \textbf{(a)} The 2D revision phase plane partitions systematic residuals by cross-domain scope and parameter explainability into quantitative updates (\texttt{AncestorReweight}, \texttt{LocalRefit}) versus structural revisions (\texttt{LocalSplit}, \texttt{ConceptLift}), fronted by an external diagnostic pre-gate for noise (\texttt{NoChange}), temporal drift (\texttt{ctx\_t}), and underdetermined prefixes (\texttt{AcquireObservation}).
+  \textbf{(b)} Next-layer expansion balances maximum-entropy minimal commitment (refusing unsupported splits under noise/rank-deficiency), minimum variational free energy / corroboration-MDL expansion ($\Delta F < 0$ subject to historical retention), and max-disagreement active probing.
+  \textbf{(c)} Residual bifurcation discovers conditional guards ($u > u_c$, top), while \texttt{ConceptLift} replaces high-MDL piecewise-constant split staircases with a single smooth symbolic operator (bottom).}
+  \label{fig:phase-free-energy}
+\end{figure}
+
+\paragraph{Residual Bifurcation vs.\ \texttt{ConceptLift}, Schur Identifiability, and Noise-Tolerant Retention.}
+Figure~\ref{fig:phase-free-energy}c highlights why structural growth must pair downward specialization with upward concept elevation: systematic residual jumps at a threshold $u > u_c$ motivate a guarded \texttt{LocalSplit}, yet approximating a smooth nonlinear mechanism via repeated conditional splits explodes MDL complexity and fails out-of-distribution; \texttt{ConceptLift} collapses $k$ piecewise branches into one reusable symbolic operator. To prevent \emph{phantom identifiability}---conflating a borrowed concept $C_1(x)$'s support with an unobserved modifier $\gamma z$ when $\operatorname{Var}(z)=0$---we compute Schur-complement precision blocks on deduplicated rows and verify reference gauge anchoring (\texttt{Z06}). Finally, to avoid trapping the agent on overfitted early noise ($\mathrm{MSE}_{\mathrm{old}}' \le \mathrm{MSE}_{\mathrm{old}}$), \textbf{noise-tolerant historical retention (\texttt{Z04})} accepts $\mathcal{H}'$ on validated obligation $o$ whenever $\mathrm{RMSE}_o(\mathcal{H}') \le \max(\tau_o, (1+\delta_{\mathrm{tol}})\,\mathrm{RMSE}_o(\mathcal{H}_t))$, rejecting genuinely destructive edits while permitting cleaner unifying laws.
+
+\subsection{Fault-Audited Dynamic Revision Blanket and Selective Wormhole Propagation}
+\label{sec:blanket}
+
+A central computational challenge of epistemic RSI is reconciling \emph{global theoretical consistency} with \emph{local revision efficiency}: re-verifying every obligation in a growing continual graph scales linearly in $T$, whereas updating only the active leaf destroys cross-domain coherence. As illustrated in Figure~\ref{fig:blanket-wormhole}a, whenever a structural diff $\Delta$ is proposed around a conflict mechanism $M$, we compute three nested concentric sets over the causal dependency and wormhole graph $E_t \cup \mathcal{W}_t$:
 \begin{equation}
-\mathcal{J}_{\mathrm{MDL}}(\mathcal{H}'; \mathcal{D}_t)
-= \sum_{o \in B_{\mathrm{verify}}} \mathcal{L}_{\mathrm{NLL}}\!\bigl(o \mid \mathcal{H}'\bigr)
-+ \lambda_{\mathrm{dof}}\, k_{\mathrm{eff}}(\mathcal{H}')
-+ \lambda_{\mathrm{struct}}\, \mathrm{DL}_{\mathrm{struct}}(\mathcal{H}')
-- \lambda_{\mathrm{corr}}\, \mathrm{Corrob}(\mathcal{H}'),
-\label{eq:mdl}
+B_{\mathrm{edit}}(\Delta) \;\subseteq\; B_{\mathrm{verify}}(\Delta) \;\subseteq\; B_{\mathrm{inspect}}(\Delta),
+\label{eq:blanket}
 \end{equation}
-where $k_{\mathrm{eff}}$ counts effective free parameters (accounting for frozen shared concept shapes and ridge/partial-pooling shrinkage), $\mathrm{DL}_{\mathrm{struct}}$ penalizes redundant nodes, unshared duplicate skeletons, and gratuitous guard clauses, and $\mathrm{Corrob}(\mathcal{H}')$ rewards cross-domain support backed by independent verified obligations. When sample size $n_t$ is small ($n_t \le k + 1$), small-sample $\mathrm{AIC}_c$ degenerates; our verifier explicitly returns $(\texttt{not\_applicable}, \texttt{None})$ rather than a spuriously negative penalty (\texttt{Z06}).
+where $B_{\mathrm{edit}}$ contains mutated nodes and shared concepts, $B_{\mathrm{verify}}$ collects the exact closure of obligations bound to $B_{\mathrm{edit}}$ (via upward ancestor attribution, downward dependent verification, and horizontal typed \texttt{GeneralizedWormhole} peers), and $B_{\mathrm{inspect}}$ audits one-hop boundary peers for scope collision. Propagation terminates at boundary $\partial B$ only when an output interface contract holds,
+\[
+\|f'_{\partial B}(x) - f_{\partial B}(x)\| \le \varepsilon_{\partial B} \;\;\Longrightarrow\;\; \|\Delta y\| \le L\,\varepsilon_{\partial B},
+\]
+and expands dynamically whenever the boundary certificate fails---so locality is \emph{evidence-driven rather than hard-coded}. Crucially, the blanket is \textbf{fault-audited (\texttt{Z05})}: synthetic fault-injection tests (dropped dependency edges, stale certificates, skipped cache invalidation) are caught with $100\%$ recall, guaranteeing exact equivalence between blanket verification and full-graph re-verification on all valid updates. Figure~\ref{fig:blanket-wormhole}b contrasts this selective blanket against two brittle extremes: \emph{global batch propagation} corrupts unrelated Family~B domains sharing only the low-regime core ($0.3021$ degradation), whereas \emph{flat archive / 1-hop isolation} protects Family~B only by forfeiting cross-domain retroactive relifting ($0.0000$ retro-relift).
 
-\paragraph{Schur-Complement Identifiability and Gauge Anchoring.}
-A subtle failure mode in hierarchical scientific discovery is \emph{phantom identifiability}: borrowing a well-identified base concept $C_1(x)$ inside an augmented law $C_2(x,z) = C_1(x)(1 + \gamma z)$ when $z$ has zero variance in the observed batch. Naive Hessians can conflate $C_1$'s support with $\gamma$'s support. We compute the Schur-complement precision block for every local and newly introduced parameter on deduplicated rows and verify scale/gauge anchoring (fixing a reference gauge anchor domain when scaling $a_d \cdot \theta$ is bilinearly confounded; \texttt{Z06}). Only parameters verified as \texttt{identified} or prior-\texttt{regularized} are eligible to freeze or propagate across domains.
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_dynamic_revision_blanket_and_wormholes.pdf}
+  \caption{\textbf{Fault-Audited Dynamic Revision Blanket and Selective Wormhole Propagation.}
+  \textbf{(a)} Left: concentric blanket rings ($B_{\mathrm{edit}} \subseteq B_{\mathrm{verify}} \subseteq B_{\mathrm{inspect}}$) governed by Lipschitz boundary stopping certificates ($\|\Delta y\| \le L\,\varepsilon_{\partial B}$), leaving unrelated nodes ($B_0$) at zero drift. Right: asymmetric three-direction search (upward attribution to $C_0$, downward verification to $D_1, D_2$, horizontal wormhole propagation to $M_{\mathrm{worm}} \to D_{\mathrm{worm}}$) with explicit crimson cut boundaries ($\times$) shielding unrelated Family~B and localized exceptions ($D_{\mathrm{exc}}$).
+  \textbf{(b)} Structural contrast across propagation regimes when sentinel $T_0$ fails: global propagation causes $39.8\times$ collateral forgetting on Family~B, flat 1-hop archiving yields $0.0000$ retroactive relift, whereas Hegel's selective blanket relifts all valid Family~A peers while verifying only $23.6$--$27.6\%$ of the graph live.}
+  \label{fig:blanket-wormhole}
+\end{figure}
 
-\paragraph{Noise-Tolerant Historical Retention (\texttt{Z04}).}
-Strict monotonic error reduction on noisy historical points ($\mathrm{MSE}_{\mathrm{old}}' \le \mathrm{MSE}_{\mathrm{old}}$) would trap an agent on an overfitted early law (e.g., fitting $y=1.02x$ to a single noisy point $(1, 1.02)$ and rejecting the true law $y=x$ whose residual $0.02$ lies well inside tolerance $\tau=0.05$). Instead, a candidate passes historical retention on obligation $o$ if its residual satisfies $\mathrm{RMSE}_o(\mathcal{H}') \le \max(\tau_o, (1+\delta_{\mathrm{tol}})\,\mathrm{RMSE}_o(\mathcal{H}_t))$ for validated obligations, while immediately rejecting genuinely destructive edits that exceed tolerance. Simultaneously, temporal drift domains carrying explicit time coordinate $\texttt{ctx\_t}$ are separated via time-window guards (\texttt{scope\_guard\_for\_time\_window}) rather than falsely overwriting stationary spatial laws.
-
-\subsection{Operational \emph{Aufhebung} Grammar and Dynamic Revision Blanket}
+\subsection{Operational Hegelian \emph{Aufhebung} and Closed-Loop Epistemic RSI}
 \label{sec:aufhebung}
 
-When a new observation $\mathcal{O}_t$ arrives, the Hegel Machine operates through three tightly coupled mechanisms (Algorithm~\ref{alg:hegel}):
+Bringing Parts~I--III together yields the closed-loop epistemic RSI cycle of the Hegel Machine (Figure~\ref{fig:aufhebung-loop} and Algorithm~\ref{alg:hegel}). Figure~\ref{fig:aufhebung-loop}a illustrates genuine dialectical \emph{Aufhebung} on an idealized physical drag progression: an initial low-velocity linear thesis $H_0$ ($F=av$) is falsified by high-velocity anomalies; naive antithesis branching $H_1$ splits into disconnected lookup clauses ($F=av$ for $v \le v_c$ vs.\ $F=bv|v|$ for $v > v_c$) that fail across the intermediate transition band; true synthesis $H_2$ elevates a unified ancestor ($F=av + bv|v|$, mirroring Stage~U4's \texttt{ConceptContract v1$\to$v2} upgrade) that simultaneously \emph{negates} $H_0$'s universal scope, \emph{preserves} both limiting cases intact for zero-call re-emergence, and accurately \emph{predicts the unseen transition regime}. Likewise, when a cross-stage coupling ($X \to D$) refutes a separable chain ($X \to U \to D \to Y$), scoped synthesis retains $D(U(X))$ under guard $g(x)$ while adding the coupled mechanism $D'(U(X), X)$ under $\neg g(x)$.
 
-\paragraph{1. Identifiability-Gated Zero-Call Closure.}
-Before invoking any LLM proposer, the engine queries the entire living theory tree $\mathcal{H}_t$---including active domain nodes, shared \texttt{ConceptContract} ancestors, \texttt{GeneralizedWormhole} peers, scoped branches, and archived \texttt{limiting\_case} historical laws---via deterministic candidate retrieval capped at $O(1)$ per-episode candidate slots (deduplicated by canonical structural skeleton hash). It runs canonical regularized symbolic calibration (\texttt{fit\_symbolic\_regularized}) with shared-shape freezing and MAP partial pooling using $(\mu_C, R_C)$. If a candidate closes $\mathcal{O}_t$ within tolerance, passes Schur-complement identifiability checks, and clears historical retention over its blanket, the episode closes immediately with \textbf{zero LLM calls}.
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig4_operational_aufhebung_and_rsi_loop.pdf}
+  \caption{\textbf{Operational Hegelian \emph{Aufhebung} and the Closed-Loop Epistemic RSI Cycle.}
+  \textbf{(a)} Dialectical sublation illustrated on drag-law evolution ($H_0: F=av \to H_1$ conditional bifurcation $\to H_2: F=av+bv|v$): synthesis preserves both limiting laws for zero-call retrieval while predicting the unseen transition regime (top-right curve), and handles structural coupling anomalies via scoped preservation (bottom-right).
+  \textbf{(b)} End-to-end closed-loop Epistemic RSI execution cycle $(\mathcal{H}_t, \pi_t) \to (\mathcal{H}_{t+1}, \pi_{t+1})$: incoming observations first attempt identifiability-gated zero-call closure ($51.9$--$54.2\%$ immediate exit); unresolved contradictions localize inside the dynamic revision blanket, route through policy $\pi_t$ and the phase-diagram grammar, pass conservative extension and retention gates, and atomically commit $(\mathcal{H}_{t+1}, \pi_{t+1})$ for the next generation.}
+  \label{fig:aufhebung-loop}
+\end{figure}
 
-\paragraph{2. Fault-Audited Dynamic Revision Blanket.}
-Whenever a structural edit is proposed (e.g., upgrading shared concept $C_0 \to C_1$ from \texttt{v1} to \texttt{v2} or installing a wormhole bridge), re-verifying every obligation in a growing continual graph would scale linearly in $T$. Instead, we compute three nested sets from the dependency graph $E_t \cup \mathcal{W}_t$:
-\[
-B_{\mathrm{edit}}(\Delta) \;\subseteq\; B_{\mathrm{verify}}(\Delta) \;\subseteq\; B_{\mathrm{inspect}}(\Delta),
-\]
-where $B_{\mathrm{edit}}$ contains mutated nodes and concepts, $B_{\mathrm{verify}}$ collects the exact closure of obligations bound to $B_{\mathrm{edit}}$ (including downstream wormhole targets and shared-concept dependents), and $B_{\mathrm{inspect}}$ includes one-hop boundary peers audited for scope collision. Crucially, the blanket is \emph{fault-audited} (\texttt{Z05}): synthetic fault injection tests verify that dropping a dependency edge, reusing a stale certificate, or skipping cache invalidation is deterministically caught, guaranteeing $100\%$ equivalence between blanket verification and full-graph re-verification on all valid selective updates while keeping unrelated domains (e.g., Family~B) untouched.
-
-\paragraph{3. Operational \emph{Aufhebung} Operators, Conservative Extension, and Active Probing.}
-When zero-call closure fails, the revision policy $\pi_t$ selects among three high-level epistemic actions:
-\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
-  \item \texttt{Reuse}: instantiate or calibrate an existing structural template or archived limiting case;
-  \item \texttt{AcquireObservation}: execute \textbf{Popperian max-disagreement active probing} when competing hypotheses agree on passive data (e.g., $z=0$ underdetermined prefixes) but diverge elsewhere inside revealed public bounds $\mathcal{B}_t$, requesting up to 4 maximally discriminating query points from the public measurement oracle;
-  \item \texttt{ExploreStructure}: invoke the sandboxed LLM proposer conditioned on structured residual diagnostics and retrieved tree context to generate structural revisions from the \emph{Aufhebung} grammar: \texttt{LocalRefit}, \texttt{Specialize} (carve a guarded exception branch without corrupting the parent), \texttt{Generalize} / \texttt{Reground}, \texttt{Unify} (construct a \texttt{GeneralizedWormhole} or shared abstract principle), \texttt{InventOperator} / \texttt{ReviseOperator} (create or upgrade a \texttt{ConceptContract} \texttt{v1}$\to$\texttt{v2}, retroactively relifting bound dependents), and \texttt{Collapse} (compress redundant branches).
-\end{itemize}
-Every ancestor promotion or shared-concept upgrade must pass a \texttt{ConservativeExtensionCert} verifying that it explains the motivating residual, preserves validated prior obligations, preserves the old law as a scoped \texttt{limiting\_case} child, and improves $\mathcal{J}_{\mathrm{MDL}}$. Finally, $\pi_t$ updates its contextual bandit/policy weights from the verified MDL outcome, closing the recursive $(\mathcal{H}_t, \pi_t)$ loop.
+Operationally, every episode executes six tightly coupled stages (Figure~\ref{fig:aufhebung-loop}b and Algorithm~\ref{alg:hegel}):
+\begin{enumerate}[leftmargin=1.6em,itemsep=2pt]
+  \item \textbf{Identifiability-Gated Zero-Call Closure (Fast Path):} Before invoking any LLM proposer, the engine queries the entire living theory tree $\mathcal{H}_t$---active domain nodes, shared \texttt{ConceptContract} ancestors, \texttt{GeneralizedWormhole} peers, scoped branches, and archived \texttt{limiting\_case} laws---via $O(1)$-capped skeleton-deduplicated retrieval and runs canonical regularized symbolic calibration (\texttt{fit\_symbolic\_regularized}) with frozen shared shapes and MAP partial pooling $(\mu_C, R_C)$. Passing tolerance, Schur identifiability, and blanket retention closes the episode immediately with \textbf{zero LLM calls} ($51.9$--$54.2\%$ of frontier episodes).
+  \item \textbf{Contradiction Localization, Policy Routing, and \emph{Aufhebung} Operators:} When zero-call closure fails, the revision policy $\pi_t$ selects among \texttt{Reuse}, \texttt{AcquireObservation} (Popperian max-disagreement probing inside revealed bounds $\mathcal{B}_t$), and \texttt{ExploreStructure} (invoking the sandboxed LLM proposer over the phase-diagram grammar: \texttt{LocalRefit}, \texttt{Specialize}, \texttt{Generalize}/\texttt{Reground}, \texttt{Unify}, \code{Invent\allowbreak Operator}/\code{Revise\allowbreak Operator} upgrading \texttt{v1} $\to$ \texttt{v2} with retroactive relifting, and \texttt{Collapse}).
+  \item \textbf{Conservative Extension Gate and Recursive $(\mathcal{H}_t, \pi_t)$ Commit:} Every ancestor promotion or shared-concept upgrade must pass a \texttt{ConservativeExtensionCert} verifying residual explanation, noise-tolerant retention across $B_{\mathrm{verify}}(\Delta)$, preservation of superseded laws as scoped \texttt{limiting\_case} children, and net $\mathcal{J}_{\mathrm{MDL}}$ improvement; if no candidate qualifies, calibrated \texttt{NoChange} preserves $\mathcal{H}_t$ safely. Finally, $\pi_t \to \pi_{t+1}$ updates from the verified MDL reward and edit cost, completing one epistemic RSI generation.
+\end{enumerate}
 
 \begin{algorithm}[t]
 \caption{\texttt{HegelStep}: Operational Dialectical Revision at Episode $t$}
@@ -292,6 +361,7 @@ Every ancestor promotion or shared-concept upgrade must pass a \texttt{Conservat
 \end{algorithmic}
 \end{algorithm}
 
+\FloatBarrier
 % ============================================================================
 \section{Stage U4 Experimental Protocol and Zero-Leakage Integrity}
 \label{sec:protocol}
@@ -400,7 +470,7 @@ In the interest of strict transparency, we also highlight two genuine caveats vi
 
 \begin{figure}[!htbp]
   \centering
-  \includegraphics[width=\textwidth]{figures/fig2_continual_trajectory_and_regimes.pdf}
+  \includegraphics[width=\textwidth]{figures/fig5_continual_trajectory_and_regimes.pdf}
   \caption{\textbf{Continual Learning Trajectories and 15-Regime Epistemic Decomposition.}
   \textbf{(a)} Cumulative online utility (top, mean $\pm 1$ SE) and cumulative LLM calls per lineage (bottom) over 24 sequential episodes (6 generations) on \texttt{gpt-6.2-astra @ ultra} ($N=16$, solid) and \texttt{gpt-6.2-sol @ high} ($N=24$, dashed). After Gen~1, Hegel's call curve flattens dramatically via $51.9$--$54.2\%$ zero-call closure while baselines climb linearly.
   \textbf{(b)} Paired episode utility gain $\Delta U$ across all 15 epistemic regimes. Hegel delivers massive gains on temporal drift, underdetermined active probing, superseded re-emergence, and wormhole transfer, while honestly reflecting the 4-point \texttt{sparse\_bad\_prior} zero-call trade-off (*resolved to $0.982$ by $n=16$ in Figure~\ref{fig:probes}c).}
@@ -442,7 +512,7 @@ Table~\ref{tab:probes} and Figure~\ref{fig:probes} directly verify the causal pr
 
 \begin{figure}[!htbp]
   \centering
-  \includegraphics[width=\textwidth]{figures/fig3_selective_propagation_and_calibration.pdf}
+  \includegraphics[width=\textwidth]{figures/fig6_selective_propagation_and_calibration.pdf}
   \caption{\textbf{Zero-LLM-Call Causal Diagnostic Probes.}
   \textbf{(a)} Selective propagation on \texttt{gpt-6.2-sol @ high} ($N=24$): Hegel propagates Family~A upgrades, preserves local exceptions ($2.5\times$ Strong), retroactively relifts historical Family~A episodes (vs.\ $0.000$ on Strong and SelfRefine), and cuts Family~B collateral degradation by $4.3\times$.
   \textbf{(b--c)} Zero-LLM-call nested calibration on \texttt{gpt-6.2-astra @ ultra} ($N=16$): $11.9\times$ higher 4-shot good-prior transfer (b) paired with $0.982$ bad-prior falsification immunity at $n=16$ (c).}
@@ -488,7 +558,7 @@ Table~\ref{tab:ablation} and Figure~\ref{fig:ablation} dissect the exact causal 
 
 \begin{figure}[!htbp]
   \centering
-  \includegraphics[width=\textwidth]{figures/fig4_factorial_ablations_and_selfrefine.pdf}
+  \includegraphics[width=\textwidth]{figures/fig7_factorial_ablations_and_selfrefine.pdf}
   \caption{\textbf{Full Paired $2\times 2$ Mechanism Ablation and \texttt{Online\_SelfRefine} Control (\texttt{gpt-6.2-sol @ high}, $N=24$).}
   \textbf{(a)} Online (solid, mean $\pm 1$ SE) and terminal (hatched) utilities across all seven paired arms. Living theory structure $\mathcal{H}_t$ accounts for $+24.16$ pp ($24/24$ wins, $p=1.19\times 10^{-7}$), while \texttt{Online\_SelfRefine} ($0.8160$) fails to close the gap with Hegel ($0.8526$, $p=9.63\times 10^{-4}$).
   \textbf{(b)} Total Scope-1~v2 weighted tokens (top bars) and zero-LLM-call closure rate (bottom bars), confirming simultaneous accuracy and efficiency dominance.}
@@ -524,15 +594,15 @@ To characterize how the Hegel Machine behaves across reasoning capability tiers-
 
 Table~\ref{tab:cross-model} and Figure~\ref{fig:cross-model} expose four clear, non-trivial scaling laws across the entire backbone spectrum:
 \begin{enumerate}[leftmargin=1.6em,itemsep=2pt]
-  \item \textbf{Universal Bare-LLM Rescue Across Every Capability Tier:} Regardless of backbone strength, the Hegel Machine decisively rescues bare full-prefix prompting (\texttt{Online\_PrefixFullHistory}) by \textbf{$+10.48$ to $+19.49$ pp} with highly significant paired Wilcoxon tests in every single tier (\texttt{luna}: $+14.57$ pp, $14/16$ wins, $p=7.63\times 10^{-4}$; \texttt{terra}: $+10.83$ pp, $14/16$ wins, $p=0.00418$; \texttt{sol}: $+19.49$ pp, $16/16$ wins, $p=3.05\times 10^{-5}$; \texttt{astra}: $+10.48$ pp, $16/16$ wins, $p=3.05\times 10^{-5}$), while cutting Scope-1~v2 token spend to $0.397\times$--$0.781\times$ of bare prefix conditioning.
-  \item \textbf{Universal Token-Cost Economy vs.\ Flat Structured Archives:} Across all four tiers ($100\%$ of evaluated backbones), \texttt{11\_U4\_FullHegel} consumes strictly fewer Scope-1~v2 weighted tokens than \texttt{Strong\_Online\_MemoryArchive} ($0.818\times$ on \texttt{luna}, \textbf{$0.720\times$} on \texttt{terra}, $0.974\times$ on matched-$N=16$ \texttt{sol} / $0.910\times$ on full-$N=24$ \texttt{sol}, and $0.859\times$ on \texttt{astra}). On the utility--cost Pareto plane (Figure~\ref{fig:cross-model}b), \texttt{Terra+Hegel} ($0.6880$ at only $236\mathrm{k}$ tokens/lineage) and \texttt{Astra+Hegel} ($0.8671$ at $365\mathrm{k}$ tokens/lineage) anchor the northwest Pareto frontier.
+  \item \textbf{Universal Bare-LLM Rescue Across Every Capability Tier:} Regardless of backbone strength, the Hegel Machine decisively rescues bare full-prefix prompting (\code{Online\ub PrefixFullHistory}) by \textbf{$+10.48$ to $+19.49$ pp} with highly significant paired Wilcoxon tests in every single tier (\texttt{luna}: $+14.57$ pp, $14/16$ wins, $p=7.63\times 10^{-4}$; \texttt{terra}: $+10.83$ pp, $14/16$ wins, $p=0.00418$; \texttt{sol}: $+19.49$ pp, $16/16$ wins, $p=3.05\times 10^{-5}$; \texttt{astra}: $+10.48$ pp, $16/16$ wins, $p=3.05\times 10^{-5}$), while cutting Scope-1~v2 token spend to $0.397\times$--$0.781\times$ of bare prefix conditioning.
+  \item \textbf{Universal Token-Cost Economy vs.\ Flat Structured Archives:} Across all four tiers ($100\%$ of evaluated backbones), \code{11\ub U4\ub FullHegel} consumes strictly fewer Scope-1~v2 weighted tokens than \code{Strong\ub Online\ub MemoryArchive} ($0.818\times$ on \texttt{luna}, \textbf{$0.720\times$} on \texttt{terra}, $0.974\times$ on matched-$N=16$ \texttt{sol} / $0.910\times$ on full-$N=24$ \texttt{sol}, and $0.859\times$ on \texttt{astra}). On the utility--cost Pareto plane (Figure~\ref{fig:cross-model}b), \texttt{Terra+Hegel} ($0.6880$ at only $236\mathrm{k}$ tokens/lineage) and \texttt{Astra+Hegel} ($0.8671$ at $365\mathrm{k}$ tokens/lineage) anchor the northwest Pareto frontier.
   \item \textbf{A Sharp, Interpretable Symbolic-Synthesis Capability Crossover:} Comparing \texttt{11\_U4\_FullHegel} against \texttt{Strong\_Online\_MemoryArchive} uncovers an honest capability threshold governed by whether the underlying proposer can reliably synthesize reusable symbolic \texttt{ConceptContract} laws. Zero-call closure climbs monotonically across tiers: \textbf{$7.6\%$ (\texttt{luna}) $\to$ $28.6\%$ (\texttt{terra}) $\to$ $50.0\%$ (\texttt{sol}) $\to$ $54.2\%$ (\texttt{astra})}. On \texttt{gpt-6-luna}, the weakest proposer rarely mints valid multi-domain abstractions, so flat per-domain archiving retains a $+5.77$ pp utility edge ($0.5872$ vs.\ $0.5295$, $p=0.0577$) at $+22.3\%$ higher token cost. By \texttt{gpt-6.1-terra}, dialectical sublation turns on cleanly---retroactive relift activates ($0.1615$ vs.\ $0.0000$ on \texttt{Strong}), zero-call closure nearly doubles \texttt{Strong} ($28.6\%$ vs.\ $15.9\%$), and online utility reaches an exact \textbf{$8/16$ statistical tie} ($\Delta=-0.0219$, $p=0.404$, CI $[-0.0759, +0.0386]$) at \textbf{$-28.0\%$ lower token cost} and $-20.1\%$ fewer LLM calls. Above the threshold (\texttt{gpt-6.2-sol} and \texttt{gpt-6.2-astra}), Hegel unlocks strict simultaneous utility and cost dominance (both bootstrap 95\% CIs strictly positive, $-40.6\%$ to $-45.0\%$ fewer calls). Remarkably, even on the two weaker backbones, Hegel's zero-LLM-call nested calibration still outperforms \texttt{Strong} substantially: at $n=16$, Hegel reaches $0.9066$ ($0.9448$ bad-prior immunity) vs.\ $0.6768$ ($0.5825$ bad-prior) on \texttt{luna}, and $0.8717$ ($0.1048$ 4-shot good-prior vs.\ $0.0000$) vs.\ $0.7600$ on \texttt{terra}.
   \item \textbf{Architectural Scaling Beats Model Scaling:} Most strikingly, on the exact same 16 confirmation lineages (\texttt{u4conf\_00}--\texttt{15}), equipping the mid-tier \texttt{gpt-6.2-sol @ high} with the Hegel Machine (\textbf{$0.8573$}) outperforms the flagship \texttt{gpt-6.2-astra @ ultra} running both \texttt{Strong\_Online\_MemoryArchive} ($0.8512$) and bare full-prefix prompting ($0.7623$)---and does so while using $122$ fewer LLM calls ($187$ vs.\ $309$) than \texttt{Astra+Strong}.
 \end{enumerate}
 
 \begin{figure}[!htbp]
   \centering
-  \includegraphics[width=\textwidth]{figures/fig5_cross_model_scaling_and_pareto.pdf}
+  \includegraphics[width=\textwidth]{figures/fig8_cross_model_scaling_and_pareto.pdf}
   \caption{\textbf{Four-Tier Cross-Model Scaling and Utility--Cost Pareto Frontier (Matched $N=16$: \texttt{gpt-6-luna} $\to$ \texttt{gpt-6.1-terra} $\to$ \texttt{gpt-6.2-sol} $\to$ \texttt{gpt-6.2-astra}).}
   \textbf{(a)} Online utility scaling across backbone capability tiers, highlighting both cross-model generalization and the \emph{architectural scaling beats model scaling} crossover (\texttt{Sol+Hegel} $0.8573 >$ \texttt{Astra+Strong} $0.8512 \gg$ \texttt{Astra+Bare} $0.7623$).
   \textbf{(b)} Utility--cost Pareto frontier (mean online utility vs.\ Scope-1~v2 weighted tokens per lineage), showing \texttt{11\_U4\_FullHegel} occupying the dominant northwest frontier.}
@@ -546,7 +616,7 @@ Because Stage~U4's live confirmation horizon ($T=24$ episodes, $\sim 10.4\mathrm
 
 \begin{figure}[!htbp]
   \centering
-  \includegraphics[width=\textwidth]{figures/fig6_scalability_and_cognitive_mapping.pdf}
+  \includegraphics[width=\textwidth]{figures/fig9_scalability_and_cognitive_mapping.pdf}
   \caption{\textbf{Sublinear Blanket Scaling and Cognitive-Architecture Alignment.}
   \textbf{(a)} Zero-token scale ladder (\texttt{Cell~Z1}, 0 paid tokens): as continual history grows $25.9\times$ ($3.9\mathrm{k} \to 100.1\mathrm{k}$ serialized prefix tokens across $8 \to 256$ episodes), the blanket verification ratio $v_{\mathrm{blanket}}/v_{\mathrm{full}}$ drops monotonically to $0.640$ (and reaches $0.236$--$0.276$ in live frontier runs).
   \textbf{(b)} Visual alignment between the five core pillars of \emph{Bayesian Models of Cognition} \citep{griffiths2024bayesian} and the verified mechanisms of the Hegel Machine.}
@@ -670,7 +740,7 @@ Table~\ref{tab:provenance} records the exact cryptographic provenance manifest o
 \begin{guidebox}{Modular Excerpting Blueprint for Top ML Conferences}
 This arXiv manuscript preserves the complete intellectual genesis, cognitive-science alignment, and diagnostic evidence in one self-contained preprint. To distill a crisp \textbf{9-page main text} for ICML, NeurIPS, or ICLR without rewriting the core narrative:
 \begin{enumerate}[leftmargin=1.4em,itemsep=2pt]
-  \item \textbf{Main Text (9 pages):} Condense Section~\ref{sec:intro} to 1.5 pages (keeping Figure~\ref{fig:hero} and the five-pillar motivation box); fold Table~\ref{tab:cognitive-map} into a tight 0.6-page Cognitive Grounding paragraph inside Section~\ref{sec:method}; retain Section~\ref{sec:method} (Algorithm~\ref{alg:hegel}), Section~\ref{sec:protocol} (condensed to 1 page), and all core empirical pillars in Section~\ref{sec:results} (Tables~\ref{tab:main-results}--\ref{tab:ablation}, Cross-Model Table~\ref{tab:cross-model}, and Figures~\ref{fig:traj-regimes}, \ref{fig:probes}, \ref{fig:ablation}, \ref{fig:cross-model}); conclude with compact Related Work and Limitations (1 page).
+  \item \textbf{Main Text (9 pages):} Condense Section~\ref{sec:intro} to 1.5 pages (keeping Figure~\ref{fig:hero} and the five-pillar motivation box); fold Table~\ref{tab:cognitive-map} into a tight 0.6-page Cognitive Grounding paragraph inside Section~\ref{sec:method}; retain Section~\ref{sec:method} (Figures~\ref{fig:phase-free-energy}--\ref{fig:aufhebung-loop} and Algorithm~\ref{alg:hegel}), Section~\ref{sec:protocol} (condensed to 1 page), and all core empirical pillars in Section~\ref{sec:results} (Tables~\ref{tab:main-results}--\ref{tab:cross-model} and Figures~\ref{fig:traj-regimes}, \ref{fig:probes}, \ref{fig:ablation}, \ref{fig:cross-model}); conclude with compact Related Work and Limitations (1 page).
   \item \textbf{Conference Appendix:} Move the expanded Section~\ref{sec:genesis} genesis prose, full Table~\ref{tab:cognitive-map}, Figure~\ref{fig:scale-cog}, Appendix~\ref{app:u3} (Stage~U3 Table~\ref{tab:u3-appendix}), and Appendix~\ref{app:integrity} (\texttt{Z01}--\texttt{Z12} contracts + cryptographic manifest) cleanly into the supplementary PDF.
 \end{enumerate}
 \end{guidebox}
