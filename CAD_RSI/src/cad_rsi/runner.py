@@ -14,6 +14,7 @@ import argparse
 import csv
 import dataclasses
 import hashlib
+import itertools
 import json
 import math
 import time
@@ -249,7 +250,9 @@ def run_experiment_matrix(
     out_path = Path(output_dir)
     out_path.mkdir(parents=True, exist_ok=True)
 
-    world_ids = tuple(worlds) if worlds is not None else list_worlds()
+    requested_worlds = list_worlds() if worlds is None else worlds
+    run_worlds = [get_world(wid) for wid in requested_worlds]
+    world_ids = tuple(world.world_id for world in run_worlds)
     arm_list = tuple(arms) if arms is not None else tuple(ArmName)
     gate_list = tuple(gates) if gates is not None else tuple(GateMode)
     prior_list = tuple(priors) if priors is not None else tuple(PriorQuality)
@@ -258,8 +261,7 @@ def run_experiment_matrix(
     seed_list = tuple(int(s) for s in seeds)
 
     results: list[RunResult] = []
-    for world_id in world_ids:
-        world = get_world(world_id)
+    for world in run_worlds:
         for q_id_level in qid_list:
             specs_map = get_info_quality_specs(q_id_level=q_id_level)
             for cond in cond_list:
@@ -284,7 +286,13 @@ def run_experiment_matrix(
                                 results.append(res)
 
     elapsed = time.perf_counter() - t0
-    verdict = evaluate_kill_gates(results, n_bootstrap=n_bootstrap, seed=42)
+    expected_cells = set(itertools.product(
+        seed_list, world_ids, (g.value for g in gate_list), (p.value for p in prior_list),
+        cond_list, qid_list,
+    ))
+    verdict = evaluate_kill_gates(
+        results, n_bootstrap=n_bootstrap, seed=42, expected_cell_keys=expected_cells, is_smoke=is_smoke,
+    )
 
     # 1. results.jsonl
     results_path = out_path / "results.jsonl"

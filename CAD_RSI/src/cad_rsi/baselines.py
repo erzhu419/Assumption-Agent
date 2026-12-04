@@ -363,7 +363,7 @@ def _synthesize_dynamic_3prim_candidates(
       from empirical performance of base 1-2 primitive models on real data!
     """
     existing_prim_sets = {frozenset(sp.primitives) for sp in base_specs}
-    all_prims = list(world.all_primitives())
+    all_prims = list(world.all_primitives(gate_mode))
 
     # Compute empirical primitive utility from already-fitted base models
     prim_emp_score: dict[str, float] = {p: 0.0 for p in all_prims}
@@ -407,22 +407,11 @@ def _synthesize_dynamic_3prim_candidates(
 def _select_cost_aware_disagreement(
     world: Any,
     hyps: list[FittedHypothesis],
-    weights: np.ndarray,
-    obs: list[ObservationPoint],
     rng: np.random.Generator,
-    min_per_scope: int = 3,
     n_pool_per_scope: int = 4,
 ) -> tuple[np.ndarray, ScopeRegion]:
-    """Matched cost-aware data-only active acquisition: Var_M(y_hat(x)) / c_exp(x) (P0-2 & P1-3)."""
-    safe_scopes = [sc for sc in world.scopes if sc.is_safe]
-    counts = {sc.scope_id: sum(1 for pt in obs if pt.scope_id == sc.scope_id) for sc in safe_scopes}
-    under = [sc for sc in safe_scopes if counts[sc.scope_id] < min_per_scope]
-    query_scopes = under if under else safe_scopes
-
-    w = np.asarray(weights, dtype=np.float64)
-    w = np.maximum(w, 0.0)
-    w = w / max(float(np.sum(w)), 1e-12)
-
+    """Maximize unweighted predictive variance per experiment cost over the safe pool."""
+    query_scopes = [sc for sc in world.scopes if sc.is_safe]
     best_x = None
     best_sc = query_scopes[0]
     best_score = -1.0
@@ -434,11 +423,7 @@ def _select_cost_aware_disagreement(
         for i, h in enumerate(hyps):
             sim_pts = simulate_theory_predictions(world, h, X_cand, sids)
             preds[i] = [float(pt.y) for pt in sim_pts]
-        mean_p = np.sum(w[:, None] * preds, axis=0)
-        var_p = np.sum(w[:, None] * (preds - mean_p[None, :]) ** 2, axis=0)
-        # Normalize variance across scopes by empirical target scale to prevent scale domination
-        scope_scale = max(float(np.mean(np.abs(mean_p))), 1.0)
-        scores = (var_p / (scope_scale**2)) / max(sc.exp_cost, 1e-6)
+        scores = np.var(preds, axis=0) / sc.exp_cost
         j = int(np.argmax(scores))
         if float(scores[j]) > best_score:
             best_score = float(scores[j])
@@ -500,37 +485,121 @@ def _build_violation_matrix_fit_free(
     return np.array(rows, dtype=np.float64), pairs, np.array(tols, dtype=np.float64)
 
 
+def _implementation_check_ok(world: Any, pt: ObservationPoint, prediction: np.ndarray) -> bool:
+    """Check the observed input's declared domain and the frozen predictor's output."""
+    x = np.asarray(pt.x)
+    bounds = {sc.scope_id: sc.bounds for sc in world.scopes}.get(pt.scope_id)
+    if bounds is None or x.shape != (len(bounds),) or not np.isfinite(pt.y):
+        return False
+    lo, hi = np.asarray(bounds).T
+    return bool(np.all((lo <= x) & (x <= hi)) and prediction.shape == (1,)
+                and np.all(np.isfinite(prediction)))
+
+
 def _compute_mapping_perm_gain(
     world: Any,
-    base_hyp: FittedHypothesis,
+    frozen_refs: list[FittedHypothesis],
     scope_obs: list[ObservationPoint],
+    residuals: np.ndarray,
 ) -> float:
-    """Observable Stage-2 role-mapping check: tests column permutations on real data (P0-9)."""
+    """Score each column permutation using each observation's own pre-query predictor."""
     assert_real_provenance(scope_obs)
     if len(scope_obs) < 3:
         return 0.0
     X, y, sids = _obs_to_arrays(scope_obs)
-    n_feat = X.shape[1]
-    if n_feat < 2:
-        return 0.0
-    base_pred = predict_hypothesis(world, base_hyp, X, sids)
-    if not np.all(np.isfinite(base_pred)):
-        return 0.0
-    base_rms = float(np.sqrt(np.mean((y - base_pred) ** 2)))
+    base_rms = float(np.sqrt(np.mean(residuals ** 2)))
     if base_rms <= 1e-6:
         return 0.0
-
-    best_perm_rms = base_rms
-    for perm in itertools.permutations(range(n_feat)):
-        if perm == tuple(range(n_feat)):
+    best_rms = base_rms
+    identity = tuple(range(X.shape[1]))
+    for perm in itertools.permutations(identity):
+        if perm == identity:
             continue
-        X_perm = X[:, list(perm)]
-        pred_p = predict_hypothesis(world, base_hyp, X_perm, sids)
-        if np.all(np.isfinite(pred_p)):
-            rms_p = float(np.sqrt(np.mean((y - pred_p) ** 2)))
-            if rms_p < best_perm_rms:
-                best_perm_rms = rms_p
-    return max(0.0, (base_rms - best_perm_rms) / base_rms)
+        predictions = np.array([
+            predict_hypothesis(world, ref, X[i:i + 1, list(perm)], [sids[i]])[0]
+            for i, ref in enumerate(frozen_refs)
+        ])
+        if np.all(np.isfinite(predictions)):
+            best_rms = min(best_rms, float(np.sqrt(np.mean((y - predictions) ** 2))))
+    return (base_rms - best_rms) / base_rms
+
+
+def _split_scheduler_fold(
+    obs: list[ObservationPoint],
+) -> tuple[list[ObservationPoint], list[ObservationPoint]]:
+    """Reserve approximately 25% of the initial training sample, stratified by scope."""
+    by_scope: dict[str, list[int]] = {}
+    for i, pt in enumerate(obs):
+        by_scope.setdefault(pt.scope_id, []).append(i)
+    n_hold = max(1, round(len(obs) / 4))
+    quotas = {sid: n_hold * len(indices) / len(obs) for sid, indices in by_scope.items()}
+    hold: set[int] = set()
+    for _ in range(n_hold):
+        available = [sid for sid, indices in by_scope.items() if len(indices) > 1]
+        if not available:
+            break
+        sid = max(available, key=quotas.__getitem__)
+        hold.add(by_scope[sid].pop())
+        quotas[sid] -= 1.0
+    return ([pt for i, pt in enumerate(obs) if i not in hold],
+            [pt for i, pt in enumerate(obs) if i in hold])
+
+
+def _scheduler_gains(
+    world: Any,
+    hyps: list[FittedHypothesis],
+    train_obs: list[ObservationPoint],
+    holdout: list[ObservationPoint],
+    grammar_scores: np.ndarray,
+    violations: np.ndarray,
+    tolerances: np.ndarray,
+    mask_before: np.ndarray,
+    mask_after: np.ndarray,
+    losses_after: np.ndarray,
+    q_after: np.ndarray,
+) -> tuple[float, float, float]:
+    """Paired held-out log predictive gains for a paid fit, a paid query, and both.
+
+    Removing the most recently fitted candidate removes one actual unit of construction.
+    Withholding the last query restores the pre-query losses and active constraint mask.
+    All four predictive mixtures share the same held-out outcomes and pre-query scale.
+    """
+    before = train_obs[:-1]
+    scale = _estimate_obs_noise_scale(before, hyps, world)
+    losses_before = np.array([_score_hyp_empirical(world, h, before, scale) for h in hyps])
+    X, y, sids = _obs_to_arrays(holdout)
+    predictions = np.array([predict_hypothesis(world, h, X, sids) for h in hyps])
+    if not np.all(np.isfinite(predictions)):
+        return 0.0, 0.0, 0.0
+    # Gaussian normalization cancels in each log likelihood difference.
+    log_lik = -0.5 * ((y - predictions) / scale) ** 2
+
+    def predictive_score(q: np.ndarray) -> float:
+        positive = q > 0
+        per_point = np.logaddexp.reduce(
+            np.log(q[positive, None]) + log_lik[:len(q)][positive], axis=0
+        )
+        return float(np.mean(per_point))
+
+    def posterior(n: int, losses: np.ndarray, mask: np.ndarray) -> np.ndarray:
+        weights = grammar_scores[:n]
+        seed = 0.8 * weights / weights.sum() + 0.2 / n
+        q, _, _ = solve_inner_variational(
+            losses[:n], seed, violations[:, :n], mask, tolerances, beta=0.20
+        )
+        return q
+
+    n = len(hyps)
+    n_before_fit = max(1, n - 1)
+    baseline = predictive_score(posterior(n_before_fit, losses_before, mask_before))
+    exclude = predictive_score(posterior(n_before_fit, losses_after, mask_after))
+    query_cost = train_obs[-1].cost
+    if n == 1:
+        down = (exclude - baseline) / query_cost
+        return 0.0, down, 0.0
+    construct = predictive_score(posterior(n, losses_before, mask_before))
+    both = predictive_score(q_after)
+    return construct - baseline, (exclude - baseline) / query_cost, (both - baseline) / (1 + query_cost)
 
 
 def _certify_frozen_finalists(
@@ -594,7 +663,7 @@ def _run_b0_isolated_branch(
     b0_fitted: dict[str, FittedHypothesis] = {}
     b0_hyps: list[FittedHypothesis] = []
     for ci in b0_rng.permutation(len(base_specs)):
-        if ledger.remaining_evals("b0") <= len(world.scopes) + 2:
+        if b0_hyps and ledger.remaining_evals("b0") <= len(world.scopes) + 2:
             break
         h = _fit_global_hypothesis(
             world, base_specs[int(ci)], b0_obs, ledger, branch="b0", origin="b0_explore", rng=b0_rng
@@ -833,6 +902,26 @@ def run_arm(
         p.prior_id: {sid: ValidityState.UNKNOWN for sid in scope_ids} for p in priors
     }
 
+    def _acquire_data_only(
+        prioritized_specs: list[MechanismSpec], origin_tag: str, source_tag: str
+    ) -> dict[str, FittedHypothesis]:
+        fitted: dict[str, FittedHypothesis] = {}
+        for sp in prioritized_specs[:6]:
+            if fitted and ledger.remaining_evals("main") <= 24:
+                break
+            h = _fit_global_hypothesis(world, sp, main_obs, ledger, "main", origin_tag, arm_rng)
+            if h is not None:
+                fitted[h.mech_id] = h
+        models = list(fitted.values())
+        while ledger.remaining_obs("main") > 0:
+            scale = _estimate_obs_noise_scale(main_obs, models, world)
+            top_models = sorted(models, key=lambda h: _score_hyp_empirical(world, h, main_obs, scale))[:4]
+            x, sc = _select_cost_aware_disagreement(world, top_models, arm_rng)
+            pt = query_real_experiment(world, x, prior_quality, gate_mode, info_spec, arm_rng, source_tag=source_tag)
+            ledger.charge_obs(1, cost=pt.cost, branch="main", note=f"{source_tag}:{sc.scope_id}")
+            main_obs.append(pt)
+        return fitted
+
     def _run_shared_search_for_data_arm(
         prioritized_specs: list[MechanismSpec],
         origin_tag: str,
@@ -841,37 +930,7 @@ def run_arm(
         use_grammar_seed: bool = False,
     ) -> tuple[FittedHypothesis, dict[str, FittedHypothesis], list[FittedHypothesis]]:
         """Shared fair budgeted search engine for Arms A, B, D (P0-2 & P0-6)."""
-        fitted_init: dict[str, FittedHypothesis] = {}
-        # Initial fit pass (up to 6 specs so active disagreement has real predictive spread)
-        for sp in prioritized_specs[: min(6, len(prioritized_specs))]:
-            if ledger.remaining_evals("main") <= 24:
-                break
-            h = _fit_global_hypothesis(world, sp, main_obs, ledger, "main", origin_tag, arm_rng)
-            if h is not None:
-                fitted_init[h.mech_id] = h
-
-        # Matched cost-aware data-only active acquisition: Var_M(y_hat(x)) / c_exp(x)
-        while ledger.remaining_obs("main") > 0:
-            hyps_cur = list(fitted_init.values())
-            emp_sc = _estimate_obs_noise_scale(main_obs, hyps_cur, world)
-            losses_cur = np.array(
-                [_score_hyp_empirical(world, h, main_obs, emp_sc) for h in hyps_cur], dtype=np.float64
-            )
-            if use_grammar_seed and grammar_obj is not None:
-                g_w = np.array(
-                    [max(float(score_candidate_with_grammar(spec_registry[h.mech_id], grammar_obj)), 1e-6) for h in hyps_cur],
-                    dtype=np.float64,
-                )
-                seed_cur = 0.80 * (g_w / np.sum(g_w)) + 0.20 / len(hyps_cur)
-            else:
-                seed_cur = np.full(len(hyps_cur), 1.0 / len(hyps_cur), dtype=np.float64)
-            q_cur, _, _ = solve_inner_variational(
-                losses_cur, seed_cur, np.zeros((0, len(hyps_cur))), np.zeros(0, dtype=bool), np.zeros(0), beta=0.20
-            )
-            x, sc = _select_cost_aware_disagreement(world, hyps_cur, q_cur, main_obs, arm_rng, min_per_scope=3)
-            pt = query_real_experiment(world, x, prior_quality, gate_mode, info_spec, arm_rng, source_tag=source_tag)
-            ledger.charge_obs(1, cost=pt.cost, branch="main", note=f"{source_tag}:{sc.scope_id}")
-            main_obs.append(pt)
+        _acquire_data_only(prioritized_specs, origin_tag, source_tag)
 
         # Full-data global fit pass across prioritized base library
         fitted_all: dict[str, FittedHypothesis] = {}
@@ -994,30 +1053,7 @@ def run_arm(
     # ARM C: C_STATIC_CONSTRAINTS (Scope-Wise Fitting Under Permanently Active Constraints!)
     # ==================================================================
     elif arm == ArmName.C_STATIC_CONSTRAINTS:
-        # Fit base prior references ONCE (budget-charged!) for fit-free constraint evaluation
-        fitted_c_init: dict[str, FittedHypothesis] = {}
-        for sp in base_specs[: min(6, len(base_specs))]:
-            if ledger.remaining_evals("main") <= 24:
-                break
-            h = _fit_global_hypothesis(world, sp, main_obs, ledger, "main", "static_prior", arm_rng)
-            if h is not None:
-                fitted_c_init[h.mech_id] = h
-
-        # Matched cost-aware active queries
-        while ledger.remaining_obs("main") > 0:
-            hyps_cur = list(fitted_c_init.values())
-            emp_sc = _estimate_obs_noise_scale(main_obs, hyps_cur, world)
-            losses_cur = np.array(
-                [_score_hyp_empirical(world, h, main_obs, emp_sc) for h in hyps_cur], dtype=np.float64
-            )
-            q_cur, _, _ = solve_inner_variational(
-                losses_cur, np.full(len(hyps_cur), 1.0 / len(hyps_cur)),
-                np.zeros((0, len(hyps_cur))), np.zeros(0, dtype=bool), np.zeros(0), beta=0.20,
-            )
-            x, sc = _select_cost_aware_disagreement(world, hyps_cur, q_cur, main_obs, arm_rng, min_per_scope=3)
-            pt = query_real_experiment(world, x, prior_quality, gate_mode, info_spec, arm_rng, source_tag="arm_c")
-            ledger.charge_obs(1, cost=pt.cost, branch="main", note=f"arm_c:{sc.scope_id}")
-            main_obs.append(pt)
+        _acquire_data_only(base_specs, "static_prior", "arm_c")
 
         # Fit base specs globally AND per-scope (P0-2: so valid omega_0 isn't distorted by invalid omega_2!)
         fitted_c: dict[str, FittedHypothesis] = {}
@@ -1030,6 +1066,18 @@ def run_arm(
                 candidate_pool.append(h)
 
         emp_scale = _estimate_obs_noise_scale(main_obs, candidate_pool, world)
+
+        dyn_specs = _synthesize_dynamic_3prim_candidates(
+            world, gate_mode, base_specs, fitted_c, main_obs, emp_scale, grammar=None
+        )
+        for sp in dyn_specs:
+            if ledger.remaining_evals("main") <= len(priors) * len(scope_ids):
+                break
+            h = _fit_global_hypothesis(world, sp, main_obs, ledger, "main", "static_prior", arm_rng)
+            if h is not None:
+                spec_registry[sp.mech_id] = sp
+                fitted_c[sp.mech_id] = h
+                candidate_pool.append(h)
 
         # Fit scope-wise version of every prior's base mechanism (preserves omega_0 cleanly!)
         prior_base_hyps: dict[str, FittedHypothesis] = {}
@@ -1082,29 +1130,8 @@ def run_arm(
     elif arm == ArmName.E_EXPERT_TRAJECTORY:
         trajectories = build_history_trajectories(world, gate_mode)
         # Initial fits for active disagreement + base reference
-        fitted_e_init: dict[str, FittedHypothesis] = {}
-        init_order = [base_spec] + [sp for sp in base_specs if sp.mech_id != base_spec.mech_id][:5]
-        for sp in init_order:
-            if ledger.remaining_evals("main") <= 24:
-                break
-            h = _fit_global_hypothesis(world, sp, main_obs, ledger, "main", "trajectory", arm_rng)
-            if h is not None:
-                fitted_e_init[h.mech_id] = h
-
-        while ledger.remaining_obs("main") > 0:
-            hyps_cur = list(fitted_e_init.values())
-            emp_sc = _estimate_obs_noise_scale(main_obs, hyps_cur, world)
-            losses_cur = np.array(
-                [_score_hyp_empirical(world, h, main_obs, emp_sc) for h in hyps_cur], dtype=np.float64
-            )
-            q_cur, _, _ = solve_inner_variational(
-                losses_cur, np.full(len(hyps_cur), 1.0 / len(hyps_cur)),
-                np.zeros((0, len(hyps_cur))), np.zeros(0, dtype=bool), np.zeros(0), beta=0.20,
-            )
-            x, sc = _select_cost_aware_disagreement(world, hyps_cur, q_cur, main_obs, arm_rng, min_per_scope=3)
-            pt = query_real_experiment(world, x, prior_quality, gate_mode, info_spec, arm_rng, source_tag="arm_e")
-            ledger.charge_obs(1, cost=pt.cost, branch="main", note=f"arm_e:{sc.scope_id}")
-            main_obs.append(pt)
+        init_order = [base_spec] + [sp for sp in base_specs if sp.mech_id != base_spec.mech_id]
+        fitted_e_init = _acquire_data_only(init_order, "trajectory", "arm_e")
 
         # Fit base prior hypothesis on full main_obs & classify observable anomaly via P1-4 helper!
         base_hyp_e = _fit_global_hypothesis(world, base_spec, main_obs, ledger, "main", "trajectory", arm_rng)
@@ -1123,11 +1150,16 @@ def run_arm(
 
         emp_scale = _estimate_obs_noise_scale(main_obs, list(fitted_e_init.values()), world)
         anomaly_sig, scope_pat = classify_observable_anomaly(world, scope_res_e, scope_X_e, emp_scale)
-        proposals = propose_trajectory_revisions(base_hyp_e, anomaly_sig, scope_pat, trajectories, base_specs)
+        dyn_specs = _synthesize_dynamic_3prim_candidates(
+            world, gate_mode, base_specs, fitted_e_init, main_obs, emp_scale, grammar=None
+        )
+        spec_registry.update((sp.mech_id, sp) for sp in dyn_specs)
+        proposals = propose_trajectory_revisions(
+            base_hyp_e, anomaly_sig, scope_pat, trajectories, base_specs + dyn_specs
+        )
 
         # Fit proposed historical revisions first (and dynamic composites if evals remain)
         proposal_bonus: dict[str, float] = {}
-        top_op: RevisionOperator | None = proposals[0][1] if proposals else None
         for sp, op, sc_p in proposals[:6]:
             proposal_bonus[sp.mech_id] = float(sc_p)
             if sp.mech_id not in fitted_e and ledger.remaining_evals("main") > len(world.scopes) * 2 + 2:
@@ -1139,8 +1171,8 @@ def run_arm(
                     fitted_e[h.mech_id] = h
                     candidate_pool.append(h)
 
-        # Also fit remaining base specs within budget so E isn't artificially starved
-        for sp in base_specs:
+        # Empirical screening includes the same synthesized and base alternatives as A/B/D.
+        for sp in dyn_specs + base_specs:
             if sp.mech_id not in fitted_e and ledger.remaining_evals("main") > len(world.scopes) * 2 + 2:
                 h = _fit_global_hypothesis(world, sp, main_obs, ledger, "main", "trajectory", arm_rng)
                 if h is not None:
@@ -1154,27 +1186,32 @@ def run_arm(
             - 0.20 * proposal_bonus.get(h.mech_id, 0.0),
         )
 
-        # Scope-wise revision: keep base on low-residual scopes, apply top historical proposal on failing scopes
+        # History prioritizes scope proposals within the common three-fit empirical screen.
         scope_lists_e: dict[str, list[MechanismSpec]] = {}
-        top_prop_specs = [sp for sp, _, _ in proposals[:3]]
+        top_prop_specs = [sp for sp, _, _ in proposals[:2]]
+        empirical_order = sorted(candidate_pool, key=lambda h: _score_hyp_empirical(world, h, main_obs, emp_scale))
+        empirical_specs = [spec_registry[h.mech_id] for h in empirical_order]
         for sid in scope_ids:
             r_s = scope_res_e[sid]
             rms_s = float(np.sqrt(np.mean(r_s**2))) if r_s.size > 0 else 0.0
             if anomaly_sig == "no_anomaly" or rms_s <= 1.6 * max(emp_scale, 0.15):
-                scope_lists_e[sid] = [base_spec]
+                preferred = [base_spec]
             else:
-                scope_lists_e[sid] = top_prop_specs if top_prop_specs else [base_spec]
+                preferred = top_prop_specs
+            scope_lists_e[sid] = preferred + [sp for sp in empirical_specs if sp not in preferred]
 
         pw_e = _fit_scope_wise_piecewise(
             world, scope_lists_e, fitted_e, main_obs, ledger, "main", "trajectory", arm_rng,
-            emp_scale, best_global_e, max_screen_per_scope=2,
-            parent_id=base_hyp_e.mech_id, revision_op=top_op, is_elevated=bool(top_op is not None),
+            emp_scale, best_global_e, max_screen_per_scope=3,
+            parent_id=base_hyp_e.mech_id,
         )
         finalists_e = [best_global_e]
         if pw_e is not None:
             candidate_pool.append(pw_e)
             # Naive trajectory arm prefers historical scope revision when anomaly was flagged
-            finalists_e = [pw_e, best_global_e] if anomaly_sig != "no_anomaly" else [base_hyp_e, best_global_e]
+            finalists_e = [pw_e, best_global_e]
+            if anomaly_sig == "no_anomaly":
+                finalists_e.insert(0, base_hyp_e)
 
         selected, is_certified = _certify_frozen_finalists(world, finalists_e, val_obs, ledger)
 
@@ -1220,31 +1257,28 @@ def run_arm(
         )
         scheduler = MetaScheduler(delta=0.015, min_gain=1e-4)
 
-        # Initial fit pass on first warmup subset of initial_obs, then score remaining
-        # initial_obs strictly OUT-OF-SAMPLE into tracker (zero leakage, extra statistical power!)
-        n_warm = min(max(3, len(main_obs) // 2), len(main_obs))
-        warm_obs = main_obs[:n_warm]
-        held_init_obs = main_obs[n_warm:]
+        train_obs, scheduler_holdout = _split_scheduler_fold(main_obs)
+        n_warm = min(max(3, len(train_obs) // 2), len(train_obs) - 1)
+        warm_obs = train_obs[:n_warm]
+        held_init_obs = train_obs[n_warm:]
 
         fitted_main: dict[str, FittedHypothesis] = {}
-        init_specs_f = list(active_specs[: min(7, len(active_specs))])
-        for p in priors:
-            sp_b = spec_registry.get(p.base_mech_id)
-            if sp_b is not None and sp_b not in init_specs_f:
-                init_specs_f.append(sp_b)
+        prior_specs = [spec_registry[p.base_mech_id] for p in priors if p.base_mech_id in spec_registry]
+        init_specs_f = list(dict.fromkeys([*prior_specs, *active_specs[:7]]))
         for sp in init_specs_f:
-            if ledger.remaining_evals("main") <= 26:
+            if ledger.remaining_evals("main") == 0:
                 break
             h = _fit_global_hypothesis(world, sp, warm_obs, ledger, "main", "grammar", arm_rng)
             if h is not None:
                 fitted_main[h.mech_id] = h
 
-        prior_base_hyps_f: dict[str, FittedHypothesis] = {
-            p.prior_id: fitted_main.get(p.base_mech_id, next(iter(fitted_main.values())))
-            for p in priors
-        }
-
         hyps_list = list(fitted_main.values())
+        if not hyps_list:
+            raise ValueError("F requires at least one main-branch candidate evaluation.")
+        prior_base_hyps_f = {
+            p.prior_id: fitted_main[p.base_mech_id] for p in priors if p.base_mech_id in fitted_main
+        }
+        priors_by_id = {p.prior_id: p for p in priors}
         emp_scale = _estimate_obs_noise_scale(warm_obs, hyps_list, world)
         G_cur, pairs_cur, tols_cur = _build_violation_matrix_fit_free(
             world, priors, hyps_list, warm_obs, prior_base_hyps_f, arm_rng
@@ -1271,50 +1305,80 @@ def run_arm(
                 refs[(pid, sid)] = hyps_l[best_i]
             return refs, best_alt
 
-        # Keep track of out-of-sample residuals collected per (prior, scope) for Stage-2 diagnosis!
         oos_obs_by_scope: dict[str, list[ObservationPoint]] = {sid: [] for sid in scope_ids}
         oos_res_by_pair: dict[tuple[str, str], list[float]] = {pair: [] for pair in pairs_cur}
+        oos_refs_by_pair: dict[tuple[str, str], list[FittedHypothesis]] = {pair: [] for pair in pairs_cur}
+        implementation_errors: set[tuple[str, str]] = set()
 
-        # Feed `held_init_obs` strictly out-of-sample against `warm_obs`-frozen references!
-        if held_init_obs:
-            warm_losses = np.array(
-                [_score_hyp_empirical(world, h, warm_obs, emp_scale) for h in hyps_list], dtype=np.float64
+        def record_observation(
+            pt: ObservationPoint,
+            refs: dict[tuple[str, str], FittedHypothesis],
+            alt: FittedHypothesis,
+            scale: float,
+        ) -> None:
+            sid = pt.scope_id
+            oos_obs_by_scope[sid].append(pt)
+            X = np.array([pt.x], dtype=np.float64)
+            alt_res = pt.y - predict_hypothesis(world, alt, X, [sid])
+            for pair, ref in refs.items():
+                if pair[1] != sid:
+                    continue
+                prediction = predict_hypothesis(world, ref, X, [sid])
+                ok = _implementation_check_ok(world, pt, prediction)
+                r = float(pt.y - prediction[0]) if ok else float("nan")
+                oos_refs_by_pair[pair].append(ref)
+                oos_res_by_pair[pair].append(r)
+                if not ok:
+                    implementation_errors.add(pair)
+                    continue
+                tracker.update_from_residuals(
+                    prior_id=pair[0], scope_id=sid, real_obs=[pt], residuals_under_prior=np.array([r]),
+                    noise_scale=scale, tolerance=priors_by_id[pair[0]].tolerance, alt_residuals=alt_res,
+                )
+
+        def diagnose_pair(pair: tuple[str, str], shadow: float, scale: float, phase: str) -> None:
+            pid, sid = pair
+            if tracker.get_state(pid, sid) == ValidityState.INAPPLICABLE:
+                return
+            if pair not in implementation_errors and not tracker.has_crossed(pid, sid):
+                return
+            prior = priors_by_id[pid]
+            res_map = {s: np.asarray(oos_res_by_pair[(pid, s)]) for s in prior.claimed_scopes}
+            pts = oos_obs_by_scope[sid]
+            frozen = oos_refs_by_pair[pair]
+            ok = all(
+                _implementation_check_ok(world, point, predict_hypothesis(
+                    world, ref, np.array([point.x]), [sid]
+                ))
+                for ref, point in zip(frozen, pts, strict=True)
+            ) and pair not in implementation_errors
+            diag = diagnose_conflict(
+                prior=prior, scope_id=sid, shadow_price=max(shadow, tracker.get_max_shadow_price(pid, sid)),
+                real_obs_in_scope=pts, residuals_in_scope=res_map[sid], noise_scale=scale,
+                scope_residuals_map=res_map, tracker_log_e_reject=tracker.get_log_e_reject(pid, sid),
+                alpha_kj=tracker.alpha_kj, implementation_check_ok=ok,
+                mapping_perm_gain=_compute_mapping_perm_gain(world, frozen, pts, res_map[sid]) if ok else 0.0,
             )
-            warm_refs, warm_alt = _freeze_pair_references(hyps_list, warm_losses, G_cur, pairs_cur, tols_cur)
-            for pt_h in held_init_obs:
-                oos_obs_by_scope[pt_h.scope_id].append(pt_h)
-                X_h = np.array([pt_h.x], dtype=np.float64)
-                y_h = np.array([pt_h.y], dtype=np.float64)
-                alt_r_h = y_h - predict_hypothesis(world, warm_alt, X_h, [pt_h.scope_id])
-                for pid, sid in pairs_cur:
-                    if sid != pt_h.scope_id:
-                        continue
-                    prior_obj = next(p for p in priors if p.prior_id == pid)
-                    ref_r_h = y_h - predict_hypothesis(world, warm_refs[(pid, sid)], X_h, [sid])
-                    oos_res_by_pair[(pid, sid)].append(float(ref_r_h[0]))
-                    tracker.update_from_residuals(
-                        prior_id=pid,
-                        scope_id=sid,
-                        real_obs=[pt_h],
-                        residuals_under_prior=ref_r_h,
-                        noise_scale=emp_scale,
-                        tolerance=prior_obj.tolerance,
-                        alt_residuals=alt_r_h,
-                    )
+            if diag["stage1_tension_alarm"] or not ok:
+                diagnosis_trace.append({**diag, "phase": phase})
+            if diag["stage3_authorize_aufhebung"] and sid in diag["omega_out"]:
+                tracker.confirm_release(pid, sid)
 
-        # --- Outer Bi-Level Active Loop (Leak-Free Out-of-Sample E-Process + Multi-Config MI + Active Scheduler) ---
+        warm_losses = np.array([_score_hyp_empirical(world, h, warm_obs, emp_scale) for h in hyps_list])
+        warm_refs, warm_alt = _freeze_pair_references(hyps_list, warm_losses, G_cur, pairs_cur, tols_cur)
+        for pt_h in held_init_obs:
+            mask_before_query = tracker.get_active_mask(pairs_cur)
+            record_observation(pt_h, warm_refs, warm_alt, emp_scale)
+
         step = 0
         dynamic_expanded = False
-        prev_val_loss_con = _validation_nmse(world, hyps_list[0], val_obs)
-        prev_val_loss_unc = prev_val_loss_con
-
         while ledger.remaining_obs("main") > 0:
             step += 1
             hyps_list = list(fitted_main.values())
             n_h = len(hyps_list)
-            emp_scale = _estimate_obs_noise_scale(main_obs, hyps_list, world)
+            emp_scale = _estimate_obs_noise_scale(train_obs, hyps_list, world)
             losses = np.array(
-                [_score_hyp_empirical(world, h, main_obs, emp_scale) for h in hyps_list],
+                [_score_hyp_empirical(world, h, train_obs, emp_scale) for h in hyps_list],
                 dtype=np.float64,
             )
             raw_g = np.array([g_scores.get(h.mech_id, 0.1) for h in hyps_list], dtype=np.float64)
@@ -1323,10 +1387,8 @@ def run_arm(
 
             if hyps_dirty:
                 G_cur, pairs_cur, tols_cur = _build_violation_matrix_fit_free(
-                    world, priors, hyps_list, main_obs, prior_base_hyps_f, arm_rng
+                    world, priors, hyps_list, train_obs[:-1], prior_base_hyps_f, arm_rng
                 )
-                for pair in pairs_cur:
-                    oos_res_by_pair.setdefault(pair, [])
                 hyps_dirty = False
 
             active_mask = tracker.get_active_mask(pairs_cur)
@@ -1339,10 +1401,6 @@ def run_arm(
             q_all_off, _, _ = solve_inner_variational(
                 losses, q_explore_uniform, np.zeros((0, n_h)), np.zeros(0, dtype=bool), np.zeros(0), beta=0.20
             )
-            q_unc_grammar, _, _ = solve_inner_variational(
-                losses, q_seed_grammar, np.zeros((0, n_h)), np.zeros(0, dtype=bool), np.zeros(0), beta=0.20
-            )
-
             # Record shadow prices ONLY as Stage-1 metadata (never mutates z!)
             for idx_p, (pid, sid) in enumerate(pairs_cur):
                 tracker.record_shadow_price(pid, sid, float(lambdas[idx_p]))
@@ -1351,28 +1409,10 @@ def run_arm(
             frozen_refs, frozen_alt = _freeze_pair_references(hyps_list, losses, G_cur, pairs_cur, tols_cur)
             frozen_noise_scale = emp_scale
 
-            # P0-10: MetaScheduler computes unit-cost held-out marginal gains on training-CV / val
-            # (using training holdout/LOO proxy during loop so reserved val_obs stays pure for certification!)
-            best_con_h = hyps_list[select_constrained_point_hypothesis(q_con, G_cur, active_mask, tols_cur)]
-            best_unc_h = hyps_list[int(np.argmax(q_unc_grammar))]
-            # Use last 4 real obs as rolling held-out proxy (no peeking at val_obs!)
-            roll_obs = main_obs[-min(4, len(main_obs)) :]
-            cur_con_loss = _score_hyp_empirical(world, best_con_h, roll_obs, emp_scale)
-            cur_unc_loss = _score_hyp_empirical(world, best_unc_h, roll_obs, emp_scale)
-            z_uncert = float(
-                np.mean(
-                    [
-                        1.0 if tracker.get_state(pid, sid) == ValidityState.UNKNOWN else 0.1
-                        for pid, sid in pairs_cur
-                    ]
-                )
-            ) if pairs_cur else 0.0
-            s_up = max(0.0, prev_val_loss_unc - cur_unc_loss) + (0.08 if (not dynamic_expanded and step >= 3) else 0.0)
-            s_down = max(0.0, prev_val_loss_con - cur_con_loss) + (0.10 * float(np.any(lambdas > 0.25)) * z_uncert)
-            s_both = (s_up + s_down + 0.04) if (s_up > 0.02 and s_down > 0.02) else max(s_up, s_down)
-            prev_val_loss_con = 0.7 * prev_val_loss_con + 0.3 * cur_con_loss
-            prev_val_loss_unc = 0.7 * prev_val_loss_unc + 0.3 * cur_unc_loss
-
+            s_up, s_down, s_both = _scheduler_gains(
+                world, hyps_list, train_obs, scheduler_holdout, raw_g, G_cur, tols_cur,
+                mask_before_query, active_mask, losses, q_con,
+            )
             sched_action = scheduler.decide(
                 step=step,
                 s_up=s_up,
@@ -1384,7 +1424,7 @@ def run_arm(
             # P0-10: MetaScheduler ACTUALLY routes eval/query allocation!
             if sched_action in ("construct", "bidirectional") and (not dynamic_expanded) and ledger.remaining_evals("main") >= 18:
                 dyn_f = _synthesize_dynamic_3prim_candidates(
-                    world, gate_mode, base_specs, fitted_main, main_obs, emp_scale, grammar=grammar, max_triples=3
+                    world, gate_mode, base_specs, fitted_main, train_obs, emp_scale, grammar=grammar, max_triples=3
                 )
                 for sp in dyn_f:
                     spec_registry[sp.mech_id] = sp
@@ -1392,8 +1432,7 @@ def run_arm(
                     if ledger.remaining_evals("main") <= 14:
                         break
                     h_dyn = _fit_global_hypothesis(
-                        world, sp, main_obs, ledger, "main", "grammar", arm_rng,
-                        revision_op=RevisionOperator.STRUCTURAL_COMPOSITION,
+                        world, sp, train_obs, ledger, "main", "grammar", arm_rng,
                     )
                     if h_dyn is not None:
                         fitted_main[h_dyn.mech_id] = h_dyn
@@ -1402,7 +1441,7 @@ def run_arm(
 
             # Build multi-configuration z mixture explicitly including all-off z=0 with floor eta0 (P0-10!)
             eta0 = 0.08
-            obs_counts = {sc.scope_id: sum(1 for pt in main_obs if pt.scope_id == sc.scope_id) for sc in safe_scopes}
+            obs_counts = {sc.scope_id: sum(1 for pt in train_obs if pt.scope_id == sc.scope_id) for sc in safe_scopes}
             under_sampled = [sc for sc in safe_scopes if obs_counts[sc.scope_id] < 3]
             query_scopes = under_sampled if under_sampled else safe_scopes
 
@@ -1466,57 +1505,13 @@ def run_arm(
                 world, mi_pick["x"], prior_quality, gate_mode, info_spec, arm_rng, source_tag="joint_mi"
             )
             ledger.charge_obs(1, cost=pt.cost, branch="main", note=f"joint_mi:{mi_pick['scope_id']}:{sched_action}")
+            train_obs.append(pt)
             main_obs.append(pt)
-            oos_obs_by_scope[pt.scope_id].append(pt)
-
-            X_new = np.array([pt.x], dtype=np.float64)
-            y_new = np.array([pt.y], dtype=np.float64)
-            alt_pred_new = predict_hypothesis(world, frozen_alt, X_new, [pt.scope_id])
-            alt_res_new = y_new - alt_pred_new
-
-            for idx_p, (pid, sid) in enumerate(pairs_cur):
-                if sid != pt.scope_id:
-                    continue
-                prior_obj = next(p for p in priors if p.prior_id == pid)
-                ref_h = frozen_refs[(pid, sid)]
-                ref_pred_new = predict_hypothesis(world, ref_h, X_new, [sid])
-                res_new = y_new - ref_pred_new
-                oos_res_by_pair[(pid, sid)].append(float(res_new[0]))
-                tracker.update_from_residuals(
-                    prior_id=pid,
-                    scope_id=sid,
-                    real_obs=[pt],
-                    residuals_under_prior=res_new,
-                    noise_scale=frozen_noise_scale,
-                    tolerance=prior_obj.tolerance,
-                    alt_residuals=alt_res_new,
-                )
-
-                # If this specific pair crossed its OWN e-process threshold, run Stage-2 diagnosis!
-                if tracker.has_crossed(pid, sid) and tracker.get_state(pid, sid) != ValidityState.INAPPLICABLE:
-                    res_map_p = {
-                        s_k: np.array(oos_res_by_pair.get((pid, s_k), []), dtype=np.float64)
-                        for s_k in prior_obj.claimed_scopes
-                    }
-                    impl_ok = bool(np.all(np.isfinite(ref_pred_new)))
-                    perm_gain = _compute_mapping_perm_gain(world, ref_h, oos_obs_by_scope[sid])
-                    diag = diagnose_conflict(
-                        prior=prior_obj,
-                        scope_id=sid,
-                        shadow_price=max(float(lambdas[idx_p]), tracker.get_max_shadow_price(pid, sid)),
-                        real_obs_in_scope=oos_obs_by_scope[sid],
-                        residuals_in_scope=res_map_p[sid],
-                        noise_scale=frozen_noise_scale,
-                        scope_residuals_map=res_map_p,
-                        tracker_log_e_reject=tracker.get_log_e_reject(pid, sid),
-                        alpha_kj=tracker.alpha_kj,
-                        implementation_check_ok=impl_ok,
-                        mapping_perm_gain=perm_gain,
-                    )
-                    if diag["stage1_tension_alarm"]:
-                        diagnosis_trace.append(diag)
-                    if diag["stage3_authorize_aufhebung"] and sid in diag["omega_out"]:
-                        tracker.confirm_release(pid, sid)
+            mask_before_query = active_mask.copy()
+            record_observation(pt, frozen_refs, frozen_alt, frozen_noise_scale)
+            for idx_p, pair in enumerate(pairs_cur):
+                if pair[1] == pt.scope_id:
+                    diagnose_pair(pair, float(lambdas[idx_p]), frozen_noise_scale, "live")
 
         # --- Final Full-Data Refit + Dynamic Composition + Authorized Aufhebung ---
         if not dynamic_expanded and ledger.remaining_evals("main") >= len(world.scopes) * 3 + 4:
@@ -1551,35 +1546,9 @@ def run_arm(
             world, priors, hyps_list, main_obs, prior_base_hyps_f, arm_rng
         )
         active_mask_fin = tracker.get_active_mask(pairs_fin)
-        q_con_fin, lambdas_fin, _ = solve_inner_variational(losses, q_seed, G_fin, active_mask_fin, tols_fin, beta=0.15)
-
-        # Final Stage-2 check for any pair that crossed during the loop (strictly pair-specific!)
-        for idx_p, (pid, sid) in enumerate(pairs_fin):
-            if tracker.has_crossed(pid, sid) and tracker.get_state(pid, sid) != ValidityState.INAPPLICABLE:
-                prior_obj = next(p for p in priors if p.prior_id == pid)
-                res_map_p = {
-                    s_k: np.array(oos_res_by_pair.get((pid, s_k), []), dtype=np.float64)
-                    for s_k in prior_obj.claimed_scopes
-                }
-                ref_h = prior_base_hyps_f[pid]
-                perm_gain = _compute_mapping_perm_gain(world, ref_h, oos_obs_by_scope[sid])
-                diag = diagnose_conflict(
-                    prior=prior_obj,
-                    scope_id=sid,
-                    shadow_price=max(float(lambdas_fin[idx_p]), tracker.get_max_shadow_price(pid, sid)),
-                    real_obs_in_scope=oos_obs_by_scope[sid],
-                    residuals_in_scope=res_map_p[sid],
-                    noise_scale=emp_scale,
-                    scope_residuals_map=res_map_p,
-                    tracker_log_e_reject=tracker.get_log_e_reject(pid, sid),
-                    alpha_kj=tracker.alpha_kj,
-                    implementation_check_ok=True,
-                    mapping_perm_gain=perm_gain,
-                )
-                if diag["stage1_tension_alarm"]:
-                    diagnosis_trace.append(diag)
-                if diag["stage3_authorize_aufhebung"] and sid in diag["omega_out"]:
-                    tracker.confirm_release(pid, sid)
+        _, lambdas_fin, _ = solve_inner_variational(losses, q_seed, G_fin, active_mask_fin, tols_fin, beta=0.15)
+        for idx_p, pair in enumerate(pairs_fin):
+            diagnose_pair(pair, float(lambdas_fin[idx_p]), emp_scale, "final")
 
         active_mask_fin = tracker.get_active_mask(pairs_fin)
         q_con_fin, _, _ = solve_inner_variational(losses, q_seed, G_fin, active_mask_fin, tols_fin, beta=0.15)
@@ -1589,84 +1558,53 @@ def run_arm(
         released_scopes = sorted(
             {sid for pid, sid in pairs_fin if tracker.get_state(pid, sid) == ValidityState.INAPPLICABLE}
         )
-        preserved_scopes = [sid for sid in scope_ids if sid not in released_scopes]
-
-        if released_scopes and ledger.remaining_evals("main") >= len(world.scopes):
-            base_h_cur = fitted_main.get(base_spec.mech_id, main_selected)
-            emp_order_specs = [
-                spec_registry[hyps_list[int(i)].mech_id]
-                for i in np.argsort(losses)
-                if hyps_list[int(i)].mech_id in spec_registry
-            ]
-            chosen_rev_op: RevisionOperator = (
-                RevisionOperator.SCOPE_RESTRICTION if preserved_scopes else RevisionOperator.MECHANISM_REPLACEMENT
+        elevated = None
+        if released_scopes and ledger.remaining_evals("main") > 0:
+            empirical_specs = [spec_registry[hyps_list[int(i)].mech_id] for i in np.argsort(losses)]
+            # First establish the same empirical competitor available to the ablation.
+            generic = _fit_scope_wise_piecewise(
+                world, {sid: empirical_specs[:3] for sid in released_scopes}, {},
+                main_obs, ledger, "main", "aufhebung", arm_rng, emp_scale, main_selected,
+                max_screen_per_scope=3, parent_id=main_selected.mech_id, is_elevated=True,
             )
-            out_candidates: list[MechanismSpec] = []
+            incumbent_loss = _score_hyp_empirical(world, main_selected, main_obs, emp_scale)
+            if generic is not None:
+                generic_loss = _score_hyp_empirical(world, generic, main_obs, emp_scale)
+                if generic_loss < incumbent_loss:
+                    elevated, incumbent_loss = generic, generic_loss
 
             if use_trajectories and trajectories:
-                X_m, y_m, sids_m = _obs_to_arrays(main_obs)
-                b_pred = predict_hypothesis(world, base_h_cur, X_m, sids_m)
-                s_res_f = {
-                    sid: (y_m[[i for i, s in enumerate(sids_m) if s == sid]] - b_pred[[i for i, s in enumerate(sids_m) if s == sid]])
-                    for sid in scope_ids
-                }
-                s_X_f = {
-                    sid: X_m[[i for i, s in enumerate(sids_m) if s == sid]]
-                    for sid in scope_ids
-                }
-                anom_sig, scope_pat = classify_observable_anomaly(world, s_res_f, s_X_f, emp_scale)
-                all_avail_specs = list(spec_registry.values())
-                traj_props = propose_trajectory_revisions(base_h_cur, anom_sig, scope_pat, trajectories, all_avail_specs)
-
-                # Execute & empirically verify trajectory proposals alongside empirical/grammar candidates!
-                traj_op_by_mech = {sp.mech_id: op for sp, op, _ in traj_props}
-                for idx_i in range(max(4, len(traj_props[:2]))):
-                    if idx_i < len(emp_order_specs):
-                        if emp_order_specs[idx_i] not in out_candidates:
-                            out_candidates.append(emp_order_specs[idx_i])
-                    if idx_i < len(traj_props[:2]):
-                        if traj_props[idx_i][0] not in out_candidates:
-                            out_candidates.append(traj_props[idx_i][0])
-            else:
-                traj_op_by_mech = {}
-                out_candidates = emp_order_specs[:5]
-
-            scope_lists_f: dict[str, list[MechanismSpec]] = {}
-            for sid in preserved_scopes:
-                scope_lists_f[sid] = [base_spec]
-            for sid in released_scopes:
-                scope_lists_f[sid] = out_candidates[:4]
-
-            elevated = _fit_scope_wise_piecewise(
-                world, scope_lists_f, fitted_main, main_obs, ledger, "main", "aufhebung", arm_rng,
-                emp_scale, main_selected, max_screen_per_scope=3,
-                parent_id=base_h_cur.mech_id, revision_op=chosen_rev_op, is_elevated=True,
-            )
-            if elevated is not None:
-                # Record the actual executed RevisionOperator from trajectory if selected on released tile!
-                actual_op = chosen_rev_op
-                for sid in released_scopes:
-                    m_chosen = elevated.scope_mechanisms.get(sid)
-                    if m_chosen in traj_op_by_mech:
-                        actual_op = traj_op_by_mech[m_chosen]
+                base_h = fitted_main.get(base_spec.mech_id, main_selected)
+                X, y, sids = _obs_to_arrays(main_obs)
+                residuals = y - predict_hypothesis(world, base_h, X, sids)
+                scope_masks = {sid: np.asarray(sids) == sid for sid in scope_ids}
+                anomaly, pattern = classify_observable_anomaly(
+                    world, {sid: residuals[m] for sid, m in scope_masks.items()},
+                    {sid: X[m] for sid, m in scope_masks.items()}, emp_scale,
+                )
+                proposals = propose_trajectory_revisions(
+                    main_selected, anomaly, pattern, trajectories, list(spec_registry.values())
+                )
+                fit_scopes = [sid for sid in released_scopes if np.sum(scope_masks[sid]) >= 2]
+                for spec, operator, _ in proposals[:2]:
+                    if not fit_scopes or ledger.remaining_evals("main") < len(fit_scopes):
                         break
-                if actual_op != elevated.revision_op:
-                    elevated = FittedHypothesis(
-                        mech_id=elevated.mech_id,
-                        primitives=elevated.primitives,
-                        params=elevated.params,
-                        scope_mechanisms=elevated.scope_mechanisms,
-                        scope_params=elevated.scope_params,
-                        train_mse=elevated.train_mse,
-                        bic_score=elevated.bic_score,
-                        origin=elevated.origin,
-                        parent_id=elevated.parent_id,
-                        revision_op=actual_op,
-                        is_elevated=True,
+                    if all(main_selected.scope_mechanisms[sid] == spec.mech_id for sid in fit_scopes):
+                        continue
+                    # Fit this exact operator proposal on the released tiles. All other
+                    # tiles keep the incumbent predictor. No empirical shortlist participates.
+                    trial = _fit_scope_wise_piecewise(
+                        world, {sid: [spec] for sid in fit_scopes}, {}, main_obs, ledger,
+                        "main", "aufhebung", arm_rng, emp_scale, main_selected, max_screen_per_scope=1,
+                        parent_id=main_selected.mech_id, revision_op=operator, is_elevated=True,
                     )
+                    if trial is None or not all(trial.scope_mechanisms[sid] == spec.mech_id for sid in fit_scopes):
+                        continue
+                    trial_loss = _score_hyp_empirical(world, trial, main_obs, emp_scale)
+                    if trial_loss < incumbent_loss:
+                        elevated, incumbent_loss = trial, trial_loss
+            if elevated is not None:
                 candidate_pool.append(elevated)
-        else:
-            elevated = None
 
         # --- Physically Isolated B0 Branch (Independent RNG — P0-3) ---
         b0_winner, b0_obs, b0_hyps = _run_b0_isolated_branch(

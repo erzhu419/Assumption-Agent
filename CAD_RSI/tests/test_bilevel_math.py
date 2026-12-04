@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
+from scipy.optimize import OptimizeResult
+
+from cad_rsi import solver_bilevel
+from cad_rsi.data_matrix import get_info_quality_specs
+from cad_rsi.priors_and_experts import build_prior_contracts
+from cad_rsi.worlds import get_world
 
 from cad_rsi.solver_bilevel import (
     MetaScheduler,
@@ -20,8 +27,10 @@ from cad_rsi.solver_bilevel import (
 from cad_rsi.types import (
     DataProvenance,
     DiagnosisCause,
+    GateMode,
     ObservationPoint,
     PriorContract,
+    PriorQuality,
     ProvenanceViolationError,
     ScopeRegion,
     ValidityState,
@@ -116,6 +125,49 @@ def test_inner_variational_kkt_conditions_and_stiff_boundary() -> None:
     assert det_stiff["primal_max_violation"] <= 1e-6
     assert det_stiff["max_comp_slackness"] <= 1e-4
     assert float((np.array([[0.0, 1e-6]]) @ det_stiff["Q_star"])[0]) <= 1e-8 + 1e-10
+
+
+def test_stiff_dual_failure_runs_and_verifies_slsqp(monkeypatch) -> None:
+    optimize = solver_bilevel.minimize
+    calls = []
+
+    def fail_dual(*args, method, **kwargs):
+        calls.append(method)
+        if method == "L-BFGS-B":
+            return OptimizeResult(x=np.zeros(1), success=False)
+        return optimize(*args, method=method, **kwargs)
+
+    monkeypatch.setattr(solver_bilevel, "minimize", fail_dual)
+    args = (np.array([1.0, 0.0]), np.ones(2) / 2, np.array([[0.0, 1e-6]]),
+            np.array([True]), np.array([1e-8]))
+    result = solve_inner_variational_detailed(*args)
+    assert calls == ["L-BFGS-B", "SLSQP"]
+    assert result["feasible"] and result["used_primal_fallback"]
+    assert float((args[2] @ result["Q_star"])[0]) <= 1e-8 + 1e-9
+
+    # This simplex vertex is feasible but has a feasible entropy descent direction.
+    def nonstationary(*args, method, **kwargs):
+        if method == "SLSQP":
+            return OptimizeResult(x=np.array([1.0, 0.0]), success=True)
+        return fail_dual(*args, method=method, **kwargs)
+
+    monkeypatch.setattr(solver_bilevel, "minimize", nonstationary)
+    result = solve_inner_variational_detailed(*args)
+    assert result["used_primal_fallback"] and not result["feasible"]
+    assert result["status"] == "numerical_failure"
+
+
+def test_lp_numerical_failure_and_point_admissibility(monkeypatch) -> None:
+    monkeypatch.setattr(solver_bilevel, "linprog", lambda *a, **kw: OptimizeResult(status=4))
+    G = np.array([[1e-6, 0.0]])
+    active, eps = np.array([True]), np.array([1e-8])
+    result = solve_inner_variational_detailed(np.zeros(2), np.ones(2)/2, G, active, eps)
+    assert result["status"] == "numerical_failure" and not result["feasible"]
+    assert select_constrained_point_hypothesis(np.array([0.99, 0.01]), G, active, eps) == 1
+    # If all violate, minimize maximum excess even when differences are tiny.
+    assert select_constrained_point_hypothesis(
+        np.array([0.99, 0.01]), np.array([[1e-6 + 1e-10, 1e-6]]), active, eps,
+    ) == 1
 
 
 def test_inner_variational_rejects_any_negative_or_nonfinite_inputs() -> None:
@@ -234,6 +286,50 @@ def test_validity_tracker_heavy_tail_outlier_null_control_and_fast_h1() -> None:
     assert st1 == ValidityState.INAPPLICABLE
 
 
+@pytest.mark.parametrize("condition", ["LH", "LL", "envelope"])
+def test_outdated_world_a_conditional_e_factor_under_biased_contamination(condition) -> None:
+    world = get_world("world_a_dynamics")
+    gate, quality = GateMode.STANDARD, PriorQuality.OUTDATED
+    prior = build_prior_contracts(world, quality, gate)[0]
+    tile = world.scopes[0]
+    mechs, params, valid = world.ground_truth_spec(quality, gate)
+    assert tile.scope_id in valid and prior.tolerance == 0.20
+    x = np.mean(tile.bounds, axis=1)
+    true_y = world.eval_ground_truth(x.reshape(1, -1), [tile.scope_id], quality, gate)[0]
+    frozen_y = world.eval_mechanism(mechs[tile.scope_id], params[tile.scope_id], x.reshape(1, -1))[0]
+    obs = [ObservationPoint(tuple(x), true_y, tile.scope_id, DataProvenance.REAL_OBSERVATION)]
+    specs = get_info_quality_specs()
+    spec = (replace(specs["LL"], measurement_bias=0.30, outlier_rate=0.18)
+            if condition == "envelope" else specs[condition])
+
+    # Integrate the shipped Gaussian plus signed, uniform [2.5,4.5] outliers.
+    # Every node starts from the same filtration with the MAD at its .05 floor.
+    normal_nodes, normal_w = np.polynomial.hermite.hermgauss(64)
+    uniform_nodes, uniform_w = np.polynomial.legendre.leggauss(8)
+    contaminations = [(0.0, 1.0 - spec.outlier_rate)]
+    for sign in (-1, 1):
+        for node, weight in zip(uniform_nodes, uniform_w):
+            shift = sign * (3.5 + node) * max(abs(true_y), 1.0)
+            contaminations.append((shift, spec.outlier_rate * weight / 4.0))
+    expected_factor = 0.0
+    for node, weight in zip(normal_nodes, normal_w):
+        clean = true_y - frozen_y + spec.measurement_bias + math.sqrt(2) * spec.noise_std * node
+        for shift, prob in contaminations:
+            tracker = SequentialValidityTracker([prior.prior_id], [tile.scope_id])
+            tracker.update_from_residuals(
+                prior.prior_id, tile.scope_id, obs, np.array([clean + shift]), 0.05, prior.tolerance,
+            )
+            factor = math.exp(tracker.get_log_e_reject(prior.prior_id, tile.scope_id))
+            expected_factor += prob * weight * factor / math.sqrt(math.pi)
+    assert expected_factor <= 1.0
+
+    tracker = SequentialValidityTracker([prior.prior_id], [tile.scope_id])
+    tracker.update_from_residuals(
+        prior.prior_id, tile.scope_id, obs * 5, np.full(5, 1.2), 0.05, prior.tolerance,
+    )
+    assert tracker.has_crossed(prior.prior_id, tile.scope_id)
+
+
 # ---------------------------------------------------------------------------
 # 3. Three-Stage Conflict Diagnosis Tests (P0-9)
 # ---------------------------------------------------------------------------
@@ -341,6 +437,28 @@ def test_select_joint_mi_extreme_scale_quadrature_and_safety() -> None:
     )
     assert res_safe["scope_id"] == "omega_0"
     assert res_safe["ig_total"] >= max(res_safe["ig_M"], res_safe["ig_z"]) - 1e-9
+
+
+def test_mi_invariant_under_rescaling_and_bounded_by_discrete_entropy() -> None:
+    scope = ScopeRegion("s", "w", "", ("x",), ((0.0, 1.0),))
+    values = []
+    for scale in (1.0, 1e-12, 1e12):
+        result = select_joint_mi_experiment(
+            [(np.zeros(1), scope)], lambda x, sid: np.zeros(1),
+            z_configs_by_scope={"s": [(0.5, np.ones(1), scale), (0.5, np.ones(1), scale * 1000)]},
+        )
+        assert 0.0 <= result["ig_total"] <= math.log(2.0)
+        assert result["ig_z"] == pytest.approx(0.68457, abs=1e-4)
+        assert result["ig_M"] == pytest.approx(0.0, abs=1e-8)
+        values.append(result["ig_total"])
+    assert max(values) - min(values) < 1e-10
+
+
+def test_mi_quadrature_rejects_unverified_adaptive_error(monkeypatch) -> None:
+    monkeypatch.setattr(solver_bilevel, "_GL_W", np.zeros_like(solver_bilevel._GL_W))
+    monkeypatch.setattr(solver_bilevel, "quad", lambda *args, **kwargs: (1.0, 0.1))
+    with pytest.raises(ArithmeticError, match="error bound"):
+        solver_bilevel._gaussian_mixture_entropy_1d(np.ones(2), np.zeros(2), np.array([1.0, 1000.0]))
 
 
 def test_meta_scheduler_all_four_actions() -> None:

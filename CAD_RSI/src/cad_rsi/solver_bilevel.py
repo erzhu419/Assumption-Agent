@@ -11,8 +11,8 @@ Implements:
      distinguishing `feasible`, `infeasible`, and `numerical_failure`.
    - Constraint-respecting point hypothesis selection from the Gibbs mixture.
 2. Outer level (`SequentialValidityTracker`):
-   - Out-of-sample, distribution-free bounded linear-betting supermartingale
-     e-process valid under arbitrary heavy-tailed / outlier-contaminated nulls
+   - Out-of-sample bounded linear-betting supermartingale calibrated for
+     bounded systematic bias, Gaussian inliers and arbitrary contamination
      (`E_{H_0}[e_t | F_{t-1}] <= 1`, anytime-valid by Ville's inequality).
    - Purely empirical MAD noise calibration (`estimate_robust_noise_scale`),
      never requiring simulator oracle `noise_std`.
@@ -47,6 +47,7 @@ from typing import Any, Callable
 import numpy as np
 from scipy.integrate import quad
 from scipy.optimize import linprog, minimize
+from scipy.special import ndtr, xlogy
 
 from cad_rsi.types import (
     DiagnosisCause,
@@ -104,32 +105,15 @@ def _primal_slsqp_fallback(
     G: np.ndarray,
     eps: np.ndarray,
     beta: float,
+    feasible_start: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray, bool]:
-    """Verified constrained primal SLSQP fallback on the simplex for stiff boundaries."""
+    """Optimize on the LP-feasible, row-scaled simplex and certify stationarity."""
     n_hyp = losses.size
-    m = G.shape[0]
     log_seed = np.log(seed_probs)
-
-    # Start from LP feasible point blended slightly toward uniform for interior KL stability
-    lp_res = linprog(
-        c=losses,
-        A_ub=G,
-        b_ub=eps,
-        A_eq=np.ones((1, n_hyp), dtype=np.float64),
-        b_eq=np.array([1.0], dtype=np.float64),
-        bounds=(0.0, 1.0),
-        method="highs",
-    )
-    if not lp_res.success or lp_res.x is None:
-        return seed_probs.copy(), np.zeros(m, dtype=np.float64), False
-
-    q0 = np.clip(lp_res.x, 1e-12, 1.0)
-    q0 = q0 / float(np.sum(q0))
+    zero_dual = np.zeros(G.shape[0])
 
     def primal_obj(q: np.ndarray) -> float:
-        q_safe = np.maximum(q, 1e-15)
-        kl = float(np.sum(q_safe * (np.log(q_safe) - log_seed)))
-        return float(np.dot(losses, q)) + beta * kl
+        return float(losses @ q + beta * np.sum(xlogy(q, q) - q * log_seed))
 
     def primal_grad(q: np.ndarray) -> np.ndarray:
         q_safe = np.maximum(q, 1e-15)
@@ -141,52 +125,35 @@ def _primal_slsqp_fallback(
     ]
     res = minimize(
         primal_obj,
-        q0,
+        feasible_start,
         method="SLSQP",
         jac=primal_grad,
         bounds=[(0.0, 1.0)] * n_hyp,
         constraints=constraints,
         options={"ftol": 1e-13, "maxiter": 400},
     )
-    q_opt = np.clip(res.x, 0.0, 1.0)
-    q_sum = float(np.sum(q_opt))
-    if q_sum <= 0.0 or not np.isfinite(q_sum):
-        return q0, np.zeros(m, dtype=np.float64), False
-    q_opt = q_opt / q_sum
+    if not res.success:
+        return feasible_start, zero_dual, False
+    q = np.asarray(res.x)
+    if (
+        not np.all(np.isfinite(q)) or np.min(q) < 0.0
+        or abs(np.sum(q) - 1.0) > 1e-9 or np.max(G @ q - eps) > 1e-6
+    ):
+        return feasible_start, zero_dual, False
 
-    # Recover non-negative dual multipliers lambda >= 0 from active KKT stationarity:
-    # For support indices i with q_opt[i] > 1e-9:
-    #   L_i + beta*(log(q_i) - log(seed_i)) + (G^T lam)_i + nu = 0
-    # Subtracting a reference active support index i0 eliminates nu:
-    #   (G[:, i] - G[:, i0])^T lam = -(grad_i - grad_i0)
-    # Solve non-negative least squares over binding constraints (slack >= -1e-5).
-    slack = G @ q_opt - eps
-    binding = np.flatnonzero(slack >= -1e-5)
-    lam_est = np.zeros(m, dtype=np.float64)
-    support = np.flatnonzero(q_opt > 1e-8)
-    if binding.size > 0 and support.size >= 2:
-        grad_sup = losses[support] + beta * (np.log(q_opt[support]) - log_seed[support])
-        ref = 0
-        A_rows = (G[binding][:, support] - G[binding][:, support[ref : ref + 1]]).T  # (|sup|, |bind|)
-        b_rhs = -(grad_sup - grad_sup[ref])
-        # Solve min_{lam >= 0} ||A_rows @ lam - b_rhs||^2 via L-BFGS-B
-        def _ls_obj(x_lam: np.ndarray) -> tuple[float, np.ndarray]:
-            diff = A_rows @ x_lam - b_rhs
-            return 0.5 * float(np.dot(diff, diff)), A_rows.T @ diff
-
-        ls_res = minimize(
-            _ls_obj,
-            np.zeros(binding.size, dtype=np.float64),
-            method="L-BFGS-B",
-            jac=True,
-            bounds=[(0.0, None)] * binding.size,
-            options={"ftol": 1e-15, "gtol": 1e-12},
-        )
-        lam_est[binding] = np.maximum(ls_res.x, 0.0)
-
-    primal_viol, comp_slack = _kkt_residuals(q_opt, lam_est, G, eps)
-    ok = bool(primal_viol <= 1e-6 and comp_slack <= 1e-4)
-    return q_opt, lam_est, ok
+    # A convex optimum has no feasible descent direction. Minimize its tangent
+    # plane over the same polytope to verify this and recover its shadow prices.
+    grad = primal_grad(q)
+    cert = linprog(
+        grad, A_ub=G, b_ub=eps, A_eq=np.ones((1, n_hyp)), b_eq=[1.0],
+        bounds=(0.0, 1.0), method="highs",
+    )
+    if cert.status != 0:
+        return q, zero_dual, False
+    lam = -cert.ineqlin.marginals
+    stationarity_gap = float(grad @ (q - cert.x))
+    pv, cs = _kkt_residuals(q, lam, G, eps)
+    return q, lam, bool(abs(stationarity_gap) <= 1e-6 and pv <= 1e-6 and cs <= 1e-4)
 
 
 def solve_inner_variational_detailed(
@@ -264,24 +231,24 @@ def solve_inner_variational_detailed(
     eps = tolerances[active_idx]  # (m,)
     m = active_idx.size
 
-    # Step 1: Exact primal feasibility check via HiGHS LP
-    indiv_feasible = bool(np.all(np.min(G, axis=1) <= eps + 1e-12))
-    lp_feasible = indiv_feasible
-    if lp_feasible:
-        lp_res = linprog(
-            c=np.zeros(n_hyp, dtype=np.float64),
-            A_ub=G,
-            b_ub=eps,
-            A_eq=np.ones((1, n_hyp), dtype=np.float64),
-            b_eq=np.array([1.0], dtype=np.float64),
-            bounds=(0.0, 1.0),
-            method="highs",
-        )
-        lp_feasible = bool(lp_res.success)
-
-    # Step 2: Check if unconstrained Gibbs already satisfies all active constraints
+    # Scale the LP, the dual and the primal in the same constraint units.
+    row_scales = np.max(G, axis=1)
+    row_scales[row_scales == 0.0] = 1.0
+    G_scaled = G / row_scales[:, None]
+    eps_scaled = eps / row_scales
+    lp = linprog(
+        np.zeros(n_hyp), A_ub=G_scaled, b_ub=eps_scaled,
+        A_eq=np.ones((1, n_hyp)), b_eq=[1.0], bounds=(0.0, 1.0), method="highs",
+    )
     q_unc, _ = _gibbs_from_potentials(log_seed, losses, beta)
-    if lp_feasible and bool(np.all(G @ q_unc <= eps + 1e-12)):
+    if lp.status not in (0, 2):
+        pv, cs = _kkt_residuals(q_unc, np.zeros(m), G, eps)
+        return {
+            "Q_star": q_unc, "lambdas": lambdas_full, "feasible": False,
+            "status": "numerical_failure", "primal_max_violation": pv,
+            "max_comp_slackness": cs, "used_primal_fallback": False,
+        }
+    if lp.status == 0 and np.all(G @ q_unc <= eps) and np.all(G_scaled @ q_unc <= eps_scaled):
         pv, cs = _kkt_residuals(q_unc, np.zeros(m), G, eps)
         return {
             "Q_star": q_unc,
@@ -293,11 +260,6 @@ def solve_inner_variational_detailed(
             "used_primal_fallback": False,
         }
 
-    # Step 3: Row-scaled concave Lagrangian dual maximization (handles tiny G ~ 1e-6 cleanly!)
-    row_scales = np.maximum(np.max(G, axis=1), 1e-12)
-    G_scaled = G / row_scales[:, None]
-    eps_scaled = eps / row_scales
-
     def neg_dual_scaled(lam_s: np.ndarray) -> tuple[float, np.ndarray]:
         lam_s = np.maximum(lam_s, 0.0)
         energy = losses + lam_s @ G_scaled
@@ -306,7 +268,7 @@ def solve_inner_variational_detailed(
         grad = eps_scaled - (G_scaled @ q)
         return neg_d, grad
 
-    if not lp_feasible:
+    if lp.status == 2:
         # Infeasible: produce saturated diagnostic shadow prices and minimum-violation tilt
         res_inf = minimize(
             neg_dual_scaled,
@@ -340,27 +302,26 @@ def solve_inner_variational_detailed(
         bounds=[(0.0, 1e8)] * m,
         options={"ftol": 1e-15, "gtol": 1e-12, "maxiter": 500},
     )
-    lam_s_opt = np.maximum(res.x, 0.0)
-    lam_opt = lam_s_opt / row_scales
-    q_star, _ = _gibbs_from_potentials(log_seed, losses + lam_opt @ G, beta)
-    pv, cs = _kkt_residuals(q_star, lam_opt, G, eps)
-
-    used_fallback = False
-    if pv > 1e-6 or cs > 1e-4 or not np.all(np.isfinite(q_star)):
-        # Run verified constrained primal SLSQP fallback on the simplex
-        q_fb, lam_fb, fb_ok = _primal_slsqp_fallback(losses, seed_probs, G, eps, beta)
-        used_fallback = True
-        pv_fb, cs_fb = _kkt_residuals(q_fb, lam_fb, G, eps)
-        if fb_ok or (pv_fb < pv):
-            q_star, lam_opt, pv, cs = q_fb, lam_fb, pv_fb, cs_fb
+    kkt_ok = False
+    if res.success and np.all(np.isfinite(res.x)):
+        lam_opt = np.maximum(res.x, 0.0) / row_scales
+        q_star, _ = _gibbs_from_potentials(log_seed, losses + lam_opt @ G, beta)
+        pv, cs = _kkt_residuals(q_star, lam_opt, G, eps)
+        kkt_ok = bool(
+            np.all(np.isfinite(q_star)) and np.all(np.isfinite(lam_opt))
+            and abs(np.sum(q_star) - 1.0) <= 1e-9 and pv <= 1e-6 and cs <= 1e-4
+            and np.max(G_scaled @ q_star - eps_scaled) <= 1e-6
+        )
+    used_fallback = not kkt_ok
+    if used_fallback:
+        q_star, lam_s, verified = _primal_slsqp_fallback(
+            losses, seed_probs, G_scaled, eps_scaled, beta, lp.x,
+        )
+        lam_opt = lam_s / row_scales
+        pv, cs = _kkt_residuals(q_star, lam_opt, G, eps)
+        kkt_ok = bool(verified and pv <= 1e-6 and cs <= 1e-4)
 
     lambdas_full[active_idx] = lam_opt
-    kkt_ok = bool(
-        np.all(np.isfinite(q_star))
-        and abs(float(np.sum(q_star)) - 1.0) <= 1e-6
-        and pv <= 1e-6
-        and cs <= 1e-4
-    )
     return {
         "Q_star": q_star,
         "lambdas": lambdas_full,
@@ -397,7 +358,7 @@ def select_constrained_point_hypothesis(
     violation_matrix: np.ndarray,
     active_mask: np.ndarray,
     tolerances: np.ndarray,
-    tol_slack: float = 1e-6,
+    tol_slack: float = 1e-9,
 ) -> int:
     """Select a point hypothesis from mixture `q_star` while strictly respecting active constraints.
 
@@ -421,7 +382,7 @@ def select_constrained_point_hypothesis(
     excess = np.maximum(0.0, G_act - eps_act[:, None])
     max_excess_per_hyp = np.max(excess, axis=0)
 
-    admissible = np.flatnonzero(max_excess_per_hyp <= tol_slack)
+    admissible = np.flatnonzero(max_excess_per_hyp <= min(tol_slack, 1e-9))
     if admissible.size > 0:
         best_local = int(np.argmax(q[admissible]))
         return int(admissible[best_local])
@@ -429,7 +390,7 @@ def select_constrained_point_hypothesis(
     # If no single hypothesis satisfies every active constraint simultaneously,
     # pick minimum worst-case excess violation (tie-broken by highest Q_star).
     min_exc = float(np.min(max_excess_per_hyp))
-    near_min = np.flatnonzero(max_excess_per_hyp <= min_exc + 1e-9)
+    near_min = np.flatnonzero(max_excess_per_hyp == min_exc)
     best_local = int(np.argmax(q[near_min]))
     return int(near_min[best_local])
 
@@ -458,6 +419,17 @@ def estimate_robust_noise_scale(
     return max(float(floor), float(mad))
 
 
+# Protocol-wide bounds apply even when the learner does not know the fidelity.
+_NULL_BIAS_MAX = 0.30
+_NULL_INLIER_SD_MAX = 0.30
+_NULL_CONTAMINATION_MAX = 0.18
+
+
+def _integrated_normal_cdf(z: float) -> float:
+    """Integral of the standard Gaussian CDF from negative infinity to z."""
+    return z * float(ndtr(z)) + math.exp(-0.5 * z * z) / math.sqrt(2 * math.pi)
+
+
 @dataclass
 class _PairValidityRecord:
     prior_id: str
@@ -467,6 +439,8 @@ class _PairValidityRecord:
     log_e_reject: float = 0.0
     n_obs: int = 0
     exceedance_sum: float = 0.0
+    past_locations: list[float] = field(default_factory=list)
+    past_alt_residuals: list[float] = field(default_factory=list)
     crossing_reached: bool = False
     last_shadow_price: float = 0.0  # Stage-1 diagnostic metadata ONLY; never mutates z!
 
@@ -474,19 +448,16 @@ class _PairValidityRecord:
 class SequentialValidityTracker:
     """Multiplicity-controlled anytime-valid bounded betting e-process for z_{k,j}.
 
-    Statistical Guarantee (Distribution-Free Ville's Inequality — P0-8):
-      For each NEW out-of-sample real observation residual r_t (predicted by a
-      reference frozen BEFORE observing t), compute standardized residual
-      u_t = |r_t| / sigma_eff using empirical robust MAD scale + tolerance, and
-      bounded exceedance score:
-          X_t = clip((u_t - kappa_0) / (kappa_1 - kappa_0), 0, 1) in [0, 1].
-      Under the declared robust null H_0: E[X_t | F_{t-1}] <= mu_0 (which holds
-      across clean Gaussian, heavy-tailed, AND up to ~15% outlier-corrupted
-      regimes LH/LL!), the linear betting factor:
-          e_t = 1 + eta * (X_t - mu_0)    with 0 < eta < 1 / mu_0
-      satisfies e_t >= 1 - eta*mu_0 > 0 and E_{H_0}[e_t | F_{t-1}] <= 1.
-      Hence E_t = prod_{i=1}^t e_i is an exact non-negative supermartingale with:
-          P_{H_0}(exists (k,j), t: log E_{k,j,t} >= log(1 / alpha_{k,j})) <= alpha_total.
+    Under the protocol null, the frozen reference differs from the noiseless
+    response by at most the prior tolerance. Measurement bias lies in [0, .30],
+    inlier Gaussian SD is at most .30, and contamination probability at most
+    .18. These common bounds apply before the fidelity condition is known.
+    Centering uses only past real residuals. For a bounded ramp score X in
+    [0, 1], E[X] is the integral of its tail probability from 0 to 1.
+    The worst folded-normal inlier tail plus the full contamination probability
+    bounds that integral conditionally for each query. A positive linear bet
+    on X minus this upper bound has conditional mean at most one. Ville's
+    inequality and the pairwise alpha allocation then control any crossing.
 
     Strict Release Discipline (P0-8 & P0-9):
       - `assert_real_provenance(real_obs)` runs fail-closed before every update.
@@ -562,6 +533,31 @@ class SequentialValidityTracker:
     def get_max_shadow_price(self, prior_id: str, scope_id: str) -> float:
         return self._get_record(prior_id, scope_id).last_shadow_price
 
+    def _bounded_bet(
+        self, residual: float, center: float, noise_scale: float, tolerance: float,
+    ) -> tuple[float, float]:
+        """Return the bounded score and its one-step conditionally valid factor."""
+        offset = tolerance + max(center, _NULL_BIAS_MAX - center)
+        mad = max(0.05, noise_scale)
+        start = max(offset, tolerance + self.kappa_0 * max(mad, _NULL_INLIER_SD_MAX))
+        width = (self.kappa_1 - self.kappa_0) * mad
+        score = float(np.clip((abs(residual - center) - start) / width, 0.0, 1.0))
+
+        # For t >= |mean| a Gaussian two-sided tail increases with its SD,
+        # and for fixed SD increases with |mean|. Integrate its worst tail
+        # over t = start + u*width for 0 <= u <= 1 (layer-cake identity).
+        def integrated_tail(mean: float) -> float:
+            z = (mean - start) / _NULL_INLIER_SD_MAX
+            span = width / _NULL_INLIER_SD_MAX
+            return (_integrated_normal_cdf(z) - _integrated_normal_cdf(z - span)) / span
+
+        clean_bound = integrated_tail(offset) + integrated_tail(-offset)
+        bound = _NULL_CONTAMINATION_MAX + (1.0 - _NULL_CONTAMINATION_MAX) * clean_bound
+        null_mean = max(self.mu_0, math.nextafter(bound, 1.0))
+        # Preserve the positive margin 1/eta - mu_0 as calibration increases.
+        margin = 1.0 / self.eta - self.mu_0
+        return score, (margin + score) / (margin + null_mean)
+
     def update_from_residuals(
         self,
         prior_id: str,
@@ -585,30 +581,36 @@ class SequentialValidityTracker:
         if res.size == 0:
             return rec.state
 
-        # Empirical effective null scale (noise_scale must be empirically calibrated, e.g. MAD!)
-        sigma_eff = math.sqrt(max(float(noise_scale) ** 2, 1e-4) + float(tolerance) ** 2)
-        if alt_residuals is not None:
-            alt = np.asarray(alt_residuals, dtype=np.float64).ravel()
-            if alt.size >= 3:
-                alt_mad = estimate_robust_noise_scale(alt, floor=0.05)
-                sigma_eff = max(sigma_eff, alt_mad)
-
-        u = np.abs(res) / sigma_eff
-        x_bound = np.clip((u - self.kappa_0) / (self.kappa_1 - self.kappa_0), 0.0, 1.0)
-        e_factors = 1.0 + self.eta * (x_bound - self.mu_0)
-        # Guaranteed strictly positive because 0 < eta * mu_0 < 1
-        delta_log_e = float(np.sum(np.log(np.maximum(e_factors, 1e-12))))
-        rec.log_e_reject += delta_log_e
-        rec.n_obs += int(res.size)
-        rec.exceedance_sum += float(np.sum(x_bound))
+        if not np.isfinite(noise_scale) or not np.isfinite(tolerance) or noise_scale < 0 or tolerance < 0:
+            raise ValueError("noise_scale and tolerance must be finite and nonnegative.")
+        alt = None if alt_residuals is None else np.asarray(alt_residuals, dtype=float).ravel()
+        if alt is not None and alt.size != res.size:
+            raise ValueError("Each alternative residual must correspond to one real observation.")
+        # Use the alternative's empirical scale only after observing its past
+        # errors. The current response cannot calibrate its own bet.
+        for i, residual in enumerate(res):
+            if not np.isfinite(residual):
+                continue  # A failed prediction supplies no statistical evidence.
+            center = float(np.median(rec.past_locations)) if rec.past_locations else 0.0
+            scale = noise_scale
+            if len(rec.past_alt_residuals) >= 3:
+                scale = max(scale, estimate_robust_noise_scale(rec.past_alt_residuals))
+            score, factor = self._bounded_bet(float(residual), center, scale, tolerance)
+            rec.log_e_reject += math.log(factor)
+            rec.exceedance_sum += score
+            rec.n_obs += 1
+            rec.past_locations.append(float(np.clip(residual, 0.0, _NULL_BIAS_MAX)))
+            if alt is not None and np.isfinite(alt[i]):
+                rec.past_alt_residuals.append(float(alt[i]))
+            if rec.n_obs >= self.min_obs_reject and rec.log_e_reject >= self.log_reject_threshold:
+                rec.crossing_reached = True
 
         # Calibrated logistic summary score (strictly diagnostic — NEVER used to bypass crossing!)
         init_logit = math.log(self.prior_init_prob / (1.0 - self.prior_init_prob))
         logit_val = float(np.clip(init_logit - rec.log_e_reject, -12.0, 12.0))
         rec.evidence_score = 1.0 / (1.0 + math.exp(-logit_val))
 
-        if rec.n_obs >= self.min_obs_reject and rec.log_e_reject >= self.log_reject_threshold:
-            rec.crossing_reached = True
+        if rec.crossing_reached:
             if not self.require_diagnosis_for_release:
                 rec.state = ValidityState.INAPPLICABLE
         elif (
@@ -708,6 +710,8 @@ def diagnose_conflict(
     assert_real_provenance(real_obs_in_scope)
 
     res = np.asarray(residuals_in_scope, dtype=np.float64).ravel()
+    implementation_check_ok = bool(implementation_check_ok and np.all(np.isfinite(res)))
+    res = res[np.isfinite(res)]
     sigma_eff = math.sqrt(max(float(noise_scale) ** 2, 1e-4) + float(prior.tolerance) ** 2)
     log_thresh = math.log(1.0 / max(float(alpha_kj), 1e-12))
 
@@ -726,7 +730,7 @@ def diagnose_conflict(
     residual_elevated = emp_ratio > 1.40
     tension_alarm = bool(lambda_elevated and residual_elevated)
 
-    if not tension_alarm:
+    if not tension_alarm and implementation_check_ok:
         return {
             "prior_id": prior.prior_id,
             "scope_id": scope_id,
@@ -839,7 +843,7 @@ def diagnose_conflict(
     return {
         "prior_id": prior.prior_id,
         "scope_id": scope_id,
-        "stage1_tension_alarm": True,
+        "stage1_tension_alarm": tension_alarm,
         "shadow_price": round(float(shadow_price), 4),
         "empirical_ratio": round(emp_ratio, 4),
         "huber_ratio": round(huber_ratio, 4),
@@ -890,11 +894,9 @@ def _gaussian_mixture_entropy_1d(
 ) -> float:
     """Error-controlled differential entropy H(Y) of a 1D Gaussian mixture (P1-2).
 
-    Uses multi-scale mode-aligned composite 12-point Gauss-Legendre quadrature
-    over every component's local scale `mu_c +/- {0.5, 1, 2, 4, 7} * sd_c`,
-    accurately resolving extreme scale ratios (e.g. std 1 vs 100!). Verifies
-    probability mass normalization |integral p(y) dy - 1| <= 1e-5 and escalates
-    to adaptive `scipy.integrate.quad` if needed.
+    Integrate in mixture-standard-deviation units at each component's local
+    breakpoints. Check convergence by halving the panels and checking mass,
+    then use error-controlled adaptive integration when refinement disagrees.
     """
     w = np.asarray(weights, dtype=np.float64)
     mu = np.asarray(means, dtype=np.float64)
@@ -909,54 +911,49 @@ def _gaussian_mixture_entropy_1d(
     if np.any(sd <= 0.0):
         raise ValueError("Mixture component stds must be strictly positive.")
 
-    mask = w > 1e-13
-    w = w[mask]
-    w = w / float(np.sum(w))
+    mask = w > 0.0
+    w = w[mask] / float(np.sum(w[mask]))
     mu = mu[mask]
     sd = sd[mask]
+    if w.size == 1 or (np.all(mu == mu[0]) and np.all(sd == sd[0])):
+        return 0.5 * (1.0 + _NORM_LOG_2PI) + math.log(sd[0])
 
-    if w.size == 1:
-        return 0.5 * math.log(2.0 * math.pi * math.e * float(sd[0] ** 2))
+    # Subtract a common origin first to retain precision under translation.
+    offsets = mu - mu[np.argmax(w)]
+    centered = offsets - w @ offsets
+    scale = float(np.linalg.norm(np.sqrt(w) * np.hypot(centered, sd)))
+    mu = centered / scale
+    sd = sd / scale
+    log_scale = math.log(scale)
+    offsets_sd = np.array([-10, -5, -3, -1.5, -0.5, 0, 0.5, 1.5, 3, 5, 10])
+    edges = np.unique((mu[:, None] + sd[:, None] * offsets_sd).ravel())
 
-    # Build multi-scale breakpoints resolving every component's narrow peak AND wide tails
-    offsets = np.array([-8.0, -5.0, -3.0, -1.5, -0.5, 0.0, 0.5, 1.5, 3.0, 5.0, 8.0], dtype=np.float64)
-    raw_pts = (mu[:, None] + sd[:, None] * offsets[None, :]).ravel()
-    raw_pts.sort()
-    # Deduplicate near-coincident breakpoints while keeping fine scale resolution
-    min_gap = max(1e-9, 1e-4 * float(np.min(sd)))
-    bps = [float(raw_pts[0])]
-    for val in raw_pts[1:]:
-        if float(val) - bps[-1] > min_gap:
-            bps.append(float(val))
-    edges = np.array(bps, dtype=np.float64)
-    a = edges[:-1]
-    b = edges[1:]
-    mid = 0.5 * (a + b)
-    half = 0.5 * (b - a)
+    def composite(edges: np.ndarray) -> tuple[float, float]:
+        half = 0.5 * np.diff(edges)
+        mid = edges[:-1] + half
+        nodes = (mid[:, None] + half[:, None] * _GL_X).ravel()
+        weights = (half[:, None] * _GL_W).ravel()
+        pdf, log_pdf = _eval_gmm_pdf_and_logpdf(nodes, w, mu, sd)
+        return float(weights @ pdf), -float(weights @ (pdf * log_pdf))
 
-    # Composite Gauss-Legendre nodes & weights: shape (R * 12,)
-    y_nodes = (mid[:, None] + half[:, None] * _GL_X[None, :]).ravel()
-    q_weights = (half[:, None] * _GL_W[None, :]).ravel()
+    mass, entropy = composite(edges)
+    if abs(mass - 1.0) <= 1e-8:
+        refined_edges = np.sort(np.concatenate((edges, edges[:-1] + 0.5 * np.diff(edges))))
+        mass_fine, entropy_fine = composite(refined_edges)
+        if abs(mass_fine - 1.0) <= 1e-8 and abs(entropy_fine - entropy) <= 1e-8:
+            return entropy_fine + log_scale
 
-    p_vals, log_p_vals = _eval_gmm_pdf_and_logpdf(y_nodes, w, mu, sd)
-    mass = float(np.dot(q_weights, p_vals))
-    entropy = -float(np.dot(q_weights, p_vals * log_p_vals))
+    def integrand(y: float) -> float:
+        pdf, log_pdf = _eval_gmm_pdf_and_logpdf(np.array([y]), w, mu, sd)
+        return -float(pdf[0] * log_pdf[0]) if pdf[0] > 0.0 else 0.0
 
-    # Verify quadrature accuracy via probability-mass check; escalate to scipy.integrate.quad if off
-    if abs(mass - 1.0) > 1e-5 or not math.isfinite(entropy):
-        lo = float(np.min(mu - 10.0 * sd))
-        hi = float(np.max(mu + 10.0 * sd))
-        pts_quad = sorted(set(float(v) for v in mu))
-
-        def _integrand(y_scalar: float) -> float:
-            p_s, lp_s = _eval_gmm_pdf_and_logpdf(np.array([y_scalar]), w, mu, sd)
-            val = float(p_s[0])
-            return -val * float(lp_s[0]) if val > 1e-300 else 0.0
-
-        entropy_q, _ = quad(_integrand, lo, hi, points=pts_quad, epsabs=1e-7, epsrel=1e-7, limit=200)
-        return float(entropy_q)
-
-    return entropy
+    entropy, error = quad(
+        integrand, edges[0], edges[-1], points=edges[1:-1],
+        epsabs=1e-8, epsrel=0.0, limit=max(200, 2 * len(edges)),
+    )
+    if not math.isfinite(entropy) or not math.isfinite(error) or error > 1e-8:
+        raise ArithmeticError(f"Mixture entropy quadrature failed its error bound ({error:g}).")
+    return entropy + log_scale
 
 
 def select_joint_mi_experiment(
@@ -994,7 +991,7 @@ def select_joint_mi_experiment(
         raise ValueError("alt_model_spread must be non-negative and finite.")
 
     sigma1 = float(noise_std)
-    sigma0 = math.sqrt(sigma1**2 + float(alt_model_spread) ** 2)
+    sigma0 = math.hypot(sigma1, alt_model_spread)
 
     def _get_configs(scope_id: str) -> list[tuple[float, np.ndarray, float]]:
         if z_configs_by_scope is not None and scope_id in z_configs_by_scope:
@@ -1029,7 +1026,7 @@ def select_joint_mi_experiment(
             q_arr = np.asarray(qm, dtype=np.float64)
             if np.any(~np.isfinite(q_arr)) or np.any(q_arr < 0.0) or float(np.sum(q_arr)) <= 0.0:
                 raise ValueError("Hypothesis distribution Q(M|z) must be finite, non-negative, positive sum.")
-            if pz > 1e-12:
+            if pz > 0.0:
                 normed.append((float(pz), q_arr / float(np.sum(q_arr)), float(sig)))
                 total_pz += float(pz)
         if total_pz <= 0.0:
@@ -1058,7 +1055,7 @@ def select_joint_mi_experiment(
             joint_w_list.append(pz * qm)
             joint_mu_list.append(means)
             joint_sd_list.append(np.full(n_hyp, sig, dtype=np.float64))
-            h_y_given_mz += pz * (0.5 * math.log(2.0 * math.pi * math.e * sig**2))
+            h_y_given_mz += pz * (0.5 * (1.0 + _NORM_LOG_2PI) + math.log(sig))
             h_y_given_z += pz * _gaussian_mixture_entropy_1d(qm, means, np.full(n_hyp, sig, dtype=np.float64))
             p_m_marginal += pz * qm
 
@@ -1069,7 +1066,7 @@ def select_joint_mi_experiment(
         h_y = _gaussian_mixture_entropy_1d(joint_w, joint_mu, joint_sd)
 
         # Compute H(Y | M) accurately across z configurations sharing each mechanism m
-        all_same_sigma = all(abs(sig - cfgs[0][2]) < 1e-12 for _, _, sig in cfgs)
+        all_same_sigma = all(sig == cfgs[0][2] for _, _, sig in cfgs)
         if all_same_sigma:
             h_y_given_m = h_y_given_mz
         else:
@@ -1077,7 +1074,7 @@ def select_joint_mi_experiment(
             sigs_arr = np.array([sig for _, _, sig in cfgs], dtype=np.float64)
             for idx_m in range(n_hyp):
                 pm = float(p_m_marginal[idx_m])
-                if pm <= 1e-12:
+                if pm == 0.0:
                     continue
                 w_z_given_m = np.array([pz * qm[idx_m] for pz, qm, _ in cfgs], dtype=np.float64) / pm
                 h_m = _gaussian_mixture_entropy_1d(
@@ -1092,20 +1089,27 @@ def select_joint_mi_experiment(
         raw_ig_z = h_y - h_y_given_z
         raw_ig_m = h_y - h_y_given_m
 
-        if raw_ig_total < -1e-4 or raw_ig_z < -1e-4 or raw_ig_m < -1e-4:
-            raise RuntimeError(
-                f"MI quadrature nonnegativity violated: raw_total={raw_ig_total:.6g}, "
-                f"raw_M={raw_ig_m:.6g}, raw_z={raw_ig_z:.6g}"
-            )
-        if raw_ig_total < max(raw_ig_m, raw_ig_z) - 1e-4:
+        z_weights = np.array([pz for pz, _, _ in cfgs])
+        h_mz, h_m, h_z = (
+            -float(np.sum(xlogy(w, w))) for w in (joint_w, p_m_marginal, z_weights)
+        )
+        for label, information, discrete_entropy in (
+            ("(M,z)", raw_ig_total, h_mz), ("M", raw_ig_m, h_m), ("z", raw_ig_z, h_z),
+        ):
+            if not -1e-6 <= information <= discrete_entropy + 1e-6:
+                raise RuntimeError(
+                    f"MI quadrature outside discrete entropy bound for {label}: "
+                    f"MI={information:g}, H={discrete_entropy:g}."
+                )
+        if raw_ig_total < max(raw_ig_m, raw_ig_z) - 1e-6:
             raise RuntimeError(
                 f"MI chain rule violated: raw_total={raw_ig_total:.6g} < "
                 f"max(raw_M={raw_ig_m:.6g}, raw_z={raw_ig_z:.6g})"
             )
 
-        ig_total = max(0.0, raw_ig_total)
-        ig_z = max(0.0, min(ig_total, raw_ig_z))
-        ig_m = max(0.0, min(ig_total, raw_ig_m))
+        ig_total = max(0.0, min(h_mz, raw_ig_total))
+        ig_z = max(0.0, min(ig_total, h_z, raw_ig_z))
+        ig_m = max(0.0, min(ig_total, h_m, raw_ig_m))
         ig_m_given_z = max(0.0, ig_total - ig_z)
 
         cost = max(float(scope.exp_cost), 1e-6)

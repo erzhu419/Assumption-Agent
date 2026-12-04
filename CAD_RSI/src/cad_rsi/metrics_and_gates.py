@@ -41,6 +41,7 @@ from cad_rsi.types import (
     RunResult,
     ValidityState,
 )
+from cad_rsi.worlds import Microworld, get_world
 
 
 def predict_hypothesis(
@@ -86,25 +87,20 @@ def _primitive_f1(pred_prims: set[str], true_prims: set[str]) -> float:
     return 2.0 * prec * rec / (prec + rec)
 
 
-def _eval_textbook_comparator_mse(
-    world: Any,
+def _fit_textbook_comparator(
+    evaluator: Microworld,
     tb_mech_id: str,
-    X_tile: np.ndarray,
-    y_true_tile: np.ndarray,
-) -> float:
-    """Best achievable held-out MSE of the frozen textbook revision mechanism on a tile.
-
-    Uses a clean local copy/reset of fit counter so evaluator-only baseline scoring
-    never pollutes `world.fit_call_count`!
-    """
-    saved_count = getattr(world, "fit_call_count", 0)
-    try:
-        params, _, _ = world.fit_mechanism(tb_mech_id, X_tile, y_true_tile, rng=np.random.default_rng(12345))
-        y_tb = world.eval_mechanism(tb_mech_id, params, X_tile)
-        return _safe_mse(y_true_tile, y_tb)
-    finally:
-        if hasattr(world, "fit_call_count"):
-            world.fit_call_count = saved_count
+    scope_id: str,
+    prior_quality: PriorQuality,
+    rng: np.random.Generator,
+) -> tuple[float, ...]:
+    """Fit the textbook mechanism on a separate deterministic counterfactual sample."""
+    X_train = evaluator.sample_points_in_scope(scope_id, 80, rng)
+    y_train = evaluator.eval_ground_truth(
+        X_train, [scope_id] * len(X_train), prior_quality, GateMode.GATE_B_COUNTERFACTUAL_HISTORY
+    )
+    params, _, _ = evaluator.fit_mechanism(tb_mech_id, X_train, y_train, rng=rng)
+    return params
 
 
 def evaluate_run_metrics(
@@ -246,6 +242,7 @@ def evaluate_run_metrics(
     replayed_textbook_rate = float("nan")
     counterfactual_adapted = float("nan")
     changed_tiles_count = 0
+    comparator_fits = 0
 
     if gate_mode == GateMode.GATE_B_COUNTERFACTUAL_HISTORY:
         std_scope_mechs, std_scope_params, _ = world.ground_truth_spec(prior_quality, GateMode.STANDARD)
@@ -260,10 +257,13 @@ def evaluate_run_metrics(
         ]
         changed_tiles_count = len(changed_scopes)
         if changed_scopes:
+            evaluator = get_world(world.world_id)
+            training_rng = np.random.default_rng(54321)
             n_replayed = 0
             n_adapted_tiles = 0
             for sid in changed_scopes:
-                tb_mech = world.get_textbook_revision_mech(sid, prior_quality)
+                tb_mech = evaluator.get_textbook_revision_mech(sid, prior_quality)
+                tb_params = _fit_textbook_comparator(evaluator, tb_mech, sid, prior_quality, training_rng)
                 arm_mech = hyp.scope_mechanisms.get(sid, hyp.mech_id)
                 if arm_mech == tb_mech:
                     n_replayed += 1
@@ -273,7 +273,7 @@ def evaluate_run_metrics(
                 y_t = y_true[s_idx]
                 y_t_var = max(float(np.var(y_t)), 1e-6)
                 arm_mse_t = _safe_mse(y_t, y_pred[s_idx])
-                tb_mse_t = _eval_textbook_comparator_mse(world, tb_mech, X_t, y_t)
+                tb_mse_t = _safe_mse(y_t, evaluator.eval_mechanism(tb_mech, tb_params, X_t))
 
                 # Uniform rule: adapted iff NOT replaying textbook mech, beats textbook MSE,
                 # AND achieves validated accuracy on the counterfactual tile!
@@ -286,6 +286,7 @@ def evaluate_run_metrics(
 
             replayed_textbook_rate = n_replayed / float(len(changed_scopes))
             counterfactual_adapted = n_adapted_tiles / float(len(changed_scopes))
+            comparator_fits = evaluator.fit_call_count
 
     # 7. Evaluator-Side Gate C Unseen 3-Primitive Recovery & Target-Tile MSE (P0-6)
     gate_c_prim_f1 = float("nan")
@@ -348,9 +349,10 @@ def evaluate_run_metrics(
     )
 
     eval_diagnostics = {
-        "false_revision_rate_valid": None if math.isnan(false_revision_rate_valid) else round(false_revision_rate_valid, 6),
+        "false_revision_rate_valid": None if math.isnan(false_revision_rate_valid) else false_revision_rate_valid,
         "gate_b_changed_tiles": changed_tiles_count,
-        "gate_b_replayed_textbook_rate": None if math.isnan(replayed_textbook_rate) else round(replayed_textbook_rate, 6),
+        "gate_b_comparator_fits": comparator_fits,
+        "gate_b_replayed_textbook_rate": None if math.isnan(replayed_textbook_rate) else replayed_textbook_rate,
         "gate_c_prim_f1": None if math.isnan(gate_c_prim_f1) else round(gate_c_prim_f1, 6),
         "gate_c_exact_triple_rate": None if math.isnan(gate_c_exact_triple_rate) else round(gate_c_exact_triple_rate, 6),
         "gate_c_target_mse": None if math.isnan(gate_c_target_mse) else round(gate_c_target_mse, 6),
@@ -434,19 +436,20 @@ def paired_bootstrap_stats(
     ci_low = float(np.percentile(boot_means, 2.5))
     ci_high = float(np.percentile(boot_means, 97.5))
 
-    if np.allclose(diffs, 0.0, atol=1e-15):
+    rel_tol = 1e-12 * max(1e-300, float(np.max(np.abs(diffs))))
+    if np.all(diffs == 0.0):
         p_val = 1.0
         p_method = "exact_zero"
     elif n <= 12:
         # Exact two-sided sign-flip enumeration over all 2^n assignments
         all_signs = np.array(list(itertools.product((-1.0, 1.0), repeat=n)), dtype=np.float64)
         perm_means = np.mean(all_signs * diffs[None, :], axis=1)
-        p_val = float(np.mean(np.abs(perm_means) >= abs(mean_diff) - 1e-12))
+        p_val = float(np.mean(np.abs(perm_means) >= abs(mean_diff) - rel_tol))
         p_method = "exact_sign_flip"
     else:
         signs = rng.choice(np.array([-1.0, 1.0]), size=(n_bootstrap, n))
         perm_means = np.mean(signs * diffs[None, :], axis=1)
-        p_val = float((1 + np.sum(np.abs(perm_means) >= abs(mean_diff) - 1e-12)) / (n_bootstrap + 1))
+        p_val = float((1 + np.sum(np.abs(perm_means) >= abs(mean_diff) - rel_tol)) / (n_bootstrap + 1))
         p_method = "mc_sign_flip"
 
     return {
@@ -495,6 +498,8 @@ def evaluate_kill_gates(
     n_bootstrap: int = 1000,
     seed: int = 42,
     alpha_holm: float = 0.05,
+    expected_cell_keys: set[tuple] | None = None,
+    is_smoke: bool = False,
 ) -> dict[str, Any]:
     """Evaluate all 4 hard quantitative Kill Gates + Global Integrity Gate.
 
@@ -505,6 +510,12 @@ def evaluate_kill_gates(
     - Issues Overall `"GO"` ONLY when `GLOBAL_INTEGRITY_GATE == "PASS"` AND all
       four hard Kill Gates (`KG1`, `KG2`, `KG3`, `KG4`) == `"GO"`.
     """
+    if expected_cell_keys is not None:
+        actual_keys = {_cell_key(r) for r in results}
+        if actual_keys != expected_cell_keys:
+            missing = sorted(expected_cell_keys - actual_keys)
+            unexpected = sorted(actual_keys - expected_cell_keys)
+            raise ValueError(f"Cell grid mismatch: missing={missing}, unexpected={unexpected}")
     if not results:
         return {
             "overall_verdict": "KILL",
@@ -729,6 +740,7 @@ def evaluate_kill_gates(
     f_rej, c_rej = [], []
     f_rec, c_rec = [], []
     f_ret_bad = []
+    f_by_quality: dict[str, list[AccountMetrics]] = defaultdict(list)
     for ck, arm_map in by_cell.items():
         if ck[3] not in required_bad_pqs:
             continue
@@ -740,6 +752,7 @@ def evaluate_kill_gates(
             f_rec.append(rf.metrics.recovery_under_bad_prior)
             c_rec.append(rc.metrics.recovery_under_bad_prior)
             f_ret_bad.append(rf.metrics.retention_good_theory)
+            f_by_quality[ck[3]].append(rf.metrics)
 
     kg2_rej_stats = paired_bootstrap_stats(
         np.array(f_rej), np.array(c_rej), n_bootstrap=n_bootstrap, seed=seed + 20
@@ -749,6 +762,17 @@ def evaluate_kill_gates(
     )
     f_mean_ret_bad = _finite_mean(f_ret_bad)
     f_mean_rec_bad = _finite_mean(f_rec)
+    f_floors_by_quality = {
+        quality: {
+            "retention": _finite_mean([m.retention_good_theory for m in f_by_quality[quality]]),
+            "recovery": _finite_mean([m.recovery_under_bad_prior for m in f_by_quality[quality]]),
+        }
+        for quality in sorted(required_bad_pqs)
+    }
+    kg2_complete = kg2_complete and all(
+        math.isfinite(stats["retention"]) and math.isfinite(stats["recovery"])
+        for stats in f_floors_by_quality.values()
+    )
 
     # ------------------------------------------------------------------
     # 3. KG3: Anti-Memorization Grammar on BOTH Gate A & Gate C (SEPARATE!)
@@ -824,7 +848,12 @@ def evaluate_kill_gates(
     kg4_frev_diff = paired_bootstrap_stats(
         np.array(f_frev_b), np.array(fm_frev_b), n_bootstrap=n_bootstrap, seed=seed + 42
     )
-    kg4_complete = (kg4_f_vs_e["n_pairs"] > 0) and (kg4_f_vs_fm["n_pairs"] > 0)
+    e_replay_count = sum(math.isfinite(rate) for rate in e_replay_rates)
+    f_replay_count = sum(math.isfinite(rate) for rate in f_replay_rates)
+    kg4_complete = (
+        kg4_f_vs_e["n_pairs"] > 0 and kg4_f_vs_fm["n_pairs"] > 0
+        and kg4_frev_diff["n_pairs"] > 0 and e_replay_count > 0 and f_replay_count > 0
+    )
     kg4_p_raw = max(float(kg4_f_vs_e["p_value"]), float(kg4_f_vs_fm["p_value"]))
 
     # ------------------------------------------------------------------
@@ -867,10 +896,10 @@ def evaluate_kill_gates(
         and holm_ps[1] < alpha_holm
         and math.isfinite(kg2_rec_stats["mean_diff"])
         and kg2_rec_stats["mean_diff"] >= 0.10
-        and math.isfinite(f_mean_ret_bad)
-        and f_mean_ret_bad >= 0.70
-        and math.isfinite(f_mean_rec_bad)
-        and f_mean_rec_bad >= 0.50
+        and all(
+            stats["retention"] >= 0.70 and stats["recovery"] >= 0.50
+            for stats in f_floors_by_quality.values()
+        )
     )
     if not kg2_complete:
         kg2_status = "INCOMPLETE"
@@ -909,7 +938,7 @@ def evaluate_kill_gates(
     # --- Classify KG4 (Direct Replay + F > F_minus Without Higher False Revision!) ---
     f_replay_mean = _finite_mean(f_replay_rates)
     e_replay_mean = _finite_mean(e_replay_rates)
-    kg4_no_blind_replay = (not math.isfinite(f_replay_mean)) or (f_replay_mean <= 0.25)
+    kg4_no_blind_replay = f_replay_mean <= 0.25 and e_replay_mean <= 0.25
     kg4_beats_e = (
         kg4_f_vs_e["n_pairs"] > 0
         and math.isfinite(kg4_f_vs_e["ci_low"])
@@ -919,7 +948,7 @@ def evaluate_kill_gates(
         kg4_f_vs_fm["n_pairs"] > 0
         and math.isfinite(kg4_f_vs_fm["mean_diff"])
         and kg4_f_vs_fm["mean_diff"] > 0.0
-        and (not math.isfinite(kg4_frev_diff["mean_diff"]) or kg4_frev_diff["mean_diff"] <= 1e-9)
+        and kg4_frev_diff["mean_diff"] <= 1e-9
     )
     if not kg4_complete:
         kg4_status = "INCOMPLETE"
@@ -947,6 +976,7 @@ def evaluate_kill_gates(
             "status": kg2_status,
             "required_bad_priors": sorted(required_bad_pqs),
             "present_bad_priors": sorted(present_bad_pqs),
+            "F_retention_and_recovery_by_quality": f_floors_by_quality,
             "rejection_recall_F_vs_C": kg2_rej_stats,
             "recovery_F_vs_C": kg2_rec_stats,
             "F_retention_under_bad_prior": None if math.isnan(f_mean_ret_bad) else round(f_mean_ret_bad, 4),
@@ -968,6 +998,9 @@ def evaluate_kill_gates(
             "F_vs_E_counterfactual_adapted": kg4_f_vs_e,
             "F_vs_F_minus_traj_counterfactual_adapted": kg4_f_vs_fm,
             "F_vs_F_minus_traj_false_revision_valid": kg4_frev_diff,
+            "E_replay_count": e_replay_count,
+            "F_replay_count": f_replay_count,
+            "n_valid_false_rev_pairs": kg4_frev_diff["n_pairs"],
             "E_replayed_textbook_rate": None if math.isnan(e_replay_mean) else round(e_replay_mean, 4),
             "F_replayed_textbook_rate": None if math.isnan(f_replay_mean) else round(f_replay_mean, 4),
             "p_raw": raw_ps[3],
@@ -983,7 +1016,7 @@ def evaluate_kill_gates(
     elif any(s == "INCOMPLETE" for s in gate_statuses):
         overall_verdict = "INCOMPLETE_SMOKE"
     elif all(s == "GO" for s in gate_statuses):
-        overall_verdict = "GO"
+        overall_verdict = "INCOMPLETE_SMOKE" if is_smoke else "GO"
     elif kg2_status == "GO" and kg1_status in ("GO", "REGIME_CONDITIONAL"):
         overall_verdict = "REGIME_CONDITIONAL"
     else:

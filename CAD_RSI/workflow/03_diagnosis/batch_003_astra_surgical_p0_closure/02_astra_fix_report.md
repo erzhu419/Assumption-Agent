@@ -1,0 +1,43 @@
+Implemented all **11 P0 and 3 P1 repairs** on the worktree based on `899e272ed176`. All **65 tests passed**. The 84-run smoke harness passed `GLOBAL_INTEGRITY_GATE` with `provenance_violations=0`. Its overall verdict was **`INCOMPLETE_SMOKE`**.
+
+The independent fit spy counted **2,476 learner fits against 2,476 ledger charges**, plus **42 evaluator-only Gate B comparator fits**. Uncharged learner fits were **zero** across all three worlds, seven arms, and four gate modes.
+
+### Per-issue closure
+
+| Issue | Repair and regression evidence |
+|---|---|
+| P0-1 | Gate B fits its comparator on a fresh world using a deterministic training sample disjoint from the scored grid. The spy checks instance identity and sample separation. [metrics_and_gates.py:90](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/src/cad_rsi/metrics_and_gates.py:90>) · [test_equal_budget_and_gates.py:32](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/tests/test_equal_budget_and_gates.py:32>) |
+| P0-2, P1-3 | A/B/D/E share an empirical top-four acquisition rule. Each query maximizes unweighted predictive variance divided solely by experiment cost. The regression independently reconstructs the winning point for each arm. [baselines.py:426](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/src/cad_rsi/baselines.py:426>) · [test_equal_budget_and_gates.py:225](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/tests/test_equal_budget_and_gates.py:225>) |
+| P0-3 | At the 34-evaluation cap, changing only certification outcomes leaves F’s active queries and scheduler trace identical. Warmup completes within budget. [baselines.py:1260](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/src/cad_rsi/baselines.py:1260>) · [test_equal_budget_and_gates.py:386](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/tests/test_equal_budget_and_gates.py:386>) |
+| P0-4 | Gate A uses executable opaque handles and anonymized structural vocabulary. The regression scans base and composed specifications and priors across all worlds, then resolves the handles on fresh evaluator instances. [worlds.py:251](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/src/cad_rsi/worlds.py:251>) · [priors_and_experts.py:131](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/src/cad_rsi/priors_and_experts.py:131>) · [test_worlds_and_data.py:291](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/tests/test_worlds_and_data.py:291>) |
+| P0-5 | F fits the exact historical proposal on released tiles. Winning and losing proposal regressions verify that only a selected operator winner carries `revision_op`. All three actual Gate B F smoke winners had `revision_op=None`. [baselines.py:1589](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/src/cad_rsi/baselines.py:1589>) · [test_equal_budget_and_gates.py:498](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/tests/test_equal_budget_and_gates.py:498>) |
+| P0-6 | Live Gate C runs confirm that C and E both fit candidates from the shared composer. C keeps its claimed constraints active, and both arms charge the fits. [baselines.py:1070](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/src/cad_rsi/baselines.py:1070>) · [baselines.py:1153](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/src/cad_rsi/baselines.py:1153>) · [test_equal_budget_and_gates.py:251](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/tests/test_equal_budget_and_gates.py:251>) |
+| P0-7 | LP numerical failure has a distinct status. A failed dual or failed KKT check invokes verified primal SLSQP. The injected stiff case reached `GQ = 1e-8`, and point selection chose the admissible lower-probability candidate. [solver_bilevel.py:102](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/src/cad_rsi/solver_bilevel.py:102>) · [solver_bilevel.py:356](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/src/cad_rsi/solver_bilevel.py:356>) · [test_bilevel_math.py:130](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/tests/test_bilevel_math.py:130>) |
+| P0-8 | The e-factor uses causal centering and a worst-case inlier-plus-contamination bound. Integration passed at tolerance `0.20` and MAD `0.05` for shipped LH/LL, which both use bias `0.20` and contamination `0.12`, and for the wider `0.30`/`0.18` envelope. The H₁ probe crossed within five observations. [solver_bilevel.py:536](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/src/cad_rsi/solver_bilevel.py:536>) · [test_bilevel_math.py:290](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/tests/test_bilevel_math.py:290>) |
+| P0-9 | Live and final Stage 2 use the same domain and finiteness check. Permutations use each observation’s frozen pre-query predictor. Injected nonfinite predictions produced `IMPLEMENTATION_ERROR` in both phases. [baselines.py:1339](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/src/cad_rsi/baselines.py:1339>) · [test_equal_budget_and_gates.py:443](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/tests/test_equal_budget_and_gates.py:443>) |
+| P0-10 | Scheduler gains use a stratified internal training holdout and the actual fit and query costs. The regression checks fit-fold disjointness and the change in each gain when the query price doubles. [baselines.py:527](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/src/cad_rsi/baselines.py:527>) · [baselines.py:548](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/src/cad_rsi/baselines.py:548>) |
+| P0-11 | KG2 enforces retention and recovery floors for each bad prior. KG4 requires E/F replay evidence, an F adaptation advantage, and valid-tile false-revision pairs. The adversarial fixture loses `GO` for each individual defect. [metrics_and_gates.py:765](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/src/cad_rsi/metrics_and_gates.py:765>) · [metrics_and_gates.py:853](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/src/cad_rsi/metrics_and_gates.py:853>) · [test_equal_budget_and_gates.py:73](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/tests/test_equal_budget_and_gates.py:73>) |
+| P1-1 | The runner supplies the expected Cartesian grid. Removing an entire cell raises `ValueError`. Three equal positive `1e-13` differences now give exact `p = 0.25`. [runner.py:289](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/src/cad_rsi/runner.py:289>) · [metrics_and_gates.py:439](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/src/cad_rsi/metrics_and_gates.py:439>) |
+| P1-2 | Standardized mixture quadrature checks integration error and raw discrete-entropy bounds. The scale probe returned `0.68456598` nats at multipliers `1e-12`, `1`, and `1e12`. [solver_bilevel.py:890](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/src/cad_rsi/solver_bilevel.py:890>) · [test_bilevel_math.py:442](</home/erzhu419/mine_code/Asumption Agent/.worktrees/cad-rsi-paper2/CAD_RSI/tests/test_bilevel_math.py:442>) |
+
+### Verification
+
+`python3 -m pytest tests/ -v` passed **65/65 in 20.93s**. `python3 scripts/run_kill_gate_smoke.py` exited **0** in WSL. Smoke output used an in-memory mount to preserve the file whitelist. Runtime was **27.00s**, above the roadmap’s 15-second target.
+
+```text
+Runs=84  GLOBAL_INTEGRITY_GATE=PASS  provenance_violations=0
+Overall verdict=INCOMPLETE_SMOKE
+
+Gate   Status       p_raw   p_holm
+KG1    KILL         0.0625  0.2500
+KG2    INCOMPLETE   0.0625  0.2500
+KG3    KILL         1.0000  1.0000
+KG4    KILL         1.0000  1.0000
+
+GateA(D-B)=-0.00160  GateA(D-A)=-0.00034
+GateC(D-A)=-0.00039  GateC_F1(D-A)=-0.0556
+GateB(F-E)=-0.6667   GateB(F-F_minus)=0.0000
+E_replay=0.0  F_replay=0.0  FalseRev(F-Fm)=0.0
+```
+
+**`git diff --stat`** reported **9 whitelisted files changed, 1,220 insertions, 644 deletions**. `git diff --check` passed. The repairs are local and uncommitted.

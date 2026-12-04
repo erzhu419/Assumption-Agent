@@ -13,6 +13,7 @@ Round 2 Hardening:
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from itertools import combinations
 from typing import Any
 
@@ -29,7 +30,7 @@ from cad_rsi.types import (
     PriorQuality,
     RevisionOperator,
 )
-from cad_rsi.worlds import Microworld
+from cad_rsi.worlds import Microworld, structural_token
 
 _TOKEN_RE = re.compile(r"[a-z0-9_]+")
 _STOPWORDS = frozenset({"the", "of", "and", "or", "in", "to", "a", "an", "law", "with", "for"})
@@ -127,7 +128,7 @@ def build_prior_contracts(
         tolerance = 0.25
         is_hard_axiom = False
 
-    spec = world.get_mechanism_spec(mech_id)
+    spec = world.get_mechanism_spec(mech_id, gate_mode)
 
     if gate_mode == GateMode.GATE_A_FORMULA_STRIPPED:
         formula_name = ""
@@ -151,9 +152,9 @@ def build_prior_contracts(
         )
 
     contract = PriorContract(
-        prior_id=f"{world.world_id}_prior_0",
-        world_id=world.world_id,
-        base_mech_id=mech_id,
+        prior_id=f"{spec.world_id}_prior_0",
+        world_id=spec.world_id,
+        base_mech_id=spec.mech_id,
         target_primitives=spec.primitives,
         claimed_scopes=claimed_scopes,
         constraint_kind=constraint_kind,
@@ -177,7 +178,7 @@ def build_prior_ground_truth(
 ) -> dict[str, PriorGroundTruth]:
     """Evaluator-only ground truth map {prior_id -> PriorGroundTruth} (NEVER passed to learners)."""
     _, _, true_valid_scopes = world.ground_truth_spec(prior_quality, gate_mode)
-    prior_id = f"{world.world_id}_prior_0"
+    prior_id = f"{world.learner_world_id(gate_mode)}_prior_0"
     d = len(world.feature_names)
     perm = tuple((i + 1) % d for i in range(d)) if inject_mapping_corruption else ()
     return {
@@ -498,8 +499,20 @@ def build_expert_grammar(world: Microworld, gate_mode: GateMode) -> ExpertGramma
     else:
         raise KeyError(f"Unsupported world_id '{world.world_id}'")
 
+    if stripped:
+        primitive_weights = {structural_token(p): w for p, w in primitive_weights.items()}
+        pair_cooccurrence = {
+            (structural_token(a), structural_token(b)): w for (a, b), w in pair_cooccurrence.items()
+        }
+        role_templates = tuple(
+            {
+                **tpl, "template_id": f"template_{i}",
+                **{k: tuple(map(structural_token, v)) for k, v in tpl.items() if k.endswith("_roles")},
+            }
+            for i, tpl in enumerate(role_templates)
+        )
     return ExpertGrammar(
-        world_id=world.world_id,
+        world_id=world.learner_world_id(gate_mode),
         primitive_weights=primitive_weights,
         pair_cooccurrence=pair_cooccurrence,
         role_templates=role_templates,
@@ -513,7 +526,7 @@ def score_candidate_with_grammar(spec: MechanismSpec, grammar: ExpertGrammar) ->
     Invariant to Gate A formula stripping: depends strictly on primitives,
     pair co-occurrence, and abstract roles (never formula names or descriptions).
     """
-    prims = spec.primitives
+    prims = tuple(map(structural_token, spec.primitives)) if grammar.stripped_of_formulas else spec.primitives
     if not prims:
         return 1e-4
 
@@ -533,7 +546,7 @@ def score_candidate_with_grammar(spec: MechanismSpec, grammar: ExpertGrammar) ->
         ]
         pair_bonus = 0.20 * float(np.mean(pair_vals))
 
-    role_set = set(spec.abstract_roles)
+    role_set = set(map(structural_token, spec.abstract_roles)) if grammar.stripped_of_formulas else set(spec.abstract_roles)
     role_bonus = 0.0
     penalty_mult = 1.0
     for tpl in grammar.role_templates:
@@ -569,8 +582,21 @@ def build_history_trajectories(
     Textbook history remains fixed under GATE_B_COUNTERFACTUAL_HISTORY.
     Includes explicit is_survivorship_biased=True entries.
     """
-    _ = gate_mode
+    history = _textbook_history(world)
+    if gate_mode != GateMode.GATE_A_FORMULA_STRIPPED:
+        return history
+    return [
+        replace(
+            transition, traj_id=f"history_{i}", world_id=world.learner_world_id(gate_mode),
+            from_primitives=tuple(map(structural_token, transition.from_primitives)),
+            added_primitives=tuple(map(structural_token, transition.added_primitives)),
+            removed_primitives=tuple(map(structural_token, transition.removed_primitives)),
+        )
+        for i, transition in enumerate(history)
+    ]
 
+
+def _textbook_history(world: Microworld) -> list[HistoryTransition]:
     if world.world_id == "world_a_dynamics":
         return [
             HistoryTransition(

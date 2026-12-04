@@ -16,6 +16,7 @@ Round 2 Hardening:
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from itertools import combinations
 from typing import Callable
 
 import numpy as np
@@ -144,13 +145,34 @@ def _bounded_nonlinear_fit(
     return tuple(float(v) for v in theta), mse, _bic(n, k, mse)
 
 
-def _anonymous_spec(spec: MechanismSpec, gate_mode: GateMode) -> MechanismSpec:
-    """Return a strictly learner-safe MechanismSpec (no novelty leak; anonymous under Gate A)."""
-    desc = spec.description
-    if gate_mode == GateMode.GATE_A_FORMULA_STRIPPED:
-        roles_str = ", ".join(spec.abstract_roles)
-        desc = f"structural_candidate[{len(spec.primitives)}_primitives: {roles_str}]"
-    return replace(spec, is_composite_unseen=False, description=desc)
+# Gate A retains structural roles and co-occurrence while hiding domain vocabulary.
+_STRUCTURAL_TERMS = {
+    "linear_restoring": "negative_state_feedback", "linear_damping": "negative_rate_feedback",
+    "cubic_restoring": "cubic_state_feedback", "quadratic_drag": "quadratic_rate_feedback",
+    "harmonic_drive": "periodic_input", "velocity_threshold_damping": "threshold_rate_feedback",
+    "counterfactual_softening": "positive_cubic_feedback", "positive_restoring": "positive_state_feedback",
+    "constant_drag": "bounded_rate_feedback", "constant_friction": "bounded_rate_response",
+    "state_restoring": "opposing_state", "rate_damping": "opposing_rate",
+    "quadratic_dissipation": "quadratic_rate_response", "threshold_dissipation": "threshold_rate_response",
+    "softening_nonlinearity": "positive_nonlinearity", "periodic_forcing": "periodic_input_role",
+    "ideal_pv": "ratio_response", "excluded_volume": "shifted_denominator",
+    "vdw_attraction": "negative_inverse_power", "virial_cubic": "third_order_correction",
+    "counterfactual_repulsion": "positive_inverse_power", "linear_v_pressure": "affine_response",
+    "inverse_t_pressure": "inverse_product", "ideal_gas_scaling": "ratio_scaling",
+    "hard_core_exclusion": "domain_shift", "attractive_cohesion": "negative_feedback",
+    "cubic_virial_term": "third_order_term", "repulsive_anomaly": "positive_feedback",
+    "unphysical_volume_growth": "increasing_first_input", "unphysical_thermal_inversion": "inverse_second_input",
+    "linear_growth": "linear_state_term", "logistic_saturation": "quadratic_limiting_term",
+    "allee_threshold": "threshold_state_term", "seasonal_capacity": "periodic_modulation",
+    "harvest_shock": "bounded_external_term", "exponential_only": "unbounded_linear_rate",
+    "intrinsic_growth": "state_proportional", "seasonal_forcing": "periodic_input_role",
+    "external_extraction": "bounded_subtraction", "unbounded_growth": "unbounded_response",
+    "density_independent_drift": "constant_drift",
+}
+
+
+def structural_token(name: str) -> str:
+    return _STRUCTURAL_TERMS.get(name, name)
 
 
 @dataclass(frozen=True)
@@ -202,6 +224,16 @@ class Microworld:
             frozenset(m.spec.primitives) for m in self._unseen_mechs
         )
         self._dynamic_mechs: dict[str, _MechanismImpl] = {}
+        # Assign stable handles even when learners compose candidates in different orders.
+        ids = list(self._mech_by_id)
+        for size in (2, 3):
+            ids.extend(
+                f"comp_{world_id[6]}__{'__'.join(sorted(parts))}"
+                for parts in combinations(primitives, size)
+            )
+        self._aliases = {mid: f"m_{i:02d}" for i, mid in enumerate(ids)}
+        self._canonical_ids = {alias: mid for mid, alias in self._aliases.items()}
+        self._canonical_primitives = {structural_token(p): p for p in primitives}
         self._gt_resolver = gt_resolver
         self._composer_fn = composer_fn
         self._analytic_violation_fn = analytic_violation_fn
@@ -211,18 +243,37 @@ class Microworld:
         """Reset exact fit_mechanism invocation counter for strict budget auditing."""
         self.fit_call_count = 0
 
-    def all_primitives(self) -> tuple[str, ...]:
+    def learner_world_id(self, gate_mode: GateMode) -> str:
+        if gate_mode == GateMode.GATE_A_FORMULA_STRIPPED:
+            return self.world_id.rsplit("_", 1)[0]
+        return self.world_id
+
+    def _learner_spec(self, spec: MechanismSpec, gate_mode: GateMode) -> MechanismSpec:
+        if gate_mode != GateMode.GATE_A_FORMULA_STRIPPED:
+            return replace(spec, is_composite_unseen=False)
+        roles = tuple(structural_token(role) for role in spec.abstract_roles)
+        return replace(
+            spec, mech_id=self._aliases[spec.mech_id], world_id=self.learner_world_id(gate_mode),
+            primitives=tuple(structural_token(p) for p in spec.primitives),
+            param_names=tuple(f"p_{i}" for i in range(len(spec.param_names))),
+            abstract_roles=roles, description=f"structural candidate ({', '.join(roles)})",
+            is_composite_unseen=False,
+        )
+
+    def all_primitives(self, gate_mode: GateMode = GateMode.STANDARD) -> tuple[str, ...]:
+        if gate_mode == GateMode.GATE_A_FORMULA_STRIPPED:
+            return tuple(structural_token(p) for p in self._primitives)
         return self._primitives
 
     def base_candidate_library(self, gate_mode: GateMode = GateMode.STANDARD) -> list[MechanismSpec]:
         """Learner-facing base library (STRICTLY excludes Gate C 3-primitive unseen targets)."""
-        return [_anonymous_spec(m.spec, gate_mode) for m in self._base_mechs]
+        return [self._learner_spec(m.spec, gate_mode) for m in self._base_mechs]
 
     def candidate_library(self, include_unseen_composites: bool = False) -> list[MechanismSpec]:
         """Candidate mechanism library (defaults to False for learner safety)."""
         if include_unseen_composites:
             return [m.spec for m in self._mechanisms]
-        return [_anonymous_spec(m.spec, GateMode.STANDARD) for m in self._base_mechs]
+        return self.base_candidate_library()
 
     def unseen_composite_specs(self) -> list[MechanismSpec]:
         """Evaluator/test-only list of Gate C 3-primitive unseen composite target specs."""
@@ -240,7 +291,7 @@ class Microworld:
         """
         if not primitives:
             return None
-        canon = tuple(sorted(set(primitives)))
+        canon = tuple(sorted({self._canonical_primitives.get(p, p) for p in primitives}))
         if not (2 <= len(canon) <= 3):
             return None
         if not set(canon).issubset(self._primitives):
@@ -249,27 +300,36 @@ class Microworld:
         # Reuse existing base mechanism if exact primitive set is already in base library.
         prim_key = frozenset(canon)
         if prim_key in self._base_by_prim_set:
-            return _anonymous_spec(self._base_by_prim_set[prim_key].spec, gate_mode)
+            return self._learner_spec(self._base_by_prim_set[prim_key].spec, gate_mode)
 
         dyn_id = f"comp_{self.world_id[6]}__{'__'.join(canon)}"
         if dyn_id in self._dynamic_mechs:
-            return _anonymous_spec(self._dynamic_mechs[dyn_id].spec, gate_mode)
+            return self._learner_spec(self._dynamic_mechs[dyn_id].spec, gate_mode)
 
         impl = self._composer_fn(canon)
         if impl is None:
             return None
         self._dynamic_mechs[impl.spec.mech_id] = impl
-        return _anonymous_spec(impl.spec, gate_mode)
+        return self._learner_spec(impl.spec, gate_mode)
 
     def _lookup_impl(self, mech_id: str) -> _MechanismImpl:
+        mech_id = self._canonical_ids.get(mech_id, mech_id)
         if mech_id in self._mech_by_id:
             return self._mech_by_id[mech_id]
+        if mech_id not in self._dynamic_mechs and mech_id.startswith(f"comp_{self.world_id[6]}__"):
+            # Reconstruct a saved composed handle on a fresh evaluator world.
+            self.compose_mechanism_from_primitives(tuple(mech_id.split("__")[1:]))
         if mech_id in self._dynamic_mechs:
             return self._dynamic_mechs[mech_id]
         raise KeyError(f"Unknown mechanism '{mech_id}' in world '{self.world_id}'")
 
-    def get_mechanism_spec(self, mech_id: str) -> MechanismSpec:
-        return self._lookup_impl(mech_id).spec
+    def get_mechanism_spec(
+        self, mech_id: str, gate_mode: GateMode = GateMode.STANDARD
+    ) -> MechanismSpec:
+        spec = self._lookup_impl(mech_id).spec
+        if mech_id in self._canonical_ids or gate_mode == GateMode.GATE_A_FORMULA_STRIPPED:
+            return self._learner_spec(spec, GateMode.GATE_A_FORMULA_STRIPPED)
+        return spec
 
     def is_unseen_composite(self, mech_id: str, primitives: tuple[str, ...] = ()) -> bool:
         """Evaluator-only check whether a mechanism/primitive set is a Gate C unseen target."""
@@ -279,7 +339,7 @@ class Microworld:
             if frozenset(primitives) in self._unseen_prim_sets:
                 return True
         try:
-            spec = self.get_mechanism_spec(mech_id)
+            spec = self._lookup_impl(mech_id).spec
             return frozenset(spec.primitives) in self._unseen_prim_sets
         except KeyError:
             return False
@@ -424,15 +484,17 @@ class Microworld:
         h_mech = hyp.scope_mechanisms.get(scope_id, hyp.mech_id)
         h_params = hyp.scope_params.get(scope_id, hyp.params)
         impl = self._lookup_impl(h_mech)
+        base_mid = self._canonical_ids.get(prior.base_mech_id, prior.base_mech_id)
+        same_mechanism = impl.spec.mech_id == base_mid
 
         def _pred_fn(Z: np.ndarray) -> np.ndarray:
             return self.eval_mechanism(h_mech, h_params, Z)
 
         # Structural primitive mismatch term used for formula_lock
         struct_penalty = 0.0
-        if prior.constraint_kind == "formula_lock" and h_mech != prior.base_mech_id:
+        if prior.constraint_kind == "formula_lock" and not same_mechanism:
             h_prims = set(impl.spec.primitives)
-            p_prims = set(prior.target_primitives)
+            p_prims = {self._canonical_primitives.get(p, p) for p in prior.target_primitives}
             union = max(len(h_prims | p_prims), 1)
             struct_penalty = 0.25 * (1.0 - (len(h_prims & p_prims) / union))
 
@@ -449,7 +511,7 @@ class Microworld:
             return float(max(val, 0.0)) if np.isfinite(val) else 1e6
 
         # Path 2: Pure forward analytic invariant violation (ZERO fit_mechanism calls!)
-        if (not feature_permutation) and (h_mech == prior.base_mech_id):
+        if (not feature_permutation) and same_mechanism:
             in_bounds = all(
                 (lo - 1e-9) <= float(v) <= (hi + 1e-9)
                 for v, (lo, hi) in zip(h_params, impl.spec.param_bounds)
@@ -457,7 +519,8 @@ class Microworld:
             if in_bounds:
                 return 0.0
 
-        analytic_v = float(self._analytic_violation_fn(prior, _pred_fn, X_eff))
+        analytic_prior = replace(prior, base_mech_id=base_mid) if base_mid != prior.base_mech_id else prior
+        analytic_v = float(self._analytic_violation_fn(analytic_prior, _pred_fn, X_eff))
         perm_v = 0.0
         if feature_permutation:
             y_orig = _pred_fn(X_arr)
@@ -2091,10 +2154,10 @@ def _build_world_c() -> Microworld:
     )
 
 
-_WORLD_REGISTRY: dict[str, Microworld] = {
-    "world_a_dynamics": _build_world_a(),
-    "world_b_eos": _build_world_b(),
-    "world_c_growth": _build_world_c(),
+_WORLD_REGISTRY: dict[str, Callable[[], Microworld]] = {
+    "world_a_dynamics": _build_world_a,
+    "world_b_eos": _build_world_b,
+    "world_c_growth": _build_world_c,
 }
 
 
@@ -2104,7 +2167,8 @@ def list_worlds() -> tuple[str, ...]:
 
 
 def get_world(world_id: str) -> Microworld:
-    """Retrieve a deterministic Microworld instance by identifier."""
-    if world_id not in _WORLD_REGISTRY:
-        raise KeyError(f"Unknown world_id '{world_id}'. Valid worlds: {list_worlds()}")
-    return _WORLD_REGISTRY[world_id]
+    """Create an isolated deterministic world for a canonical or Gate A identifier."""
+    for canonical_id, build in _WORLD_REGISTRY.items():
+        if world_id in (canonical_id, canonical_id.rsplit("_", 1)[0]):
+            return build()
+    raise KeyError(f"Unknown world_id '{world_id}'. Valid worlds: {list_worlds()}")

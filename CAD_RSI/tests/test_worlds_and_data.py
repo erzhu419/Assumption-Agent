@@ -16,6 +16,8 @@ Round 2 Forensic Remediation coverage:
 
 from __future__ import annotations
 
+import re
+from dataclasses import asdict
 from itertools import combinations
 
 import numpy as np
@@ -283,6 +285,44 @@ def test_p0_4_zero_leakage_gate_a_and_rag_corpus(world_id: str) -> None:
     assert len(hits_std) >= 1
     assert std_prior.base_mech_id in hits_std
     assert hits_ga == []
+
+
+@pytest.mark.parametrize("world_id", list_worlds())
+def test_gate_a_every_string_and_executable_alias(world_id: str) -> None:
+    world = get_world(world_id)
+    gate = GateMode.GATE_A_FORMULA_STRIPPED
+    forbidden = re.compile(
+        r"ideal[ _-]*(gas|pv)|duffing|vdw|van[ _-]*der[ _-]*waals|logistic|allee|virial|harmonic|"
+        r"coulomb|holling|verhulst|malthus|oscillator|pressure|harvest|spring|volume|therm|seasonal|=",
+        re.IGNORECASE,
+    )
+    priors = [build_prior_contracts(world, pq, gate)[0] for pq in PriorQuality]
+    evaluator = get_world(priors[0].world_id)
+    assert evaluator is not world and evaluator.world_id == world_id
+    base = world.base_candidate_library(gate)
+    assert all(p.base_mech_id in {sp.mech_id for sp in base} for p in priors)
+    paired = list(zip(world.base_candidate_library(), base))
+    for size in (2, 3):
+        for prims in combinations(world.all_primitives(gate), size):
+            alias = world.compose_mechanism_from_primitives(prims, gate)
+            if alias is not None:
+                paired.append((world.compose_mechanism_from_primitives(prims), alias))
+    X = world.sample_points_in_scope("omega_0", 8, np.random.default_rng(9))
+    for canonical, alias in paired:
+        assert re.fullmatch(r"m_[0-9]+", alias.mech_id)
+        assert evaluator.get_mechanism_spec(alias.mech_id) == alias
+        params = tuple((lo + hi) / 2 for lo, hi in canonical.param_bounds)
+        y = world.eval_mechanism(canonical.mech_id, params, X)
+        np.testing.assert_array_equal(evaluator.eval_mechanism(alias.mech_id, params, X), y)
+    for item in [*priors, *(sp for _, sp in paired), build_expert_grammar(world, gate),
+                 *build_history_trajectories(world, gate)]:
+        assert not forbidden.search(repr(asdict(item)))
+
+    # Exercise the public fit entry point using the anonymous prior handle.
+    alias = world.get_mechanism_spec(priors[0].base_mech_id)
+    params = tuple((lo + hi) / 2 for lo, hi in alias.param_bounds)
+    y = world.eval_mechanism(alias.mech_id, params, X)
+    assert evaluator.fit_mechanism(alias.mech_id, X, y)[1] < 1e-5
 
 
 @pytest.mark.parametrize("world_id", list_worlds())
