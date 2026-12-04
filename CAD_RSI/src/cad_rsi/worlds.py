@@ -4,11 +4,18 @@ Implements 3 deterministic physics/ecology microworlds:
   - world_a_dynamics: Nonlinear damped/driven oscillator dynamics (x, v, t -> a)
   - world_b_eos: Equation of state / intermolecular interactions (V, T -> P)
   - world_c_growth: Population growth, saturation, Allee & forcing (x, t -> dx/dt)
+
+Round 2 Hardening:
+  - Strict fit_call_count accounting + reset_fit_counter() on Microworld.
+  - ZERO fit_mechanism calls inside eval_constraint_violation (pure forward / ref_y).
+  - Genuine label-blind dynamic composition via compose_mechanism_from_primitives();
+    base_candidate_library() strictly excludes Gate C 3-primitive unseen targets.
+  - Gate A anonymous structural descriptions and evaluator-only novelty/truth helpers.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 
 import numpy as np
@@ -61,7 +68,6 @@ def _bounded_linear_fit(
         return mid, 1e6, 1e6
 
     eff_ridge = max(ridge, 1e-2) if n < k else ridge
-    # Center ridge towards bound midpoints to remain well-behaved when n < k.
     mid = 0.5 * (lb + ub)
     if eff_ridge > 0.0:
         sqrt_r = np.sqrt(eff_ridge)
@@ -105,7 +111,6 @@ def _bounded_nonlinear_fit(
     if rng is not None and len(starts) < 2:
         starts.append(rng.uniform(lb + 0.1 * (ub - lb), ub - 0.1 * (ub - lb)))
 
-    # Pick best initial point by direct residual evaluation (cheap).
     best_x0 = starts[0]
     best_init_mse = float("inf")
     for s in starts:
@@ -139,6 +144,15 @@ def _bounded_nonlinear_fit(
     return tuple(float(v) for v in theta), mse, _bic(n, k, mse)
 
 
+def _anonymous_spec(spec: MechanismSpec, gate_mode: GateMode) -> MechanismSpec:
+    """Return a strictly learner-safe MechanismSpec (no novelty leak; anonymous under Gate A)."""
+    desc = spec.description
+    if gate_mode == GateMode.GATE_A_FORMULA_STRIPPED:
+        roles_str = ", ".join(spec.abstract_roles)
+        desc = f"structural_candidate[{len(spec.primitives)}_primitives: {roles_str}]"
+    return replace(spec, is_composite_unseen=False, description=desc)
+
+
 @dataclass(frozen=True)
 class _MechanismImpl:
     spec: MechanismSpec
@@ -161,6 +175,11 @@ class Microworld:
             [PriorQuality, GateMode],
             tuple[dict[str, str], dict[str, tuple[float, ...]], tuple[str, ...]],
         ],
+        composer_fn: Callable[[tuple[str, ...]], _MechanismImpl | None],
+        analytic_violation_fn: Callable[
+            [PriorContract, Callable[[np.ndarray], np.ndarray], np.ndarray],
+            float,
+        ],
     ) -> None:
         self.world_id = world_id
         self.feature_names = feature_names
@@ -169,20 +188,140 @@ class Microworld:
         self._primitives = primitives
         self._mechanisms = mechanisms
         self._mech_by_id: dict[str, _MechanismImpl] = {m.spec.mech_id: m for m in mechanisms}
+        self._base_mechs: tuple[_MechanismImpl, ...] = tuple(
+            m for m in mechanisms if not m.spec.is_composite_unseen
+        )
+        self._base_by_prim_set: dict[frozenset[str], _MechanismImpl] = {
+            frozenset(m.spec.primitives): m for m in self._base_mechs
+        }
+        self._unseen_mechs: tuple[_MechanismImpl, ...] = tuple(
+            m for m in mechanisms if m.spec.is_composite_unseen
+        )
+        self._unseen_ids: frozenset[str] = frozenset(m.spec.mech_id for m in self._unseen_mechs)
+        self._unseen_prim_sets: frozenset[frozenset[str]] = frozenset(
+            frozenset(m.spec.primitives) for m in self._unseen_mechs
+        )
+        self._dynamic_mechs: dict[str, _MechanismImpl] = {}
         self._gt_resolver = gt_resolver
+        self._composer_fn = composer_fn
+        self._analytic_violation_fn = analytic_violation_fn
+        self.fit_call_count: int = 0
+
+    def reset_fit_counter(self) -> None:
+        """Reset exact fit_mechanism invocation counter for strict budget auditing."""
+        self.fit_call_count = 0
 
     def all_primitives(self) -> tuple[str, ...]:
         return self._primitives
 
-    def candidate_library(self, include_unseen_composites: bool = True) -> list[MechanismSpec]:
+    def base_candidate_library(self, gate_mode: GateMode = GateMode.STANDARD) -> list[MechanismSpec]:
+        """Learner-facing base library (STRICTLY excludes Gate C 3-primitive unseen targets)."""
+        return [_anonymous_spec(m.spec, gate_mode) for m in self._base_mechs]
+
+    def candidate_library(self, include_unseen_composites: bool = False) -> list[MechanismSpec]:
+        """Candidate mechanism library (defaults to False for learner safety)."""
         if include_unseen_composites:
             return [m.spec for m in self._mechanisms]
-        return [m.spec for m in self._mechanisms if not m.spec.is_composite_unseen]
+        return [_anonymous_spec(m.spec, GateMode.STANDARD) for m in self._base_mechs]
+
+    def unseen_composite_specs(self) -> list[MechanismSpec]:
+        """Evaluator/test-only list of Gate C 3-primitive unseen composite target specs."""
+        return [m.spec for m in self._unseen_mechs]
+
+    def compose_mechanism_from_primitives(
+        self,
+        primitives: tuple[str, ...],
+        gate_mode: GateMode = GateMode.STANDARD,
+    ) -> MechanismSpec | None:
+        """Label-blind dynamic composer for any valid 2- or 3-primitive combination.
+
+        Returns an executable learner-facing MechanismSpec (is_composite_unseen=False,
+        anonymous structural description under Gate A) cached for eval_mechanism & fit_mechanism.
+        """
+        if not primitives:
+            return None
+        canon = tuple(sorted(set(primitives)))
+        if not (2 <= len(canon) <= 3):
+            return None
+        if not set(canon).issubset(self._primitives):
+            return None
+
+        # Reuse existing base mechanism if exact primitive set is already in base library.
+        prim_key = frozenset(canon)
+        if prim_key in self._base_by_prim_set:
+            return _anonymous_spec(self._base_by_prim_set[prim_key].spec, gate_mode)
+
+        dyn_id = f"comp_{self.world_id[6]}__{'__'.join(canon)}"
+        if dyn_id in self._dynamic_mechs:
+            return _anonymous_spec(self._dynamic_mechs[dyn_id].spec, gate_mode)
+
+        impl = self._composer_fn(canon)
+        if impl is None:
+            return None
+        self._dynamic_mechs[impl.spec.mech_id] = impl
+        return _anonymous_spec(impl.spec, gate_mode)
+
+    def _lookup_impl(self, mech_id: str) -> _MechanismImpl:
+        if mech_id in self._mech_by_id:
+            return self._mech_by_id[mech_id]
+        if mech_id in self._dynamic_mechs:
+            return self._dynamic_mechs[mech_id]
+        raise KeyError(f"Unknown mechanism '{mech_id}' in world '{self.world_id}'")
 
     def get_mechanism_spec(self, mech_id: str) -> MechanismSpec:
-        if mech_id not in self._mech_by_id:
-            raise KeyError(f"Unknown mechanism '{mech_id}' in world '{self.world_id}'")
-        return self._mech_by_id[mech_id].spec
+        return self._lookup_impl(mech_id).spec
+
+    def is_unseen_composite(self, mech_id: str, primitives: tuple[str, ...] = ()) -> bool:
+        """Evaluator-only check whether a mechanism/primitive set is a Gate C unseen target."""
+        if mech_id in self._unseen_ids:
+            return True
+        if primitives:
+            if frozenset(primitives) in self._unseen_prim_sets:
+                return True
+        try:
+            spec = self.get_mechanism_spec(mech_id)
+            return frozenset(spec.primitives) in self._unseen_prim_sets
+        except KeyError:
+            return False
+
+    def get_textbook_revision_mech(self, scope_id: str, prior_quality: PriorQuality) -> str:
+        """Evaluator-only frozen textbook-history mechanism ID for Gate B comparison."""
+        std_mechs, _, _ = self.ground_truth_spec(prior_quality, GateMode.STANDARD)
+        if scope_id not in std_mechs:
+            raise KeyError(f"Unknown scope_id '{scope_id}' for world '{self.world_id}'")
+        return std_mechs[scope_id]
+
+    def scope_regime_role(self, scope_id: str) -> str:
+        """Unambiguously identify 'low_regime', 'mid_regime', or 'high_regime' from scope bounds."""
+        if scope_id not in self._scope_by_id:
+            raise KeyError(f"Unknown scope_id '{scope_id}' for world '{self.world_id}'")
+        if self.world_id == "world_c_growth":
+            # Sort strictly by density coordinate x midpoint ascending:
+            # omega_1 ([0.04, 0.28]) < omega_0 ([0.35, 0.80]) < omega_2 ([0.90, 1.45])
+            ranked = sorted(
+                self.scopes, key=lambda s: 0.5 * (s.bounds[0][0] + s.bounds[0][1])
+            )
+        elif self.world_id == "world_b_eos":
+            # Density scales inversely with molar volume V (bounds[0]):
+            # omega_0 (V in [4, 8]) < omega_1 ([1.55, 2.35]) < omega_2 ([0.95, 1.40])
+            ranked = sorted(
+                self.scopes, key=lambda s: 1.0 / (0.5 * (s.bounds[0][0] + s.bounds[0][1]))
+            )
+        else:
+            # World A: sort by primary displacement extent max(|x|), then max(|v|):
+            # omega_0 (0.5, 0.5) < omega_1 (0.5, 3.0) < omega_2 (2.6, 1.5)
+            def _a_intensity(s: ScopeRegion) -> tuple[float, float]:
+                max_x = max(abs(s.bounds[0][0]), abs(s.bounds[0][1]))
+                max_v = max(abs(s.bounds[1][0]), abs(s.bounds[1][1]))
+                return (max_x, max_v)
+
+            ranked = sorted(self.scopes, key=_a_intensity)
+
+        roles = ("low_regime", "mid_regime", "high_regime")
+        for idx, sc in enumerate(ranked):
+            if sc.scope_id == scope_id:
+                return roles[min(idx, len(roles) - 1)]
+        return "mid_regime"
 
     def ground_truth_spec(
         self, prior_quality: PriorQuality, gate_mode: GateMode
@@ -192,13 +331,11 @@ class Microworld:
     def eval_mechanism(
         self, mech_id: str, params: tuple[float, ...] | np.ndarray, X: np.ndarray
     ) -> np.ndarray:
-        if mech_id not in self._mech_by_id:
-            raise KeyError(f"Unknown mechanism '{mech_id}' in world '{self.world_id}'")
+        impl = self._lookup_impl(mech_id)
         X_arr = _as_2d(X, len(self.feature_names))
         if X_arr.shape[0] == 0:
             return np.empty((0,), dtype=float)
         p_arr = np.asarray(params, dtype=float)
-        impl = self._mech_by_id[mech_id]
         if p_arr.shape[0] != len(impl.spec.param_names):
             raise ValueError(
                 f"Mechanism '{mech_id}' expects {len(impl.spec.param_names)} params, got {p_arr.shape[0]}"
@@ -218,6 +355,9 @@ class Microworld:
             return np.empty((0,), dtype=float)
         if len(scope_ids) != n:
             raise ValueError(f"len(scope_ids)={len(scope_ids)} does not match len(X)={n}")
+        unknown = set(scope_ids) - set(self._scope_by_id.keys())
+        if unknown:
+            raise KeyError(f"Unknown scope_ids {unknown} for world '{self.world_id}'")
         scope_to_mech, scope_to_params, _ = self.ground_truth_spec(prior_quality, gate_mode)
         out = np.empty((n,), dtype=float)
         scope_arr = np.asarray(scope_ids)
@@ -227,10 +367,6 @@ class Microworld:
                 out[mask] = self.eval_mechanism(
                     scope_to_mech[sid], scope_to_params[sid], X_arr[mask]
                 )
-        # Validate every scope_id was known.
-        unknown = set(scope_ids) - set(self._scope_by_id.keys())
-        if unknown:
-            raise KeyError(f"Unknown scope_ids {unknown} for world '{self.world_id}'")
         return out
 
     def fit_mechanism(
@@ -240,13 +376,12 @@ class Microworld:
         y: np.ndarray,
         rng: np.random.Generator | None = None,
     ) -> tuple[tuple[float, ...], float, float]:
-        if mech_id not in self._mech_by_id:
-            raise KeyError(f"Unknown mechanism '{mech_id}' in world '{self.world_id}'")
+        impl = self._lookup_impl(mech_id)
+        self.fit_call_count += 1
         X_arr = _as_2d(X, len(self.feature_names))
         y_arr = np.asarray(y, dtype=float).reshape(-1)
         if X_arr.shape[0] != y_arr.shape[0]:
             raise ValueError(f"Mismatched X ({X_arr.shape[0]}) and y ({y_arr.shape[0]}) lengths")
-        impl = self._mech_by_id[mech_id]
         if impl.design_fn is not None:
             design = impl.design_fn(X_arr)
             return _bounded_linear_fit(design, y_arr, impl.spec.param_bounds)
@@ -261,50 +396,76 @@ class Microworld:
         hyp: FittedHypothesis,
         scope_id: str,
         X_probe: np.ndarray,
+        ref_y: np.ndarray | None = None,
+        feature_permutation: tuple[int, ...] = (),
     ) -> float:
         """Strictly non-negative constraint violation g_k(h; Omega_j) >= 0.0.
 
-        Uses projection RMSE of the hypothesis predictions onto the prior's
-        admissible mechanism manifold on X_probe (zero signed-residual cancellation).
-        Supports prior.mapping_corrupted=True by permuting input columns seen by
-        the prior contract.
+        CRITICAL ACCOUNTING LAW (P0-1):
+          - Makes ZERO calls to fit_mechanism()!
+          - Uses pure forward evaluation against caller-provided budgeted ref_y,
+            or pure forward analytic invariant/derivative/sign/structural checks
+            when ref_y is None.
+          - NEVER reads prior.mapping_corrupted; applies feature_permutation ONLY
+            when explicitly passed by a test/diagnosis fixture.
         """
-        X_arr = _as_2d(X_probe, len(self.feature_names))
+        d = len(self.feature_names)
+        X_arr = _as_2d(X_probe, d)
         if X_arr.shape[0] == 0:
             return 0.0
 
+        if feature_permutation:
+            if len(feature_permutation) != d or set(feature_permutation) != set(range(d)):
+                raise ValueError(f"Invalid feature_permutation {feature_permutation} for dim {d}")
+            X_eff = X_arr[:, list(feature_permutation)]
+        else:
+            X_eff = X_arr
+
         h_mech = hyp.scope_mechanisms.get(scope_id, hyp.mech_id)
         h_params = hyp.scope_params.get(scope_id, hyp.params)
-        y_hyp = self.eval_mechanism(h_mech, h_params, X_arr)
+        impl = self._lookup_impl(h_mech)
 
-        if prior.mapping_corrupted:
-            X_prior = np.roll(X_arr, shift=1, axis=1)
-        else:
-            X_prior = X_arr
+        def _pred_fn(Z: np.ndarray) -> np.ndarray:
+            return self.eval_mechanism(h_mech, h_params, Z)
 
-        # Fast-path: identical mechanism without mapping corruption within bounds -> 0.0 violation.
-        if (not prior.mapping_corrupted) and (h_mech == prior.base_mech_id):
-            spec = self._mech_by_id[h_mech].spec
+        # Structural primitive mismatch term used for formula_lock
+        struct_penalty = 0.0
+        if prior.constraint_kind == "formula_lock" and h_mech != prior.base_mech_id:
+            h_prims = set(impl.spec.primitives)
+            p_prims = set(prior.target_primitives)
+            union = max(len(h_prims | p_prims), 1)
+            struct_penalty = 0.25 * (1.0 - (len(h_prims & p_prims) / union))
+
+        # Path 1: Caller-supplied reference predictions (already budget-charged!)
+        if ref_y is not None:
+            ref_arr = np.asarray(ref_y, dtype=float).reshape(-1)
+            if ref_arr.shape[0] != X_arr.shape[0]:
+                raise ValueError(
+                    f"ref_y length ({ref_arr.shape[0]}) != X_probe length ({X_arr.shape[0]})"
+                )
+            y_eval = _pred_fn(X_eff)
+            rmse = float(np.sqrt(max(float(np.mean((y_eval - ref_arr) ** 2)), 0.0)))
+            val = rmse + struct_penalty
+            return float(max(val, 0.0)) if np.isfinite(val) else 1e6
+
+        # Path 2: Pure forward analytic invariant violation (ZERO fit_mechanism calls!)
+        if (not feature_permutation) and (h_mech == prior.base_mech_id):
             in_bounds = all(
-                (lo - 1e-9) <= float(val) <= (hi + 1e-9)
-                for val, (lo, hi) in zip(h_params, spec.param_bounds)
+                (lo - 1e-9) <= float(v) <= (hi + 1e-9)
+                for v, (lo, hi) in zip(h_params, impl.spec.param_bounds)
             )
             if in_bounds:
                 return 0.0
 
-        _, proj_mse, _ = self.fit_mechanism(prior.base_mech_id, X_prior, y_hyp)
-        rmse = float(np.sqrt(max(proj_mse, 0.0)))
+        analytic_v = float(self._analytic_violation_fn(prior, _pred_fn, X_eff))
+        perm_v = 0.0
+        if feature_permutation:
+            y_orig = _pred_fn(X_arr)
+            y_perm = _pred_fn(X_eff)
+            perm_v = float(np.sqrt(max(float(np.mean((y_orig - y_perm) ** 2)), 0.0)))
 
-        # If formula_lock is active and mechanisms differ structurally, include a
-        # strictly non-negative structural mismatch floor.
-        if prior.constraint_kind == "formula_lock" and h_mech != prior.base_mech_id:
-            h_prims = set(self._mech_by_id[h_mech].spec.primitives)
-            p_prims = set(prior.target_primitives)
-            union = max(len(h_prims | p_prims), 1)
-            jaccard_dist = 1.0 - (len(h_prims & p_prims) / union)
-            rmse += 0.25 * jaccard_dist
-
-        return float(max(rmse, 0.0))
+        val = analytic_v + perm_v + struct_penalty
+        return float(max(val, 0.0)) if np.isfinite(val) else 1e6
 
     def sample_points_in_scope(
         self, scope_id: str, n: int, rng: np.random.Generator
@@ -334,7 +495,6 @@ class Microworld:
                 result[int(idx)] = scope.scope_id
                 assigned[int(idx)] = True
 
-        # Fallback for any out-of-tile query: assign to nearest scope box in normalized distance.
         unassigned = np.flatnonzero(~assigned)
         if unassigned.size > 0:
             pts = X_arr[unassigned]
@@ -415,6 +575,96 @@ def _build_world_a() -> Microworld:
 
     def _thresh_term(v: np.ndarray) -> np.ndarray:
         return np.sign(v) * np.maximum(np.abs(v) - 1.0, 0.0) ** 2
+
+    # Primitive term registry for label-blind dynamic composition
+    _A_TERM_SPEC: dict[str, tuple[str, tuple[float, float], str, Callable[[np.ndarray], np.ndarray]]] = {
+        "linear_restoring": ("k", (0.1, 10.0), "state_restoring", lambda X: -X[:, 0]),
+        "linear_damping": ("gamma", (0.0, 5.0), "rate_damping", lambda X: -X[:, 1]),
+        "cubic_restoring": ("alpha", (0.05, 5.0), "cubic_nonlinearity", lambda X: -(X[:, 0] ** 3)),
+        "quadratic_drag": ("beta", (0.05, 5.0), "quadratic_dissipation", lambda X: -X[:, 1] * np.abs(X[:, 1])),
+        "harmonic_drive": ("A", (-8.0, 8.0), "periodic_forcing", lambda X: np.cos(2.0 * X[:, 2])),
+        "velocity_threshold_damping": ("delta", (0.05, 6.0), "threshold_dissipation", lambda X: -_thresh_term(X[:, 1])),
+        "counterfactual_softening": ("alpha_s", (0.05, 5.0), "softening_nonlinearity", lambda X: X[:, 0] ** 3),
+        "positive_restoring": ("k_pos", (0.1, 10.0), "destabilizing_feedback", lambda X: X[:, 0]),
+        "constant_drag": ("c0", (0.05, 6.0), "constant_friction", lambda X: -np.tanh(5.0 * X[:, 1])),
+    }
+    _A_CONTRADICTIONS = (
+        frozenset(("linear_restoring", "positive_restoring")),
+        frozenset(("cubic_restoring", "counterfactual_softening")),
+    )
+
+    def _compose_a(canon: tuple[str, ...]) -> _MechanismImpl | None:
+        pset = frozenset(canon)
+        if any(pair.issubset(pset) for pair in _A_CONTRADICTIONS):
+            return None
+        p_names = tuple(_A_TERM_SPEC[p][0] for p in canon)
+        p_bounds = tuple(_A_TERM_SPEC[p][1] for p in canon)
+        roles = tuple(_A_TERM_SPEC[p][2] for p in canon)
+        col_fns = tuple(_A_TERM_SPEC[p][3] for p in canon)
+
+        def _design(X: np.ndarray, fns=col_fns) -> np.ndarray:
+            return np.column_stack([fn(X) for fn in fns])
+
+        def _eval(params: np.ndarray, X: np.ndarray, fns=col_fns) -> np.ndarray:
+            out = np.zeros(X.shape[0], dtype=float)
+            for idx, fn in enumerate(fns):
+                out += params[idx] * fn(X)
+            return out
+
+        dyn_id = f"comp_a__{'__'.join(canon)}"
+        spec = MechanismSpec(
+            mech_id=dyn_id,
+            world_id=world_id,
+            primitives=canon,
+            param_names=p_names,
+            param_bounds=p_bounds,
+            abstract_roles=roles,
+            is_composite_unseen=False,
+            description=f"Composed {len(canon)}-primitive dynamics candidate",
+        )
+        return _MechanismImpl(spec=spec, eval_fn=_eval, design_fn=_design)
+
+    def _analytic_violation_a(
+        prior: PriorContract,
+        pred_fn: Callable[[np.ndarray], np.ndarray],
+        X: np.ndarray,
+    ) -> float:
+        """Pure forward finite-difference linearity/sign/stationarity violation (ZERO fits)."""
+        h = 1e-3
+        y0 = pred_fn(X)
+
+        Xp = X.copy(); Xp[:, 0] += h
+        Xm = X.copy(); Xm[:, 0] -= h
+        yp_x, ym_x = pred_fn(Xp), pred_fn(Xm)
+        da_dx = (yp_x - ym_x) / (2.0 * h)
+        d2a_dx2 = (yp_x - 2.0 * y0 + ym_x) / (h * h)
+
+        Vp = X.copy(); Vp[:, 1] += h
+        Vm = X.copy(); Vm[:, 1] -= h
+        yp_v, ym_v = pred_fn(Vp), pred_fn(Vm)
+        da_dv = (yp_v - ym_v) / (2.0 * h)
+        d2a_dv2 = (yp_v - 2.0 * y0 + ym_v) / (h * h)
+
+        Tp = X.copy(); Tp[:, 2] += h
+        Tm = X.copy(); Tm[:, 2] -= h
+        da_dt = (pred_fn(Tp) - pred_fn(Tm)) / (2.0 * h)
+
+        span_x = max(float(np.ptp(X[:, 0])), 0.5)
+        span_v = max(float(np.ptp(X[:, 1])), 0.5)
+
+        curv_x = float(np.sqrt(np.mean((d2a_dx2 * span_x * 0.25) ** 2)))
+        curv_v = float(np.sqrt(np.mean((d2a_dv2 * span_v * 0.25) ** 2)))
+        time_dep = float(np.sqrt(np.mean((da_dt * 0.5) ** 2)))
+        damp_sign = float(np.sqrt(np.mean(np.maximum(da_dv, 0.0) ** 2)))
+
+        if prior.base_mech_id == "a_wrong_positive_spring":
+            # Prior claims da/dx >= +0.1 (positive restoring); negative da/dx violates it.
+            spring_sign = float(np.sqrt(np.mean(np.maximum(0.1 - da_dx, 0.0) ** 2)))
+        else:
+            # Prior claims da/dx <= -0.1 (negative restoring); positive da/dx violates it.
+            spring_sign = float(np.sqrt(np.mean(np.maximum(da_dx + 0.1, 0.0) ** 2)))
+
+        return float(np.sqrt(curv_x**2 + curv_v**2 + time_dep**2 + damp_sign**2 + spring_sign**2))
 
     mechanisms = (
         _MechanismImpl(
@@ -641,7 +891,6 @@ def _build_world_a() -> Microworld:
                     },
                     (),
                 )
-            # CORRECT_OUT_OF_SCOPE / OUTDATED under Gate B: flip textbook drag/hardening!
             return (
                 {
                     "omega_0": "a_base_harmonic",
@@ -681,7 +930,6 @@ def _build_world_a() -> Microworld:
                     },
                     (),
                 )
-            # CORRECT_OUT_OF_SCOPE / OUTDATED under Gate C
             return (
                 {
                     "omega_0": "a_base_harmonic",
@@ -735,7 +983,6 @@ def _build_world_a() -> Microworld:
                 },
                 ("omega_0",),
             )
-        # CORRECT_OUT_OF_SCOPE
         return (
             {
                 "omega_0": "a_base_harmonic",
@@ -757,6 +1004,8 @@ def _build_world_a() -> Microworld:
         primitives=primitives,
         mechanisms=mechanisms,
         gt_resolver=_gt_resolver,
+        composer_fn=_compose_a,
+        analytic_violation_fn=_analytic_violation_a,
     )
 
 
@@ -821,9 +1070,118 @@ def _build_world_b() -> Microworld:
             cols = [T / denom] + extra_cols_fn(X)
             D = np.column_stack(cols)
             lin_p, _, _ = _bounded_linear_fit(D, y, linear_bounds)
-            # Parameter order is always (R, b, *rest)
             cands.append(np.array([lin_p[0], b_val, *lin_p[1:]], dtype=float))
         return cands
+
+    # Linear term specs for World B dynamic composition
+    _B_LIN_SPEC: dict[str, tuple[str, tuple[float, float], str, Callable[[np.ndarray], np.ndarray]]] = {
+        "ideal_pv": ("R", (0.2, 4.0), "ideal_gas_scaling", lambda X: X[:, 1] / np.maximum(X[:, 0], 1e-6)),
+        "vdw_attraction": ("a", (0.1, 6.0), "attractive_cohesion", lambda X: -1.0 / (np.maximum(X[:, 0], 1e-6) ** 2)),
+        "virial_cubic": ("c", (0.1, 6.0), "cubic_virial_term", lambda X: X[:, 1] / (np.maximum(X[:, 0], 1e-6) ** 3)),
+        "counterfactual_repulsion": ("d", (0.1, 6.0), "repulsive_anomaly", lambda X: 1.0 / (np.maximum(X[:, 0], 1e-6) ** 2)),
+        "linear_v_pressure": ("k1", (0.25, 4.0), "unphysical_volume_growth", lambda X: X[:, 0]),
+        "inverse_t_pressure": ("k_inv", (0.1, 20.0), "unphysical_thermal_inversion", lambda X: 1.0 / np.maximum(X[:, 0] * X[:, 1], 1e-6)),
+    }
+    _B_CONTRADICTIONS = (
+        frozenset(("vdw_attraction", "counterfactual_repulsion")),
+        frozenset(("ideal_pv", "excluded_volume")),
+    )
+
+    def _compose_b(canon: tuple[str, ...]) -> _MechanismImpl | None:
+        pset = frozenset(canon)
+        if any(pair.issubset(pset) for pair in _B_CONTRADICTIONS):
+            return None
+        dyn_id = f"comp_b__{'__'.join(canon)}"
+
+        if "excluded_volume" not in pset:
+            p_names = tuple(_B_LIN_SPEC[p][0] for p in canon)
+            p_bounds = tuple(_B_LIN_SPEC[p][1] for p in canon)
+            roles = tuple(_B_LIN_SPEC[p][2] for p in canon)
+            col_fns = tuple(_B_LIN_SPEC[p][3] for p in canon)
+
+            def _design(X: np.ndarray, fns=col_fns) -> np.ndarray:
+                return np.column_stack([fn(X) for fn in fns])
+
+            def _eval_lin(params: np.ndarray, X: np.ndarray, fns=col_fns) -> np.ndarray:
+                out = np.zeros(X.shape[0], dtype=float)
+                for idx, fn in enumerate(fns):
+                    out += params[idx] * fn(X)
+                return out
+
+            spec = MechanismSpec(
+                mech_id=dyn_id,
+                world_id=world_id,
+                primitives=canon,
+                param_names=p_names,
+                param_bounds=p_bounds,
+                abstract_roles=roles,
+                is_composite_unseen=False,
+                description=f"Composed {len(canon)}-primitive EOS candidate",
+            )
+            return _MechanismImpl(spec=spec, eval_fn=_eval_lin, design_fn=_design)
+
+        # Nonlinear composition with excluded_volume: parameter order (R, b, *rest_lin)
+        others = tuple(p for p in canon if p != "excluded_volume")
+        p_names = ("R", "b") + tuple(_B_LIN_SPEC[p][0] for p in others)
+        lin_bounds = ((0.2, 4.0),) + tuple(_B_LIN_SPEC[p][1] for p in others)
+        p_bounds = ((0.2, 4.0), (0.05, 0.70)) + tuple(_B_LIN_SPEC[p][1] for p in others)
+        roles = tuple(
+            "hard_core_exclusion" if p == "excluded_volume" else _B_LIN_SPEC[p][2]
+            for p in canon
+        )
+        other_fns = tuple(_B_LIN_SPEC[p][3] for p in others)
+
+        def _eval_nl(params: np.ndarray, X: np.ndarray, fns=other_fns) -> np.ndarray:
+            out = params[0] * X[:, 1] / np.maximum(X[:, 0] - params[1], 0.1)
+            for idx, fn in enumerate(fns):
+                out += params[2 + idx] * fn(X)
+            return out
+
+        def _init_nl(X: np.ndarray, y: np.ndarray, fns=other_fns, lb=lin_bounds) -> list[np.ndarray]:
+            return _init_b_grid(X, y, lambda Z: [fn(Z) for fn in fns], lb)
+
+        spec = MechanismSpec(
+            mech_id=dyn_id,
+            world_id=world_id,
+            primitives=canon,
+            param_names=p_names,
+            param_bounds=p_bounds,
+            abstract_roles=roles,
+            is_composite_unseen=False,
+            description=f"Composed {len(canon)}-primitive EOS candidate",
+        )
+        return _MechanismImpl(spec=spec, eval_fn=_eval_nl, init_fn=_init_nl)
+
+    def _analytic_violation_b(
+        prior: PriorContract,
+        pred_fn: Callable[[np.ndarray], np.ndarray],
+        X: np.ndarray,
+    ) -> float:
+        """Pure forward EOS invariant check (ZERO fit_mechanism calls)."""
+        V = np.maximum(X[:, 0], 1e-6)
+        T = np.maximum(X[:, 1], 1e-6)
+        y0 = pred_fn(X)
+        h = 1e-3
+
+        Vp = X.copy(); Vp[:, 0] += h
+        Vm = X.copy(); Vm[:, 0] = np.maximum(Vm[:, 0] - h, 0.05)
+        dP_dV = (pred_fn(Vp) - pred_fn(Vm)) / np.maximum(Vp[:, 0] - Vm[:, 0], 1e-6)
+        d2P_dV2 = (pred_fn(Vp) - 2.0 * y0 + pred_fn(Vm)) / (h * h)
+
+        if prior.base_mech_id == "b_wrong_linear_v":
+            # Linear-volume prior claims dP/dV >= 0.25 and d2P/dV2 == 0.
+            slope_viol = float(np.sqrt(np.mean(np.maximum(0.25 - dP_dV, 0.0) ** 2)))
+            curv_viol = float(np.sqrt(np.mean((d2P_dV2 * 0.25) ** 2)))
+            return float(np.sqrt(slope_viol**2 + curv_viol**2))
+
+        # Ideal gas prior claims Z = P*V/T is constant in [0.2, 4.0] across (V, T).
+        R_eff = y0 * V / T
+        scale = float(np.mean(T / V))
+        const_viol = float(np.std(R_eff) * scale)
+        low_viol = float(np.sqrt(np.mean(np.maximum(0.2 - R_eff, 0.0) ** 2)) * scale)
+        high_viol = float(np.sqrt(np.mean(np.maximum(R_eff - 4.0, 0.0) ** 2)) * scale)
+        mono_viol = float(np.sqrt(np.mean(np.maximum(dP_dV, 0.0) ** 2)))
+        return float(np.sqrt(const_viol**2 + low_viol**2 + high_viol**2 + mono_viol**2))
 
     mechanisms = (
         _MechanismImpl(
@@ -1036,7 +1394,7 @@ def _build_world_b() -> Microworld:
                         "omega_1": "b_ideal_gas",
                         "omega_2": "b_excl_repulsion",
                     },
-                    {"omega_0": base_p, "omega_1": base_p, "omega_2": (1.5, 0.45, 3.5)},
+                    {"omega_0": base_p, "omega_1": base_p, "omega_2": (1.5, 0.45, 4.5)},
                     ("omega_0", "omega_1"),
                 )
             if prior_quality == PriorQuality.WRONG_PLAUSIBLE:
@@ -1048,12 +1406,11 @@ def _build_world_b() -> Microworld:
                     },
                     {
                         "omega_0": (1.5, 3.5),
-                        "omega_1": (1.5, 4.0),
-                        "omega_2": (1.5, 0.45, 3.5),
+                        "omega_1": (1.5, 5.5),
+                        "omega_2": (1.5, 0.45, 4.5),
                     },
                     (),
                 )
-            # CORRECT_OUT_OF_SCOPE / OUTDATED under Gate B: repulsive anomaly instead of vdW attraction!
             return (
                 {
                     "omega_0": "b_ideal_gas",
@@ -1134,7 +1491,6 @@ def _build_world_b() -> Microworld:
                 },
                 ("omega_0",),
             )
-        # CORRECT_OUT_OF_SCOPE
         return (
             {"omega_0": "b_ideal_gas", "omega_1": "b_vdw_full", "omega_2": "b_vdw_full"},
             {
@@ -1152,6 +1508,8 @@ def _build_world_b() -> Microworld:
         primitives=primitives,
         mechanisms=mechanisms,
         gt_resolver=_gt_resolver,
+        composer_fn=_compose_b,
+        analytic_violation_fn=_analytic_violation_b,
     )
 
 
@@ -1259,6 +1617,155 @@ def _build_world_c() -> Microworld:
             lp, _, _ = _bounded_linear_fit(D, y, ((0.5, 8.0), (0.5, 4.0), (0.2, 4.0)))
             cands.append(np.array([lp[0], A_val, lp[1], lp[2]], dtype=float))
         return cands
+
+    # General label-blind dynamic composer for World C
+    _C_ROLE: dict[str, str] = {
+        "linear_growth": "intrinsic_growth",
+        "logistic_saturation": "quadratic_saturation",
+        "allee_threshold": "critical_threshold",
+        "power_saturation": "power_law_saturation",
+        "seasonal_capacity": "seasonal_forcing",
+        "harvest_shock": "external_extraction",
+        "exponential_only": "unbounded_growth",
+        "constant_rate": "density_independent_drift",
+    }
+    _C_LIN_TERM: dict[str, tuple[str, tuple[float, float], Callable[[np.ndarray], np.ndarray]]] = {
+        "linear_growth": ("r", (0.2, 6.0), lambda X: X[:, 0]),
+        "logistic_saturation": ("s", (0.1, 6.0), lambda X: -(X[:, 0] ** 2)),
+        "power_saturation": ("s_p", (0.1, 6.0), lambda X: -(X[:, 0] ** 3)),
+        "seasonal_capacity": ("m", (-4.0, 4.0), lambda X: X[:, 0] * np.cos(X[:, 1])),
+        "harvest_shock": ("h", (0.1, 4.0), lambda X: -_harvest_term(X[:, 0])),
+        "exponential_only": ("r_exp", (0.1, 6.0), lambda X: X[:, 0]),
+        "constant_rate": ("c0", (-4.0, 4.0), lambda X: np.ones(X.shape[0], dtype=float)),
+    }
+    _C_CONTRADICTIONS = (
+        frozenset(("linear_growth", "exponential_only")),
+        frozenset(("allee_threshold", "exponential_only")),
+    )
+
+    def _compose_c(canon: tuple[str, ...]) -> _MechanismImpl | None:
+        pset = frozenset(canon)
+        if any(pair.issubset(pset) for pair in _C_CONTRADICTIONS):
+            return None
+        dyn_id = f"comp_c__{'__'.join(canon)}"
+        roles = tuple(_C_ROLE[p] for p in canon)
+
+        # Standalone power_saturation (without linear_growth or allee_threshold) carries intrinsic r*x
+        needs_intrinsic_x = (
+            ("power_saturation" in pset)
+            and ("linear_growth" not in pset)
+            and ("allee_threshold" not in pset)
+            and ("exponential_only" not in pset)
+        )
+
+        if "allee_threshold" not in pset:
+            p_names_list: list[str] = []
+            p_bounds_list: list[tuple[float, float]] = []
+            col_fns_list: list[Callable[[np.ndarray], np.ndarray]] = []
+            if needs_intrinsic_x:
+                p_names_list.append("r")
+                p_bounds_list.append((0.2, 6.0))
+                col_fns_list.append(lambda X: X[:, 0])
+            for p in canon:
+                nm, bd, fn = _C_LIN_TERM[p]
+                p_names_list.append(nm)
+                p_bounds_list.append(bd)
+                col_fns_list.append(fn)
+
+            col_fns = tuple(col_fns_list)
+
+            def _design(X: np.ndarray, fns=col_fns) -> np.ndarray:
+                return np.column_stack([fn(X) for fn in fns])
+
+            def _eval_lin(params: np.ndarray, X: np.ndarray, fns=col_fns) -> np.ndarray:
+                out = np.zeros(X.shape[0], dtype=float)
+                for idx, fn in enumerate(fns):
+                    out += params[idx] * fn(X)
+                return out
+
+            spec = MechanismSpec(
+                mech_id=dyn_id,
+                world_id=world_id,
+                primitives=canon,
+                param_names=tuple(p_names_list),
+                param_bounds=tuple(p_bounds_list),
+                abstract_roles=roles,
+                is_composite_unseen=False,
+                description=f"Composed {len(canon)}-primitive growth candidate",
+            )
+            return _MechanismImpl(spec=spec, eval_fn=_eval_lin, design_fn=_design)
+
+        # Nonlinear composition with allee_threshold: params (r_a, A, *other_lin)
+        others = tuple(p for p in canon if p != "allee_threshold")
+        p_names = ("r", "A") + tuple(_C_LIN_TERM[p][0] for p in others)
+        lin_bounds = ((0.5, 10.0),) + tuple(_C_LIN_TERM[p][1] for p in others)
+        p_bounds = ((0.5, 10.0), (0.08, 0.38)) + tuple(_C_LIN_TERM[p][1] for p in others)
+        other_fns = tuple(_C_LIN_TERM[p][2] for p in others)
+
+        def _eval_nl(params: np.ndarray, X: np.ndarray, fns=other_fns) -> np.ndarray:
+            out = params[0] * X[:, 0] * (X[:, 0] / params[1] - 1.0)
+            for idx, fn in enumerate(fns):
+                out += params[2 + idx] * fn(X)
+            return out
+
+        def _init_nl(X: np.ndarray, y: np.ndarray, fns=other_fns, lb=lin_bounds) -> list[np.ndarray]:
+            x = X[:, 0]
+            cands: list[np.ndarray] = []
+            for A_val in (0.12, 0.22, 0.30):
+                cols = [x * (x / A_val - 1.0)] + [fn(X) for fn in fns]
+                D = np.column_stack(cols)
+                lp, _, _ = _bounded_linear_fit(D, y, lb)
+                cands.append(np.array([lp[0], A_val, *lp[1:]], dtype=float))
+            return cands
+
+        spec = MechanismSpec(
+            mech_id=dyn_id,
+            world_id=world_id,
+            primitives=canon,
+            param_names=p_names,
+            param_bounds=p_bounds,
+            abstract_roles=roles,
+            is_composite_unseen=False,
+            description=f"Composed {len(canon)}-primitive growth candidate",
+        )
+        return _MechanismImpl(spec=spec, eval_fn=_eval_nl, init_fn=_init_nl)
+
+    def _analytic_violation_c(
+        prior: PriorContract,
+        pred_fn: Callable[[np.ndarray], np.ndarray],
+        X: np.ndarray,
+    ) -> float:
+        """Pure forward growth-rate invariant check (ZERO fit_mechanism calls)."""
+        x = np.maximum(X[:, 0], 1e-4)
+        y0 = pred_fn(X)
+        g0 = y0 / x
+        h = 1e-3
+
+        Xp = X.copy(); Xp[:, 0] += h
+        Xm = X.copy(); Xm[:, 0] = np.maximum(Xm[:, 0] - h, 1e-4)
+        gp = pred_fn(Xp) / Xp[:, 0]
+        gm = pred_fn(Xm) / Xm[:, 0]
+        dx = np.maximum(Xp[:, 0] - Xm[:, 0], 1e-6)
+        dg_dx = (gp - gm) / dx
+        d2g_dx2 = (gp - 2.0 * g0 + gm) / ((0.5 * dx) ** 2)
+
+        Tp = X.copy(); Tp[:, 1] += h
+        Tm = X.copy(); Tm[:, 1] -= h
+        dy_dt = (pred_fn(Tp) - pred_fn(Tm)) / (2.0 * h)
+        time_viol = float(np.sqrt(np.mean(dy_dt ** 2)))
+
+        if prior.base_mech_id == "c_wrong_exponential":
+            # Exponential claims per-capita growth g = (dx/dt)/x is constant > 0.1.
+            const_viol = float(np.std(g0) * np.mean(x))
+            neg_viol = float(np.sqrt(np.mean(np.maximum(0.1 - g0, 0.0) ** 2)) * np.mean(x))
+            return float(np.sqrt(const_viol**2 + neg_viol**2 + time_viol**2))
+
+        # Logistic claims per-capita growth g(x) = r - s*x is linear in x with dg/dx <= -0.1,
+        # zero curvature d2g/dx2 == 0, and time-invariant.
+        span_x = max(float(np.ptp(x)), 0.25)
+        curv_viol = float(np.sqrt(np.mean((d2g_dx2 * span_x * np.mean(x) * 0.35) ** 2)))
+        slope_viol = float(np.sqrt(np.mean(np.maximum(dg_dx + 0.1, 0.0) ** 2)) * np.mean(x))
+        return float(np.sqrt(curv_viol**2 + slope_viol**2 + time_viol**2))
 
     mechanisms = (
         _MechanismImpl(
@@ -1466,7 +1973,6 @@ def _build_world_c() -> Microworld:
                     },
                     (),
                 )
-            # CORRECT_OUT_OF_SCOPE / OUTDATED under Gate B: seasonal forcing instead of Allee/power!
             return (
                 {
                     "omega_0": "c_base_logistic",
@@ -1559,7 +2065,6 @@ def _build_world_c() -> Microworld:
                 },
                 ("omega_0",),
             )
-        # CORRECT_OUT_OF_SCOPE
         return (
             {
                 "omega_0": "c_base_logistic",
@@ -1581,6 +2086,8 @@ def _build_world_c() -> Microworld:
         primitives=primitives,
         mechanisms=mechanisms,
         gt_resolver=_gt_resolver,
+        composer_fn=_compose_c,
+        analytic_violation_fn=_analytic_violation_c,
     )
 
 

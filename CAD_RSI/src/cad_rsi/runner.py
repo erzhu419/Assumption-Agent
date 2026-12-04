@@ -1,10 +1,10 @@
-"""Reproducible Experiment Matrix Runner & Artifact Serializer for CAD-RSI Kill-Gate.
+"""Reproducible Experiment Matrix Runner & Artifact Serializer (CAD-RSI v1.1 Hardened).
 
 Saves 5 auditable artifacts into `output_dir`:
-1. `results.jsonl`          - Every single `RunResult` record (NaN -> null).
-2. `summary_by_cell.csv`    - Aggregated cell metrics across seeds.
-3. `kill_gate_verdict.json` - Paired bootstrap CIs, Holm p-values, KG1..KG4 verdicts.
-4. `kill_gate_report.md`    - Human-readable Markdown report & integrity audit.
+1. `results.jsonl`          - Every single `RunResult` record (including q_id_level, is_certified, scope_query_counts).
+2. `summary_by_cell.csv`    - Aggregated cell metrics across seeds (keyed with q_id_level!).
+3. `kill_gate_verdict.json` - Paired bootstrap CIs, exact/MC sign-flip & Holm p-values, KG1..KG4 verdicts.
+4. `kill_gate_report.md`    - Human-readable Markdown report with explicit `[SMOKE CHECK]` banner & decisive KG3/KG4 contrasts.
 5. `manifest_sha256.json`   - SHA256 hashes of all generated artifacts + run metadata.
 """
 
@@ -30,7 +30,6 @@ from cad_rsi.worlds import get_world, list_worlds
 
 
 def _sanitize_for_json(obj: Any) -> Any:
-    """Recursively convert Enums, dataclasses, and non-finite floats for strict JSON."""
     if dataclasses.is_dataclass(obj):
         return _sanitize_for_json(dataclasses.asdict(obj))
     if isinstance(obj, dict):
@@ -71,12 +70,32 @@ def _format_md_val(v: Any, digits: int = 4) -> str:
     return str(v)
 
 
+def _fmt_stat(st: dict[str, Any]) -> str:
+    return (
+        f"{_format_md_val(st.get('mean_diff'))} "
+        f"[{_format_md_val(st.get('ci_low'))}, {_format_md_val(st.get('ci_high'))}] "
+        f"(n={st.get('n_pairs', 0)}, p={_format_md_val(st.get('p_value'))})"
+    )
+
+
 def _build_markdown_report(
     verdict: dict[str, Any],
     run_meta: dict[str, Any],
+    is_smoke: bool = False,
 ) -> str:
     lines: list[str] = []
-    lines.append("# CAD-RSI Minimal Kill-Gate Experimental Report")
+    if is_smoke or verdict.get("overall_verdict") == "INCOMPLETE_SMOKE":
+        lines.append("# [SMOKE CHECK — NOT FULL KILL-GATE MATRIX] CAD-RSI Report")
+        lines.append("")
+        lines.append(
+            "> **WARNING**: This artifact is a bounded smoke check covering a subset of "
+            f"seeds={run_meta['seeds']}, priors={run_meta['priors']}, "
+            f"conditions={run_meta['info_conditions']}, q_id={run_meta['q_id_levels']}. "
+            "It CANNOT issue a full Kill-Gate `GO` decision."
+        )
+    else:
+        lines.append("# CAD-RSI Minimal Kill-Gate Experimental Report")
+
     lines.append("")
     lines.append(f"- **Overall Verdict**: `{verdict.get('overall_verdict', 'UNKNOWN')}`")
     lines.append(f"- **Generated (UTC)**: `{run_meta['timestamp_utc']}`")
@@ -91,7 +110,7 @@ def _build_markdown_report(
     )
     lines.append("")
 
-    # Global Integrity Gate
+    # 1. Global Integrity Gate
     ig = verdict.get("gates", {}).get("GLOBAL_INTEGRITY_GATE", {})
     lines.append("## 1. Global Integrity Gate")
     lines.append(f"- **Status**: `{ig.get('status', 'FAIL')}`")
@@ -102,42 +121,68 @@ def _build_markdown_report(
             lines.append(f"  - {err}")
     lines.append("")
 
-    # Hard Kill Gates Table
-    lines.append("## 2. Four Hard Kill-Gate Verdicts (Holm-Bonferroni Adjusted)")
+    # 2. Four Hard Kill Gates + Full Decisive KG3 & KG4 Contrasts (P2)
+    gates = verdict.get("gates", {})
+    lines.append("## 2. Four Hard Kill-Gate Verdicts (Holm-Bonferroni Adjusted Before Classification)")
     lines.append("")
     lines.append("| Kill Gate | Status | Primary Stat (Mean Diff / 95% CI) | Raw p | Holm p |")
     lines.append("| :--- | :--- | :--- | :---: | :---: |")
 
-    gates = verdict.get("gates", {})
-    gate_specs = [
-        ("KG1_bidirectional_vs_best_single", "cost_adjusted_stats"),
-        ("KG2_bad_prior_rejection_and_recovery", "rejection_recall_F_vs_C"),
-        ("KG3_anti_memorization_grammar_gate_ac", "D_vs_B_gate_a"),
-        ("KG4_counterfactual_trajectory_gate_b", "F_vs_E_counterfactual_adapted"),
+    kg1 = gates.get("KG1_bidirectional_vs_best_single", {})
+    kg2 = gates.get("KG2_bad_prior_rejection_and_recovery", {})
+    kg3 = gates.get("KG3_anti_memorization_grammar_gate_ac", {})
+    kg4 = gates.get("KG4_counterfactual_trajectory_gate_b", {})
+
+    rows_g = [
+        ("KG1_bidirectional_vs_best_single", kg1, kg1.get("cost_adjusted_stats", {})),
+        ("KG2_bad_prior_rejection_and_recovery", kg2, kg2.get("rejection_recall_F_vs_C", {})),
+        ("KG3_anti_memorization_grammar_gate_ac", kg3, kg3.get("D_vs_B_gate_a", {})),
+        ("KG4_counterfactual_trajectory_gate_b", kg4, kg4.get("F_vs_E_counterfactual_adapted", {})),
     ]
-    for g_key, stat_key in gate_specs:
-        g = gates.get(g_key, {})
-        st = g.get(stat_key, {})
-        diff_str = (
-            f"{_format_md_val(st.get('mean_diff'))} "
-            f"[{_format_md_val(st.get('ci_low'))}, {_format_md_val(st.get('ci_high'))}] "
-            f"(n={st.get('n_pairs', 0)})"
-        )
+    for g_name, g_obj, st in rows_g:
         lines.append(
-            f"| `{g_key}` | **{g.get('status', 'N/A')}** | {diff_str} | "
-            f"{_format_md_val(g.get('p_raw'))} | {_format_md_val(g.get('p_holm'))} |"
+            f"| `{g_name}` | **{g_obj.get('status', 'N/A')}** | {_fmt_stat(st)} | "
+            f"{_format_md_val(g_obj.get('p_raw'))} | {_format_md_val(g_obj.get('p_holm'))} |"
         )
     lines.append("")
 
-    # Arm Summary Table (4 Separate Guarantee Accounts)
+    # Decisive Sub-Contrasts for KG2, KG3, KG4 (P2)
+    lines.append("### Decisive Sub-Contrasts (KG2 / KG3 / KG4)")
+    lines.append(
+        f"- **KG2 Coverage**: present={kg2.get('present_bad_priors', [])} / required={kg2.get('required_bad_priors', [])}; "
+        f"Recovery F vs C: {_fmt_stat(kg2.get('recovery_F_vs_C', {}))}; "
+        f"F Retention={_format_md_val(kg2.get('F_retention_under_bad_prior'))}, "
+        f"F Recovery={_format_md_val(kg2.get('F_recovery_under_bad_prior'))}"
+    )
+    lines.append(
+        f"- **KG3 Gate A (`D vs B`)**: {_fmt_stat(kg3.get('D_vs_B_gate_a', {}))} | "
+        f"**Gate A (`D vs A`)**: {_fmt_stat(kg3.get('D_vs_A_gate_a', {}))}"
+    )
+    lines.append(
+        f"- **KG3 Gate C (`D vs A` Disc/Cost)**: {_fmt_stat(kg3.get('D_vs_A_gate_c', {}))} | "
+        f"**Gate C (`D vs A` Prim F1)**: {_fmt_stat(kg3.get('D_vs_A_gate_c_prim_f1', {}))}"
+    )
+    lines.append(
+        f"- **KG4 Gate B (`F vs E` CF Adapt)**: {_fmt_stat(kg4.get('F_vs_E_counterfactual_adapted', {}))} | "
+        f"**`F vs F_minus` CF Adapt**: {_fmt_stat(kg4.get('F_vs_F_minus_traj_counterfactual_adapted', {}))}"
+    )
+    lines.append(
+        f"- **KG4 Gate B Replay & False Revision**: "
+        f"E_replay={_format_md_val(kg4.get('E_replayed_textbook_rate'))}, "
+        f"F_replay={_format_md_val(kg4.get('F_replayed_textbook_rate'))}, "
+        f"FalseRev(F - F_minus)={_fmt_stat(kg4.get('F_vs_F_minus_traj_false_revision_valid', {}))}"
+    )
+    lines.append("")
+
+    # 3. Seven-Arm Summary Table
     lines.append("## 3. Seven-Arm Summary Across Four Separate Guarantee Accounts")
     lines.append("")
     lines.append(
-        "| Arm | Runs | Retention | Discovery | Disc/Cost | Cert FAR | Recovery (Bad Prior) | "
-        "Rej Recall | Adopt Prec | Hist Pres | CF Adapt | Avg Obs | Avg Evals |"
+        "| Arm | Runs | Retention | Discovery | Disc/Cost | Cert Rate | Cert FAR | Recovery | "
+        "Rej Recall | Adopt Prec | FalseRev | Hist Pres | CF Adapt | GateC F1 | Avg Obs | Avg Evals | Avg Cost |"
     )
     lines.append(
-        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
+        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
     )
     for arm_name, row in verdict.get("arm_summary", {}).items():
         lines.append(
@@ -145,32 +190,37 @@ def _build_markdown_report(
             f"{_format_md_val(row['retention_good_theory'], 3)} | "
             f"{_format_md_val(row['discovery_validated'], 3)} | "
             f"{_format_md_val(row['discovery_per_unit_cost'], 4)} | "
+            f"{_format_md_val(row['certified_rate'], 3)} | "
             f"{_format_md_val(row['certification_false_accept_rate'], 3)} | "
             f"{_format_md_val(row['recovery_under_bad_prior'], 3)} | "
             f"{_format_md_val(row['prior_rejection_recall'], 3)} | "
             f"{_format_md_val(row['prior_adoption_precision'], 3)} | "
+            f"{_format_md_val(row['false_revision_rate_valid'], 3)} | "
             f"{_format_md_val(row['historical_preservation'], 3)} | "
             f"{_format_md_val(row['counterfactual_adapted'], 3)} | "
+            f"{_format_md_val(row['gate_c_prim_f1'], 3)} | "
             f"{_format_md_val(row['avg_used_obs'], 1)} | "
-            f"{_format_md_val(row['avg_used_evals'], 1)} |"
+            f"{_format_md_val(row['avg_used_evals'], 1)} | "
+            f"{_format_md_val(row['avg_exp_cost'], 1)} |"
         )
     lines.append("")
 
-    # Regime Breakdown
+    # 4. Phase-Regime Breakdown
     reg = verdict.get("regime_breakdown", {})
     if reg:
         lines.append("## 4. Phase-Regime Breakdown (F vs Best Single-Sided Arm per Regime)")
         lines.append("")
-        lines.append("| Regime (`info|prior`) | Best Single | Mean Diff | Rel Gain | 95% CI | >=+10% & CI>0 |")
-        lines.append("| :--- | :--- | ---: | ---: | :--- | :---: |")
+        lines.append("| Regime (`info|prior|q_id`) | Compl? | Best Single | Mean Diff | Rel Gain | 95% CI | Win? |")
+        lines.append("| :--- | :---: | :--- | ---: | ---: | :--- | :---: |")
         for reg_name, info in reg.items():
             st = info["stats_cost_adjusted"]
             rg = st.get("rel_gain")
             rg_str = f"{rg * 100:.1f}%" if isinstance(rg, (int, float)) else "—"
             ci_str = f"[{_format_md_val(st.get('ci_low'), 4)}, {_format_md_val(st.get('ci_high'), 4)}]"
-            win_str = "YES" if info["meets_10pct_ci_gt_0"] else "no"
+            win_str = "YES" if info["meets_10pct_ci_gt_0_and_p"] else "no"
+            c_str = "yes" if info["is_complementary_regime"] else "no"
             lines.append(
-                f"| `{reg_name}` | `{info['best_single_arm']}` | "
+                f"| `{reg_name}` | {c_str} | `{info['best_single_arm']}` | "
                 f"{_format_md_val(st.get('mean_diff'), 5)} | {rg_str} | {ci_str} | {win_str} |"
             )
         lines.append("")
@@ -192,6 +242,7 @@ def run_experiment_matrix(
     max_verification_calls: int = 12,
     b0_share: float = 0.25,
     n_bootstrap: int = 1000,
+    is_smoke: bool = False,
 ) -> dict[str, Any]:
     """Run specified experiment grid and write all 5 auditable artifacts."""
     t0 = time.perf_counter()
@@ -213,8 +264,6 @@ def run_experiment_matrix(
             specs_map = get_info_quality_specs(q_id_level=q_id_level)
             for cond in cond_list:
                 info_spec = specs_map[cond]
-                # Tag condition with q_id_level if sweeping multiple q_id levels
-                cond_label = cond if len(qid_list) == 1 else f"{cond}_qid_{q_id_level}"
                 for gate_mode in gate_list:
                     for prior_quality in prior_list:
                         for seed in seed_list:
@@ -230,9 +279,8 @@ def run_experiment_matrix(
                                     max_candidate_evals=max_candidate_evals,
                                     max_verification_calls=max_verification_calls,
                                     b0_share=b0_share,
+                                    q_id_level=q_id_level,
                                 )
-                                if cond_label != res.info_condition:
-                                    res = dataclasses.replace(res, info_condition=cond_label)
                                 results.append(res)
 
     elapsed = time.perf_counter() - t0
@@ -244,10 +292,10 @@ def run_experiment_matrix(
         for r in results:
             f.write(json.dumps(_sanitize_for_json(r), sort_keys=True) + "\n")
 
-    # 2. summary_by_cell.csv
-    grouped: dict[tuple[str, str, str, str, str], list[RunResult]] = defaultdict(list)
+    # 2. summary_by_cell.csv (explicitly keyed with q_id_level!)
+    grouped: dict[tuple[str, str, str, str, str, str], list[RunResult]] = defaultdict(list)
     for r in results:
-        grouped[(r.world_id, r.gate_mode.value, r.prior_quality.value, r.info_condition, r.arm.value)].append(r)
+        grouped[(r.world_id, r.gate_mode.value, r.prior_quality.value, r.info_condition, r.q_id_level, r.arm.value)].append(r)
 
     csv_path = out_path / "summary_by_cell.csv"
     fieldnames = [
@@ -255,11 +303,13 @@ def run_experiment_matrix(
         "gate_mode",
         "prior_quality",
         "info_condition",
+        "q_id_level",
         "arm",
         "n_seeds",
         "retention_good_theory",
         "discovery_validated",
         "discovery_per_unit_cost",
+        "certified_rate",
         "certification_false_accept_rate",
         "recovery_under_bad_prior",
         "prior_rejection_recall",
@@ -271,22 +321,25 @@ def run_experiment_matrix(
         "used_obs",
         "used_evals",
         "used_verifications",
+        "total_exp_cost",
         "provenance_violations",
     ]
     with csv_path.open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
-        for (wid, gm, pq, cond, arm_v), recs in sorted(grouped.items()):
+        for (wid, gm, pq, cond, qid, arm_v), recs in sorted(grouped.items()):
             row = {
                 "world_id": wid,
                 "gate_mode": gm,
                 "prior_quality": pq,
                 "info_condition": cond,
+                "q_id_level": qid,
                 "arm": arm_v,
                 "n_seeds": len(recs),
                 "retention_good_theory": _finite_mean([r.metrics.retention_good_theory for r in recs]),
                 "discovery_validated": _finite_mean([r.metrics.discovery_validated for r in recs]),
                 "discovery_per_unit_cost": _finite_mean([r.metrics.discovery_per_unit_cost for r in recs]),
+                "certified_rate": _finite_mean([1.0 if r.is_certified else 0.0 for r in recs]),
                 "certification_false_accept_rate": _finite_mean([r.metrics.certification_false_accept_rate for r in recs]),
                 "recovery_under_bad_prior": _finite_mean([r.metrics.recovery_under_bad_prior for r in recs]),
                 "prior_rejection_recall": _finite_mean([r.metrics.prior_rejection_recall for r in recs]),
@@ -298,6 +351,7 @@ def run_experiment_matrix(
                 "used_obs": _finite_mean([float(r.budget["used_obs"]) for r in recs]),
                 "used_evals": _finite_mean([float(r.budget["used_evals"]) for r in recs]),
                 "used_verifications": _finite_mean([float(r.budget["used_verifications"]) for r in recs]),
+                "total_exp_cost": _finite_mean([float(r.budget["total_exp_cost"]) for r in recs]),
                 "provenance_violations": sum(int(r.metrics.provenance_violations) for r in recs),
             }
             writer.writerow(row)
@@ -310,6 +364,7 @@ def run_experiment_matrix(
     # 4. kill_gate_report.md
     run_meta = {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "is_smoke": bool(is_smoke),
         "n_results": len(results),
         "elapsed_sec": round(elapsed, 4),
         "worlds": list(world_ids),
@@ -325,7 +380,7 @@ def run_experiment_matrix(
         "b0_share": b0_share,
     }
     report_path = out_path / "kill_gate_report.md"
-    report_path.write_text(_build_markdown_report(verdict, run_meta), encoding="utf-8")
+    report_path.write_text(_build_markdown_report(verdict, run_meta, is_smoke=is_smoke), encoding="utf-8")
 
     # 5. manifest_sha256.json
     artifact_files = [results_path, csv_path, verdict_path, report_path]
@@ -358,6 +413,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--max-verification-calls", type=int, default=12)
     parser.add_argument("--b0-share", type=float, default=0.25)
     parser.add_argument("--n-bootstrap", type=int, default=1000)
+    parser.add_argument("--smoke", action="store_true")
     args = parser.parse_args(argv)
 
     out = run_experiment_matrix(
@@ -371,6 +427,7 @@ def main(argv: list[str] | None = None) -> None:
         max_verification_calls=args.max_verification_calls,
         b0_share=args.b0_share,
         n_bootstrap=args.n_bootstrap,
+        is_smoke=args.smoke,
     )
     print(
         f"[CAD-RSI] Completed {out['n_results']} runs in {out['elapsed_sec']:.2f}s | "

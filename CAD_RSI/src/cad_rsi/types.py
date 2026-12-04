@@ -157,22 +157,36 @@ class FittedHypothesis:
 
 @dataclass(frozen=True)
 class PriorContract:
-    """Structured external human scientific prior with explicit scope & contract metadata."""
+    """Learner-facing external human scientific prior (ZERO oracle truth fields!)."""
+
+    prior_id: str
+    world_id: str
+    base_mech_id: str
+    target_primitives: tuple[str, ...]
+    claimed_scopes: tuple[str, ...]
+    constraint_kind: str  # "conservation", "monotonicity", "linear_limit", "asymptotic", "sign_bound", "formula_lock"
+    tolerance: float
+    is_hard_axiom: bool
+    formula_name: str  # Stripped to "" in Gate A!
+    formula_text: str  # Stripped to "" in Gate A!
+    abstract_signature: dict[str, Any] = field(default_factory=dict)
+    # Deprecated legacy fields kept strictly neutral on learner-facing instances
+    # so learners can NEVER peek at ground-truth validity or injected corruption.
+    quality: PriorQuality | None = None
+    true_valid_scopes: tuple[str, ...] = ()
+    mapping_corrupted: bool = False
+
+
+@dataclass(frozen=True)
+class PriorGroundTruth:
+    """Evaluator-only ground truth for a PriorContract (NEVER passed to learners!)."""
 
     prior_id: str
     world_id: str
     quality: PriorQuality
-    base_mech_id: str
-    target_primitives: tuple[str, ...]
-    claimed_scopes: tuple[str, ...]
     true_valid_scopes: tuple[str, ...]
-    constraint_kind: str  # "conservation", "monotonicity", "linear_limit", "asymptotic", "sign_bound", "formula_lock"
-    tolerance: float
-    is_hard_axiom: bool
-    formula_name: str  # Stripped in Gate A!
-    formula_text: str  # Stripped in Gate A!
-    abstract_signature: dict[str, Any] = field(default_factory=dict)
-    mapping_corrupted: bool = False  # For Stage 2 diagnosis testing
+    mapping_corrupted: bool = False
+    feature_permutation: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -360,3 +374,6 @@ class RunResult:
     final_z_posteriors: dict[str, dict[str, float]]
     scheduler_trace: list[dict[str, Any]]
     diagnosis_trace: list[dict[str, Any]]
+    q_id_level: str = "full"
+    is_certified: bool = False
+    scope_query_counts: dict[str, int] = field(default_factory=dict)

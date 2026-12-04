@@ -1,31 +1,42 @@
-"""Four Guarantee Accounts & Four Hard Kill-Gate Evaluators (CAD-RSI v1.0).
+"""Four Guarantee Accounts & Strict Charter Kill-Gate Evaluators (CAD-RSI v1.1).
 
-Implements:
-- `predict_hypothesis`: piecewise scope-aware prediction for FittedHypothesis.
-- `evaluate_run_metrics`: computes all 4 separate guarantee accounts
-  (Retention, Discovery, Certification, Recovery) and diagnostic/dialectical
-  metrics without collapsing them into a single blended score.
-- `holm_bonferroni`: step-down multiplicity correction.
-- `paired_bootstrap_ci`: deterministic paired bootstrap 95% CI & two-sided
-  paired sign-flip / bootstrap p-value.
-- `evaluate_kill_gates`: evaluates KG1..KG4 + GLOBAL_INTEGRITY_GATE honestly,
-  returning explicit "GO", "REGIME_CONDITIONAL", or "KILL" verdicts.
+Hardened against all Codex Tier-1 audit findings:
+- [P0-4] Reads ground-truth prior validity strictly from evaluator-only
+  `build_prior_ground_truth` (NEVER from learner-facing `PriorContract`).
+- [P0-5] Unified evaluator-side Gate B `counterfactual_adapted` scoring on
+  changed counterfactual tiles only (NO arm-authored adaptation flags!),
+  comparing final scoped hypothesis against frozen textbook comparator
+  `world.get_textbook_revision_mech(...)` on held-out ground truth.
+- [P0-6] Evaluates Gate C primitive-set F1 recovery & target-tile held-out MSE
+  on unseen 3-primitive target tiles.
+- [P0-8] Keeps `ValidityState.UNKNOWN` strictly separate from `INAPPLICABLE`
+  and `APPLICABLE` in `prior_rejection_recall`, `prior_adoption_precision`,
+  and `scope_id_accuracy`.
+- [P0-11 & P1-1] Validates unique complete cells (raises ValueError on
+  duplicates), includes `q_id_level` explicitly in pairing keys, uses exact
+  2^n sign-flip enumeration for n <= 12 (Monte Carlo for n > 12), applies
+  Holm-Bonferroni BEFORE gate status classification, and issues Overall `GO`
+  ONLY when Global Integrity `PASS` AND all 4 Kill Gates == `GO` (emitting
+  `INCOMPLETE_SMOKE` whenever required regimes/priors/gates are absent).
 """
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections import defaultdict
 from typing import Any
 
 import numpy as np
 
+from cad_rsi.priors_and_experts import build_prior_ground_truth
 from cad_rsi.types import (
     AccountMetrics,
     ArmName,
     FittedHypothesis,
     GateMode,
     PriorContract,
+    PriorGroundTruth,
     PriorQuality,
     RunResult,
     ValidityState,
@@ -46,8 +57,7 @@ def predict_hypothesis(
         return preds
 
     scope_arr = list(scope_ids)
-    unique_scopes = sorted(set(scope_arr))
-    for sid in unique_scopes:
+    for sid in sorted(set(scope_arr)):
         idx = [i for i, s in enumerate(scope_arr) if s == sid]
         mech_id = hyp.scope_mechanisms.get(sid, hyp.mech_id)
         params = hyp.scope_params.get(sid, hyp.params)
@@ -59,8 +69,42 @@ def _safe_mse(y_true: np.ndarray, y_pred: np.ndarray) -> float:
     if y_true.size == 0:
         return float("nan")
     diff = y_true - y_pred
-    val = float(np.mean(diff ** 2))
+    val = float(np.mean(diff**2))
     return val if math.isfinite(val) else 1e9
+
+
+def _primitive_f1(pred_prims: set[str], true_prims: set[str]) -> float:
+    if not pred_prims and not true_prims:
+        return 1.0
+    if not pred_prims or not true_prims:
+        return 0.0
+    inter = len(pred_prims.intersection(true_prims))
+    if inter == 0:
+        return 0.0
+    prec = inter / float(len(pred_prims))
+    rec = inter / float(len(true_prims))
+    return 2.0 * prec * rec / (prec + rec)
+
+
+def _eval_textbook_comparator_mse(
+    world: Any,
+    tb_mech_id: str,
+    X_tile: np.ndarray,
+    y_true_tile: np.ndarray,
+) -> float:
+    """Best achievable held-out MSE of the frozen textbook revision mechanism on a tile.
+
+    Uses a clean local copy/reset of fit counter so evaluator-only baseline scoring
+    never pollutes `world.fit_call_count`!
+    """
+    saved_count = getattr(world, "fit_call_count", 0)
+    try:
+        params, _, _ = world.fit_mechanism(tb_mech_id, X_tile, y_true_tile, rng=np.random.default_rng(12345))
+        y_tb = world.eval_mechanism(tb_mech_id, params, X_tile)
+        return _safe_mse(y_true_tile, y_tb)
+    finally:
+        if hasattr(world, "fit_call_count"):
+            world.fit_call_count = saved_count
 
 
 def evaluate_run_metrics(
@@ -74,27 +118,39 @@ def evaluate_run_metrics(
     gate_mode: GateMode,
     budget: dict[str, Any],
     ig_totals: dict[str, float],
-    counterfactual_adapted_flag: bool,
     provenance_violations: int = 0,
-    is_certified: bool = True,
+    is_certified: bool = False,
     discovery_nmse_threshold: float = 0.05,
     heldout_n_per_scope: int = 80,
-) -> AccountMetrics:
-    """Compute all 4 separate guarantee accounts and diagnostic metrics."""
+    prior_ground_truth: dict[str, PriorGroundTruth] | None = None,
+    scope_primitives: dict[str, tuple[str, ...]] | None = None,
+) -> tuple[AccountMetrics, dict[str, Any]]:
+    """Compute all 4 separate guarantee accounts + evaluator-side Gate B/C diagnostics.
+
+    Returns `(AccountMetrics, eval_diagnostics)` where `eval_diagnostics` holds
+    evaluator-only Gate B replay/adaptation checks, Gate C primitive-set F1 &
+    target-tile MSE, and false-revision rate on truly valid scopes.
+    """
     X_hold, scope_ids_hold = world.heldout_grid(n_per_scope=heldout_n_per_scope, seed=12345)
     y_true = np.asarray(
         world.eval_ground_truth(X_hold, scope_ids_hold, prior_quality, gate_mode),
         dtype=np.float64,
     )
-    _, _, true_valid_scopes_base = world.ground_truth_spec(prior_quality, gate_mode)
+    true_scope_mechs, _, true_valid_scopes_base = world.ground_truth_spec(prior_quality, gate_mode)
     true_valid_set = set(true_valid_scopes_base)
+
+    # Evaluator-only ground truth for every PriorContract (ZERO peeking from learner contract!)
+    gt_map = (
+        prior_ground_truth
+        if prior_ground_truth is not None
+        else build_prior_ground_truth(world, prior_quality, gate_mode)
+    )
 
     y_pred = predict_hypothesis(world, hyp, X_hold, scope_ids_hold)
     mse_all = _safe_mse(y_true, y_pred)
     y_var_all = max(float(np.var(y_true)), 1e-6)
     nmse_all = mse_all / y_var_all
 
-    # Split held-out MSE into Omega_in (originally valid scopes) vs Omega_out
     in_idx = [i for i, sid in enumerate(scope_ids_hold) if sid in true_valid_set]
     out_idx = [i for i, sid in enumerate(scope_ids_hold) if sid not in true_valid_set]
 
@@ -106,104 +162,172 @@ def evaluate_run_metrics(
         mse_in = float("nan")
         hist_preservation = float("nan")
 
-    if out_idx:
-        mse_out = _safe_mse(y_true[out_idx], y_pred[out_idx])
-    else:
-        mse_out = float("nan")
+    mse_out = _safe_mse(y_true[out_idx], y_pred[out_idx]) if out_idx else float("nan")
 
     # 1. Discovery Account
     discovery_validated = 1.0 if nmse_all <= discovery_nmse_threshold else 0.0
     total_exp_cost = max(float(budget.get("total_exp_cost", 1.0)), 1.0)
     discovery_per_unit_cost = discovery_validated / total_exp_cost
 
-    # 2. Retention Account: did the final retained candidate pool keep an epsilon-good theory?
+    # 2. Retention Account
     retained_good = discovery_validated >= 0.5
     if not retained_good:
         for cand in candidate_pool:
             cand_pred = predict_hypothesis(world, cand, X_hold, scope_ids_hold)
-            cand_nmse = _safe_mse(y_true, cand_pred) / y_var_all
-            if cand_nmse <= discovery_nmse_threshold:
+            if _safe_mse(y_true, cand_pred) / y_var_all <= discovery_nmse_threshold:
                 retained_good = True
                 break
     retention_good_theory = 1.0 if retained_good else 0.0
 
-    # 3. Certification Account: false accept rate (certified output fails ground truth)
-    certification_false_accept_rate = (
-        1.0 if (is_certified and discovery_validated < 0.5) else 0.0
-    )
+    # 3. Certification Account (derived strictly from reserved validation check `is_certified`)
+    certification_false_accept_rate = 1.0 if (is_certified and discovery_validated < 0.5) else 0.0
 
-    # 4. Recovery Account: validated discovery specifically under bad/outdated/out-of-scope priors
+    # 4. Recovery Account (bad/outdated/out-of-scope priors)
     bad_prior_qualities = {
         PriorQuality.WRONG_PLAUSIBLE,
         PriorQuality.OUTDATED,
         PriorQuality.CORRECT_OUT_OF_SCOPE,
     }
-    if prior_quality in bad_prior_qualities:
-        recovery_under_bad_prior = discovery_validated
-    else:
-        recovery_under_bad_prior = float("nan")
+    recovery_under_bad_prior = discovery_validated if prior_quality in bad_prior_qualities else float("nan")
 
-    # 5. Scoped Prior Rejection Recall, Adoption Precision, Scope ID Accuracy
+    # 5. Scoped Prior Rejection Recall, Adoption Precision, Scope ID Accuracy, False Revision Rate
+    # STRICT P0-8: UNKNOWN is strictly separate from INAPPLICABLE and APPLICABLE!
     n_true_invalid = 0
     n_true_invalid_rejected = 0
-    n_retained = 0
-    n_retained_true_valid = 0
+    n_true_valid = 0
+    n_true_valid_false_rejected = 0
+    n_adopted = 0
+    n_adopted_true_valid = 0
     n_total_pairs = 0
     n_correct_pairs = 0
-    n_true_valid_total = 0
 
     for prior in priors:
         pid = prior.prior_id
-        valid_scopes_p = set(prior.true_valid_scopes)
+        gt_p = gt_map.get(pid)
+        valid_scopes_p = set(gt_p.true_valid_scopes) if gt_p is not None else set(true_valid_set)
         for sid in prior.claimed_scopes:
             n_total_pairs += 1
             is_true_valid = sid in valid_scopes_p
+            st = tracker_states.get(pid, {}).get(sid, ValidityState.UNKNOWN)
+
+            is_rejected = st == ValidityState.INAPPLICABLE
+            is_adopted = st == ValidityState.APPLICABLE
+
             if is_true_valid:
-                n_true_valid_total += 1
+                n_true_valid += 1
+                if is_rejected:
+                    n_true_valid_false_rejected += 1
             else:
                 n_true_invalid += 1
+                if is_rejected:
+                    n_true_invalid_rejected += 1
 
-            st = tracker_states.get(pid, {}).get(sid, ValidityState.UNKNOWN)
-            post = float(z_posteriors.get(pid, {}).get(sid, 0.5))
-            if st == ValidityState.INAPPLICABLE:
-                arm_retained = False
-            elif st == ValidityState.APPLICABLE:
-                arm_retained = True
-            else:
-                arm_retained = post >= 0.5
-
-            if not is_true_valid and not arm_retained:
-                n_true_invalid_rejected += 1
-            if arm_retained:
-                n_retained += 1
+            if is_adopted:
+                n_adopted += 1
                 if is_true_valid:
-                    n_retained_true_valid += 1
-            if arm_retained == is_true_valid:
+                    n_adopted_true_valid += 1
+
+            if (is_true_valid and is_adopted) or ((not is_true_valid) and is_rejected):
                 n_correct_pairs += 1
 
-    if n_true_invalid > 0:
-        prior_rejection_recall = n_true_invalid_rejected / float(n_true_invalid)
+    prior_rejection_recall = (
+        n_true_invalid_rejected / float(n_true_invalid) if n_true_invalid > 0 else float("nan")
+    )
+    if n_adopted > 0:
+        prior_adoption_precision = n_adopted_true_valid / float(n_adopted)
     else:
-        prior_rejection_recall = float("nan")
-
-    if n_retained > 0:
-        prior_adoption_precision = n_retained_true_valid / float(n_retained)
-    else:
-        prior_adoption_precision = 1.0 if n_true_valid_total == 0 else 0.0
-
-    scope_id_accuracy = (
-        n_correct_pairs / float(n_total_pairs) if n_total_pairs > 0 else float("nan")
+        prior_adoption_precision = float("nan") if n_true_valid > 0 else 1.0
+    scope_id_accuracy = n_correct_pairs / float(n_total_pairs) if n_total_pairs > 0 else float("nan")
+    false_revision_rate_valid = (
+        n_true_valid_false_rejected / float(n_true_valid) if n_true_valid > 0 else float("nan")
     )
 
-    # 6. Counterfactual adaptation metric (Gate B only)
-    if gate_mode == GateMode.GATE_B_COUNTERFACTUAL_HISTORY:
-        counterfactual_adapted = (
-            1.0 if (counterfactual_adapted_flag and discovery_validated >= 0.5) else 0.0
-        )
-    else:
-        counterfactual_adapted = float("nan")
+    # 6. Unified Evaluator-Side Gate B Scoring (P0-5 — ZERO arm-authored flags!)
+    replayed_textbook_rate = float("nan")
+    counterfactual_adapted = float("nan")
+    changed_tiles_count = 0
 
-    return AccountMetrics(
+    if gate_mode == GateMode.GATE_B_COUNTERFACTUAL_HISTORY:
+        std_scope_mechs, std_scope_params, _ = world.ground_truth_spec(prior_quality, GateMode.STANDARD)
+        cf_scope_mechs, cf_scope_params, _ = world.ground_truth_spec(
+            prior_quality, GateMode.GATE_B_COUNTERFACTUAL_HISTORY
+        )
+        changed_scopes = [
+            sid
+            for sid in cf_scope_mechs
+            if cf_scope_mechs[sid] != std_scope_mechs.get(sid)
+            or cf_scope_params[sid] != std_scope_params.get(sid)
+        ]
+        changed_tiles_count = len(changed_scopes)
+        if changed_scopes:
+            n_replayed = 0
+            n_adapted_tiles = 0
+            for sid in changed_scopes:
+                tb_mech = world.get_textbook_revision_mech(sid, prior_quality)
+                arm_mech = hyp.scope_mechanisms.get(sid, hyp.mech_id)
+                if arm_mech == tb_mech:
+                    n_replayed += 1
+
+                s_idx = [i for i, s in enumerate(scope_ids_hold) if s == sid]
+                X_t = X_hold[s_idx]
+                y_t = y_true[s_idx]
+                y_t_var = max(float(np.var(y_t)), 1e-6)
+                arm_mse_t = _safe_mse(y_t, y_pred[s_idx])
+                tb_mse_t = _eval_textbook_comparator_mse(world, tb_mech, X_t, y_t)
+
+                # Uniform rule: adapted iff NOT replaying textbook mech, beats textbook MSE,
+                # AND achieves validated accuracy on the counterfactual tile!
+                if (
+                    arm_mech != tb_mech
+                    and arm_mse_t < 0.75 * tb_mse_t
+                    and (arm_mse_t / y_t_var) <= discovery_nmse_threshold
+                ):
+                    n_adapted_tiles += 1
+
+            replayed_textbook_rate = n_replayed / float(len(changed_scopes))
+            counterfactual_adapted = n_adapted_tiles / float(len(changed_scopes))
+
+    # 7. Evaluator-Side Gate C Unseen 3-Primitive Recovery & Target-Tile MSE (P0-6)
+    gate_c_prim_f1 = float("nan")
+    gate_c_target_mse = float("nan")
+    gate_c_exact_triple_rate = float("nan")
+
+    if gate_mode == GateMode.GATE_C_UNSEEN_COMPOSITION:
+        unseen_specs = {sp.mech_id: sp for sp in world.unseen_composite_specs()}
+        all_specs_map = {sp.mech_id: sp for sp in world.candidate_library(include_unseen_composites=True)}
+        target_tiles = [
+            sid
+            for sid, m_id in true_scope_mechs.items()
+            if world.is_unseen_composite(m_id)
+        ]
+        if target_tiles:
+            f1_scores: list[float] = []
+            exact_hits = 0
+            t_indices: list[int] = []
+            for sid in target_tiles:
+                true_mid = true_scope_mechs[sid]
+                true_spec = unseen_specs.get(true_mid) or all_specs_map.get(true_mid)
+                true_prims = set(true_spec.primitives) if true_spec is not None else set()
+
+                arm_mid = hyp.scope_mechanisms.get(sid, hyp.mech_id)
+                if scope_primitives is not None and sid in scope_primitives:
+                    arm_prims = set(scope_primitives[sid])
+                elif arm_mid in all_specs_map:
+                    arm_prims = set(all_specs_map[arm_mid].primitives)
+                else:
+                    arm_prims = set(hyp.primitives)
+
+                f1 = _primitive_f1(arm_prims, true_prims)
+                f1_scores.append(f1)
+                if arm_prims == true_prims and len(true_prims) >= 3:
+                    exact_hits += 1
+                t_indices.extend([i for i, s in enumerate(scope_ids_hold) if s == sid])
+
+            gate_c_prim_f1 = float(np.mean(f1_scores))
+            gate_c_exact_triple_rate = exact_hits / float(len(target_tiles))
+            gate_c_target_mse = _safe_mse(y_true[t_indices], y_pred[t_indices])
+
+    metrics = AccountMetrics(
         retention_good_theory=float(retention_good_theory),
         discovery_validated=float(discovery_validated),
         discovery_per_unit_cost=float(discovery_per_unit_cost),
@@ -223,9 +347,19 @@ def evaluate_run_metrics(
         provenance_violations=int(provenance_violations),
     )
 
+    eval_diagnostics = {
+        "false_revision_rate_valid": None if math.isnan(false_revision_rate_valid) else round(false_revision_rate_valid, 6),
+        "gate_b_changed_tiles": changed_tiles_count,
+        "gate_b_replayed_textbook_rate": None if math.isnan(replayed_textbook_rate) else round(replayed_textbook_rate, 6),
+        "gate_c_prim_f1": None if math.isnan(gate_c_prim_f1) else round(gate_c_prim_f1, 6),
+        "gate_c_exact_triple_rate": None if math.isnan(gate_c_exact_triple_rate) else round(gate_c_exact_triple_rate, 6),
+        "gate_c_target_mse": None if math.isnan(gate_c_target_mse) else round(gate_c_target_mse, 6),
+    }
+    return metrics, eval_diagnostics
+
 
 # ---------------------------------------------------------------------------
-# Statistical Helpers: Paired Bootstrap CI & Holm-Bonferroni Correction
+# Statistical Helpers: Exact Small-n Sign-Flip Test & Holm-Bonferroni (P1-1)
 # ---------------------------------------------------------------------------
 
 
@@ -253,8 +387,13 @@ def paired_bootstrap_stats(
     n_bootstrap: int = 1000,
     seed: int = 42,
 ) -> dict[str, Any]:
-    """Compute paired mean difference (A - B), relative gain, 95% bootstrap CI,
-    and two-sided paired sign-flip permutation p-value.
+    """Compute paired mean difference (A - B), relative gain, paired percentile
+    bootstrap 95% CI, and two-sided paired sign-flip randomization p-value.
+
+    - Uses EXACT enumeration over all 2^n sign assignments when 1 <= n <= 12
+      (sign-exchangeability under H_0; e.g. 3 equal positive diffs -> exact p = 0.25).
+    - Uses Monte Carlo sign-flip randomization when n > 12.
+    - Retains full floating-point precision for decisions.
     """
     a = np.asarray(vals_a, dtype=np.float64)
     b = np.asarray(vals_b, dtype=np.float64)
@@ -273,15 +412,21 @@ def paired_bootstrap_stats(
             "ci_low": float("nan"),
             "ci_high": float("nan"),
             "p_value": 1.0,
+            "p_method": "none",
         }
 
     diffs = a - b
     mean_a = float(np.mean(a))
     mean_b = float(np.mean(b))
     mean_diff = float(np.mean(diffs))
-    rel_gain = mean_diff / max(abs(mean_b), 1e-9) if abs(mean_b) > 1e-12 else (
-        float("inf") if mean_diff > 0 else (float("-inf") if mean_diff < 0 else 0.0)
-    )
+    if abs(mean_b) > 1e-12:
+        rel_gain: float | None = mean_diff / abs(mean_b)
+    elif mean_diff > 0:
+        rel_gain = float("inf")
+    elif mean_diff < 0:
+        rel_gain = float("-inf")
+    else:
+        rel_gain = 0.0
 
     rng = np.random.default_rng(seed)
     idx = rng.integers(0, n, size=(n_bootstrap, n))
@@ -289,37 +434,59 @@ def paired_bootstrap_stats(
     ci_low = float(np.percentile(boot_means, 2.5))
     ci_high = float(np.percentile(boot_means, 97.5))
 
-    # Paired sign-flip randomization test (exact finite-sample validity, two-sided)
-    if np.allclose(diffs, 0.0):
+    if np.allclose(diffs, 0.0, atol=1e-15):
         p_val = 1.0
+        p_method = "exact_zero"
+    elif n <= 12:
+        # Exact two-sided sign-flip enumeration over all 2^n assignments
+        all_signs = np.array(list(itertools.product((-1.0, 1.0), repeat=n)), dtype=np.float64)
+        perm_means = np.mean(all_signs * diffs[None, :], axis=1)
+        p_val = float(np.mean(np.abs(perm_means) >= abs(mean_diff) - 1e-12))
+        p_method = "exact_sign_flip"
     else:
         signs = rng.choice(np.array([-1.0, 1.0]), size=(n_bootstrap, n))
         perm_means = np.mean(signs * diffs[None, :], axis=1)
         p_val = float((1 + np.sum(np.abs(perm_means) >= abs(mean_diff) - 1e-12)) / (n_bootstrap + 1))
+        p_method = "mc_sign_flip"
 
     return {
         "n_pairs": n,
-        "mean_a": round(mean_a, 6),
-        "mean_b": round(mean_b, 6),
-        "mean_diff": round(mean_diff, 6),
-        "rel_gain": round(rel_gain, 6) if math.isfinite(rel_gain) else None,
-        "ci_low": round(ci_low, 6),
-        "ci_high": round(ci_high, 6),
-        "p_value": round(p_val, 6),
+        "mean_a": mean_a,
+        "mean_b": mean_b,
+        "mean_diff": mean_diff,
+        "rel_gain": rel_gain if (rel_gain is not None and math.isfinite(rel_gain)) else None,
+        "ci_low": ci_low,
+        "ci_high": ci_high,
+        "p_value": p_val,
+        "p_method": p_method,
     }
 
 
 def _finite_mean(values: list[float]) -> float:
-    arr = np.array([v for v in values if math.isfinite(v)], dtype=np.float64)
+    arr = np.array([v for v in values if v is not None and math.isfinite(v)], dtype=np.float64)
     return float(np.mean(arr)) if arr.size > 0 else float("nan")
 
 
 def _cell_key(r: RunResult) -> tuple[Any, ...]:
-    return (r.seed, r.world_id, r.gate_mode.value, r.prior_quality.value, r.info_condition)
+    """Full unique cell pairing key including explicit q_id_level (P1-1)."""
+    return (
+        r.seed,
+        r.world_id,
+        r.gate_mode.value,
+        r.prior_quality.value,
+        r.info_condition,
+        r.q_id_level,
+    )
+
+
+def _get_eval_diag(r: RunResult, key: str) -> float:
+    diag = r.selected_hypothesis.get("_eval_diagnostics", {})
+    val = diag.get(key)
+    return float(val) if val is not None else float("nan")
 
 
 # ---------------------------------------------------------------------------
-# Kill-Gate Evaluator (KG1..KG4 + Global Integrity Gate)
+# Strict Charter Kill-Gate Evaluator (P0-11 & P1-1)
 # ---------------------------------------------------------------------------
 
 
@@ -327,12 +494,16 @@ def evaluate_kill_gates(
     results: list[RunResult],
     n_bootstrap: int = 1000,
     seed: int = 42,
+    alpha_holm: float = 0.05,
 ) -> dict[str, Any]:
     """Evaluate all 4 hard quantitative Kill Gates + Global Integrity Gate.
 
-    Returns explicit verdicts ("GO", "REGIME_CONDITIONAL", or "KILL") alongside
-    paired bootstrap 95% CIs, Holm-Bonferroni adjusted p-values, arm summary
-    table, and phase-regime breakdown.
+    Strict charter discipline:
+    - Raises `ValueError` on duplicate `(cell_key, arm)` records.
+    - Applies Holm-Bonferroni correction BEFORE classifying gate statuses.
+    - Marks missing required priors/gates/regimes as `"INCOMPLETE"`, NEVER `"GO"`.
+    - Issues Overall `"GO"` ONLY when `GLOBAL_INTEGRITY_GATE == "PASS"` AND all
+      four hard Kill Gates (`KG1`, `KG2`, `KG3`, `KG4`) == `"GO"`.
     """
     if not results:
         return {
@@ -343,11 +514,14 @@ def evaluate_kill_gates(
             "regime_breakdown": {},
         }
 
-    # Index results by cell and arm
+    # Index results by unique cell & arm — forbid silent duplicate overwrites! (P1-1)
     by_cell: dict[tuple[Any, ...], dict[ArmName, RunResult]] = defaultdict(dict)
     by_arm: dict[ArmName, list[RunResult]] = defaultdict(list)
     for r in results:
-        by_cell[_cell_key(r)][r.arm] = r
+        ck = _cell_key(r)
+        if r.arm in by_cell[ck]:
+            raise ValueError(f"Duplicate RunResult detected for cell={ck}, arm={r.arm.value}")
+        by_cell[ck][r.arm] = r
         by_arm[r.arm].append(r)
 
     # ------------------------------------------------------------------
@@ -374,8 +548,9 @@ def evaluate_kill_gates(
             if b.get("b0_used_evals", 0) > b.get("b0_reserved_evals", 0):
                 integrity_errors.append(f"B0 evals exceeded reserved cap on {r.arm.value}")
 
-    # Check identical total budget caps across arms within every cell
-    for key, arm_map in by_cell.items():
+    # Check identical budget caps AND complete arm coverage within each cell
+    present_arms = set(by_arm.keys())
+    for ck, arm_map in by_cell.items():
         caps = {
             (
                 rr.budget["max_obs_budget"],
@@ -385,18 +560,22 @@ def evaluate_kill_gates(
             for rr in arm_map.values()
         }
         if len(caps) > 1:
-            integrity_errors.append(f"Unequal budget caps in cell {key}: {caps}")
+            integrity_errors.append(f"Unequal budget caps in cell {ck}: {caps}")
+        if len(present_arms) > 1 and set(arm_map.keys()) != present_arms:
+            missing = sorted(a.value for a in (present_arms - set(arm_map.keys())))
+            integrity_errors.append(f"Incomplete arm set in cell {ck}: missing {missing}")
 
     integrity_passed = len(integrity_errors) == 0
     global_integrity_gate = {
         "status": "PASS" if integrity_passed else "FAIL",
         "total_runs": len(results),
+        "total_cells": len(by_cell),
         "total_provenance_violations": total_prov_violations,
         "errors": integrity_errors[:20],
     }
 
     # ------------------------------------------------------------------
-    # Arm Summary Table (4 Separate Guarantee Accounts!)
+    # Arm Summary Table (4 Separate Guarantee Accounts + Scope Cost Audit)
     # ------------------------------------------------------------------
     arm_summary: dict[str, dict[str, Any]] = {}
     for arm in ArmName:
@@ -411,19 +590,25 @@ def evaluate_kill_gates(
             "certification_false_accept_rate": round(
                 _finite_mean([r.metrics.certification_false_accept_rate for r in recs]), 4
             ),
+            "certified_rate": round(_finite_mean([1.0 if r.is_certified else 0.0 for r in recs]), 4),
             "recovery_under_bad_prior": round(_finite_mean([r.metrics.recovery_under_bad_prior for r in recs]), 4),
             "prior_rejection_recall": round(_finite_mean([r.metrics.prior_rejection_recall for r in recs]), 4),
             "prior_adoption_precision": round(_finite_mean([r.metrics.prior_adoption_precision for r in recs]), 4),
             "scope_id_accuracy": round(_finite_mean([r.metrics.scope_id_accuracy for r in recs]), 4),
             "historical_preservation": round(_finite_mean([r.metrics.historical_preservation for r in recs]), 4),
             "counterfactual_adapted": round(_finite_mean([r.metrics.counterfactual_adapted for r in recs]), 4),
+            "false_revision_rate_valid": round(
+                _finite_mean([_get_eval_diag(r, "false_revision_rate_valid") for r in recs]), 4
+            ),
+            "gate_c_prim_f1": round(_finite_mean([_get_eval_diag(r, "gate_c_prim_f1") for r in recs]), 4),
             "heldout_mse_all": round(_finite_mean([r.metrics.heldout_mse_all for r in recs]), 5),
             "avg_used_obs": round(_finite_mean([float(r.budget["used_obs"]) for r in recs]), 2),
             "avg_used_evals": round(_finite_mean([float(r.budget["used_evals"]) for r in recs]), 2),
+            "avg_exp_cost": round(_finite_mean([float(r.budget["total_exp_cost"]) for r in recs]), 2),
         }
 
     # ------------------------------------------------------------------
-    # 1. KG1: Bidirectional F vs Best Single-Sided Baseline max(A..E)
+    # 1. KG1: Bidirectional F vs Strongest Single-Sided Baseline (max A..E)
     # ------------------------------------------------------------------
     single_arms = (
         ArmName.A_PURE_DATA,
@@ -432,7 +617,7 @@ def evaluate_kill_gates(
         ArmName.D_EXPERT_GRAMMAR,
         ArmName.E_EXPERT_TRAJECTORY,
     )
-    # Identify globally best single-sided baseline on discovery_per_unit_cost
+    # Identify strongest single-sided arm globally AND compute per-cell pairwise worst-case max p
     best_single_arm = None
     best_single_score = -1.0
     for sa in single_arms:
@@ -459,15 +644,38 @@ def evaluate_kill_gates(
         np.array(f_disc_vals), np.array(bs_disc_vals), n_bootstrap=n_bootstrap, seed=seed + 2
     )
 
-    # Regime breakdown by (info_condition, prior_quality)
+    # Account for selection of best baseline across A..E via intersection-union max p across all single arms
+    single_arm_ps: dict[str, float] = {}
+    for sa in single_arms:
+        fa_s, sa_s = [], []
+        for arm_map in by_cell.values():
+            if ArmName.F_FULL_BIDIRECTIONAL in arm_map and sa in arm_map:
+                fa_s.append(arm_map[ArmName.F_FULL_BIDIRECTIONAL].metrics.discovery_per_unit_cost)
+                sa_s.append(arm_map[sa].metrics.discovery_per_unit_cost)
+        if fa_s:
+            st_sa = paired_bootstrap_stats(np.array(fa_s), np.array(sa_s), n_bootstrap=n_bootstrap, seed=seed + 3)
+            single_arm_ps[sa.value] = float(st_sa["p_value"])
+    kg1_p_raw = max(single_arm_ps.values()) if single_arm_ps else 1.0
+
+    # Phase-regime breakdown by (info_condition, prior_quality, q_id_level)
     regime_cells: dict[str, list[dict[ArmName, RunResult]]] = defaultdict(list)
-    for (_, _, _, pq, cond), arm_map in by_cell.items():
-        regime_cells[f"{cond}|{pq}"].append(arm_map)
+    for (_, _, _, pq, cond, qid), arm_map in by_cell.items():
+        regime_cells[f"{cond}|{pq}|{qid}"].append(arm_map)
+
+    # Designated complementary phase regimes: partial-validity priors where both
+    # preservation (top-down) and elevation (bottom-up) are simultaneously needed
+    complementary_pqs = {
+        PriorQuality.CORRECT_OUT_OF_SCOPE.value,
+        PriorQuality.OUTDATED.value,
+        PriorQuality.INCOMPLETE.value,
+    }
+    present_complementary_regimes = [
+        rn for rn in regime_cells if rn.split("|")[1] in complementary_pqs
+    ]
 
     regime_breakdown: dict[str, Any] = {}
-    winning_regimes: list[str] = []
+    winning_complementary_regimes: list[str] = []
     for reg_name, maps in sorted(regime_cells.items()):
-        # Best single-sided arm specifically in this regime
         reg_best_arm = None
         reg_best_val = -1.0
         for sa in single_arms:
@@ -496,42 +704,33 @@ def evaluate_kill_gates(
             and math.isfinite(st["ci_low"])
             and st["ci_low"] > 0.0
             and rel_g >= 0.10
+            and st["p_value"] < alpha_holm
         )
-        if is_win:
-            winning_regimes.append(reg_name)
+        if is_win and reg_name in present_complementary_regimes:
+            winning_complementary_regimes.append(reg_name)
         regime_breakdown[reg_name] = {
             "best_single_arm": reg_best_arm.value,
+            "is_complementary_regime": reg_name in present_complementary_regimes,
             "stats_cost_adjusted": st,
-            "meets_10pct_ci_gt_0": is_win,
+            "meets_10pct_ci_gt_0_and_p": is_win,
         }
 
-    global_rel_gain = kg1_global_cost["rel_gain"] if kg1_global_cost["rel_gain"] is not None else 0.0
-    kg1_global_pass = (
-        kg1_global_cost["n_pairs"] > 0
-        and math.isfinite(kg1_global_cost["ci_low"])
-        and kg1_global_cost["ci_low"] > 0.0
-        and global_rel_gain >= 0.10
-    )
-    if kg1_global_pass:
-        kg1_status = "GO"
-    elif len(winning_regimes) >= 1:
-        kg1_status = "REGIME_CONDITIONAL"
-    else:
-        kg1_status = "KILL"
-
     # ------------------------------------------------------------------
-    # 2. KG2: Bad-Prior Rejection & Recovery (F vs C_STATIC_CONSTRAINTS)
+    # 2. KG2: Bad-Prior Rejection & No-Collapse Recovery (ALL 3 required!)
     # ------------------------------------------------------------------
-    bad_pqs = {
+    required_bad_pqs = {
         PriorQuality.WRONG_PLAUSIBLE.value,
         PriorQuality.OUTDATED.value,
         PriorQuality.CORRECT_OUT_OF_SCOPE.value,
     }
+    present_bad_pqs = {ck[3] for ck in by_cell if ck[3] in required_bad_pqs}
+    kg2_complete = present_bad_pqs == required_bad_pqs
+
     f_rej, c_rej = [], []
     f_rec, c_rec = [], []
     f_ret_bad = []
-    for (_, _, _, pq, _), arm_map in by_cell.items():
-        if pq not in bad_pqs:
+    for ck, arm_map in by_cell.items():
+        if ck[3] not in required_bad_pqs:
             continue
         if ArmName.F_FULL_BIDIRECTIONAL in arm_map and ArmName.C_STATIC_CONSTRAINTS in arm_map:
             rf = arm_map[ArmName.F_FULL_BIDIRECTIONAL]
@@ -549,68 +748,72 @@ def evaluate_kill_gates(
         np.array(f_rec), np.array(c_rec), n_bootstrap=n_bootstrap, seed=seed + 21
     )
     f_mean_ret_bad = _finite_mean(f_ret_bad)
-    kg2_pass = (
-        kg2_rej_stats["n_pairs"] > 0
-        and math.isfinite(kg2_rej_stats["ci_low"])
-        and kg2_rej_stats["ci_low"] > 0.0
-        and math.isfinite(kg2_rec_stats["mean_diff"])
-        and kg2_rec_stats["mean_diff"] > 0.0
-        and math.isfinite(f_mean_ret_bad)
-        and f_mean_ret_bad >= 0.5
-    )
-    kg2_status = "GO" if kg2_pass else "KILL"
+    f_mean_rec_bad = _finite_mean(f_rec)
 
     # ------------------------------------------------------------------
-    # 3. KG3: Anti-Memorization Grammar on Gate A & Gate C (D vs B and D vs A)
+    # 3. KG3: Anti-Memorization Grammar on BOTH Gate A & Gate C (SEPARATE!)
     # ------------------------------------------------------------------
-    d_vs_b_a_d, d_vs_b_a_b = [], []
-    d_vs_a_ac_d, d_vs_a_ac_a = [], []
-    for (_, _, gm, _, _), arm_map in by_cell.items():
+    ga_d_vs_b_d, ga_d_vs_b_b = [], []
+    ga_d_vs_a_d, ga_d_vs_a_a = [], []
+    gc_d_vs_a_d, gc_d_vs_a_a = [], []
+    gc_f1_d, gc_f1_a = [], []
+
+    for ck, arm_map in by_cell.items():
+        gm = ck[2]
         if gm == GateMode.GATE_A_FORMULA_STRIPPED.value:
             if ArmName.D_EXPERT_GRAMMAR in arm_map and ArmName.B_FORMULA_RAG in arm_map:
-                d_vs_b_a_d.append(arm_map[ArmName.D_EXPERT_GRAMMAR].metrics.discovery_per_unit_cost)
-                d_vs_b_a_b.append(arm_map[ArmName.B_FORMULA_RAG].metrics.discovery_per_unit_cost)
-        if gm in (GateMode.GATE_A_FORMULA_STRIPPED.value, GateMode.GATE_C_UNSEEN_COMPOSITION.value):
+                ga_d_vs_b_d.append(arm_map[ArmName.D_EXPERT_GRAMMAR].metrics.discovery_per_unit_cost)
+                ga_d_vs_b_b.append(arm_map[ArmName.B_FORMULA_RAG].metrics.discovery_per_unit_cost)
             if ArmName.D_EXPERT_GRAMMAR in arm_map and ArmName.A_PURE_DATA in arm_map:
-                d_vs_a_ac_d.append(arm_map[ArmName.D_EXPERT_GRAMMAR].metrics.discovery_per_unit_cost)
-                d_vs_a_ac_a.append(arm_map[ArmName.A_PURE_DATA].metrics.discovery_per_unit_cost)
+                ga_d_vs_a_d.append(arm_map[ArmName.D_EXPERT_GRAMMAR].metrics.discovery_per_unit_cost)
+                ga_d_vs_a_a.append(arm_map[ArmName.A_PURE_DATA].metrics.discovery_per_unit_cost)
+        elif gm == GateMode.GATE_C_UNSEEN_COMPOSITION.value:
+            if ArmName.D_EXPERT_GRAMMAR in arm_map and ArmName.A_PURE_DATA in arm_map:
+                gc_d_vs_a_d.append(arm_map[ArmName.D_EXPERT_GRAMMAR].metrics.discovery_per_unit_cost)
+                gc_d_vs_a_a.append(arm_map[ArmName.A_PURE_DATA].metrics.discovery_per_unit_cost)
+                gc_f1_d.append(_get_eval_diag(arm_map[ArmName.D_EXPERT_GRAMMAR], "gate_c_prim_f1"))
+                gc_f1_a.append(_get_eval_diag(arm_map[ArmName.A_PURE_DATA], "gate_c_prim_f1"))
 
-    kg3_d_vs_b = paired_bootstrap_stats(
-        np.array(d_vs_b_a_d), np.array(d_vs_b_a_b), n_bootstrap=n_bootstrap, seed=seed + 30
+    kg3_ga_d_vs_b = paired_bootstrap_stats(
+        np.array(ga_d_vs_b_d), np.array(ga_d_vs_b_b), n_bootstrap=n_bootstrap, seed=seed + 30
     )
-    kg3_d_vs_a = paired_bootstrap_stats(
-        np.array(d_vs_a_ac_d), np.array(d_vs_a_ac_a), n_bootstrap=n_bootstrap, seed=seed + 31
+    kg3_ga_d_vs_a = paired_bootstrap_stats(
+        np.array(ga_d_vs_a_d), np.array(ga_d_vs_a_a), n_bootstrap=n_bootstrap, seed=seed + 31
     )
-    kg3_pass = (
-        kg3_d_vs_b["n_pairs"] > 0
-        and math.isfinite(kg3_d_vs_b["mean_diff"])
-        and kg3_d_vs_b["mean_diff"] > 0.0
-        and kg3_d_vs_a["n_pairs"] > 0
-        and math.isfinite(kg3_d_vs_a["mean_diff"])
-        and kg3_d_vs_a["mean_diff"] >= 0.0
+    kg3_gc_d_vs_a = paired_bootstrap_stats(
+        np.array(gc_d_vs_a_d), np.array(gc_d_vs_a_a), n_bootstrap=n_bootstrap, seed=seed + 32
     )
-    kg3_status = "GO" if kg3_pass else ("REGIME_CONDITIONAL" if (kg3_d_vs_b["n_pairs"] > 0 and kg3_d_vs_b["mean_diff"] > 0) else "KILL")
+    kg3_gc_f1_d_vs_a = paired_bootstrap_stats(
+        np.array(gc_f1_d), np.array(gc_f1_a), n_bootstrap=n_bootstrap, seed=seed + 33
+    )
+    kg3_complete = (kg3_ga_d_vs_b["n_pairs"] > 0) and (kg3_gc_d_vs_a["n_pairs"] > 0)
+    kg3_p_raw = max(float(kg3_ga_d_vs_b["p_value"]), float(kg3_gc_d_vs_a["p_value"]))
 
     # ------------------------------------------------------------------
     # 4. KG4: Counterfactual Trajectory Adaptation on Gate B
-    #         (F vs E on counterfactual_adapted, F vs F_MINUS_TRAJECTORY)
     # ------------------------------------------------------------------
     f_cf_e_f, f_cf_e_e = [], []
     f_cf_fm_f, f_cf_fm_fm = [], []
-    f_prec_b, fm_prec_b = [], []
-    for (_, _, gm, _, _), arm_map in by_cell.items():
-        if gm != GateMode.GATE_B_COUNTERFACTUAL_HISTORY.value:
+    f_frev_b, fm_frev_b = [], []
+    e_replay_rates, f_replay_rates = [], []
+
+    for ck, arm_map in by_cell.items():
+        if ck[2] != GateMode.GATE_B_COUNTERFACTUAL_HISTORY.value:
             continue
+        if ArmName.E_EXPERT_TRAJECTORY in arm_map:
+            e_replay_rates.append(_get_eval_diag(arm_map[ArmName.E_EXPERT_TRAJECTORY], "gate_b_replayed_textbook_rate"))
+        if ArmName.F_FULL_BIDIRECTIONAL in arm_map:
+            f_replay_rates.append(_get_eval_diag(arm_map[ArmName.F_FULL_BIDIRECTIONAL], "gate_b_replayed_textbook_rate"))
         if ArmName.F_FULL_BIDIRECTIONAL in arm_map and ArmName.E_EXPERT_TRAJECTORY in arm_map:
             f_cf_e_f.append(arm_map[ArmName.F_FULL_BIDIRECTIONAL].metrics.counterfactual_adapted)
             f_cf_e_e.append(arm_map[ArmName.E_EXPERT_TRAJECTORY].metrics.counterfactual_adapted)
         if ArmName.F_FULL_BIDIRECTIONAL in arm_map and ArmName.F_MINUS_TRAJECTORY in arm_map:
             rf = arm_map[ArmName.F_FULL_BIDIRECTIONAL]
             rfm = arm_map[ArmName.F_MINUS_TRAJECTORY]
-            f_cf_fm_f.append(rf.metrics.discovery_per_unit_cost)
-            f_cf_fm_fm.append(rfm.metrics.discovery_per_unit_cost)
-            f_prec_b.append(rf.metrics.prior_adoption_precision)
-            fm_prec_b.append(rfm.metrics.prior_adoption_precision)
+            f_cf_fm_f.append(rf.metrics.counterfactual_adapted)
+            f_cf_fm_fm.append(rfm.metrics.counterfactual_adapted)
+            f_frev_b.append(_get_eval_diag(rf, "false_revision_rate_valid"))
+            fm_frev_b.append(_get_eval_diag(rfm, "false_revision_rate_valid"))
 
     kg4_f_vs_e = paired_bootstrap_stats(
         np.array(f_cf_e_f), np.array(f_cf_e_e), n_bootstrap=n_bootstrap, seed=seed + 40
@@ -618,38 +821,114 @@ def evaluate_kill_gates(
     kg4_f_vs_fm = paired_bootstrap_stats(
         np.array(f_cf_fm_f), np.array(f_cf_fm_fm), n_bootstrap=n_bootstrap, seed=seed + 41
     )
-    kg4_prec_diff = paired_bootstrap_stats(
-        np.array(f_prec_b), np.array(fm_prec_b), n_bootstrap=n_bootstrap, seed=seed + 42
+    kg4_frev_diff = paired_bootstrap_stats(
+        np.array(f_frev_b), np.array(fm_frev_b), n_bootstrap=n_bootstrap, seed=seed + 42
     )
+    kg4_complete = (kg4_f_vs_e["n_pairs"] > 0) and (kg4_f_vs_fm["n_pairs"] > 0)
+    kg4_p_raw = max(float(kg4_f_vs_e["p_value"]), float(kg4_f_vs_fm["p_value"]))
 
+    # ------------------------------------------------------------------
+    # Apply Holm-Bonferroni BEFORE Classifying Gate Statuses! (P0-11)
+    # ------------------------------------------------------------------
+    raw_ps = [
+        kg1_p_raw,
+        float(kg2_rej_stats["p_value"]),
+        kg3_p_raw,
+        kg4_p_raw,
+    ]
+    holm_ps = holm_bonferroni(raw_ps)
+
+    # --- Classify KG1 ---
+    global_rel_gain = kg1_global_cost["rel_gain"] if kg1_global_cost["rel_gain"] is not None else 0.0
+    kg1_global_go = (
+        kg1_global_cost["n_pairs"] > 0
+        and len(present_complementary_regimes) > 0
+        and math.isfinite(kg1_global_cost["ci_low"])
+        and kg1_global_cost["ci_low"] > 0.0
+        and global_rel_gain >= 0.10
+        and holm_ps[0] < alpha_holm
+        and len(winning_complementary_regimes) >= 1
+    )
+    if kg1_global_cost["n_pairs"] == 0 or len(present_complementary_regimes) == 0:
+        kg1_status = "INCOMPLETE"
+    elif kg1_global_go:
+        kg1_status = "GO"
+    elif len(winning_complementary_regimes) >= 1:
+        kg1_status = "REGIME_CONDITIONAL"
+    else:
+        kg1_status = "KILL"
+
+    # --- Classify KG2 ---
+    kg2_go = (
+        kg2_complete
+        and kg2_rej_stats["n_pairs"] > 0
+        and math.isfinite(kg2_rej_stats["ci_low"])
+        and kg2_rej_stats["ci_low"] > 0.0
+        and holm_ps[1] < alpha_holm
+        and math.isfinite(kg2_rec_stats["mean_diff"])
+        and kg2_rec_stats["mean_diff"] >= 0.10
+        and math.isfinite(f_mean_ret_bad)
+        and f_mean_ret_bad >= 0.70
+        and math.isfinite(f_mean_rec_bad)
+        and f_mean_rec_bad >= 0.50
+    )
+    if not kg2_complete:
+        kg2_status = "INCOMPLETE"
+    elif kg2_go:
+        kg2_status = "GO"
+    else:
+        kg2_status = "KILL"
+
+    # --- Classify KG3 (Separate Gate A & Gate C Strict Superiority!) ---
+    kg3_ga_beats_b = (
+        kg3_ga_d_vs_b["n_pairs"] > 0
+        and math.isfinite(kg3_ga_d_vs_b["ci_low"])
+        and kg3_ga_d_vs_b["ci_low"] > 0.0
+    )
+    kg3_ga_beats_a = (
+        kg3_ga_d_vs_a["n_pairs"] > 0
+        and math.isfinite(kg3_ga_d_vs_a["mean_diff"])
+        and kg3_ga_d_vs_a["mean_diff"] > 0.0
+    )
+    kg3_gc_beats_a = (
+        kg3_gc_d_vs_a["n_pairs"] > 0
+        and math.isfinite(kg3_gc_d_vs_a["mean_diff"])
+        and kg3_gc_d_vs_a["mean_diff"] > 0.0
+        and math.isfinite(kg3_gc_d_vs_a["ci_low"])
+        and kg3_gc_d_vs_a["ci_low"] > 0.0
+    )
+    if not kg3_complete:
+        kg3_status = "INCOMPLETE"
+    elif kg3_ga_beats_b and kg3_ga_beats_a and kg3_gc_beats_a and holm_ps[2] < alpha_holm:
+        kg3_status = "GO"
+    elif kg3_ga_beats_b or kg3_gc_beats_a:
+        kg3_status = "REGIME_CONDITIONAL"
+    else:
+        kg3_status = "KILL"
+
+    # --- Classify KG4 (Direct Replay + F > F_minus Without Higher False Revision!) ---
+    f_replay_mean = _finite_mean(f_replay_rates)
+    e_replay_mean = _finite_mean(e_replay_rates)
+    kg4_no_blind_replay = (not math.isfinite(f_replay_mean)) or (f_replay_mean <= 0.25)
     kg4_beats_e = (
         kg4_f_vs_e["n_pairs"] > 0
-        and math.isfinite(kg4_f_vs_e["mean_diff"])
-        and kg4_f_vs_e["mean_diff"] > 0.0
+        and math.isfinite(kg4_f_vs_e["ci_low"])
+        and kg4_f_vs_e["ci_low"] > 0.0
     )
     kg4_beats_fm = (
         kg4_f_vs_fm["n_pairs"] > 0
         and math.isfinite(kg4_f_vs_fm["mean_diff"])
-        and kg4_f_vs_fm["mean_diff"] >= 0.0
-        and (not math.isfinite(kg4_prec_diff["mean_diff"]) or kg4_prec_diff["mean_diff"] >= -0.05)
+        and kg4_f_vs_fm["mean_diff"] > 0.0
+        and (not math.isfinite(kg4_frev_diff["mean_diff"]) or kg4_frev_diff["mean_diff"] <= 1e-9)
     )
-    if kg4_beats_e and kg4_beats_fm:
+    if not kg4_complete:
+        kg4_status = "INCOMPLETE"
+    elif kg4_no_blind_replay and kg4_beats_e and kg4_beats_fm and holm_ps[3] < alpha_holm:
         kg4_status = "GO"
-    elif kg4_beats_e:
+    elif kg4_no_blind_replay and kg4_beats_e:
         kg4_status = "REGIME_CONDITIONAL"
     else:
         kg4_status = "KILL"
-
-    # ------------------------------------------------------------------
-    # Apply Holm-Bonferroni correction across the 4 primary Kill-Gate tests
-    # ------------------------------------------------------------------
-    raw_ps = [
-        float(kg1_global_cost["p_value"]),
-        float(kg2_rej_stats["p_value"]),
-        float(kg3_d_vs_b["p_value"]),
-        float(kg4_f_vs_e["p_value"]),
-    ]
-    holm_ps = holm_bonferroni(raw_ps)
 
     gates = {
         "GLOBAL_INTEGRITY_GATE": global_integrity_gate,
@@ -658,47 +937,61 @@ def evaluate_kill_gates(
             "best_single_arm": best_single_arm.value if best_single_arm else None,
             "cost_adjusted_stats": kg1_global_cost,
             "discovery_stats": kg1_global_disc,
+            "single_arm_p_values": single_arm_ps,
             "p_raw": raw_ps[0],
-            "p_holm": round(holm_ps[0], 6),
-            "winning_regimes": winning_regimes,
+            "p_holm": holm_ps[0],
+            "complementary_regimes_present": present_complementary_regimes,
+            "winning_complementary_regimes": winning_complementary_regimes,
         },
         "KG2_bad_prior_rejection_and_recovery": {
             "status": kg2_status,
+            "required_bad_priors": sorted(required_bad_pqs),
+            "present_bad_priors": sorted(present_bad_pqs),
             "rejection_recall_F_vs_C": kg2_rej_stats,
             "recovery_F_vs_C": kg2_rec_stats,
-            "F_retention_under_bad_prior": round(f_mean_ret_bad, 4) if math.isfinite(f_mean_ret_bad) else None,
+            "F_retention_under_bad_prior": None if math.isnan(f_mean_ret_bad) else round(f_mean_ret_bad, 4),
+            "F_recovery_under_bad_prior": None if math.isnan(f_mean_rec_bad) else round(f_mean_rec_bad, 4),
             "p_raw": raw_ps[1],
-            "p_holm": round(holm_ps[1], 6),
+            "p_holm": holm_ps[1],
         },
         "KG3_anti_memorization_grammar_gate_ac": {
             "status": kg3_status,
-            "D_vs_B_gate_a": kg3_d_vs_b,
-            "D_vs_A_gate_ac": kg3_d_vs_a,
+            "D_vs_B_gate_a": kg3_ga_d_vs_b,
+            "D_vs_A_gate_a": kg3_ga_d_vs_a,
+            "D_vs_A_gate_c": kg3_gc_d_vs_a,
+            "D_vs_A_gate_c_prim_f1": kg3_gc_f1_d_vs_a,
             "p_raw": raw_ps[2],
-            "p_holm": round(holm_ps[2], 6),
+            "p_holm": holm_ps[2],
         },
         "KG4_counterfactual_trajectory_gate_b": {
             "status": kg4_status,
             "F_vs_E_counterfactual_adapted": kg4_f_vs_e,
-            "F_vs_F_minus_traj_cost_adjusted": kg4_f_vs_fm,
-            "F_vs_F_minus_traj_precision": kg4_prec_diff,
+            "F_vs_F_minus_traj_counterfactual_adapted": kg4_f_vs_fm,
+            "F_vs_F_minus_traj_false_revision_valid": kg4_frev_diff,
+            "E_replayed_textbook_rate": None if math.isnan(e_replay_mean) else round(e_replay_mean, 4),
+            "F_replayed_textbook_rate": None if math.isnan(f_replay_mean) else round(f_replay_mean, 4),
             "p_raw": raw_ps[3],
-            "p_holm": round(holm_ps[3], 6),
+            "p_holm": holm_ps[3],
         },
     }
 
-    # Overall honest Go / Regime-Conditional / Kill synthesis
+    # STRICT P0-11 OVERALL VERDICT ROLL-UP:
+    # Overall GO strictly requires Integrity PASS + ALL FOUR Kill Gates == GO!
+    gate_statuses = [kg1_status, kg2_status, kg3_status, kg4_status]
     if not integrity_passed:
         overall_verdict = "KILL"
-    elif kg1_status == "GO" and kg2_status == "GO" and kg3_status != "KILL" and kg4_status != "KILL":
+    elif any(s == "INCOMPLETE" for s in gate_statuses):
+        overall_verdict = "INCOMPLETE_SMOKE"
+    elif all(s == "GO" for s in gate_statuses):
         overall_verdict = "GO"
-    elif kg2_status == "GO" and (kg1_status in ("GO", "REGIME_CONDITIONAL") or kg3_status == "GO"):
+    elif kg2_status == "GO" and kg1_status in ("GO", "REGIME_CONDITIONAL"):
         overall_verdict = "REGIME_CONDITIONAL"
     else:
         overall_verdict = "KILL"
 
     return {
         "overall_verdict": overall_verdict,
+        "alpha_holm": alpha_holm,
         "gates": gates,
         "arm_summary": arm_summary,
         "regime_breakdown": regime_breakdown,

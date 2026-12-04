@@ -1,15 +1,18 @@
 """Human scientific priors and Layer-1 / Layer-2 expert assets for CAD-RSI Kill-Gate.
 
-Provides:
-  - PriorContract construction (with Gate A formula stripping)
-  - Layer 1 ExpertGrammar (inverse structural grammar, Gate A invariant, never embeds Gate C unseen triples)
-  - Layer 2 HistoryTransition trajectories (textbook history preserved under Gate B counterfactuals;
-    includes survivorship-biased historical entries)
-  - Compositional grammar scoring and trajectory-guided revision proposal
+Round 2 Hardening:
+  - build_prior_contracts() returns STRICTLY learner-facing PriorContract instances
+    with quality=None, true_valid_scopes=(), mapping_corrupted=False (zero oracle leak).
+  - Evaluator-only build_prior_ground_truth() separates ground truth into PriorGroundTruth.
+  - Real frozen lexical RAG corpus (build_rag_corpus / retrieve_from_rag_corpus) that
+    cleanly returns [] when query_text is empty under Gate A.
+  - Observable residual/scope anomaly classifier (classify_observable_anomaly) covering
+    100% of declared HistoryTransition vocabulary + ("no_anomaly", "none").
 """
 
 from __future__ import annotations
 
+import re
 from itertools import combinations
 from typing import Any
 
@@ -22,14 +25,18 @@ from cad_rsi.types import (
     HistoryTransition,
     MechanismSpec,
     PriorContract,
+    PriorGroundTruth,
     PriorQuality,
     RevisionOperator,
 )
 from cad_rsi.worlds import Microworld
 
+_TOKEN_RE = re.compile(r"[a-z0-9_]+")
+_STOPWORDS = frozenset({"the", "of", "and", "or", "in", "to", "a", "an", "law", "with", "for"})
+
 
 # =============================================================================
-# Prior Contracts
+# Learner-Facing Prior Contracts & Evaluator-Only PriorGroundTruth
 # =============================================================================
 
 _BASE_PRIOR_META: dict[str, dict[str, Any]] = {
@@ -42,8 +49,8 @@ _BASE_PRIOR_META: dict[str, dict[str, Any]] = {
         "wrong_text": "a = +k*x - gamma*v",
         "abstract_base": {
             "domain_type": "second_order_kinematics",
-            "input_roles": ("displacement", "velocity", "time"),
-            "output_role": "acceleration",
+            "input_roles": ("state_0", "state_1", "index_t"),
+            "output_role": "response",
             "symmetry": "odd_in_state",
             "order": 1,
         },
@@ -56,10 +63,10 @@ _BASE_PRIOR_META: dict[str, dict[str, Any]] = {
         "wrong_name": "Linear-Volume Thermal Pressure Law",
         "wrong_text": "P = k1*V + k2*T",
         "abstract_base": {
-            "domain_type": "thermodynamic_eos",
-            "input_roles": ("molar_volume", "temperature"),
-            "output_role": "pressure",
-            "monotonicity": "inverse_volume_linear_temp",
+            "domain_type": "state_equation",
+            "input_roles": ("extensive_0", "intensive_1"),
+            "output_role": "response",
+            "monotonicity": "inverse_first_linear_second",
             "order": 1,
         },
     },
@@ -71,10 +78,10 @@ _BASE_PRIOR_META: dict[str, dict[str, Any]] = {
         "wrong_name": "Malthusian Exponential Growth Law",
         "wrong_text": "dx/dt = r*x",
         "abstract_base": {
-            "domain_type": "population_dynamics",
-            "input_roles": ("density", "time"),
-            "output_role": "growth_rate",
-            "equilibrium": "quadratic_carrying_capacity",
+            "domain_type": "rate_dynamics",
+            "input_roles": ("density_0", "index_t"),
+            "output_role": "rate_response",
+            "equilibrium": "quadratic_saturation",
             "order": 2,
         },
     },
@@ -86,12 +93,16 @@ def build_prior_contracts(
     prior_quality: PriorQuality,
     gate_mode: GateMode,
 ) -> list[PriorContract]:
-    """Build scoped human PriorContract(s) for a microworld and prior quality.
+    """Build strictly learner-facing PriorContract(s) with ZERO oracle truth fields.
 
-    Under GATE_A_FORMULA_STRIPPED, formula_name and formula_text are strictly stripped to "".
+    Guarantees:
+      - quality is ALWAYS None
+      - true_valid_scopes is ALWAYS ()
+      - mapping_corrupted is ALWAYS False
+      - Under GATE_A_FORMULA_STRIPPED, formula_name="" and formula_text="", and
+        abstract_signature contains ONLY anonymous structural metadata.
     """
     meta = _BASE_PRIOR_META[world.world_id]
-    _, _, true_valid_scopes = world.ground_truth_spec(prior_quality, gate_mode)
     claimed_scopes = tuple(s.scope_id for s in world.scopes)
 
     if prior_quality == PriorQuality.WRONG_PLAUSIBLE:
@@ -121,34 +132,246 @@ def build_prior_contracts(
     if gate_mode == GateMode.GATE_A_FORMULA_STRIPPED:
         formula_name = ""
         formula_text = ""
-
-    abstract_sig = dict(meta["abstract_base"])
-    abstract_sig.update(
-        {
+        abstract_sig: dict[str, Any] = {
+            "input_dim": len(world.feature_names),
             "constraint_kind": constraint_kind,
             "n_primitives": len(spec.primitives),
             "abstract_roles": spec.abstract_roles,
             "n_claimed_scopes": len(claimed_scopes),
         }
-    )
+    else:
+        abstract_sig = dict(meta["abstract_base"])
+        abstract_sig.update(
+            {
+                "constraint_kind": constraint_kind,
+                "n_primitives": len(spec.primitives),
+                "abstract_roles": spec.abstract_roles,
+                "n_claimed_scopes": len(claimed_scopes),
+            }
+        )
 
     contract = PriorContract(
         prior_id=f"{world.world_id}_prior_0",
         world_id=world.world_id,
-        quality=prior_quality,
         base_mech_id=mech_id,
         target_primitives=spec.primitives,
         claimed_scopes=claimed_scopes,
-        true_valid_scopes=true_valid_scopes,
         constraint_kind=constraint_kind,
         tolerance=tolerance,
         is_hard_axiom=is_hard_axiom,
         formula_name=formula_name,
         formula_text=formula_text,
         abstract_signature=abstract_sig,
+        quality=None,
+        true_valid_scopes=(),
         mapping_corrupted=False,
     )
     return [contract]
+
+
+def build_prior_ground_truth(
+    world: Microworld,
+    prior_quality: PriorQuality,
+    gate_mode: GateMode,
+    inject_mapping_corruption: bool = False,
+) -> dict[str, PriorGroundTruth]:
+    """Evaluator-only ground truth map {prior_id -> PriorGroundTruth} (NEVER passed to learners)."""
+    _, _, true_valid_scopes = world.ground_truth_spec(prior_quality, gate_mode)
+    prior_id = f"{world.world_id}_prior_0"
+    d = len(world.feature_names)
+    perm = tuple((i + 1) % d for i in range(d)) if inject_mapping_corruption else ()
+    return {
+        prior_id: PriorGroundTruth(
+            prior_id=prior_id,
+            world_id=world.world_id,
+            quality=prior_quality,
+            true_valid_scopes=true_valid_scopes,
+            mapping_corrupted=inject_mapping_corruption,
+            feature_permutation=perm,
+        )
+    }
+
+
+# =============================================================================
+# Frozen Surface Textbook RAG Corpus (for Arm B_FORMULA_RAG)
+# =============================================================================
+
+
+def _tokenize(text: str) -> tuple[str, ...]:
+    raw = _TOKEN_RE.findall(text.lower())
+    return tuple(tok for tok in raw if len(tok) >= 2 and tok not in _STOPWORDS)
+
+
+_RAG_CORPUS_ENTRIES: dict[str, tuple[dict[str, str], ...]] = {
+    "world_a_dynamics": (
+        {
+            "doc_id": "rag_a_harmonic",
+            "mech_id": "a_base_harmonic",
+            "title": "Damped Harmonic Oscillator Law",
+            "text": "damped harmonic oscillator linear restoring damping spring a -k*x -gamma*v",
+        },
+        {
+            "doc_id": "rag_a_undamped",
+            "mech_id": "a_undamped_harmonic",
+            "title": "Simple Harmonic Oscillator",
+            "text": "undamped simple harmonic oscillator hooke spring restoring a -k*x",
+        },
+        {
+            "doc_id": "rag_a_duffing",
+            "mech_id": "a_cubic_duffing",
+            "title": "Duffing Nonlinear Oscillator",
+            "text": "duffing hardening cubic restoring damped harmonic oscillator -k*x -gamma*v -alpha*x^3",
+        },
+        {
+            "doc_id": "rag_a_quad_drag",
+            "mech_id": "a_quad_drag",
+            "title": "Quadratic Fluid Drag Oscillator",
+            "text": "quadratic aerodynamic drag damped harmonic oscillator -k*x -gamma*v -beta*v*|v|",
+        },
+        {
+            "doc_id": "rag_a_driven",
+            "mech_id": "a_driven_oscillator",
+            "title": "Forced Harmonic Oscillator",
+            "text": "driven forced harmonic oscillator periodic cosine excitation -k*x -gamma*v cos",
+        },
+        {
+            "doc_id": "rag_a_wrong_pos",
+            "mech_id": "a_wrong_positive_spring",
+            "title": "Self-Amplifying Linear Spring Law",
+            "text": "self amplifying positive linear spring law instability +k*x -gamma*v",
+        },
+    ),
+    "world_b_eos": (
+        {
+            "doc_id": "rag_b_ideal",
+            "mech_id": "b_ideal_gas",
+            "title": "Ideal Gas Equation of State",
+            "text": "ideal gas equation state boyle charles pressure volume temperature P n*R*T/V",
+        },
+        {
+            "doc_id": "rag_b_vdw",
+            "mech_id": "b_vdw_full",
+            "title": "Van der Waals Equation of State",
+            "text": "van der waals equation state excluded volume cohesion attraction pressure R*T/(V-b) a/V^2",
+        },
+        {
+            "doc_id": "rag_b_excl",
+            "mech_id": "b_excluded_vol",
+            "title": "Hard-Sphere Excluded Volume Gas",
+            "text": "excluded volume hard sphere ideal gas equation state pressure R*T/(V-b)",
+        },
+        {
+            "doc_id": "rag_b_virial",
+            "mech_id": "b_virial_cubic",
+            "title": "Third-Order Virial Equation of State",
+            "text": "virial expansion cubic density equation state ideal gas pressure R*T/V c*T/V^3",
+        },
+        {
+            "doc_id": "rag_b_wrong_lin",
+            "mech_id": "b_wrong_linear_v",
+            "title": "Linear-Volume Thermal Pressure Law",
+            "text": "linear volume thermal pressure law k1*V k2*T",
+        },
+    ),
+    "world_c_growth": (
+        {
+            "doc_id": "rag_c_logistic",
+            "mech_id": "c_base_logistic",
+            "title": "Verhulst Logistic Growth Law",
+            "text": "verhulst logistic population growth carrying capacity saturation dx/dt r*x*(1-x/K)",
+        },
+        {
+            "doc_id": "rag_c_allee",
+            "mech_id": "c_allee_logistic",
+            "title": "Allee Threshold Logistic Growth",
+            "text": "allee effect critical threshold verhulst logistic growth dx/dt r*x*(1-x/K)*(x/A-1)",
+        },
+        {
+            "doc_id": "rag_c_power",
+            "mech_id": "c_power_saturation",
+            "title": "Theta-Logistic Power Saturation",
+            "text": "theta logistic nonlinear power saturation growth carrying capacity dx/dt r*x*(1-(x/K)^theta)",
+        },
+        {
+            "doc_id": "rag_c_harvest",
+            "mech_id": "c_harvest_logistic",
+            "title": "Harvested Logistic Growth",
+            "text": "harvesting holling extraction shock logistic growth dx/dt r*x - s*x^2",
+        },
+        {
+            "doc_id": "rag_c_wrong_exp",
+            "mech_id": "c_wrong_exponential",
+            "title": "Malthusian Exponential Growth Law",
+            "text": "malthusian exponential unbounded growth law dx/dt r*x",
+        },
+    ),
+}
+
+
+def build_rag_corpus(world: Microworld) -> list[dict[str, Any]]:
+    """Return frozen surface lexical corpus over textbook formulas (excludes Gate C targets)."""
+    entries = _RAG_CORPUS_ENTRIES[world.world_id]
+    corpus: list[dict[str, Any]] = []
+    for entry in entries:
+        toks = _tokenize(f"{entry['title']} {entry['text']}")
+        corpus.append(
+            {
+                "doc_id": entry["doc_id"],
+                "mech_id": entry["mech_id"],
+                "title": entry["title"],
+                "text": entry["text"],
+                "tokens": toks,
+            }
+        )
+    return corpus
+
+
+def retrieve_from_rag_corpus(
+    query_text: str,
+    corpus: list[dict[str, Any]],
+    base_specs: list[MechanismSpec],
+) -> list[str]:
+    """Retrieve ranked textbook mechanism IDs by lexical overlap against frozen RAG corpus.
+
+    Returns [] immediately when query_text is empty (e.g., under Gate A formula stripping).
+    """
+    if not query_text or not query_text.strip() or not corpus or not base_specs:
+        return []
+    q_tokens = set(_tokenize(query_text))
+    if not q_tokens:
+        return []
+
+    allowed_ids = {s.mech_id for s in base_specs}
+    # Compute inverse document frequency over frozen corpus
+    n_docs = len(corpus)
+    df: dict[str, int] = {}
+    for doc in corpus:
+        for tok in set(doc.get("tokens", ())):
+            df[tok] = df.get(tok, 0) + 1
+
+    scored: list[tuple[float, str]] = []
+    for doc in corpus:
+        mid = str(doc["mech_id"])
+        if mid not in allowed_ids:
+            continue
+        d_tokens = set(doc.get("tokens", ()))
+        overlap = q_tokens & d_tokens
+        if not overlap:
+            continue
+        idf_sum = sum(float(np.log((n_docs + 1.0) / (df.get(t, 0) + 1.0)) + 1.0) for t in overlap)
+        title_tokens = set(_tokenize(str(doc.get("title", ""))))
+        title_overlap = len(q_tokens & title_tokens) / max(len(q_tokens | title_tokens), 1)
+        score = idf_sum / max(np.sqrt(len(d_tokens)), 1.0) + 1.5 * title_overlap
+        scored.append((float(score), mid))
+
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    seen: set[str] = set()
+    ranked: list[str] = []
+    for _, mid in scored:
+        if mid not in seen:
+            seen.add(mid)
+            ranked.append(mid)
+    return ranked
 
 
 # =============================================================================
@@ -178,7 +401,6 @@ def build_expert_grammar(world: Microworld, gate_mode: GateMode) -> ExpertGramma
             "positive_restoring": 0.12,
             "constant_drag": 0.18,
         }
-        # Only textbook 2-primitive pairs; ZERO pairs among Gate C unseen triples.
         pair_cooccurrence = {
             ("linear_restoring", "linear_damping"): 0.95,
             ("linear_restoring", "cubic_restoring"): 0.85,
@@ -216,8 +438,6 @@ def build_expert_grammar(world: Microworld, gate_mode: GateMode) -> ExpertGramma
             "linear_v_pressure": 0.12,
             "inverse_t_pressure": 0.15,
         }
-        # Only textbook pairs; NEVER (excluded_volume, virial_cubic), (vdw_attraction, virial_cubic),
-        # or (counterfactual_repulsion, virial_cubic).
         pair_cooccurrence = {
             ("ideal_pv", "vdw_attraction"): 0.80,
             ("excluded_volume", "vdw_attraction"): 0.92,
@@ -250,7 +470,6 @@ def build_expert_grammar(world: Microworld, gate_mode: GateMode) -> ExpertGramma
             "exponential_only": 0.15,
             "constant_rate": 0.12,
         }
-        # Only textbook pairs; ZERO pairs among {allee_threshold, power_saturation, seasonal_capacity, harvest_shock}.
         pair_cooccurrence = {
             ("linear_growth", "logistic_saturation"): 0.95,
             ("linear_growth", "allee_threshold"): 0.85,
@@ -298,12 +517,9 @@ def score_candidate_with_grammar(spec: MechanismSpec, grammar: ExpertGrammar) ->
     if not prims:
         return 1e-4
 
-    # 1. Compositional primitive quality (geometric mean -> rewards all-valid composites,
-    #    including Gate C unseen 3-primitive compositions!)
     weights = [max(float(grammar.primitive_weights.get(p, 0.25)), 1e-4) for p in prims]
     base_score = float(np.exp(np.mean(np.log(weights))))
 
-    # 2. Pairwise co-occurrence bonus (modest, never swamps compositional base_score)
     pair_bonus = 0.0
     if len(prims) >= 2:
         pairs = list(combinations(prims, 2))
@@ -317,7 +533,6 @@ def score_candidate_with_grammar(spec: MechanismSpec, grammar: ExpertGrammar) ->
         ]
         pair_bonus = 0.20 * float(np.mean(pair_vals))
 
-    # 3. Abstract role-template compatibility & forbidden-role penalty
     role_set = set(spec.abstract_roles)
     role_bonus = 0.0
     penalty_mult = 1.0
@@ -342,7 +557,7 @@ def score_candidate_with_grammar(spec: MechanismSpec, grammar: ExpertGrammar) ->
 
 
 # =============================================================================
-# Layer 2: Scientific History Dialectical Revision Trajectories
+# Layer 2: Scientific History Dialectical Revision Trajectories & Anomaly Classifier
 # =============================================================================
 
 
@@ -351,13 +566,10 @@ def build_history_trajectories(
 ) -> list[HistoryTransition]:
     """Build Layer 2 textbook scientific-history revision trajectories.
 
-    NOTE (Anti-Memorization Gate B):
-    Under GATE_B_COUNTERFACTUAL_HISTORY, historical trajectories remain strictly
-    textbook history (NOT leaked counterfactual ground truth), testing whether
-    adaptive arms override textbook history when empirical evidence contradicts it.
+    Textbook history remains fixed under GATE_B_COUNTERFACTUAL_HISTORY.
     Includes explicit is_survivorship_biased=True entries.
     """
-    _ = gate_mode  # Deliberately NOT conditioned on Gate B counterfactual truth!
+    _ = gate_mode
 
     if world.world_id == "world_a_dynamics":
         return [
@@ -554,6 +766,127 @@ def build_history_trajectories(
     raise KeyError(f"Unsupported world_id '{world.world_id}'")
 
 
+def _r2_linear_projection(y: np.ndarray, cols: list[np.ndarray]) -> float:
+    """Pure least-squares R^2 of y on design columns (observable diagnostic, NOT fit_mechanism)."""
+    if y.size < 4:
+        return 0.0
+    yc = y - float(np.mean(y))
+    ss_tot = float(np.sum(yc * yc))
+    if ss_tot <= 1e-12:
+        return 0.0
+    D = np.column_stack([np.ones_like(y), *cols])
+    coef, *_ = np.linalg.lstsq(D, y, rcond=None)
+    pred = D @ coef
+    ss_res = float(np.sum((y - pred) ** 2))
+    return float(max(0.0, 1.0 - ss_res / ss_tot))
+
+
+def classify_observable_anomaly(
+    world: Microworld,
+    scope_residuals: dict[str, np.ndarray],
+    scope_X: dict[str, np.ndarray],
+    noise_floor: float,
+) -> tuple[str, str]:
+    """Classify observable (anomaly_signature, scope_pattern) purely from empirical residuals.
+
+    Every declared HistoryTransition anomaly signature and scope pattern is reachable:
+      - anomaly_signature in {
+          "no_anomaly", "high_scope_residual", "low_scope_residual",
+          "periodic_residual", "sign_flip", "nonlinear_growth", "saturation_mismatch"
+        }
+      - scope_pattern in {
+          "none", "global", "low_regime_only", "high_regime_only", "boundary_only"
+        }
+    """
+    thresh = max(2.2 * max(float(noise_floor), 0.0), 0.18)
+    failing_scopes: list[str] = []
+    for scope in world.scopes:
+        sid = scope.scope_id
+        if sid not in scope_residuals:
+            continue
+        r = np.asarray(scope_residuals[sid], dtype=float).reshape(-1)
+        if r.size == 0:
+            continue
+        rms = float(np.sqrt(np.mean(r * r)))
+        if rms > thresh:
+            failing_scopes.append(sid)
+
+    if not failing_scopes:
+        return ("no_anomaly", "none")
+
+    # Classify scope pattern strictly via observable scope bounds (never omega_0 shortcut!)
+    roles = {sid: world.scope_regime_role(sid) for sid in failing_scopes}
+    role_set = set(roles.values())
+
+    if len(failing_scopes) >= len(world.scopes):
+        scope_pattern = "global"
+    elif role_set == {"low_regime"}:
+        scope_pattern = "low_regime_only"
+    elif role_set == {"high_regime"}:
+        scope_pattern = "high_regime_only"
+    else:
+        scope_pattern = "boundary_only"
+
+    # Gather observable (r, X) on failing tiles
+    r_parts: list[np.ndarray] = []
+    x_parts: list[np.ndarray] = []
+    for sid in failing_scopes:
+        r = np.asarray(scope_residuals[sid], dtype=float).reshape(-1)
+        if sid in scope_X:
+            X_s = np.asarray(scope_X[sid], dtype=float)
+            if X_s.ndim == 1 and X_s.size == len(world.feature_names):
+                X_s = X_s.reshape(1, len(world.feature_names))
+            if X_s.shape[0] == r.size:
+                r_parts.append(r)
+                x_parts.append(X_s)
+
+    if not r_parts:
+        if scope_pattern == "low_regime_only":
+            return ("low_scope_residual", scope_pattern)
+        return ("high_scope_residual", scope_pattern)
+
+    r_fail = np.concatenate(r_parts)
+    X_fail = np.vstack(x_parts)
+
+    # 1. Periodic time-correlated residual (World A & C have feature 't')
+    if "t" in world.feature_names and r_fail.size >= 5:
+        t_idx = world.feature_names.index("t")
+        t = X_fail[:, t_idx]
+        r2_per = _r2_linear_projection(
+            r_fail, [np.cos(t), np.sin(t), np.cos(2.0 * t), np.sin(2.0 * t)]
+        )
+        if r2_per >= 0.45:
+            return ("periodic_residual", scope_pattern)
+
+    # 2. Low-regime localized residual (e.g., World C Allee threshold on low-density tile)
+    if scope_pattern == "low_regime_only":
+        return ("low_scope_residual", scope_pattern)
+
+    # Primary coordinate u = X_fail[:, 0]
+    u = X_fail[:, 0]
+    if r_fail.size >= 4 and float(np.std(u)) > 1e-6:
+        r2_lin = _r2_linear_projection(r_fail, [u])
+        r2_poly = _r2_linear_projection(r_fail, [u, u * u, u * u * u])
+        poly_gain = max(0.0, r2_poly - r2_lin)
+
+        # 3. Global linear sign-flip residual (e.g., wrong-sign restoring or linear-V prior)
+        if scope_pattern == "global" and r2_lin >= 0.45 and poly_gain < 0.20:
+            return ("sign_flip", scope_pattern)
+
+        # 4. Saturation mismatch vs nonlinear growth
+        corr_ru = float(np.corrcoef(u, r_fail)[0, 1]) if float(np.std(r_fail)) > 1e-8 else 0.0
+        mean_r = float(np.mean(r_fail))
+
+        if r2_poly >= 0.45:
+            if corr_ru <= -0.35 and mean_r <= -0.15:
+                return ("saturation_mismatch", scope_pattern)
+            if poly_gain >= 0.08 or abs(corr_ru) >= 0.45:
+                return ("nonlinear_growth", scope_pattern)
+
+    # 5. Default high/boundary scope residual
+    return ("high_scope_residual", scope_pattern)
+
+
 def propose_trajectory_revisions(
     current_hyp: FittedHypothesis,
     anomaly_signature: str,
@@ -562,14 +895,13 @@ def propose_trajectory_revisions(
     candidates: list[MechanismSpec],
 ) -> list[tuple[MechanismSpec, RevisionOperator, float]]:
     """Rank candidate mechanisms by dialectical revision alignment with history trajectories."""
-    if not candidates:
+    if not candidates or anomaly_signature == "no_anomaly" or scope_pattern == "none":
         return []
 
     cur_prims = set(current_hyp.primitives)
     best_by_mech: dict[str, tuple[MechanismSpec, RevisionOperator, float]] = {}
 
     for traj in trajectories:
-        # 1. Context match score between current anomaly/state and historical transition
         from_set = set(traj.from_primitives)
         from_union = max(len(cur_prims | from_set), 1)
         from_sim = len(cur_prims & from_set) / from_union
@@ -597,7 +929,11 @@ def propose_trajectory_revisions(
             )
             removed_clean = 1.0 if not (cand_prims & removed_set) else 0.35
 
-            cand_score = traj_weight * (0.10 + 0.55 * target_jaccard + 0.35 * added_cov) * removed_clean
+            cand_score = (
+                traj_weight
+                * (0.10 + 0.55 * target_jaccard + 0.35 * added_cov)
+                * removed_clean
+            )
             cand_score = float(max(cand_score, 1e-4))
 
             prev = best_by_mech.get(spec.mech_id)
@@ -605,7 +941,6 @@ def propose_trajectory_revisions(
                 best_by_mech[spec.mech_id] = (spec, traj.operator, cand_score)
 
     if not best_by_mech:
-        # Fallback if trajectories list is empty
         return [
             (spec, RevisionOperator.STRUCTURAL_COMPOSITION, 1e-3)
             for spec in candidates

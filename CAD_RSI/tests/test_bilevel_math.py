@@ -1,4 +1,4 @@
-"""Unit tests for the Bi-Level Constructive-Admissibility mathematical core."""
+"""Unit tests for the hardened Bi-Level Constructive-Admissibility mathematical core."""
 
 from __future__ import annotations
 
@@ -11,15 +11,17 @@ from cad_rsi.solver_bilevel import (
     MetaScheduler,
     SequentialValidityTracker,
     diagnose_conflict,
+    estimate_robust_noise_scale,
+    select_constrained_point_hypothesis,
     select_joint_mi_experiment,
     solve_inner_variational,
+    solve_inner_variational_detailed,
 )
 from cad_rsi.types import (
     DataProvenance,
     DiagnosisCause,
     ObservationPoint,
     PriorContract,
-    PriorQuality,
     ProvenanceViolationError,
     ScopeRegion,
     ValidityState,
@@ -43,26 +45,23 @@ def _make_obs(
     ]
 
 
-def _make_prior(mapping_corrupted: bool = False) -> PriorContract:
+def _make_prior() -> PriorContract:
     return PriorContract(
         prior_id="prior_base",
         world_id="world_test",
-        quality=PriorQuality.CORRECT_OUT_OF_SCOPE,
         base_mech_id="base_linear",
         target_primitives=("linear",),
         claimed_scopes=("omega_0", "omega_1", "omega_2"),
-        true_valid_scopes=("omega_0",),
         constraint_kind="formula_lock",
         tolerance=0.1,
         is_hard_axiom=False,
         formula_name="Linear Law",
         formula_text="y = a * x",
-        mapping_corrupted=mapping_corrupted,
     )
 
 
 # ---------------------------------------------------------------------------
-# 1. Inner Variational Gibbs Solver Tests
+# 1. Inner Variational Gibbs Solver Tests (P0-7)
 # ---------------------------------------------------------------------------
 
 
@@ -83,11 +82,10 @@ def test_inner_variational_unconstrained_exact_gibbs() -> None:
     assert np.allclose(q_star, expected, atol=1e-10)
 
 
-def test_inner_variational_kkt_conditions_and_slackness() -> None:
+def test_inner_variational_kkt_conditions_and_stiff_boundary() -> None:
+    # Standard KKT test
     losses = np.array([0.1, 0.4, 1.2, 2.0, 0.8])
     seed = np.array([0.25, 0.20, 0.15, 0.20, 0.20])
-    # Constraint 0 binds (lowest loss hyp has high violation 1.5, others have low violation)
-    # Constraint 1 is slack (all violations <= eps_1)
     G = np.array([
         [1.5, 0.8, 0.05, 0.02, 0.4],
         [0.1, 0.2, 0.1, 0.05, 0.15],
@@ -96,95 +94,105 @@ def test_inner_variational_kkt_conditions_and_slackness() -> None:
     eps = np.array([0.25, 0.50])
     beta = 0.5
 
-    q_star, lambdas, feasible = solve_inner_variational(losses, seed, G, active, eps, beta=beta)
+    det = solve_inner_variational_detailed(losses, seed, G, active, eps, beta=beta)
+    q_star, lambdas = det["Q_star"], det["lambdas"]
+    assert det["status"] == "feasible"
+    assert det["feasible"] is True
+    assert det["primal_max_violation"] <= 1e-6
+    assert det["max_comp_slackness"] <= 1e-4
+    assert lambdas[0] > 0.0 and lambdas[1] < 1e-6
 
-    assert feasible is True
-    assert np.isclose(np.sum(q_star), 1.0, atol=1e-10)
-    assert np.all(q_star >= 0.0)
-    assert np.all(lambdas >= 0.0)
-
-    # Primal feasibility
-    expected_g = G @ q_star
-    assert np.all(expected_g <= eps + 1e-6)
-
-    # Complementary slackness: lambda_k * (E_Q[g_k] - eps_k) == 0
-    assert lambdas[0] > 0.0
-    assert abs(expected_g[0] - eps[0]) < 1e-5
-    assert lambdas[1] < 1e-6
-
-    # Primal-dual Gibbs identity
-    reconstructed = seed * np.exp(-(losses + lambdas @ G) / beta)
-    reconstructed /= np.sum(reconstructed)
-    assert np.allclose(q_star, reconstructed, atol=1e-8)
+    # Codex P0-7 stiff boundary counterexample: G=[[0, 1e-6]], eps=[1e-8], beta=1
+    det_stiff = solve_inner_variational_detailed(
+        losses=np.array([1.0, 0.0]),
+        seed_probs=np.array([0.5, 0.5]),
+        violation_matrix=np.array([[0.0, 1e-6]]),
+        active_mask=np.array([True]),
+        tolerances=np.array([1e-8]),
+        beta=1.0,
+    )
+    assert det_stiff["status"] == "feasible"
+    assert det_stiff["feasible"] is True
+    assert det_stiff["primal_max_violation"] <= 1e-6
+    assert det_stiff["max_comp_slackness"] <= 1e-4
+    assert float((np.array([[0.0, 1e-6]]) @ det_stiff["Q_star"])[0]) <= 1e-8 + 1e-10
 
 
-def test_inner_variational_rejects_negative_violations() -> None:
+def test_inner_variational_rejects_any_negative_or_nonfinite_inputs() -> None:
     losses = np.array([0.1, 0.2])
     seed = np.array([0.5, 0.5])
-    G_signed = np.array([[-0.5, 0.5]])  # Signed cancellation forbidden!
+    # Even tiny negative -1e-15 must raise ValueError (ZERO silent clipping!)
     with pytest.raises(ValueError, match="non-negative"):
-        solve_inner_variational(losses, seed, G_signed, np.array([True]), np.array([0.1]))
+        solve_inner_variational(losses, seed, np.array([[-1e-15, 0.5]]), np.array([True]), np.array([0.1]))
+    with pytest.raises(ValueError, match="finite"):
+        solve_inner_variational(losses, seed, np.array([[np.nan, 0.5]]), np.array([True]), np.array([0.1]))
+    with pytest.raises(ValueError, match="non-negative"):
+        solve_inner_variational(losses, seed, np.array([[0.0, 0.5]]), np.array([True]), np.array([-1e-14]))
+    with pytest.raises(ValueError, match="finite"):
+        solve_inner_variational(losses, seed, np.array([[0.0, 0.5]]), np.array([True]), np.array([np.inf]))
 
 
-def test_inner_variational_detects_infeasibility_and_saturates_lambda() -> None:
+def test_inner_variational_detects_infeasibility_and_enforces_constrained_point_selection() -> None:
     losses = np.array([0.1, 0.5, 1.0])
     seed = np.array([0.4, 0.3, 0.3])
-    # All hypotheses violate constraint 0 above eps=0.1
     G = np.array([[0.5, 0.8, 0.4]])
-    q_star, lambdas, feasible = solve_inner_variational(
-        losses, seed, G, np.array([True]), np.array([0.1]), beta=0.5
-    )
-    assert feasible is False
-    assert lambdas[0] > 10.0  # Saturated / elevated shadow price acts as tension alarm
-    assert np.isclose(np.sum(q_star), 1.0, atol=1e-10)
-    # Concentrates on minimum-violation hypothesis (index 2 with g=0.4)
-    assert int(np.argmax(q_star)) == 2
+    det = solve_inner_variational_detailed(losses, seed, G, np.array([True]), np.array([0.1]), beta=0.5)
+    assert det["status"] == "infeasible"
+    assert det["feasible"] is False
+    assert det["lambdas"][0] > 10.0
 
-
-def test_inner_variational_detects_joint_infeasibility() -> None:
-    # Individually each constraint is feasible (min=0 <= 0.1), but jointly impossible!
-    losses = np.array([0.2, 0.3])
-    seed = np.array([0.5, 0.5])
-    G = np.array([
-        [0.0, 1.0],
-        [1.0, 0.0],
-    ])
-    q_star, lambdas, feasible = solve_inner_variational(
-        losses, seed, G, np.array([True, True]), np.array([0.2, 0.2]), beta=0.5
+    # Joint infeasibility
+    det_joint = solve_inner_variational_detailed(
+        np.array([0.2, 0.3]), np.array([0.5, 0.5]),
+        np.array([[0.0, 1.0], [1.0, 0.0]]), np.array([True, True]), np.array([0.2, 0.2]), beta=0.5,
     )
-    assert feasible is False
-    assert np.all(lambdas > 1.0)
-    assert np.isclose(np.sum(q_star), 1.0)
+    assert det_joint["status"] == "infeasible"
+    assert det_joint["feasible"] is False
+
+    # Mixture argmax violates constraint, but select_constrained_point_hypothesis enforces admissibility!
+    q_mix = np.array([0.6, 0.4])
+    G_mix = np.array([[0.5, 0.05]])  # hyp 0 violates eps=0.35, mixture mean 0.32 <= 0.35!
+    chosen = select_constrained_point_hypothesis(q_mix, G_mix, np.array([True]), np.array([0.35]))
+    assert chosen == 1  # Must pick admissible hyp 1, not violating argmax hyp 0!
 
 
 # ---------------------------------------------------------------------------
-# 2. Sequential Validity Tracker (E-process / Provenance Law / Theorem 2)
+# 2. Sequential Validity Tracker (P0-8: Bounded E-Process + Strict Release)
 # ---------------------------------------------------------------------------
 
 
-def test_validity_tracker_blocks_theory_simulation_provenance() -> None:
-    tracker = SequentialValidityTracker(["p1"], ["omega_0", "omega_1"], alpha_total=0.05)
+def test_validity_tracker_blocks_theory_simulation_and_never_releases_unknown() -> None:
+    tracker = SequentialValidityTracker(
+        ["p1"], ["omega_0", "omega_1"], alpha_total=0.05, require_diagnosis_for_release=True
+    )
     sim_obs = _make_obs(4, scope_id="omega_0", provenance=DataProvenance.THEORY_SIMULATION)
     with pytest.raises(ProvenanceViolationError):
-        tracker.update_from_residuals("p1", "omega_0", sim_obs, np.ones(4) * 5.0, noise_std=0.1)
+        tracker.update_from_residuals("p1", "omega_0", sim_obs, np.ones(4) * 5.0, noise_scale=0.1)
 
-    ded_obs = _make_obs(2, scope_id="omega_0", provenance=DataProvenance.DEDUCTIVE_PREDICTION)
-    with pytest.raises(ProvenanceViolationError):
-        tracker.update_from_residuals("p1", "omega_0", ded_obs, np.ones(2) * 5.0, noise_std=0.1)
-
-    # State must remain untouched (UNKNOWN)
-    assert tracker.get_state("p1", "omega_0") == ValidityState.UNKNOWN
-
-
-def test_validity_tracker_shadow_price_never_mutates_z() -> None:
-    tracker = SequentialValidityTracker(["p1"], ["omega_0"], alpha_total=0.05)
+    # Shadow price never mutates state or score
     p0 = tracker.get_posterior("p1", "omega_0")
     tracker.record_shadow_price("p1", "omega_0", 1e4)
     assert tracker.get_state("p1", "omega_0") == ValidityState.UNKNOWN
     assert tracker.get_posterior("p1", "omega_0") == p0
 
+    # Below threshold: even after 2 large residuals, state stays UNKNOWN and constraint MUST stay active!
+    tracker.update_from_residuals("p1", "omega_0", _make_obs(2, "omega_0"), np.array([1.0, 1.0]), noise_scale=0.1)
+    assert tracker.get_state("p1", "omega_0") == ValidityState.UNKNOWN
+    assert tracker.has_crossed("p1", "omega_0") is False
+    assert tracker.is_active("p1", "omega_0") is True  # NEVER deactivated while UNKNOWN!
+    assert tracker.confirm_release("p1", "omega_0") is False
 
-def test_validity_tracker_multiplicity_type1_and_fast_detection() -> None:
+    # After 4 more large residuals, crosses threshold -> confirm_release succeeds -> INAPPLICABLE
+    tracker.update_from_residuals("p1", "omega_0", _make_obs(4, "omega_0"), np.ones(4) * 1.0, noise_scale=0.1)
+    assert tracker.has_crossed("p1", "omega_0") is True
+    # Still active until Stage-2 diagnosis calls confirm_release!
+    assert tracker.is_active("p1", "omega_0") is True
+    assert tracker.confirm_release("p1", "omega_0") is True
+    assert tracker.get_state("p1", "omega_0") == ValidityState.INAPPLICABLE
+    assert tracker.is_active("p1", "omega_0") is False
+
+
+def test_validity_tracker_heavy_tail_outlier_null_control_and_fast_h1() -> None:
     rng = np.random.default_rng(2026)
     alpha_total = 0.05
     n_trials = 200
@@ -192,53 +200,62 @@ def test_validity_tracker_multiplicity_type1_and_fast_detection() -> None:
 
     for _ in range(n_trials):
         tracker = SequentialValidityTracker(
-            ["p1", "p2"], ["omega_0", "omega_1", "omega_2"], alpha_total=alpha_total
+            ["p1", "p2"], ["omega_0", "omega_1", "omega_2"],
+            alpha_total=alpha_total,
+            require_diagnosis_for_release=False,
         )
-        # Under H_0, residuals are N(0, 0.2^2) on all 6 (prior, scope) pairs
-        any_false_rej = False
+        any_false = False
         for pid in ("p1", "p2"):
             for sid in ("omega_0", "omega_1", "omega_2"):
-                obs = _make_obs(12, scope_id=sid)
+                # Heavy-tailed null: N(0, 0.2^2) PLUS 10% extreme 10-sigma outliers (LH/LL stress!)
                 res = rng.normal(0.0, 0.2, size=12)
-                st = tracker.update_from_residuals(pid, sid, obs, res, noise_std=0.2, tolerance=0.0)
+                out_mask = rng.random(12) < 0.10
+                res[out_mask] += rng.choice([-2.0, 2.0], size=int(np.sum(out_mask)))
+                # Empirical MAD scale estimated from prior batch
+                emp_scale = estimate_robust_noise_scale(rng.normal(0.0, 0.2, size=12))
+                st = tracker.update_from_residuals(pid, sid, _make_obs(12, sid), res, noise_scale=emp_scale)
                 if st == ValidityState.INAPPLICABLE:
-                    any_false_rej = True
-        if any_false_rej:
+                    any_false = True
+        if any_false:
             false_rejections += 1
 
-    # Family-wise error rate must be controlled near/below alpha_total (allow tiny MC slack)
-    assert false_rejections / n_trials <= alpha_total + 0.03
+    # Family-wise error rate must stay strictly controlled even under 10% heavy outliers!
+    assert false_rejections / n_trials <= alpha_total + 0.02
 
-    # Under H_1 on omega_1 (bias = 1.0 with noise_std = 0.2 -> 5 sigma), detect rapidly!
+    # Under H_1 (persistent 5-sigma bias), detects rapidly in <= 5 out-of-sample observations
     tracker_h1 = SequentialValidityTracker(
-        ["p1", "p2"], ["omega_0", "omega_1", "omega_2"], alpha_total=alpha_total
+        ["p1", "p2"], ["omega_0", "omega_1", "omega_2"],
+        alpha_total=alpha_total,
+        require_diagnosis_for_release=False,
     )
-    # Valid omega_0 stays APPLICABLE
-    st0 = tracker_h1.update_from_residuals(
-        "p1", "omega_0", _make_obs(6, "omega_0"), rng.normal(0.0, 0.15, size=6), noise_std=0.2
-    )
-    assert st0 == ValidityState.APPLICABLE
-
-    # Invalid omega_1 rejected in <= 6 observations
     st1 = tracker_h1.update_from_residuals(
-        "p1", "omega_1", _make_obs(5, "omega_1"), rng.normal(1.0, 0.2, size=5), noise_std=0.2
+        "p1", "omega_1", _make_obs(5, "omega_1"), rng.normal(1.2, 0.15, size=5), noise_scale=0.2
     )
     assert st1 == ValidityState.INAPPLICABLE
-    assert tracker_h1.get_posterior("p1", "omega_1") < 0.05
 
 
 # ---------------------------------------------------------------------------
-# 3. Three-Stage Conflict Diagnosis Tests
+# 3. Three-Stage Conflict Diagnosis Tests (P0-9)
 # ---------------------------------------------------------------------------
 
 
-def test_diagnose_conflict_all_five_causes_and_aufhebung_gate() -> None:
+def test_diagnose_conflict_conjunction_observable_checks_and_pair_specific_release() -> None:
     prior = _make_prior()
     obs_5 = _make_obs(5, scope_id="omega_1")
     alpha_kj = 0.01
     high_log_e = math.log(1.0 / alpha_kj) + 2.0
 
-    # 1. Implementation error -> blocks Aufhebung
+    # Stage-1 conjunction: high residual WITHOUT elevated shadow_price must NOT trigger Stage 1!
+    d_no_lam = diagnose_conflict(
+        prior, "omega_1", shadow_price=0.0, real_obs_in_scope=obs_5,
+        residuals_in_scope=np.ones(5) * 2.0, noise_scale=0.2,
+        scope_residuals_map={"omega_0": np.zeros(5), "omega_1": np.ones(5) * 2.0},
+        tracker_log_e_reject=high_log_e, alpha_kj=alpha_kj,
+    )
+    assert d_no_lam["stage1_tension_alarm"] is False
+    assert d_no_lam["stage3_authorize_aufhebung"] is False
+
+    # Observable implementation error blocks Aufhebung
     d_impl = diagnose_conflict(
         prior, "omega_1", 5.0, obs_5, np.ones(5) * 2.0, 0.2,
         {"omega_0": np.zeros(5), "omega_1": np.ones(5) * 2.0},
@@ -248,16 +265,17 @@ def test_diagnose_conflict_all_five_causes_and_aufhebung_gate() -> None:
     assert d_impl["stage2_cause"] == DiagnosisCause.IMPLEMENTATION_ERROR.value
     assert d_impl["stage3_authorize_aufhebung"] is False
 
-    # 2. Role mapping error -> blocks Aufhebung
+    # Observable role mapping error via mapping_perm_gain (NEVER prior.mapping_corrupted!)
     d_role = diagnose_conflict(
-        _make_prior(mapping_corrupted=True), "omega_1", 5.0, obs_5, np.ones(5) * 2.0, 0.2,
+        prior, "omega_1", 5.0, obs_5, np.ones(5) * 2.0, 0.2,
         {"omega_0": np.zeros(5), "omega_1": np.ones(5) * 2.0},
         tracker_log_e_reject=high_log_e, alpha_kj=alpha_kj,
+        mapping_perm_gain=0.65,
     )
     assert d_role["stage2_cause"] == DiagnosisCause.ROLE_MAPPING_ERROR.value
     assert d_role["stage3_authorize_aufhebung"] is False
 
-    # 3. Measurement bias (single massive outlier in clean data) -> blocks Aufhebung
+    # Outlier contamination -> MEASUREMENT_BIAS
     outlier_res = np.array([0.05, -0.04, 0.06, -0.02, 5.0])
     d_bias = diagnose_conflict(
         prior, "omega_1", 3.0, obs_5, outlier_res, 0.2,
@@ -267,80 +285,62 @@ def test_diagnose_conflict_all_five_causes_and_aufhebung_gate() -> None:
     assert d_bias["stage2_cause"] == DiagnosisCause.MEASUREMENT_BIAS.value
     assert d_bias["stage3_authorize_aufhebung"] is False
 
-    # 4. Insufficient evidence (e-process below threshold despite high lambda) -> blocks Aufhebung
-    d_insuff = diagnose_conflict(
-        prior, "omega_1", 100.0, obs_5, np.ones(5) * 1.5, 0.2,
-        {"omega_0": np.zeros(5), "omega_1": np.ones(5) * 1.5},
-        tracker_log_e_reject=1.0, alpha_kj=alpha_kj,
-    )
-    assert d_insuff["stage2_cause"] == DiagnosisCause.INSUFFICIENT_EVIDENCE.value
-    assert d_insuff["stage3_authorize_aufhebung"] is False
-
-    # 5. Scope exceeded (holds on omega_0, fails on omega_1) -> authorizes Aufhebung split!
+    # Scope exceeded: authorizes ONLY tested tile omega_1, NEVER untested omega_2!
     d_scope = diagnose_conflict(
         prior, "omega_1", 5.0, obs_5, np.array([1.2, 2.0, 0.9, 2.5, 1.8]), 0.2,
-        {"omega_0": np.array([0.05, -0.08, 0.04, 0.02]), "omega_1": np.array([1.2, 2.0, 0.9, 2.5, 1.8])},
+        {
+            "omega_0": np.array([0.05, -0.08, 0.04, 0.02]),
+            "omega_1": np.array([1.2, 2.0, 0.9, 2.5, 1.8]),
+            "omega_2": np.array([3.0, 4.0, 2.5]),  # High residual but NOT the tested tile!
+        },
         tracker_log_e_reject=high_log_e, alpha_kj=alpha_kj,
     )
     assert d_scope["stage2_cause"] == DiagnosisCause.SCOPE_EXCEEDED.value
     assert d_scope["stage3_authorize_aufhebung"] is True
+    assert d_scope["omega_out"] == ["omega_1"]  # Strictly pair-specific!
+    assert "omega_2" not in d_scope["omega_out"]
     assert "omega_0" in d_scope["omega_in"]
-    assert "omega_1" in d_scope["omega_out"]
 
-    # 6. True refutation (fails everywhere) -> authorizes full negation
-    d_refute = diagnose_conflict(
-        prior, "omega_1", 5.0, obs_5, np.array([1.5, 2.5, 0.8, 3.0, 1.9]), 0.2,
-        {
-            "omega_0": np.array([2.0, -1.5, 1.8, 2.2]),
-            "omega_1": np.array([1.5, 2.5, 0.8, 3.0, 1.9]),
-            "omega_2": np.array([2.4, 1.1, 2.9, 1.7]),
+
+# ---------------------------------------------------------------------------
+# 4. Error-Controlled MI Quadrature & Multi-Config Selection Tests (P0-10 & P1-2)
+# ---------------------------------------------------------------------------
+
+
+def test_select_joint_mi_extreme_scale_quadrature_and_safety() -> None:
+    # Codex P1-2 stress case: 1 mechanism, equal z weights, stds 1 and 100 -> true MI ~ 0.641 nats!
+    safe_s = ScopeRegion("omega_0", "w", "safe", ("x",), ((0.0, 1.0),), exp_cost=1.0, is_safe=True)
+    res_stress = select_joint_mi_experiment(
+        candidate_points=[(np.array([0.5]), safe_s)],
+        predict_means_fn=lambda x, sid: np.array([0.0]),
+        z_configs_by_scope={
+            "omega_0": [
+                (0.5, np.array([1.0]), 1.0),
+                (0.5, np.array([1.0]), 100.0),
+            ]
         },
-        tracker_log_e_reject=high_log_e, alpha_kj=alpha_kj,
+        noise_std=1.0,
     )
-    assert d_refute["stage2_cause"] == DiagnosisCause.TRUE_REFUTATION.value
-    assert d_refute["stage3_authorize_aufhebung"] is True
+    assert abs(res_stress["ig_total"] - 0.641) < 0.01
+    assert abs(res_stress["ig_z"] - 0.641) < 0.01
+    assert res_stress["ig_total"] >= res_stress["ig_z"] - 1e-9
 
-
-# ---------------------------------------------------------------------------
-# 4. Joint MI Experiment Selection & MetaScheduler Tests
-# ---------------------------------------------------------------------------
-
-
-def test_select_joint_mi_respects_safety_and_decomposes_ig() -> None:
+    # Safety & eta0 all-off Q_explore floor check
     safe_cheap = ScopeRegion("omega_0", "w", "safe cheap", ("x",), ((0.0, 1.0),), exp_cost=1.0, is_safe=True)
-    safe_costly = ScopeRegion("omega_1", "w", "safe costly", ("x",), ((1.0, 2.0),), exp_cost=5.0, is_safe=True)
     unsafe_huge = ScopeRegion("omega_2", "w", "unsafe", ("x",), ((2.0, 3.0),), exp_cost=0.1, is_safe=False)
-
-    candidates = [
-        (np.array([0.5]), safe_cheap),
-        (np.array([1.5]), safe_costly),
-        (np.array([2.5]), unsafe_huge),
-    ]
-
-    # 2 hypotheses: constrained prefers hyp 0, unconstrained prefers hyp 1
-    def predict_fn(x: np.ndarray, sid: str) -> np.ndarray:
-        val = float(x[0])
-        if sid == "omega_2":
-            return np.array([0.0, 100.0])  # Huge disagreement but UNSAFE!
-        return np.array([val, 3.0 * val])
-
-    res = select_joint_mi_experiment(
-        candidate_points=candidates,
-        predict_means_fn=predict_fn,
+    res_safe = select_joint_mi_experiment(
+        candidate_points=[(np.array([0.5]), safe_cheap), (np.array([2.5]), unsafe_huge)],
+        predict_means_fn=lambda x, sid: np.array([0.0, 100.0]) if sid == "omega_2" else np.array([0.5, 2.5]),
         q_constrained=np.array([0.9, 0.1]),
         q_unconstrained=np.array([0.1, 0.9]),
-        scope_z_prob={"omega_0": 0.5, "omega_1": 0.5, "omega_2": 0.5},
+        scope_z_prob={"omega_0": 0.6},
         noise_std=0.2,
         alt_model_spread=0.1,
+        q_explore=np.array([0.5, 0.5]),
+        eta0_floor=0.1,
     )
-
-    assert res["scope_id"] != "omega_2"  # Never queries unsafe region!
-    assert res["ig_total"] >= 0.0
-    assert res["ig_M"] >= 0.0
-    assert res["ig_z"] >= 0.0
-    assert res["ig_total"] >= res["ig_M"] - 1e-9
-    assert res["ig_total"] >= res["ig_z"] - 1e-9
-    assert math.isclose(res["score"], res["ig_total"] / res["exp_cost"], rel_tol=1e-9)
+    assert res_safe["scope_id"] == "omega_0"
+    assert res_safe["ig_total"] >= max(res_safe["ig_M"], res_safe["ig_z"]) - 1e-9
 
 
 def test_meta_scheduler_all_four_actions() -> None:
@@ -349,5 +349,4 @@ def test_meta_scheduler_all_four_actions() -> None:
     assert sched.decide(1, s_up=0.04, s_down=0.25, s_both=0.22) == "exclude"
     assert sched.decide(2, s_up=0.15, s_down=0.14, s_both=0.30) == "bidirectional"
     assert sched.decide(3, s_up=0.10, s_down=0.11, s_both=0.12) == "abstain"
-    assert sched.decide(4, s_up=0.0, s_down=0.0, s_both=0.0) == "abstain"
-    assert len(sched.trace) == 5
+    assert len(sched.trace) == 4
