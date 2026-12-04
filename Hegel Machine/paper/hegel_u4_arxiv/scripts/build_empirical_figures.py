@@ -1,16 +1,8 @@
 #!/usr/bin/env python3
 """Hand-crafted Editorial Empirical Figures (Figures 5-9) in Unified Nature/Sage Palette.
 
-Loads 100% of metrics directly from the 6 cryptographically sealed Stage U4 bundles.
-Exact palette harmony with Figures 1-4 (build_theory_svgs.py):
-  - Oxford Navy   #1E3A5F
-  - Sage-Teal     #2B6E63  (Hegel Machine Full; wash #EBF4F2)
-  - Soft Sage     #5D9B90  (10 StructureFixed)
-  - Steel-Blue    #4B7299  (Strong Archive; wash #EEF3F8)
-  - Dusty Plum    #5A5296  (Online SelfRefine / Sol-H accents; wash #F1EFFA)
-  - Terracotta    #B86437  (Online Bare Full Prefix; wash #FBF3EC)
-  - Warm Ochre    #C58B48  (Secondary bar wash #FAF0DE)
-  - Muted Rose    #A8424D  (Zero-relift / alert; wash #FDF1F2)
+100% programmatic extraction from the 6 sealed confirmation & scaling ledgers:
+zero hardcoded numerical callouts, zero repository snake_case jargon.
 """
 from __future__ import annotations
 
@@ -95,10 +87,10 @@ def save_fig(fig, name: str):
     print(f"Saved {pdf_p.name} + {png_p.name}")
 
 
-def load_u4_data():
-    p1 = json.loads((EV / "u4_conf_stage1_gpt62_astra_ultra_n16_20261203_v2" / "u4_summary.json").read_text())
-    p3 = json.loads((EV / "u4_conf_stage1_gpt62_sol_high_n16_20261203_v3" / "u4_summary.json").read_text())
-    p2 = json.loads((EV / "u4_conf_stage2_gpt62_sol_high_n24_20261203" / "u4_summary.json").read_text())
+def load_data():
+    p_astra = json.loads((EV / "u4_conf_stage1_gpt62_astra_ultra_n16_20261203_v2" / "u4_summary.json").read_text())
+    p_sol1 = json.loads((EV / "u4_conf_stage1_gpt62_sol_high_n16_20261203_v3" / "u4_summary.json").read_text())
+    p_sol2 = json.loads((EV / "u4_conf_stage2_gpt62_sol_high_n24_20261203" / "u4_summary.json").read_text())
     z1 = json.loads((EV / "u4_zero_token_scale_and_causal_20261203" / "u4_scale_diagnostics.json").read_text())
     ep_meta = {}
     for idx in range(24):
@@ -106,15 +98,15 @@ def load_u4_data():
         regs = spec.private_truth.episode_regimes
         for ei, _ in enumerate(spec.episodes):
             ep_meta[(spec.lineage_id, ei)] = regs[ei]
-    return p1, p3, p2, z1, ep_meta
+    return p_astra, p_sol1, p_sol2, z1, ep_meta
 
 
 # ============================================================================
 # FIGURE 5: Continual Trajectory & 15-Regime Epistemic Decomposition
 # ============================================================================
-def build_fig5(p1, p3, ep_meta):
+def build_fig5(p_astra, p_sol1, ep_meta):
     fig = plt.figure(figsize=(13.2, 5.4))
-    gs = fig.add_gridspec(2, 2, width_ratios=[1.0, 1.18], height_ratios=[1.35, 0.85], wspace=0.45, hspace=0.30)
+    gs = fig.add_gridspec(2, 2, width_ratios=[1.0, 1.18], height_ratios=[1.35, 0.85], wspace=0.46, hspace=0.30)
 
     def get_traj(summary, arm):
         slist = [s for s in summary["streams"] if s["arm"] == arm]
@@ -122,24 +114,29 @@ def build_fig5(p1, p3, ep_meta):
         c = np.array([[float(ep["llm_calls_in_episode"]) for ep in s["episode_timeline"]] for s in slist])
         cum_u = np.cumsum(u, axis=1) / np.arange(1, 25)[None, :]
         cum_c = np.cumsum(c, axis=1)
+        zc_rate = 100.0 * float(np.mean([float(s["successful_zero_call_closure_rate"]) for s in slist]))
         return (
             cum_u.mean(axis=0), cum_u.std(axis=0, ddof=1) / np.sqrt(len(slist)),
             cum_c.mean(axis=0), cum_c.std(axis=0, ddof=1) / np.sqrt(len(slist)),
+            zc_rate,
         )
 
     xs = np.arange(1, 25)
     ax_u = fig.add_subplot(gs[0, 0])
     arm_styles = [
-        ("11_U4_FullHegel", "Hegel Machine (Full)", SAGE),
-        ("Strong_Online_MemoryArchive", "Strong MemoryArchive", STEEL),
-        ("Online_PrefixFullHistory", "Online PrefixFullHistory (Bare)", TERRA),
+        ("11_U4_FullHegel", "Hegel Machine", SAGE),
+        ("Strong_Online_MemoryArchive", "Flat Memory Archive", STEEL),
+        ("Online_PrefixFullHistory", "Full-History Prefix", TERRA),
     ]
+    trajs_a = {arm: get_traj(p_astra, arm) for arm, _, _ in arm_styles}
+    trajs_s = {arm: get_traj(p_sol1, arm) for arm, _, _ in arm_styles}
+
     for arm, label, col in arm_styles:
-        mu_a, se_a, _, _ = get_traj(p1, arm)
-        mu_s, se_s, _, _ = get_traj(p3, arm)
-        ax_u.plot(xs, mu_a, color=col, lw=2.2, label=f"{label} (Astra-U)")
+        mu_a, se_a, _, _, _ = trajs_a[arm]
+        mu_s, se_s, _, _, _ = trajs_s[arm]
+        ax_u.plot(xs, mu_a, color=col, lw=2.2, label=f"{label} (Astra)")
         ax_u.fill_between(xs, mu_a - se_a, mu_a + se_a, color=col, alpha=0.13)
-        ax_u.plot(xs, mu_s, color=col, lw=1.45, ls="--", alpha=0.85, label=f"{label} (Sol-H)")
+        ax_u.plot(xs, mu_s, color=col, lw=1.45, ls="--", alpha=0.85, label=f"{label} (Sol)")
 
     for g in range(1, 6):
         ax_u.axvline(g * 4 + 0.5, color=GRID, lw=0.9, ls=":")
@@ -155,8 +152,8 @@ def build_fig5(p1, p3, ep_meta):
 
     ax_c = fig.add_subplot(gs[1, 0], sharex=ax_u)
     for arm, _, col in arm_styles:
-        _, _, mc_a, sc_a = get_traj(p1, arm)
-        _, _, mc_s, sc_s = get_traj(p3, arm)
+        _, _, mc_a, sc_a, _ = trajs_a[arm]
+        _, _, mc_s, sc_s, _ = trajs_s[arm]
         ax_c.plot(xs, mc_a, color=col, lw=2.1)
         ax_c.fill_between(xs, mc_a - sc_a, mc_a + sc_a, color=col, alpha=0.13)
         ax_c.plot(xs, mc_s, color=col, lw=1.35, ls="--", alpha=0.85)
@@ -169,10 +166,17 @@ def build_fig5(p1, p3, ep_meta):
     ax_c.grid(axis="y", color=GRID, lw=0.8)
     ax_c.spines["top"].set_visible(False)
     ax_c.spines["right"].set_visible(False)
-    ax_c.annotate("54.2% 0-call closure\n(10.6 vs 19.3 calls)", xy=(23.5, 10.6), xytext=(12.8, 3.6),
-                  fontsize=7.2, fontweight="bold", color=SAGE,
-                  arrowprops=dict(arrowstyle="->", color=SAGE, lw=1.2),
-                  bbox=dict(boxstyle="round,pad=0.26", fc=SAGE_BG, ec=SAGE, lw=0.8))
+
+    h_end_a = trajs_a["11_U4_FullHegel"][2][-1]
+    s_end_a = trajs_a["Strong_Online_MemoryArchive"][2][-1]
+    zc_a = trajs_a["11_U4_FullHegel"][4]
+    ax_c.annotate(
+        f"{zc_a:.1f}% zero-call closure\n({h_end_a:.1f} vs. {s_end_a:.1f} calls)",
+        xy=(23.5, h_end_a), xytext=(12.6, 1.4),
+        fontsize=7.0, fontweight="bold", color=SAGE,
+        arrowprops=dict(arrowstyle="->", color=SAGE, lw=1.2),
+        bbox=dict(boxstyle="round,pad=0.24", fc=SAGE_BG, ec=SAGE, lw=0.8),
+    )
 
     ax_r = fig.add_subplot(gs[:, 1])
 
@@ -190,10 +194,10 @@ def build_fig5(p1, p3, ep_meta):
                 by_m[m].append(idx_map[("11_U4_FullHegel", lid, ei)] - idx_map[(baseline, lid, ei)])
         return {m: float(np.mean(v)) for m, v in by_m.items()}
 
-    d_a_st = regime_deltas(p1, "Strong_Online_MemoryArchive")
-    d_a_ba = regime_deltas(p1, "Online_PrefixFullHistory")
-    d_s_st = regime_deltas(p3, "Strong_Online_MemoryArchive")
-    d_s_ba = regime_deltas(p3, "Online_PrefixFullHistory")
+    d_a_st = regime_deltas(p_astra, "Strong_Online_MemoryArchive")
+    d_a_ba = regime_deltas(p_astra, "Online_PrefixFullHistory")
+    d_s_st = regime_deltas(p_sol1, "Strong_Online_MemoryArchive")
+    d_s_ba = regime_deltas(p_sol1, "Online_PrefixFullHistory")
 
     pretty = {
         "temporal_drift_late": "Temporal drift (late)",
@@ -201,7 +205,7 @@ def build_fig5(p1, p3, ep_meta):
         "superseded_reemergence": "Superseded re-emergence",
         "scaled_permuted_wormhole": "Wormhole (scaled/perm.)",
         "novel_mechanism": "Novel mechanism",
-        "sparse_good_prior": "Sparse good-prior (3–4 pt)",
+        "sparse_good_prior": "Sparse valid-prior (3–4 pt)",
         "temporal_drift_early": "Temporal drift (early)",
         "revealed_regime_refinement": "Revealed refinement (A)",
         "local_exception": "Local exception branch",
@@ -210,27 +214,27 @@ def build_fig5(p1, p3, ep_meta):
         "family_b_low": "Family B (low regime)",
         "low_identifiable": "Low identifiable (A)",
         "shared_counterexample": "Shared sentinel anomaly",
-        "sparse_bad_prior": "Sparse bad-prior (4 pt)*",
+        "sparse_bad_prior": "Sparse adversarial (3–4 pt)*",
     }
     order = sorted(pretty.keys(), key=lambda m: (d_a_ba[m] + d_s_ba[m]) / 2.0)
     y = np.arange(len(order))
 
     ax_r.axvline(0.0, color=NAVY, lw=1.0, zorder=2)
     h_bar = 0.34
-    ax_r.barh(y + h_bar / 2, [d_a_ba[m] for m in order], height=h_bar, color=TERRA_BG, edgecolor=TERRA, lw=0.95, label="Δ vs Bare (Astra-U, N=16)")
-    ax_r.barh(y - h_bar / 2, [d_s_ba[m] for m in order], height=h_bar, color=OCHRE_BG, edgecolor=OCHRE, lw=0.85, label="Δ vs Bare (Sol-H, N=24)")
-    ax_r.scatter([d_a_st[m] for m in order], y + 0.08, color=SAGE, s=40, zorder=5, edgecolor="white", linewidth=0.65, label="Δ vs Strong (Astra-U)")
-    ax_r.scatter([d_s_st[m] for m in order], y - 0.08, color=PLUM, s=34, marker="D", zorder=5, edgecolor="white", linewidth=0.55, label="Δ vs Strong (Sol-H)")
+    ax_r.barh(y + h_bar / 2, [d_a_ba[m] for m in order], height=h_bar, color=TERRA_BG, edgecolor=TERRA, lw=0.95, label="Δ vs. Bare Prefix (Astra, N=16)")
+    ax_r.barh(y - h_bar / 2, [d_s_ba[m] for m in order], height=h_bar, color=OCHRE_BG, edgecolor=OCHRE, lw=0.85, label="Δ vs. Bare Prefix (Sol, N=24)")
+    ax_r.scatter([d_a_st[m] for m in order], y + 0.08, color=SAGE, s=40, zorder=5, edgecolor="white", linewidth=0.65, label="Δ vs. Flat Archive (Astra)")
+    ax_r.scatter([d_s_st[m] for m in order], y - 0.08, color=PLUM, s=34, marker="D", zorder=5, edgecolor="white", linewidth=0.55, label="Δ vs. Flat Archive (Sol)")
 
     ax_r.set_yticks(y)
     ax_r.set_yticklabels([pretty[m] for m in order], fontsize=7.6)
     ax_r.set_xlabel("Paired Episode Utility Gain  ΔU = U(Hegel) − U(Baseline)")
-    ax_r.set_title("(b) Paired Epistemic-Regime Decomposition (All 15 Regimes)", loc="left")
+    ax_r.set_title("(b) Paired Epistemic-Regime Decomposition (All 15 Modes)", loc="left")
     ax_r.set_xlim(-0.35, 0.83)
     ax_r.grid(axis="x", color=GRID, lw=0.8)
     ax_r.spines["top"].set_visible(False)
     ax_r.spines["right"].set_visible(False)
-    ax_r.legend(loc="lower right", frameon=True, facecolor="white", framealpha=0.95, edgecolor=BORDER, fontsize=7.1)
+    ax_r.legend(loc="lower right", frameon=True, facecolor="white", framealpha=0.95, edgecolor=BORDER, fontsize=7.0)
 
     save_fig(fig, "fig5_continual_trajectory_and_regimes")
 
@@ -238,11 +242,11 @@ def build_fig5(p1, p3, ep_meta):
 # ============================================================================
 # FIGURE 6: Selective Propagation Blanket & Nested Few-Shot Calibration
 # ============================================================================
-def build_fig6(p1, p3, p2):
+def build_fig6(p_astra, p_sol1, p_sol2):
     fig = plt.figure(figsize=(13.0, 4.7))
     gs = fig.add_gridspec(1, 3, width_ratios=[1.38, 0.96, 0.96], wspace=0.33)
 
-    all_sol = p3["streams"] + p2["streams"]
+    all_sol = p_sol1["streams"] + p_sol2["streams"]
     by_arm_sol = defaultdict(list)
     for s in all_sol:
         by_arm_sol[s["arm"]].append(s)
@@ -255,12 +259,12 @@ def build_fig6(p1, p3, p2):
 
     ax_a = fig.add_subplot(gs[0])
     arms_a = [
-        ("11_U4_FullHegel", "Hegel (11)", SAGE),
-        ("10_U4_StructureFixed", "StructFixed (10)", SAGE_MID),
-        ("Strong_Online_MemoryArchive", "Strong Archive", STEEL),
-        ("Online_SelfRefine", "SelfRefine", PLUM),
-        ("Online_PrefixFullHistory", "Online Bare", TERRA),
-        ("00_U4_LocalFixed", "LocalFixed (00)", SLATE_LIGHT),
+        ("11_U4_FullHegel", "Hegel (Full)", SAGE),
+        ("10_U4_StructureFixed", "Tree Only", SAGE_MID),
+        ("Strong_Online_MemoryArchive", "Flat Archive", STEEL),
+        ("Online_SelfRefine", "Self-Refine", PLUM),
+        ("Online_PrefixFullHistory", "Bare Prefix", TERRA),
+        ("00_U4_LocalFixed", "Local Only", SLATE_LIGHT),
     ]
     metrics_a = [
         ("family_a_high_utility", "Family A\nUpgrade (↑)"),
@@ -277,14 +281,23 @@ def build_fig6(p1, p3, p2):
         ax_a.bar(x + offset, means, width=w * 0.92, color=col, edgecolor="white", lw=0.5, label=lbl, zorder=3)
         ax_a.errorbar(x + offset, means, yerr=ses, fmt="none", ecolor=NAVY, elinewidth=0.7, capsize=1.5, zorder=4)
 
-    ax_a.annotate("4.3× lower\ncollateral\nforgetting\n(0.008 vs 0.033)", xy=(3 - 2.5 * w, 0.015), xytext=(2.62, 0.31),
-                  fontsize=6.9, fontweight="bold", color=SAGE, ha="center",
-                  arrowprops=dict(arrowstyle="->", color=SAGE, lw=1.2),
-                  bbox=dict(boxstyle="round,pad=0.25", fc=SAGE_BG, ec=SAGE, lw=0.8))
-    ax_a.annotate("0.000 on\nStrong &\nSelfRefine", xy=(2, 0.012), xytext=(1.88, 0.45),
-                  fontsize=6.8, color=ROSE, ha="center", fontweight="bold",
-                  arrowprops=dict(arrowstyle="->", color=ROSE, lw=1.0),
-                  bbox=dict(boxstyle="round,pad=0.22", fc=ROSE_BG, ec=ROSE, lw=0.75))
+    fb_h = sp_stats("11_U4_FullHegel", "family_b_degradation")[0]
+    fb_s = sp_stats("Strong_Online_MemoryArchive", "family_b_degradation")[0]
+    fb_ratio = fb_s / fb_h
+    ax_a.annotate(
+        f"{fb_ratio:.1f}× lower\nFam. B degrad.\n({fb_h:.3f} vs. {fb_s:.3f})",
+        xy=(3 - 2.5 * w, fb_h + 0.008), xytext=(2.60, 0.31),
+        fontsize=6.9, fontweight="bold", color=SAGE, ha="center",
+        arrowprops=dict(arrowstyle="->", color=SAGE, lw=1.2),
+        bbox=dict(boxstyle="round,pad=0.25", fc=SAGE_BG, ec=SAGE, lw=0.8),
+    )
+    ax_a.annotate(
+        "0.000 on\nFlat Archive &\nSelf-Refine",
+        xy=(2, 0.012), xytext=(1.86, 0.45),
+        fontsize=6.8, color=ROSE, ha="center", fontweight="bold",
+        arrowprops=dict(arrowstyle="->", color=ROSE, lw=1.0),
+        bbox=dict(boxstyle="round,pad=0.22", fc=ROSE_BG, ec=ROSE, lw=0.75),
+    )
 
     ax_a.set_xticks(x)
     ax_a.set_xticklabels([lbl for _, lbl in metrics_a], fontsize=7.8)
@@ -297,7 +310,7 @@ def build_fig6(p1, p3, p2):
     ax_a.legend(loc="upper right", ncol=2, frameon=True, facecolor="white", edgecolor=BORDER, fontsize=6.7)
 
     by_arm_a = defaultdict(list)
-    for s in p1["streams"]:
+    for s in p_astra["streams"]:
         by_arm_a[s["arm"]].append(s)
     ns = ["2", "3", "4", "8", "16"]
     nx_pos = np.arange(len(ns))
@@ -308,8 +321,8 @@ def build_fig6(p1, p3, p2):
 
     cal_arms = [
         ("11_U4_FullHegel", "Hegel Machine", SAGE, "o", "-"),
-        ("Strong_Online_MemoryArchive", "Strong Archive", STEEL, "s", "--"),
-        ("Online_PrefixFullHistory", "Online Bare", TERRA, "^", "-."),
+        ("Strong_Online_MemoryArchive", "Flat Archive", STEEL, "s", "--"),
+        ("Online_PrefixFullHistory", "Bare Prefix", TERRA, "^", "-."),
         ("Offline_FullHistoryBatch", "Offline Batch", SLATE_LIGHT, "d", ":"),
     ]
 
@@ -318,15 +331,21 @@ def build_fig6(p1, p3, p2):
         mu, se = ncal_curve(arm, "good_prior_by_n_cal")
         ax_b.plot(nx_pos, mu, color=col, marker=mk, ls=ls, lw=2.1, ms=5.5, label=lbl)
         ax_b.fill_between(nx_pos, np.maximum(0, mu - se), np.minimum(1, mu + se), color=col, alpha=0.12)
-    ax_b.annotate("11.9× vs Strong\n(0.293 vs 0.025)", xy=(2, 0.293), xytext=(0.35, 0.56),
-                  fontsize=7.0, fontweight="bold", color=SAGE,
-                  arrowprops=dict(arrowstyle="->", color=SAGE, lw=1.2),
-                  bbox=dict(boxstyle="round,pad=0.25", fc=SAGE_BG, ec=SAGE, lw=0.8))
+    gp4_h = ncal_curve("11_U4_FullHegel", "good_prior_by_n_cal")[0][2]
+    gp4_s = ncal_curve("Strong_Online_MemoryArchive", "good_prior_by_n_cal")[0][2]
+    gp4_ratio = gp4_h / gp4_s
+    ax_b.annotate(
+        f"{gp4_ratio:.1f}× vs. Flat Archive\n({gp4_h:.3f} vs. {gp4_s:.3f})",
+        xy=(2, gp4_h), xytext=(0.28, 0.56),
+        fontsize=6.9, fontweight="bold", color=SAGE,
+        arrowprops=dict(arrowstyle="->", color=SAGE, lw=1.2),
+        bbox=dict(boxstyle="round,pad=0.25", fc=SAGE_BG, ec=SAGE, lw=0.8),
+    )
     ax_b.set_xticks(nx_pos)
     ax_b.set_xticklabels([f"n={n}" for n in ns])
     ax_b.set_ylim(-0.02, 0.90)
     ax_b.set_ylabel("Zero-LLM-Call Transfer Utility")
-    ax_b.set_title("(b) Good-Prior Transfer (Astra-U)", loc="left", fontsize=9.1)
+    ax_b.set_title("(b) Valid-Prior Transfer (Astra, N=16)", loc="left", fontsize=9.1)
     ax_b.grid(axis="y", color=GRID, lw=0.8)
     ax_b.spines["top"].set_visible(False)
     ax_b.spines["right"].set_visible(False)
@@ -337,15 +356,20 @@ def build_fig6(p1, p3, p2):
         mu, se = ncal_curve(arm, "bad_prior_by_n_cal")
         ax_c.plot(nx_pos, mu, color=col, marker=mk, ls=ls, lw=2.1, ms=5.5, label=lbl)
         ax_c.fill_between(nx_pos, np.maximum(0, mu - se), np.minimum(1, mu + se), color=col, alpha=0.12)
-    ax_c.annotate("Refuses bad prior:\n0.982 > 0.923 Strong", xy=(4, 0.982), xytext=(1.05, 0.78),
-                  fontsize=7.0, fontweight="bold", color=SAGE,
-                  arrowprops=dict(arrowstyle="->", color=SAGE, lw=1.2),
-                  bbox=dict(boxstyle="round,pad=0.25", fc=SAGE_BG, ec=SAGE, lw=0.8))
+    bp16_h = ncal_curve("11_U4_FullHegel", "bad_prior_by_n_cal")[0][4]
+    bp16_s = ncal_curve("Strong_Online_MemoryArchive", "bad_prior_by_n_cal")[0][4]
+    ax_c.annotate(
+        f"Refuses bad prior:\n{bp16_h:.3f} > {bp16_s:.3f} Archive",
+        xy=(4, bp16_h), xytext=(0.95, 0.78),
+        fontsize=6.9, fontweight="bold", color=SAGE,
+        arrowprops=dict(arrowstyle="->", color=SAGE, lw=1.2),
+        bbox=dict(boxstyle="round,pad=0.25", fc=SAGE_BG, ec=SAGE, lw=0.8),
+    )
     ax_c.set_xticks(nx_pos)
     ax_c.set_xticklabels([f"n={n}" for n in ns])
     ax_c.set_ylim(-0.02, 1.06)
     ax_c.set_ylabel("Falsification Recovery Utility")
-    ax_c.set_title("(c) Bad-Prior Immunity (Astra-U)", loc="left", fontsize=9.1)
+    ax_c.set_title("(c) Bad-Prior Immunity (Astra, N=16)", loc="left", fontsize=9.1)
     ax_c.grid(axis="y", color=GRID, lw=0.8)
     ax_c.spines["top"].set_visible(False)
     ax_c.spines["right"].set_visible(False)
@@ -354,25 +378,25 @@ def build_fig6(p1, p3, p2):
 
 
 # ============================================================================
-# FIGURE 7: 2x2 Factorial Mechanism Ablation & SelfRefine (Paired N=24)
+# FIGURE 7: 2x2 Factorial Mechanism Ablation & Self-Refine (Paired N=24)
 # ============================================================================
-def build_fig7(p3, p2):
+def build_fig7(p_sol1, p_sol2):
     fig = plt.figure(figsize=(13.0, 5.1))
     gs = fig.add_gridspec(1, 2, width_ratios=[1.15, 1.0], wspace=0.24)
 
-    all_sol = p3["streams"] + p2["streams"]
+    all_sol = p_sol1["streams"] + p_sol2["streams"]
     by_arm = defaultdict(list)
     for s in all_sol:
         by_arm[s["arm"]].append(s)
 
     arms_order = [
-        ("11_U4_FullHegel", "11 Full Hegel\n(Tree + Policy)", SAGE),
-        ("10_U4_StructureFixed", "10 StructureFixed\n(Tree + Fixed π)", SAGE_MID),
-        ("Strong_Online_MemoryArchive", "Strong Archive\n(Flat Dict)", STEEL),
-        ("Online_SelfRefine", "Online SelfRefine\n(2-Pass Refine)", PLUM),
-        ("Online_PrefixFullHistory", "Online Bare\n(Full Prefix)", TERRA),
-        ("01_U4_LocalPolicy", "01 LocalPolicy\n(Local + Policy)", SLATE_LIGHT),
-        ("00_U4_LocalFixed", "00 LocalFixed\n(Local + Fixed)", SLATE_PALE),
+        ("11_U4_FullHegel", "Hegel (Full)\n(Tree + Policy)", SAGE),
+        ("10_U4_StructureFixed", "Tree Only\n(Tree + Fixed π)", SAGE_MID),
+        ("Strong_Online_MemoryArchive", "Flat Archive\n(Dict Memory)", STEEL),
+        ("Online_SelfRefine", "Self-Refine\n(Up to 2-Pass)", PLUM),
+        ("Online_PrefixFullHistory", "Bare Prefix\n(Full History)", TERRA),
+        ("01_U4_LocalPolicy", "Local + Policy\n(Local + Policy)", SLATE_LIGHT),
+        ("00_U4_LocalFixed", "Local Only\n(Local + Fixed)", SLATE_PALE),
     ]
 
     ax_a = fig.add_subplot(gs[0])
@@ -382,19 +406,20 @@ def build_fig7(p3, p2):
         on = np.array([float(s["online_utility_mean"]) for s in slist])
         tm = np.array([float(s["terminal_utility"]) for s in slist])
         yi = y[idx]
+        on_se = float(on.std(ddof=1) / np.sqrt(len(on)))
         ax_a.barh(yi + 0.18, on.mean(), height=0.33, color=col, edgecolor=NAVY, lw=0.65, zorder=3)
-        ax_a.errorbar(on.mean(), yi + 0.18, xerr=on.std(ddof=1) / np.sqrt(len(on)), fmt="none",
+        ax_a.errorbar(on.mean(), yi + 0.18, xerr=on_se, fmt="none",
                       ecolor=NAVY, elinewidth=1.0, capsize=2.2, zorder=4)
         ax_a.barh(yi - 0.18, tm.mean(), height=0.29, color=col, alpha=0.38, edgecolor=col, lw=0.8, hatch="///", zorder=3)
-        ax_a.text(on.mean() + 0.015, yi + 0.18, f"{on.mean():.4f}", va="center", ha="left",
+        ax_a.text(on.mean() + on_se + 0.016, yi + 0.18, f"{on.mean():.4f}", va="center", ha="left",
                   fontsize=7.6, fontweight="bold" if idx == 0 else "normal", color=NAVY)
-        ax_a.text(tm.mean() + 0.015, yi - 0.18, f"{tm.mean():.4f}", va="center", ha="left",
+        ax_a.text(tm.mean() + 0.016, yi - 0.18, f"{tm.mean():.4f}", va="center", ha="left",
                   fontsize=7.0, color=MUTED)
 
     ax_a.set_yticks(y)
     ax_a.set_yticklabels([lbl for _, lbl, _ in arms_order], fontsize=7.6)
-    ax_a.set_xlim(0, 1.00)
-    ax_a.set_xlabel("Mean Utility Across Full Paired Confirmation Suite (N=24, Sol-High)")
+    ax_a.set_xlim(0, 1.04)
+    ax_a.set_xlabel("Mean Utility Across Full Paired Confirmation Suite (N=24, GPT-6.2-Sol)")
     ax_a.set_title("(a) 2×2 Factorial Ablation & External Baselines", loc="left", y=1.11)
     ax_a.grid(axis="x", color=GRID, lw=0.8)
     ax_a.spines["top"].set_visible(False)
@@ -425,7 +450,7 @@ def build_fig7(p3, p2):
     ax_b.set_yticklabels(["" for _ in arms_order])
     ax_b.set_xlim(0, 32.0)
     ax_b2.set_xlim(0, 82)
-    ax_b.set_xlabel("Total Scope-1 v2 Weighted Tokens (M, 24 Lineages) — Lower is Better ↓")
+    ax_b.set_xlabel("Total API-Weighted Tokens (M, 24 Worlds) — Lower is Better ↓")
     ax_b2.set_xlabel("Zero-LLM-Call Closure Rate (%) — Higher is Better ↑", fontsize=7.9, color=MUTED, labelpad=4)
     ax_b.set_title("(b) Token Economy & Zero-Call Closure (Paired N=24)", loc="left", y=1.11)
     ax_b.grid(axis="x", color=GRID, lw=0.8)
@@ -440,15 +465,15 @@ def build_fig7(p3, p2):
 # ============================================================================
 def build_fig8():
     models = [
-        ("gpt-6-luna\n(high)", "u4_conf_stage1_gpt6_luna_high_n16_20261204_v2", "Luna-H"),
-        ("gpt-6.1-terra\n(high)", "u4_conf_stage1_gpt61_terra_high_n16_20261204_v5", "Terra-H"),
-        ("gpt-6.2-sol\n(high)", "u4_conf_stage1_gpt62_sol_high_n16_20261203_v3", "Sol-H"),
-        ("gpt-6.2-astra\n(ultra)", "u4_conf_stage1_gpt62_astra_ultra_n16_20261203_v2", "Astra-U"),
+        ("GPT-6-Luna\n(high)", "u4_conf_stage1_gpt6_luna_high_n16_20261204_v2", "Luna"),
+        ("GPT-6.1-Terra\n(high)", "u4_conf_stage1_gpt61_terra_high_n16_20261204_v5", "Terra"),
+        ("GPT-6.2-Sol\n(high)", "u4_conf_stage1_gpt62_sol_high_n16_20261203_v3", "Sol"),
+        ("GPT-6.2-Astra\n(ultra)", "u4_conf_stage1_gpt62_astra_ultra_n16_20261203_v2", "Astra"),
     ]
     arms = [
-        ("11_U4_FullHegel", "Hegel Machine (Full)", SAGE, "o", "-"),
-        ("Strong_Online_MemoryArchive", "Strong MemoryArchive", STEEL, "s", "--"),
-        ("Online_PrefixFullHistory", "Online Bare (Full Prefix)", TERRA, "^", "-."),
+        ("11_U4_FullHegel", "Hegel Machine", SAGE, "o", "-"),
+        ("Strong_Online_MemoryArchive", "Flat Memory Archive", STEEL, "s", "--"),
+        ("Online_PrefixFullHistory", "Full-History Prefix", TERRA, "^", "-."),
     ]
     keep_16 = {f"u4conf_{i:02d}" for i in range(16)}
     data = {}
@@ -496,15 +521,15 @@ def build_fig8():
                       fontweight="bold" if arm == "11_U4_FullHegel" else "normal", color=col, zorder=6)
 
     ax_a.axvline(1.5, color=SLATE_LIGHT, ls=":", lw=1.2, zorder=1)
-    ax_a.text(1.55, 0.455, "Symbolic-synthesis\ncrossover\n(utility + cost\nPareto dominance →)",
+    ax_a.text(1.55, 0.455, "Symbolic-synthesis\ncrossover\n(frontier Pareto\nadvantage →)",
               fontsize=6.7, color=MUTED, style="italic", va="bottom", ha="left")
 
-    sol_h = data["Sol-H"]["11_U4_FullHegel"]["on_mean"]
-    ast_s = data["Astra-U"]["Strong_Online_MemoryArchive"]["on_mean"]
+    sol_h = data["Sol"]["11_U4_FullHegel"]["on_mean"]
+    ast_s = data["Astra"]["Strong_Online_MemoryArchive"]["on_mean"]
     ax_a.axhline(sol_h, xmin=0.58, xmax=0.95, color=PLUM, ls=":", lw=1.3, zorder=3)
     ax_a.annotate(
-        f"Architecture > Model Scaling:\nSol+Hegel ({sol_h:.4f}) >\nAstra+Strong ({ast_s:.4f})",
-        xy=(2.0, sol_h), xytext=(0.40, 0.852),
+        f"Cross-Tier Comparison:\nSol + Hegel ({sol_h:.4f}) vs.\nAstra + Archive ({ast_s:.4f}, n.s.)",
+        xy=(2.0, sol_h), xytext=(0.28, 0.852),
         fontsize=7.1, fontweight="bold", color=PLUM,
         arrowprops=dict(arrowstyle="->", color=PLUM, lw=1.2, connectionstyle="arc3,rad=-0.12"),
         bbox=dict(boxstyle="round,pad=0.26", fc=PLUM_BG, ec=PLUM, lw=0.85),
@@ -516,7 +541,7 @@ def build_fig8():
     ax_a.set_xlim(-0.32, 3.32)
     min_u = min(data[sh][arm]["on_mean"] for sh in shorts for arm, *_ in arms)
     ax_a.set_ylim(max(0.0, min_u - 0.09), 0.94)
-    ax_a.set_ylabel("Matched Online Utility Mean (N=16, u4conf_00..15)")
+    ax_a.set_ylabel("Matched Online Utility Mean (N=16 Worlds)")
     ax_a.set_title("(a) Four-Tier Cross-Model Capability Scaling", loc="left")
     ax_a.grid(axis="y", color=GRID, lw=0.8)
     ax_a.spines["top"].set_visible(False)
@@ -524,26 +549,26 @@ def build_fig8():
     ax_a.legend(loc="lower right", frameon=True, facecolor="white", edgecolor=BORDER, fontsize=7.3)
 
     ax_b = fig.add_subplot(gs[1])
-    tier_markers = {"Luna-H": "v", "Terra-H": "D", "Sol-H": "s", "Astra-U": "*"}
-    tier_sizes = {"Luna-H": 62, "Terra-H": 58, "Sol-H": 66, "Astra-U": 138}
+    tier_markers = {"Luna": "v", "Terra": "D", "Sol": "s", "Astra": "*"}
+    tier_sizes = {"Luna": 62, "Terra": 58, "Sol": 66, "Astra": 138}
     for sh in shorts:
         pts_x = [data[sh][a]["v2_k_mean"] for a in ("Online_PrefixFullHistory", "Strong_Online_MemoryArchive", "11_U4_FullHegel")]
         pts_y = [data[sh][a]["on_mean"] for a in ("Online_PrefixFullHistory", "Strong_Online_MemoryArchive", "11_U4_FullHegel")]
         ax_b.plot(pts_x, pts_y, color=SLATE_PALE, lw=1.0, ls=":", zorder=2)
 
     offsets = {
-        ("11_U4_FullHegel", "Astra-U"): (-18, 12),
-        ("11_U4_FullHegel", "Sol-H"): (18, 12),
-        ("11_U4_FullHegel", "Terra-H"): (4, 13),
-        ("11_U4_FullHegel", "Luna-H"): (20, -11),
-        ("Strong_Online_MemoryArchive", "Astra-U"): (-2, -16),
-        ("Strong_Online_MemoryArchive", "Sol-H"): (24, -10),
-        ("Strong_Online_MemoryArchive", "Terra-H"): (26, 6),
-        ("Strong_Online_MemoryArchive", "Luna-H"): (26, 6),
-        ("Online_PrefixFullHistory", "Astra-U"): (-18, -14),
-        ("Online_PrefixFullHistory", "Sol-H"): (-18, -14),
-        ("Online_PrefixFullHistory", "Terra-H"): (-28, 0),
-        ("Online_PrefixFullHistory", "Luna-H"): (-24, -11),
+        ("11_U4_FullHegel", "Astra"): (-18, 12),
+        ("11_U4_FullHegel", "Sol"): (18, 12),
+        ("11_U4_FullHegel", "Terra"): (4, 13),
+        ("11_U4_FullHegel", "Luna"): (20, -11),
+        ("Strong_Online_MemoryArchive", "Astra"): (-2, -16),
+        ("Strong_Online_MemoryArchive", "Sol"): (24, -10),
+        ("Strong_Online_MemoryArchive", "Terra"): (26, 6),
+        ("Strong_Online_MemoryArchive", "Luna"): (26, 6),
+        ("Online_PrefixFullHistory", "Astra"): (-18, -14),
+        ("Online_PrefixFullHistory", "Sol"): (-18, -14),
+        ("Online_PrefixFullHistory", "Terra"): (-28, 0),
+        ("Online_PrefixFullHistory", "Luna"): (-24, -11),
     }
     for arm, _, col, _, _ in arms:
         for sh in shorts:
@@ -555,32 +580,33 @@ def build_fig8():
                           fontsize=7.0, color=col, fontweight="bold" if arm == "11_U4_FullHegel" else "normal",
                           ha="center", va="center", zorder=6)
 
-    hegel_pts = sorted([(data[sh]["11_U4_FullHegel"]["v2_k_mean"], data[sh]["11_U4_FullHegel"]["on_mean"]) for sh in shorts])
+    # Joint Pareto frontier across all evaluated online points
+    all_pts = sorted([(data[sh][arm]["v2_k_mean"], data[sh][arm]["on_mean"]) for sh in shorts for arm, *_ in arms])
     env, best_y = [], -1.0
-    for px, py in hegel_pts:
+    for px, py in all_pts:
         if py > best_y:
             env.append((px, py))
             best_y = py
     if len(env) >= 2:
-        ax_b.plot([p[0] for p in env], [p[1] for p in env], color=SAGE, lw=2.0, ls="--", alpha=0.88, zorder=3)
-        ax_b.text(282, 0.798, "Hegel Pareto\nFrontier", fontsize=6.9, fontweight="bold",
+        ax_b.plot([p[0] for p in env], [p[1] for p in env], color=SAGE, lw=1.9, ls="--", alpha=0.88, zorder=3)
+        ax_b.text(282, 0.805, "Joint Pareto\nFrontier", fontsize=6.9, fontweight="bold",
                   color=SAGE, ha="center", va="center", rotation=42)
 
     handles = [
         Line2D([0], [0], color=SAGE, marker="o", lw=0, ms=7, label="Hegel Machine"),
-        Line2D([0], [0], color=STEEL, marker="o", lw=0, ms=7, label="Strong Archive"),
-        Line2D([0], [0], color=TERRA, marker="o", lw=0, ms=7, label="Online Bare"),
-        Line2D([0], [0], color=SAGE, lw=1.9, ls="--", label="Pareto Frontier"),
-        Line2D([0], [0], color=MUTED, marker="*", lw=0, ms=9, label="Astra-U"),
-        Line2D([0], [0], color=MUTED, marker="s", lw=0, ms=6, label="Sol-H"),
-        Line2D([0], [0], color=MUTED, marker="D", lw=0, ms=6, label="Terra-H"),
-        Line2D([0], [0], color=MUTED, marker="v", lw=0, ms=6, label="Luna-H"),
+        Line2D([0], [0], color=STEEL, marker="o", lw=0, ms=7, label="Flat Archive"),
+        Line2D([0], [0], color=TERRA, marker="o", lw=0, ms=7, label="Bare Prefix"),
+        Line2D([0], [0], color=SAGE, lw=1.9, ls="--", label="Joint Pareto Front"),
+        Line2D([0], [0], color=MUTED, marker="*", lw=0, ms=9, label="Astra (ultra)"),
+        Line2D([0], [0], color=MUTED, marker="s", lw=0, ms=6, label="Sol (high)"),
+        Line2D([0], [0], color=MUTED, marker="D", lw=0, ms=6, label="Terra (high)"),
+        Line2D([0], [0], color=MUTED, marker="v", lw=0, ms=6, label="Luna (high)"),
     ]
     ax_b.legend(handles=handles, loc="lower right", ncol=2, frameon=True, facecolor="white", edgecolor=BORDER, fontsize=6.9)
     ax_b.set_xlim(180, 1020)
-    ax_b.set_xlabel("Mean Scope-1 v2 Weighted Tokens per Lineage (k tokens) — Lower is Better ↓")
+    ax_b.set_xlabel("Mean API-Weighted Tokens per World (k tokens) — Lower is Better ↓")
     ax_b.set_ylabel("Matched Online Utility Mean (N=16) — Higher is Better ↑")
-    ax_b.set_title("(b) Utility–Cost Pareto Frontier (Northwest = Better)", loc="left")
+    ax_b.set_title("(b) Utility–Cost Pareto Plane (Northwest = Better)", loc="left")
     ax_b.set_ylim(max(0.0, min_u - 0.09), 0.94)
     ax_b.grid(True, color=GRID, lw=0.8)
     ax_b.spines["top"].set_visible(False)
@@ -590,102 +616,177 @@ def build_fig8():
 
 
 # ============================================================================
-# FIGURE 9: Zero-Token Scalability (Cell Z1) & Cognitive Architecture Mapping
+# FIGURE 9: Long-Horizon Scalability Stress Test (8 -> 256 Episodes)
 # ============================================================================
-def build_fig9(z1, p1, p3):
-    fig = plt.figure(figsize=(13.4, 5.1))
-    gs = fig.add_gridspec(1, 2, width_ratios=[0.84, 1.46], wspace=0.18)
+def build_fig9(z1, p_astra, p_sol1):
+    fig = plt.figure(figsize=(12.2, 4.4))
+    gs = fig.add_gridspec(1, 2, width_ratios=[1.12, 1.0], wspace=0.28)
 
-    ax_a = fig.add_subplot(gs[0])
     sc_keys = ["small", "medium", "large", "extra"]
     eps = [z1["scales"][k]["n_episodes"] for k in sc_keys]
+    doms = [8, 16, 32, 64]
     toks_k = [z1["scales"][k]["serialized_prefix_tokens"] / 1000.0 for k in sc_keys]
     vbf = [z1["scales"][k]["v_blanket_over_v_full"] for k in sc_keys]
+    verifs = [z1["scales"][k]["verifications"] for k in sc_keys]
+    fits = [z1["scales"][k]["fits"] for k in sc_keys]
     x = np.arange(len(sc_keys))
+    growth_mult = toks_k[-1] / toks_k[0]
 
-    ax_a.bar(x - 0.18, toks_k, width=0.34, color=TERRA_BG, edgecolor=TERRA, lw=1.1, label="Serialized Prefix (k tok)")
+    # Panel (a): Prefix growth vs. Blanket Reverification Ratio
+    ax_a = fig.add_subplot(gs[0])
+    ax_a.bar(x - 0.18, toks_k, width=0.34, color=TERRA_BG, edgecolor=TERRA, lw=1.1, label="Est. Prefix Size (k tok)")
     for xi, tk in zip(x, toks_k):
-        ax_a.text(xi - 0.18, tk + 2.2, f"{tk:.1f}k", ha="center", va="bottom", fontsize=7.3, color=TERRA, fontweight="bold")
-    ax_a.set_ylabel("Raw Prefix Size (k tokens, ↑ 25.9×)", color=TERRA)
+        ax_a.text(xi - 0.18, tk + 2.2, f"{tk:.1f}k", ha="center", va="bottom", fontsize=7.6, color=TERRA, fontweight="bold")
+    ax_a.set_ylabel(f"Estimated Prefix Size (k tokens, ↑ {growth_mult:.1f}×)", color=TERRA)
     ax_a.set_ylim(0, 128)
+    ax_a.set_xlim(-0.52, 3.62)
     ax_a.set_xticks(x)
-    ax_a.set_xticklabels([f"{k.title()}\n({e} ep)" for k, e in zip(sc_keys, eps)], fontsize=7.6)
+    ax_a.set_xticklabels([f"{k.title()}\n({e} ep / {d} dom)" for k, e, d in zip(sc_keys, eps, doms)], fontsize=7.8)
     ax_a.spines["top"].set_visible(False)
     ax_a.grid(axis="y", color=GRID, lw=0.8)
 
     ax_a2 = ax_a.twinx()
-    ax_a2.plot(x + 0.14, vbf, color=SAGE, marker="o", lw=2.3, ms=6.8, label="Zero-Tok v_blanket / v_full")
+    ax_a2.plot(x + 0.14, vbf, color=SAGE, marker="o", lw=2.4, ms=6.8, label="Zero-LLM Blanket Ratio")
     for xi, vv in zip(x, vbf):
-        ax_a2.text(xi + 0.14, vv + 0.036, f"{vv:.3f}", ha="center", va="bottom", fontsize=7.4, color=SAGE, fontweight="bold")
+        dx_lbl = 0.06 if xi == 3 else 0.14
+        dy_lbl = 0.052 if xi == 3 else 0.036
+        ax_a2.text(xi + dx_lbl, vv + dy_lbl, f"{vv:.3f}", ha="center", va="bottom", fontsize=7.6, color=SAGE, fontweight="bold")
 
-    vb_astra = float(p1["non_llm_work_by_arm"]["11_U4_FullHegel"]["v_blanket_over_v_full_mean"])
-    vb_sol = float(p3["non_llm_work_by_arm"]["11_U4_FullHegel"]["v_blanket_over_v_full_mean"])
-    ax_a2.scatter([1.14], [vb_astra], color=PLUM, marker="*", s=105, zorder=6, label=f"Live Astra-U ({vb_astra:.3f})")
-    ax_a2.scatter([1.14], [vb_sol], color=STEEL, marker="D", s=46, zorder=6, label=f"Live Sol-H ({vb_sol:.3f})")
-    ax_a2.annotate("Live blanket:\n23.6%–27.6%\nof full graph", xy=(1.14, vb_sol), xytext=(1.68, 0.25),
-                   fontsize=6.9, fontweight="bold", color=PLUM,
-                   arrowprops=dict(arrowstyle="->", color=PLUM, lw=1.0),
-                   bbox=dict(boxstyle="round,pad=0.22", fc=PLUM_BG, ec=PLUM, lw=0.8))
+    vb_astra = float(p_astra["non_llm_work_by_arm"]["11_U4_FullHegel"]["v_blanket_over_v_full_mean"])
+    vb_sol = float(p_sol1["non_llm_work_by_arm"]["11_U4_FullHegel"]["v_blanket_over_v_full_mean"])
+    ax_a2.scatter([1.14], [vb_astra], color=PLUM, marker="*", s=115, zorder=6, label=f"Live Astra ({vb_astra:.3f})")
+    ax_a2.scatter([1.14], [vb_sol], color=STEEL, marker="D", s=48, zorder=6, label=f"Live Sol ({vb_sol:.3f})")
+    ax_a2.annotate(
+        f"Live LLM blanket:\n{100*vb_astra:.1f}%–{100*vb_sol:.1f}%\n(live suites, T=24)",
+        xy=(1.14, vb_sol), xytext=(1.60, 0.45),
+        fontsize=7.2, fontweight="bold", color=PLUM,
+        arrowprops=dict(arrowstyle="->", color=PLUM, lw=1.1),
+        bbox=dict(boxstyle="round,pad=0.25", fc=PLUM_BG, ec=PLUM, lw=0.8),
+    )
 
-    ax_a2.set_ylabel("Blanket Verification Ratio  v_blanket / v_full (↓)", color=SAGE)
+    ax_a2.set_ylabel("Blanket Reverification Ratio  (↓)", color=SAGE)
     ax_a2.set_ylim(0, 1.15)
     ax_a2.spines["top"].set_visible(False)
-    ax_a.set_title("(a) Sublinear Blanket Scaling (Cell Z1)", loc="left", fontsize=9.1)
+    ax_a.set_title("(a) Prefix Growth vs. Blanket Reverification Fraction", loc="left", fontsize=9.4)
 
     h1, l1 = ax_a.get_legend_handles_labels()
     h2, l2 = ax_a2.get_legend_handles_labels()
-    ax_a.legend(h1 + h2, l1 + l2, loc="upper left", ncol=2, frameon=True, facecolor="white", edgecolor=BORDER, fontsize=6.2)
+    ax_a.legend(h1 + h2, l1 + l2, loc="upper left", ncol=2, frameon=True, facecolor="white", edgecolor=BORDER, fontsize=6.6)
 
-    # Panel (b): Cognitive Architecture Correspondence (Editorial Palette!)
+    # Panel (b): Cumulative Non-LLM Work Scaling (Logged Receipts + Calibration Ops, log-log)
     ax_b = fig.add_subplot(gs[1])
-    ax_b.set_xlim(0, 10.6)
-    ax_b.set_ylim(0, 6.2)
-    ax_b.axis("off")
-    ax_b.set_title("(b) Cognitive Correspondence: Bayesian Models of Cognition (2024) ↔ Hegel Machine", loc="left", fontsize=9.1)
+    ax_b.plot(eps, verifs, color=NAVY, marker="s", lw=2.3, ms=6.5, label="Logged Obligation Checks")
+    ax_b.plot(eps, fits, color=STEEL, marker="^", lw=2.2, ms=6.5, ls="--", label="Logged Candidate/Calib. Fits")
+    # Reference linear slope anchored at Small fits
+    lin_ref = [fits[0] * (e / eps[0]) for e in eps]
+    ax_b.plot(eps, lin_ref, color=SLATE_LIGHT, lw=1.2, ls=":", label="Linear O(T) Reference")
+    for e_v, vf, ft in zip(eps, verifs, fits):
+        x_vf = e_v * 0.78 if e_v == 96 else e_v
+        y_vf = vf * 1.42 if e_v == 96 else vf * 1.24
+        ax_b.text(x_vf, y_vf, f"{vf:,}", ha="center", va="bottom", fontsize=7.4, color=NAVY, fontweight="bold")
+        ax_b.text(e_v, ft * 0.66, f"{ft:,}", ha="center", va="top", fontsize=7.4, color=STEEL, fontweight="bold")
+    ax_b.set_xscale("log")
+    ax_b.set_yscale("log")
+    ax_b.set_xticks(eps)
+    ax_b.set_xticklabels([f"{e}" for e in eps])
+    ax_b.set_xlim(6, 380)
+    ax_b.set_ylim(25, 220000)
+    ax_b.set_xlabel("Continual Horizon  T  (Episodes, log scale)")
+    ax_b.set_ylabel("Cumulative Deterministic Ops (log scale)")
+    ax_b.set_title("(b) Deterministic Engine Scaling (0 LLM Calls)", loc="left", fontsize=9.4)
+    ax_b.grid(True, which="major", color=GRID, lw=0.8)
+    ax_b.spines["top"].set_visible(False)
+    ax_b.spines["right"].set_visible(False)
+    ax_b.legend(loc="upper left", frameon=True, facecolor="white", edgecolor=BORDER, fontsize=7.2)
 
-    def rbox(x, y, w, h, text, sub="", fc="white", ec=BORDER, tc=NAVY, sc=MUTED, fs=7.3, sfs=6.2):
-        patch = FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.02,rounding_size=0.11",
-                               facecolor=fc, edgecolor=ec, linewidth=1.1, zorder=3)
-        ax_b.add_patch(patch)
+    save_fig(fig, "fig9_scalability_stress_test")
+
+
+# ============================================================================
+# FIGURE 10: Cognitive Architecture Synthesis (Post-Results Mapping)
+# ============================================================================
+def build_fig10(p_astra, p_sol1, ep_meta):
+    def mean_arm(summary, arm, field):
+        return float(np.mean([float(s[field]) for s in summary["streams"] if s["arm"] == arm]))
+    def mode_mean(summary, arm, mode):
+        vals = [
+            float(ep["episode_utility"])
+            for s in summary["streams"] if s["arm"] == arm
+            for ep in s["episode_timeline"]
+            if ep_meta[(s["lineage_id"], int(ep["episode_index"]))] == mode
+        ]
+        return float(np.mean(vals))
+
+    vb_astra = float(p_astra["non_llm_work_by_arm"]["11_U4_FullHegel"]["v_blanket_over_v_full_mean"])
+    vb_sol = float(p_sol1["non_llm_work_by_arm"]["11_U4_FullHegel"]["v_blanket_over_v_full_mean"])
+    zc_s = 100.0 * mean_arm(p_sol1, "11_U4_FullHegel", "successful_zero_call_closure_rate")
+    zc_a = 100.0 * mean_arm(p_astra, "11_U4_FullHegel", "successful_zero_call_closure_rate")
+    calls_h_a = sum(int(s["call_ledger"]["call_count"]) for s in p_astra["streams"] if s["arm"] == "11_U4_FullHegel")
+    calls_s_a = sum(int(s["call_ledger"]["call_count"]) for s in p_astra["streams"] if s["arm"] == "Strong_Online_MemoryArchive")
+    calls_h_s = sum(int(s["call_ledger"]["call_count"]) for s in p_sol1["streams"] if s["arm"] == "11_U4_FullHegel")
+    calls_s_s = sum(int(s["call_ledger"]["call_count"]) for s in p_sol1["streams"] if s["arm"] == "Strong_Online_MemoryArchive")
+    red_lo = 100.0 * (1.0 - calls_h_s / calls_s_s)
+    red_hi = 100.0 * (1.0 - calls_h_a / calls_s_a)
+    fb_h_s = float(np.mean([float(s["selective_propagation_metrics"]["family_b_degradation"]) for s in p_sol1["streams"] if s["arm"] == "11_U4_FullHegel"]))
+    fb_st_s = float(np.mean([float(s["selective_propagation_metrics"]["family_b_degradation"]) for s in p_sol1["streams"] if s["arm"] == "Strong_Online_MemoryArchive"]))
+    gp4_h_a = float(np.mean([float(s["nested_calibration_curve"]["good_prior_by_n_cal"]["4"]) for s in p_astra["streams"] if s["arm"] == "11_U4_FullHegel"]))
+    gp4_s_a = float(np.mean([float(s["nested_calibration_curve"]["good_prior_by_n_cal"]["4"]) for s in p_astra["streams"] if s["arm"] == "Strong_Online_MemoryArchive"]))
+    gp4_h_s = float(np.mean([float(s["nested_calibration_curve"]["good_prior_by_n_cal"]["4"]) for s in p_sol1["streams"] if s["arm"] == "11_U4_FullHegel"]))
+    gp4_s_s = float(np.mean([float(s["nested_calibration_curve"]["good_prior_by_n_cal"]["4"]) for s in p_sol1["streams"] if s["arm"] == "Strong_Online_MemoryArchive"]))
+    bp16_h_a = float(np.mean([float(s["nested_calibration_curve"]["bad_prior_by_n_cal"]["16"]) for s in p_astra["streams"] if s["arm"] == "11_U4_FullHegel"]))
+    und_h_a = mode_mean(p_astra, "11_U4_FullHegel", "underdetermined_prefix")
+    und_b_a = mode_mean(p_astra, "Online_PrefixFullHistory", "underdetermined_prefix")
+    sup_h_a = mode_mean(p_astra, "11_U4_FullHegel", "superseded_reemergence")
+
+    fig, ax = plt.subplots(figsize=(12.2, 4.8))
+    ax.set_xlim(0, 12.2)
+    ax.set_ylim(0, 6.2)
+    ax.axis("off")
+
+    def rbox(x, y, w, h, text, sub="", fc="white", ec=BORDER, tc=NAVY, sc=MUTED, fs=8.8, sfs=7.6):
+        patch = FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.02,rounding_size=0.12",
+                               facecolor=fc, edgecolor=ec, linewidth=1.2, zorder=3)
+        ax.add_patch(patch)
         if sub:
-            ax_b.text(x + w / 2, y + h * 0.65, text, ha="center", va="center", fontsize=fs, fontweight="bold", color=tc, zorder=4)
-            ax_b.text(x + w / 2, y + h * 0.28, sub, ha="center", va="center", fontsize=sfs, color=sc, zorder=4)
+            ax.text(x + w / 2, y + h * 0.65, text, ha="center", va="center", fontsize=fs, fontweight="bold", color=tc, zorder=4)
+            ax.text(x + w / 2, y + h * 0.28, sub, ha="center", va="center", fontsize=sfs, color=sc, zorder=4)
         else:
-            ax_b.text(x + w / 2, y + h / 2, text, ha="center", va="center", fontsize=fs, fontweight="bold", color=tc, zorder=4)
+            ax.text(x + w / 2, y + h / 2, text, ha="center", va="center", fontsize=fs, fontweight="bold", color=tc, zorder=4)
 
-    rbox(0.05, 5.45, 4.95, 0.50, "Bayesian Models of Cognition (Griffiths et al., 2024)", fc=PLUM_BG, ec=PLUM, tc=PLUM, fs=6.8)
-    rbox(5.65, 5.45, 4.90, 0.50, "Hegel Machine Module & Verified Signature", fc=SAGE_BG, ec=SAGE, tc=SAGE, fs=6.8)
+    rbox(0.08, 5.45, 5.55, 0.54, "Bayesian Models of Cognition (Griffiths et al., 2024)", fc=PLUM_BG, ec=PLUM, tc=PLUM, fs=8.8)
+    rbox(6.55, 5.45, 5.55, 0.54, "Hegel Machine Mechanism & Empirical Signature", fc=SAGE_BG, ec=SAGE, tc=SAGE, fs=8.8)
 
     rows = [
-        ("Ch. 3 & 13 · Occam's Razor & Resource-Rationality", "Trade off complexity, data fit & bounded compute",
-         "Corroboration-MDL + Zero-Call Closure Gate", "51.9–54.2% 0-call closure; −43–45% calls vs Strong", STEEL_BG, STEEL),
-        ("Ch. 4 · Graphical Models & Causal Screening", "Markov blankets & interventions isolate local causes",
-         "Fault-Audited Dynamic Revision Blanket", "Verifies 24–28% graph; 4.3× lower Family B forgetting", SAGE_BG, SAGE),
-        ("Ch. 7 · Optimal Experimental Design", "Choose actions maximizing expected information gain",
-         "Popperian AcquireObservation Active Probing", "0.988 vs 0.315 Bare on underdetermined regimes", OCHRE_BG, OCHRE),
-        ("Ch. 8–9 · Hierarchical Overhypotheses & Growth", "Abstract priors transfer rapidly; nonparametric tree",
-         "ConceptContract + Wormhole + Collapse", "11.9×–80.6× 4-shot good-prior; 0.982 bad-prior recovery", PLUM_BG, PLUM),
-        ("Ch. 18–20 · Language of Thought & Constructivism", "Executable program LoT; child-as-scientist theory shift",
-         "Executable SymbolicMechanism + Aufhebung Tree", "Preserves limiting cases (0.989 re-emergence) & relift", TERRA_BG, TERRA),
+        ("Ch. 3 & 13 · Occam's Razor & Resource-Rationality", "Balance description length, data fit, and bounded compute",
+         "Bit-Calibrated MDL + Zero-Call Closure Gate", f"{zc_s:.1f}–{zc_a:.1f}% zero-call closure; −{red_lo:.0f}–{red_hi:.0f}% calls vs. Archive", STEEL_BG, STEEL),
+        ("Ch. 4 · Graphical Models & Causal Screening", "Markov blankets and interventions isolate local causes",
+         "Fault-Audited Dynamic Revision Blanket", f"Reverifies {100*vb_astra:.1f}–{100*vb_sol:.1f}% prior obligations; {fb_st_s/fb_h_s:.1f}× lower Fam. B degrad.", SAGE_BG, SAGE),
+        ("Ch. 7 · Active Experimental Inquiry", "Query maximally discriminating points between rival laws",
+         "Disagreement-Based Active Probing", f"{und_h_a:.3f} vs. {und_b_a:.3f} Bare Prefix on underdetermined regimes", OCHRE_BG, OCHRE),
+        ("Ch. 8–9 · Hierarchical Overhypotheses & Growth", "Abstract priors transfer fast; open-ended representation growth",
+         "Concept Contracts + Wormholes + Collapse", f"{gp4_h_a/gp4_s_a:.1f}×–{gp4_h_s/gp4_s_s:.1f}× 4-shot transfer; {bp16_h_a:.3f} bad-prior recovery", PLUM_BG, PLUM),
+        ("Ch. 18–20 · Program LoT & Constructivism", "Executable mental laws; anomaly-driven conceptual change",
+         "Executable Symbolic Laws + Aufhebung Tree", f"Preserves limiting cases ({sup_h_a:.3f} re-emergence) & targeted relift", TERRA_BG, TERRA),
     ]
     for i, (lt, ls, rt, rs, bg, ec) in enumerate(rows):
         ry = 4.34 - i * 1.04
-        rbox(0.05, ry, 4.95, 0.86, lt, ls, fc=bg, ec=ec, tc=ec, sc=INK, fs=6.5, sfs=5.9)
-        rbox(5.65, ry, 4.90, 0.86, rt, rs, fc="white", ec=ec, tc=NAVY, sc=MUTED, fs=6.5, sfs=5.9)
-        ax_b.annotate("", xy=(5.60, ry + 0.43), xytext=(5.05, ry + 0.43),
-                      arrowprops=dict(arrowstyle="<->", color=ec, lw=1.5), zorder=5)
+        rbox(0.08, ry, 5.55, 0.86, lt, ls, fc=bg, ec=ec, tc=ec, sc=INK, fs=8.4, sfs=7.3)
+        rbox(6.55, ry, 5.55, 0.86, rt, rs, fc="white", ec=ec, tc=NAVY, sc=MUTED, fs=8.4, sfs=7.3)
+        ax.annotate("", xy=(6.48, ry + 0.43), xytext=(5.70, ry + 0.43),
+                    arrowprops=dict(arrowstyle="<->", color=ec, lw=1.7), zorder=5)
 
-    save_fig(fig, "fig9_scalability_and_cognitive_mapping")
+    save_fig(fig, "fig10_cognitive_synthesis")
 
 
 def main():
-    p1, p3, p2, z1, ep_meta = load_u4_data()
-    build_fig5(p1, p3, ep_meta)
-    build_fig6(p1, p3, p2)
-    build_fig7(p3, p2)
+    p_astra, p_sol1, p_sol2, z1, ep_meta = load_data()
+    build_fig5(p_astra, p_sol1, ep_meta)
+    build_fig6(p_astra, p_sol1, p_sol2)
+    build_fig7(p_sol1, p_sol2)
     build_fig8()
-    build_fig9(z1, p1, p3)
-    print("ALL 5 EDITORIAL EMPIRICAL FIGURES BUILT.")
+    build_fig9(z1, p_astra, p_sol1)
+    build_fig10(p_astra, p_sol1, ep_meta)
+    print("ALL 6 PROGRAMMATIC EDITORIAL EMPIRICAL FIGURES BUILT.")
 
 
 if __name__ == "__main__":

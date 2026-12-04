@@ -1,0 +1,23 @@
+# Paper Acceptance Contract (Binary Pre-Submission Gates — Tier-S Standard)
+
+**Final Sign-Off Status: 14 / 14 YES — CONVERGED (`status == "completed"`, 2026-12-04)**
+- **Final Manuscript**: `paper/hegel_u4_arxiv/main.pdf` (33 pages, 2,632,258 B; 10 pure vector figures; snapshots `main_round0.pdf`–`main_round5.pdf` preserved)
+- **Final Codex Local (`read-only`, `gpt-6.2-sol xhigh`) Verdict**: **`PASS` (`P0 = 0`, `P1 = 0`, `P2 = 0`, `issues: []`)** — verified in `workflow/04_revise/batch_006_r6_final_codex_pass_certification/02_codex_verify.md`
+- **Pre-Freeze Tier-S Kill-Argument (`ChatGPT Web 6 Pro`)**: Completed (`32,107` chars, `batch_004/03_web_review.md`), all 12 items (`P0=1`, `P1=6`, `P2=5`) triaged and closed cleanly without new paid experiments.
+
+Every assertion below evaluates to **YES**:
+
+1. **[YES — Truth: Zero Numeric Drift]**: Every scalar, delta, CI (seed `202701`), win-count, Wilcoxon $p$-value, call count (`5,617` live calls across `384` streams), token cost, 15 SHA-256 evidence manifests, 50 appendix calibration cells, and work counter in `main.tex` and Figures 5–10 verified independently by **Codex Local (`read-only`)** (`PASS`, `P0 = 0, P1 = 0, P2 = 0`).
+2. **[YES — Truth: Honest Negative / Secondary Attribution]**: Both the statistical inconclusiveness of $\pi_t$ (`+1.44` pp, $p=0.169$) and $I_U$ (`+0.0082`, $p=0.178$), the inconclusive cross-tier `Sol + Hegel` vs. `Astra + Archive` contrast (`+0.61` pp, $p=0.706$, 95% CI `[-1.89, +3.40]` pp, with four-snapshot disclosure), the weaker-backbone capability crossover (`Luna -5.77` pp, `Terra -2.19` pp), the 4-point sparse adversarial-prior zero-call trade-off, and the synthetic inductive-bias scope boundary are reported accurately and prominently.
+3. **[YES — Truth: Zero-Context 3-Layer Citation Verification]**: 40/40 cited keys in `main.tex` resolve in `references.bib`, 0 uncited `.bib` keys, 0 BibTeX warnings, and every entry (including `grunwald2019mdl` updated to final journal year 2020) verified by Codex read-only.
+4. **[YES — User Constraint: Zero Tree-RSI Leakage]**: Zero occurrences of `Dream-RSI`, `The Trinity`, or `DiscoveryRSI` across `main.tex`, `references.bib`, figure scripts, SVGs, and compiled PDFs.
+5. **[YES — User Constraint: Pure Vector Drawing]**: Zero external drawing skills or raster AI image generators used; all 10 figures (`fig1`–`fig4` custom vector SVGs + `fig5`–`fig10` programmatic Matplotlib vector PDFs) are deterministic and reproducible byte-for-byte.
+6. **[YES — OOD Cleanliness: Zero Code-Agent Scars]**: Zero occurrences in `main.tex`, `references.bib`, or Figures 1–10 of raw repository identifiers (`Stage U4/U3`, `Z01`–`Z12`, `11_U4_FullHegel`, `bwrap`, `pytest`, `SHA256SUMS.txt`, `OOD`, etc.).
+7. **[YES — OOD Cleanliness: Zero AI Clichés & Defensive Audit Tone]**: Verified clean across Round 2 blind 3-referee + De-AI sweep and Round 4 ChatGPT Web `6 Pro` review (explicitly praised for human scholarly voice rather than generic AI prose).
+8. **[YES — Theory Rigor: Propositions & Proofs]**: Propositions 1–2 (pure-likelihood Schur screening with `rcond=1e-8` Fisher-submatrix qualification; conditional bookkeeping soundness of blanket retention over routed multi-invocation slots $\mathcal{I}_\partial(w), \mathcal{I}_{\mathrm{int}}(w)$) and Eq. (1)–(9) verified sound and code-aligned by Codex read-only (`PASS`).
+9. **[YES — Story & Hook: High-Impact Captivating Opening]**: Abstract, §1 Newton–Einstein opening, Hegel dictum, five conceptual pillars, Table 1, and Figure 1 front-load the central dilemma and headline results cleanly.
+10. **[YES — Cross-Section Cohesion: Anti-拧巴]**: Terminology (`TERMINOLOGY_AND_SYMBOLS.md`), bit-calibrated MDL framing, notation, figures, tables, Abstract, Introduction, Results, Discussion, and Conclusion are 100% synchronized.
+11. **[YES — Visual Intuition: Dedicated Figure Audit]**: Round 1 Gemini Web `Neon` Max 17.7k-char 4-figure visual redesign + Round 1–5 isolated visual audits passed on all 10 figures with zero overlap or clipping.
+12. **[YES — Rendered PDF Visual Gate]**: Full 31-page Round 3 visual audit + Round 4/5 modified-figure & key-page visual audits passed (`ALL PASS`: 0 clipped labels, 0 colliding text, 0 margin overflows, 0 orphan headings).
+13. **[YES — Tier-S Adversarial Stress Test: Kill-Argument]**: Pre-freeze ChatGPT Web `6 Pro` Kill-Argument completed (`batch_004/03_web_review.md`) and every load-bearing point closed cleanly across Rounds 4–5 and certified in Round 6.
+14. **[YES — Clean LaTeX Compilation]**: `latexmk -pdf` compiles `main.pdf` (33 pages) with **0 errors, 0 undefined refs/citations, 0 LaTeX warnings, 0 BibTeX warnings, and 0 Overfull `\hbox`**.
