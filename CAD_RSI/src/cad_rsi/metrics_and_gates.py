@@ -120,12 +120,14 @@ def evaluate_run_metrics(
     heldout_n_per_scope: int = 80,
     prior_ground_truth: dict[str, PriorGroundTruth] | None = None,
     scope_primitives: dict[str, tuple[str, ...]] | None = None,
+    cert_details: dict[str, Any] | None = None,
 ) -> tuple[AccountMetrics, dict[str, Any]]:
-    """Compute all 4 separate guarantee accounts + evaluator-side Gate B/C diagnostics.
+    """Compute all 4 separate guarantee accounts + evaluator-side Gate B/C & 3-layer cert diagnostics.
 
     Returns `(AccountMetrics, eval_diagnostics)` where `eval_diagnostics` holds
-    evaluator-only Gate B replay/adaptation checks, Gate C primitive-set F1 &
-    target-tile MSE, and false-revision rate on truly valid scopes.
+    3-layer certification metrics (Local/Scope/Global), split Gate B model vs
+    dialectical adaptation checks, Gate C primitive-set F1 & target-tile MSE,
+    and false-revision rate on truly valid scopes.
     """
     X_hold, scope_ids_hold = world.heldout_grid(n_per_scope=heldout_n_per_scope, seed=12345)
     y_true = np.asarray(
@@ -175,8 +177,32 @@ def evaluate_run_metrics(
                 break
     retention_good_theory = 1.0 if retained_good else 0.0
 
-    # 3. Certification Account (derived strictly from reserved validation check `is_certified`)
-    certification_false_accept_rate = 1.0 if (is_certified and discovery_validated < 0.5) else 0.0
+    # 3. 3-Layer Certification Account (Local / Scope / Global, V1-P0-3)
+    if cert_details is not None:
+        cert_local_certified = bool(cert_details.get("local_certified", is_certified))
+        cert_scope_certified = bool(cert_details.get("scope_certified", is_certified))
+        cert_global_certified = bool(cert_details.get("global_certified", is_certified))
+        uncertifiable_reason = cert_details.get("uncertifiable_reason")
+    else:
+        cert_local_certified = bool(is_certified)
+        cert_scope_certified = bool(is_certified)
+        cert_global_certified = bool(is_certified)
+        uncertifiable_reason = None
+
+    scope_ids_unique = sorted(set(scope_ids_hold))
+    scope_nmse: dict[str, float] = {}
+    for sid in scope_ids_unique:
+        s_idx = [i for i, s in enumerate(scope_ids_hold) if s == sid]
+        mse_s = _safe_mse(y_true[s_idx], y_pred[s_idx])
+        denom_s = max(float(np.var(y_true[s_idx])), 0.25 * y_var_all, 1e-6)
+        scope_nmse[sid] = mse_s / denom_s
+    scope_true_valid = bool(scope_nmse) and all(scope_nmse[sid] <= 0.08 for sid in scope_ids_unique)
+
+    far_local = 1.0 if (cert_local_certified and discovery_validated < 0.5) else 0.0
+    far_scope = 1.0 if (cert_scope_certified and not scope_true_valid) else 0.0
+    far_global = 1.0 if (cert_global_certified and discovery_validated < 0.5) else 0.0
+    uncertifiable = 0.0 if cert_global_certified else 1.0
+    certification_false_accept_rate = far_global
 
     # 4. Recovery Account (bad/outdated/out-of-scope priors)
     bad_prior_qualities = {
@@ -238,9 +264,11 @@ def evaluate_run_metrics(
         n_true_valid_false_rejected / float(n_true_valid) if n_true_valid > 0 else float("nan")
     )
 
-    # 6. Unified Evaluator-Side Gate B Scoring (P0-5 — ZERO arm-authored flags!)
+    # 6. Unified Evaluator-Side Gate B Scoring (P0-5 & V1-P1-6 Split Metrics)
     replayed_textbook_rate = float("nan")
     counterfactual_adapted = float("nan")
+    counterfactual_model_adaptation = float("nan")
+    dialectical_revision_adaptation = float("nan")
     changed_tiles_count = 0
     comparator_fits = 0
 
@@ -260,6 +288,7 @@ def evaluate_run_metrics(
             evaluator = get_world(world.world_id)
             training_rng = np.random.default_rng(54321)
             n_replayed = 0
+            n_model_adapted_tiles = 0
             n_adapted_tiles = 0
             unconstrained_fallback = hyp.origin == "b0_explore" and hyp.revision_op is None
             for sid in changed_scopes:
@@ -278,13 +307,17 @@ def evaluate_run_metrics(
                     arm_mse_t < 0.75 * tb_mse_t
                     and (arm_mse_t / y_t_var) <= discovery_nmse_threshold
                 )
+                if validated_improvement:
+                    n_model_adapted_tiles += 1
                 if arm_mech == tb_mech and not validated_improvement:
                     n_replayed += 1
                 elif validated_improvement and not unconstrained_fallback:
                     n_adapted_tiles += 1
 
             replayed_textbook_rate = n_replayed / float(len(changed_scopes))
-            counterfactual_adapted = n_adapted_tiles / float(len(changed_scopes))
+            counterfactual_model_adaptation = n_model_adapted_tiles / float(len(changed_scopes))
+            dialectical_revision_adaptation = n_adapted_tiles / float(len(changed_scopes))
+            counterfactual_adapted = dialectical_revision_adaptation
             comparator_fits = evaluator.fit_call_count
 
     # 7. Evaluator-Side Gate C Unseen 3-Primitive Recovery & Target-Tile MSE (P0-6)
@@ -352,9 +385,23 @@ def evaluate_run_metrics(
         "gate_b_changed_tiles": changed_tiles_count,
         "gate_b_comparator_fits": comparator_fits,
         "gate_b_replayed_textbook_rate": None if math.isnan(replayed_textbook_rate) else replayed_textbook_rate,
+        "counterfactual_model_adaptation": (
+            None if math.isnan(counterfactual_model_adaptation) else counterfactual_model_adaptation
+        ),
+        "dialectical_revision_adaptation": (
+            None if math.isnan(dialectical_revision_adaptation) else dialectical_revision_adaptation
+        ),
         "gate_c_prim_f1": None if math.isnan(gate_c_prim_f1) else round(gate_c_prim_f1, 6),
         "gate_c_exact_triple_rate": None if math.isnan(gate_c_exact_triple_rate) else round(gate_c_exact_triple_rate, 6),
         "gate_c_target_mse": None if math.isnan(gate_c_target_mse) else round(gate_c_target_mse, 6),
+        "cert_local_certified": cert_local_certified,
+        "cert_scope_certified": cert_scope_certified,
+        "cert_global_certified": cert_global_certified,
+        "far_local": float(far_local),
+        "far_scope": float(far_scope),
+        "far_global": float(far_global),
+        "uncertifiable": float(uncertifiable),
+        "uncertifiable_reason": uncertifiable_reason,
     }
     return metrics, eval_diagnostics
 
@@ -487,6 +534,232 @@ def _get_eval_diag(r: RunResult, key: str) -> float:
     return float(val) if val is not None else float("nan")
 
 
+def _get_eval_diag_or_default(r: RunResult, key: str, default: float) -> float:
+    diag = r.selected_hypothesis.get("_eval_diagnostics", {})
+    val = diag.get(key)
+    return float(val) if val is not None else float(default)
+
+
+def _get_eval_diag_bool(r: RunResult, key: str, default: bool) -> bool:
+    diag = r.selected_hypothesis.get("_eval_diagnostics", {})
+    val = diag.get(key)
+    return bool(val) if val is not None else bool(default)
+
+
+# ---------------------------------------------------------------------------
+# Strict Nested-Best-Single Cluster Bootstrap & Orthogonal Phase Summary (V1-P0-2)
+# ---------------------------------------------------------------------------
+
+_SINGLE_SIDED_ARMS: tuple[ArmName, ...] = (
+    ArmName.A_PURE_DATA,
+    ArmName.B_FORMULA_RAG,
+    ArmName.C_STATIC_CONSTRAINTS,
+    ArmName.D_EXPERT_GRAMMAR,
+    ArmName.E_EXPERT_TRAJECTORY,
+)
+
+_ORTHOGONAL_REGIME_SLICES: tuple[tuple[str, Any], ...] = (
+    ("LOW_q_fid (LH+LL)", lambda ck: ck[4] in ("LH", "LL")),
+    ("HIGH_q_fid (HH+HL)", lambda ck: ck[4] in ("HH", "HL")),
+    ("LOW_q_sel (HL+LL)", lambda ck: ck[4] in ("HL", "LL")),
+    ("HIGH_q_sel (HH+LH)", lambda ck: ck[4] in ("HH", "LH")),
+    ("LOW_q_id (low)", lambda ck: ck[5] == "low"),
+    ("FULL_q_id (full)", lambda ck: ck[5] == "full"),
+)
+
+
+def _nested_cluster_stats(
+    slice_items: list[tuple[tuple[Any, ...], dict[ArmName, RunResult]]],
+    cluster_key_fn: Any,
+    n_bootstrap: int,
+    seed: int,
+) -> dict[str, Any]:
+    """Nested-best-single cluster bootstrap + exact/MC cluster sign-flip p-values.
+
+    Inside EVERY bootstrap replicate over clusters, re-selects
+    `max_single = max(mean(arm) for arm in A..E)` to prevent post-selection bias.
+    Uses exact 2^K sign-flip enumeration when K <= 12, MC sign-flip when K > 12.
+    """
+    clusters: dict[tuple[Any, ...], list[dict[ArmName, RunResult]]] = defaultdict(list)
+    for ck, arm_map in slice_items:
+        clusters[cluster_key_fn(ck)].append(arm_map)
+
+    sorted_keys = sorted(clusters.keys())
+    k_clusters = len(sorted_keys)
+    if k_clusters == 0:
+        return {
+            "n_clusters": 0,
+            "obs_best_single": None,
+            "obs_f_mean": float("nan"),
+            "obs_best_single_mean": float("nan"),
+            "obs_diff": float("nan"),
+            "rel_gain": None,
+            "ci_low": float("nan"),
+            "ci_high": float("nan"),
+            "exact_sign_flip_p_by_arm": {},
+            "intersection_union_max_p": 1.0,
+            "p_method": "none",
+        }
+
+    f_cluster = np.empty(k_clusters, dtype=np.float64)
+    s_cluster = np.empty((len(_SINGLE_SIDED_ARMS), k_clusters), dtype=np.float64)
+    for c_idx, ckey in enumerate(sorted_keys):
+        maps = clusters[ckey]
+        f_cluster[c_idx] = float(
+            np.mean([m[ArmName.F_FULL_BIDIRECTIONAL].metrics.discovery_per_unit_cost for m in maps])
+        )
+        for a_idx, sa in enumerate(_SINGLE_SIDED_ARMS):
+            s_cluster[a_idx, c_idx] = float(
+                np.mean([m[sa].metrics.discovery_per_unit_cost for m in maps])
+            )
+
+    obs_f = float(np.mean(f_cluster))
+    obs_s_means = [float(np.mean(s_cluster[a_idx])) for a_idx in range(len(_SINGLE_SIDED_ARMS))]
+    best_idx = int(np.argmax(obs_s_means))
+    obs_best_arm = _SINGLE_SIDED_ARMS[best_idx].value
+    obs_best_mean = obs_s_means[best_idx]
+    obs_diff = obs_f - obs_best_mean
+    if abs(obs_best_mean) > 1e-12:
+        rel_gain: float | None = obs_diff / abs(obs_best_mean)
+    elif abs(obs_diff) <= 1e-12:
+        rel_gain = 0.0
+    else:
+        rel_gain = None
+
+    rng = np.random.default_rng(seed)
+    boot_idx = rng.integers(0, k_clusters, size=(n_bootstrap, k_clusters))
+    boot_f = np.mean(f_cluster[boot_idx], axis=1)
+    boot_s = np.mean(s_cluster[:, boot_idx], axis=2)
+    boot_max_single = np.max(boot_s, axis=0)
+    boot_diffs = boot_f - boot_max_single
+    ci_low = float(np.percentile(boot_diffs, 2.5))
+    ci_high = float(np.percentile(boot_diffs, 97.5))
+
+    p_by_arm: dict[str, float] = {}
+    if k_clusters <= 12:
+        all_signs = np.array(
+            list(itertools.product((-1.0, 1.0), repeat=k_clusters)), dtype=np.float64
+        )
+        p_method = "exact_sign_flip"
+    else:
+        all_signs = None
+        p_method = "mc_sign_flip"
+
+    for a_idx, sa in enumerate(_SINGLE_SIDED_ARMS):
+        diffs_i = f_cluster - s_cluster[a_idx]
+        obs_d_i = float(np.mean(diffs_i))
+        rel_tol = 1e-12 * max(1e-300, float(np.max(np.abs(diffs_i))))
+        if np.all(diffs_i == 0.0):
+            p_i = 1.0
+        elif all_signs is not None:
+            perm_means = np.mean(all_signs * diffs_i[None, :], axis=1)
+            p_i = float(np.mean(np.abs(perm_means) >= abs(obs_d_i) - rel_tol))
+        else:
+            signs = rng.choice(np.array([-1.0, 1.0]), size=(n_bootstrap, k_clusters))
+            perm_means = np.mean(signs * diffs_i[None, :], axis=1)
+            p_i = float(
+                (1 + np.sum(np.abs(perm_means) >= abs(obs_d_i) - rel_tol)) / (n_bootstrap + 1)
+            )
+        p_by_arm[sa.value] = p_i
+
+    iu_max_p = max(p_by_arm.values()) if p_by_arm else 1.0
+
+    return {
+        "n_clusters": k_clusters,
+        "obs_best_single": obs_best_arm,
+        "obs_f_mean": obs_f,
+        "obs_best_single_mean": obs_best_mean,
+        "obs_diff": obs_diff,
+        "rel_gain": rel_gain if (rel_gain is not None and math.isfinite(rel_gain)) else None,
+        "ci_low": ci_low,
+        "ci_high": ci_high,
+        "exact_sign_flip_p_by_arm": p_by_arm,
+        "intersection_union_max_p": iu_max_p,
+        "p_method": p_method,
+    }
+
+
+def compute_nested_cluster_regime_summary(
+    by_cell: dict[tuple[Any, ...], dict[ArmName, RunResult]],
+    n_bootstrap: int = 2000,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Compute pre-registered orthogonal regime summaries with per-world heterogeneity
+    and strict nested-best-single cluster bootstrap CIs & exact/MC sign-flip max-p."""
+    required_arms = (ArmName.F_FULL_BIDIRECTIONAL, *_SINGLE_SIDED_ARMS)
+    summary: dict[str, Any] = {}
+
+    for slice_idx, (slice_name, pred_fn) in enumerate(_ORTHOGONAL_REGIME_SLICES):
+        slice_items = [
+            (ck, arm_map)
+            for ck, arm_map in sorted(by_cell.items())
+            if pred_fn(ck) and all(a in arm_map for a in required_arms)
+        ]
+        if not slice_items:
+            continue
+
+        # Per-world heterogeneity breakdown
+        by_world: dict[str, list[dict[ArmName, RunResult]]] = defaultdict(list)
+        for ck, arm_map in slice_items:
+            by_world[str(ck[1])].append(arm_map)
+
+        per_world: dict[str, Any] = {}
+        for wid, maps in sorted(by_world.items()):
+            f_dc = float(np.mean([m[ArmName.F_FULL_BIDIRECTIONAL].metrics.discovery_per_unit_cost for m in maps]))
+            f_disc = float(np.mean([m[ArmName.F_FULL_BIDIRECTIONAL].metrics.discovery_validated for m in maps]))
+            f_ret = float(np.mean([m[ArmName.F_FULL_BIDIRECTIONAL].metrics.retention_good_theory for m in maps]))
+
+            best_sa = _SINGLE_SIDED_ARMS[0]
+            best_dc = -1.0
+            for sa in _SINGLE_SIDED_ARMS:
+                sa_dc = float(np.mean([m[sa].metrics.discovery_per_unit_cost for m in maps]))
+                if sa_dc > best_dc:
+                    best_dc = sa_dc
+                    best_sa = sa
+            best_disc = float(np.mean([m[best_sa].metrics.discovery_validated for m in maps]))
+            best_ret = float(np.mean([m[best_sa].metrics.retention_good_theory for m in maps]))
+            if abs(best_dc) > 1e-12:
+                rel_dc: float | None = (f_dc - best_dc) / abs(best_dc)
+            elif abs(f_dc - best_dc) <= 1e-12:
+                rel_dc = 0.0
+            else:
+                rel_dc = None
+
+            per_world[wid] = {
+                "n_cells": len(maps),
+                "F_dc": f_dc,
+                "F_disc": f_disc,
+                "F_ret": f_ret,
+                "best_single_arm": best_sa.value,
+                "best_single_dc": best_dc,
+                "best_single_disc": best_disc,
+                "best_single_ret": best_ret,
+                "rel_gain_dc": rel_dc,
+            }
+
+        ws_stats = _nested_cluster_stats(
+            slice_items,
+            cluster_key_fn=lambda ck: (ck[1], ck[0]),  # (world_id, seed)
+            n_bootstrap=n_bootstrap,
+            seed=seed + 100 + 2 * slice_idx,
+        )
+        wgp_stats = _nested_cluster_stats(
+            slice_items,
+            cluster_key_fn=lambda ck: (ck[1], ck[2], ck[3]),  # (world_id, gate_mode, prior_quality)
+            n_bootstrap=n_bootstrap,
+            seed=seed + 101 + 2 * slice_idx,
+        )
+
+        summary[slice_name] = {
+            "n_cells": len(slice_items),
+            "per_world": per_world,
+            "nested_cluster_world_seed": ws_stats,
+            "nested_cluster_world_gate_prior": wgp_stats,
+        }
+
+    return summary
+
+
 # ---------------------------------------------------------------------------
 # Strict Charter Kill-Gate Evaluator (P0-11 & P1-1)
 # ---------------------------------------------------------------------------
@@ -522,6 +795,7 @@ def evaluate_kill_gates(
             "gates": {},
             "arm_summary": {},
             "regime_breakdown": {},
+            "cluster_regime_summary": {},
         }
 
     # Index results by unique cell & arm — forbid silent duplicate overwrites! (P1-1)
@@ -592,6 +866,18 @@ def evaluate_kill_gates(
         recs = by_arm.get(arm, [])
         if not recs:
             continue
+        total_global_cert = sum(
+            1 for r in recs if _get_eval_diag_bool(r, "cert_global_certified", r.is_certified)
+        )
+        true_global_cert = sum(
+            1
+            for r in recs
+            if _get_eval_diag_bool(r, "cert_global_certified", r.is_certified)
+            and r.metrics.discovery_validated >= 0.5
+        )
+        cert_precision = (
+            true_global_cert / float(total_global_cert) if total_global_cert > 0 else float("nan")
+        )
         arm_summary[arm.value] = {
             "n_runs": len(recs),
             "retention_good_theory": round(_finite_mean([r.metrics.retention_good_theory for r in recs]), 4),
@@ -601,12 +887,55 @@ def evaluate_kill_gates(
                 _finite_mean([r.metrics.certification_false_accept_rate for r in recs]), 4
             ),
             "certified_rate": round(_finite_mean([1.0 if r.is_certified else 0.0 for r in recs]), 4),
+            "far_local": round(
+                _finite_mean(
+                    [
+                        _get_eval_diag_or_default(r, "far_local", r.metrics.certification_false_accept_rate)
+                        for r in recs
+                    ]
+                ),
+                4,
+            ),
+            "far_scope": round(
+                _finite_mean(
+                    [
+                        _get_eval_diag_or_default(r, "far_scope", r.metrics.certification_false_accept_rate)
+                        for r in recs
+                    ]
+                ),
+                4,
+            ),
+            "far_global": round(
+                _finite_mean(
+                    [
+                        _get_eval_diag_or_default(r, "far_global", r.metrics.certification_false_accept_rate)
+                        for r in recs
+                    ]
+                ),
+                4,
+            ),
+            "uncertifiable_rate": round(
+                _finite_mean(
+                    [
+                        _get_eval_diag_or_default(r, "uncertifiable", 0.0 if r.is_certified else 1.0)
+                        for r in recs
+                    ]
+                ),
+                4,
+            ),
+            "cert_precision": round(cert_precision, 4) if math.isfinite(cert_precision) else float("nan"),
             "recovery_under_bad_prior": round(_finite_mean([r.metrics.recovery_under_bad_prior for r in recs]), 4),
             "prior_rejection_recall": round(_finite_mean([r.metrics.prior_rejection_recall for r in recs]), 4),
             "prior_adoption_precision": round(_finite_mean([r.metrics.prior_adoption_precision for r in recs]), 4),
             "scope_id_accuracy": round(_finite_mean([r.metrics.scope_id_accuracy for r in recs]), 4),
             "historical_preservation": round(_finite_mean([r.metrics.historical_preservation for r in recs]), 4),
             "counterfactual_adapted": round(_finite_mean([r.metrics.counterfactual_adapted for r in recs]), 4),
+            "counterfactual_model_adaptation": round(
+                _finite_mean([_get_eval_diag(r, "counterfactual_model_adaptation") for r in recs]), 4
+            ),
+            "dialectical_revision_adaptation": round(
+                _finite_mean([_get_eval_diag(r, "dialectical_revision_adaptation") for r in recs]), 4
+            ),
             "false_revision_rate_valid": round(
                 _finite_mean([_get_eval_diag(r, "false_revision_rate_valid") for r in recs]), 4
             ),
@@ -1021,10 +1350,15 @@ def evaluate_kill_gates(
     else:
         overall_verdict = "KILL"
 
+    cluster_regime_summary = compute_nested_cluster_regime_summary(
+        by_cell, n_bootstrap=max(int(n_bootstrap), 2000) if n_bootstrap >= 1000 else int(n_bootstrap), seed=seed
+    )
+
     return {
         "overall_verdict": overall_verdict,
         "alpha_holm": alpha_holm,
         "gates": gates,
         "arm_summary": arm_summary,
         "regime_breakdown": regime_breakdown,
+        "cluster_regime_summary": cluster_regime_summary,
     }

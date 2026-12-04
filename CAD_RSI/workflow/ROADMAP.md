@@ -24,14 +24,31 @@ Determine rigorously — via a **1-Week Minimal Falsifiable Kill-Gate** — **wh
 - [ ] Run **Codex `read-only` local forensic audit** checking: equal-budget integrity, zero provenance leakage (`THEORY_SIMULATION` isolated from real likelihood/SPRT), exact Gibbs/SPRT/MI math, Gate A/B/C zero leakage, no synthetic advantage for Arm F.
 - [ ] Triage & fix any P0/P1 defects cleanly, re-verify tests, pass `loop_controller.py check-pre-experiment --experiment-tier pilot`.
 
-### Phase 2: Bounded Multi-Seed Kill-Gate Phase Diagram Sweep & Dual-Model Verdict
-- [ ] Run full pre-registered Phase Diagram across 3 Worlds × 4 Info-Quality conditions (`HH/HL/LH/LL`) × Identifiability sweep × 5 Prior Qualities × 7 equal-budget arms × Gate A/B/C across multiple deterministic seeds, sealing raw JSON/CSV ledger + SHA256 manifest.
-- [ ] Evaluate all 4 hard Kill Gates honestly (paired bootstrap CIs + Holm correction).
-- [ ] Commit & push results, send compact self-contained Go/Kill evidence package + pushed commit SHA back to **ChatGPT Web `6 Pro` (`hegel-next-gen-gpt`)** for post-build & results evaluation.
-- [ ] Neon triage + Go/Pivot/Kill decision report to the user.
+### Phase 2: Bounded Multi-Seed Kill-Gate Phase Diagram Sweep & Dual-Model Verdict [COMPLETED — v1 FROZEN AS `KILL`]
+- [x] Built, hardened across 4 Codex forensic audit rounds (`eeac4cc87`, `91/91` pytest, `2,612/2,612` fits ledger-reconciled), and passed `check-pre-experiment --experiment-tier pilot`.
+- [x] Ran full 10,080-run pre-registered v1 Phase Diagram (`229cf69ea`, `GLOBAL_INTEGRITY_GATE = PASS`, `0` provenance violations).
+- [x] Recorded honest v1 verdict **`Overall = KILL`** (`KG1..KG4` all `KILL`), while uncovering a cross-world **Phase Reversal along `q_fid`**: in `LOW q_fid` (`LH+LL`), `F` beat every single-sided baseline in **all 3/3 worlds** (`+22.1%`, `+39.8%`, `+34.3%`; nested 9-cluster 95% CI `[+0.00059, +0.00133]`, exact $2^9$ max-$p = 0.0078$), whereas in `HIGH q_fid` (`HH+HL`), `F` suffered negative return (`-11.8%` overall, `-33.7%` World A, `-23.8%` World C) due to `MetaScheduler` 83.5% `abstain`, `m=4` e-process sample starvation (`RejRecall=7.05%`), stale `G_cur` & `ROLE_MAPPING_ERROR` false blocks, and 8-point `B_0` fragmentation (`67.4%` of `F` runs).
+- [x] ChatGPT Web `6 Pro` (`353e76628`) ruled **`REGIME PIVOT`** (`strategic_fork`: freeze v1 `KILL`, authorize conditional v2).
 
-### Phase 3 (Conditional on Passing Kill Gates)
-- Scale to deeper theorem proofs (non-trivial adaptive information-cost phase theorem beyond static $\kappa/\rho$), real scientific benchmarks (`NewtonBench` / `SciLaws-Bench`), and U4 lineage extension.
+---
+
+### Phase 2.5 (ACTIVE — ROADMAP_UPDATE: Option 2 `v2 Phase 1–2` Safe Non-Degradation & Hemostasis Gate)
+> **Human PI Directive**: Before scaling to full v2 Phase 3 (80–150 combinatorial search space + unseen worlds), FIRST execute **Option 2 (v2 Phase 1–2)** on the existing 3 microworlds to prove that the `HIGH q_fid` negative-return tax, `KG2` rejection starvation, and `31%` Certification FAR can be cleanly eliminated **without** weakening any single-sided baseline or compromising anytime validity / provenance isolation.
+> **Core Thesis Update**: *Regime-Conditioned Constructive–Admissibility Evolution* — a scientific RSI should achieve **Safe Non-Degradation** in clean high-fidelity regimes (`HH+HL` ≈ 0 negative return vs pure data `A`) while preserving/amplifying net gain in noisy/contaminated/low-identifiability regimes (`LH+LL`), with provably anytime-valid bad-prior release and honest 3-layer certification.
+
+**Pre-Registered Option 2 Hemostasis Pass/Fail Gate (Frozen BEFORE Implementation):**
+1. **`GLOBAL_INTEGRITY_GATE = PASS`**: `0` provenance violations, `world.fit_call_count == ledger.used_evals <= max_candidate_evals`, `B_0` strictly carved out of `F`'s equal budget, zero weakening of `A..E`.
+2. **Safe Non-Degradation (`HIGH q_fid` Hemostasis)**: Eliminate the bulk of `F`'s `-11.8%` `HIGH q_fid (HH+HL)` deficit (target: within `[-3%, +∞)` parity vs best single arm on D/C, and World A/C deficits cut dramatically), **while preserving the cross-world `LOW q_fid (LH+LL)` win (`>= +15%` D/C, nested cluster 95% CI `> 0`, 3/3 worlds positive)**.
+3. **Anytime-Valid `KG2` Power**: Upgrade `SequentialValidityTracker` to **Predictable Betting Composite-Null E-Process** ($\lambda_b \in \mathcal{F}_{b-1}$, fixed `m=3` for `<=2`-param priors and `m=4` for `>=3`-param priors, zero partial-tail flush, exact `E[E_B | F_{b-1}] <= 1.0` verified analytically & via MC under `LH/LL/envelope`), fix stale `G_cur` & false `ROLE_MAPPING_ERROR` blocks -> target **`RejRecall >= 70%`** (at `N=72`, major jump even at `N=48`) with **`FalseRev <= 5%`** and `Recovery >= A_pure_data`.
+4. **3-Layer Certification (`Local / Scope / Global`)**: Shared equally across ALL 7 arms; separate selection from independent confirmation (`val_obs`), require multi-scope coverage + per-scope NMSE + UCB check -> slash **`FAR_global`** from `~31%` down to `<= 10–12%` with honest `uncertifiable` reporting.
+5. **Equal-Budget Sensitivity Ablation**: Run pre-registered ablation across `(N=48, b0=25%)`, `(N=72, b0=25%)`, and `(N=72, b0=15%)` (equal across ALL 7 arms), audit via Codex `read-only`, then route to GPT-6 Pro (`hegel-next-gen-gpt`) for the Phase 3 Go/No-Go decision.
+
+- [ ] **Worker `bilevel-harness`**: Implement Predictable Betting Composite-Null E-Process (`solver_bilevel.py`), fix `G_cur` staleness + `ROLE_MAPPING_ERROR` false blocks + scale-invariant online prequential `MetaScheduler` + `B_0` structural scout (Option A diagnostic routing + Option B full-data refit) + 3-layer `_certify_frozen_finalists` (`baselines.py`) + mathematical validity/power tests (`tests/test_bilevel_math.py`).
+- [ ] **Worker `worlds-experts`**: Implement 3-layer certification diagnostics (`FAR_local`, `FAR_scope`, `FAR_global`, `uncertifiable`), split Gate B metrics (`counterfactual_model_adaptation` vs `dialectical_revision_adaptation`), strict nested-best-single cluster bootstrap + per-world orthogonal regime summary (`metrics_and_gates.py`), updated Markdown report (`runner.py`), and regression tests (`tests/test_equal_budget_and_gates.py`).
+- [ ] **Codex Forensic Audit -> Hemostasis Ablation Sweep -> GPT-6 Pro Verdict -> User Phase 3 Go/No-Go Checkpoint**.
+
+### Phase 3 (Conditional on Passing Phase 2.5 Option 2 Hemostasis Gate)
+- Expand label-blind combinatorial primitive space (`80–150` candidates, equal `max_evals=48`, strong residual-driven `A`), redesign `KG4` trajectory-causal ablation (`F` vs `F_minus`), add independent unseen microworlds & continuous `q_fid/q_sel` regimes, then scale to `NewtonBench` / `SciLaws-Bench`.
 
 ## Hard Guardrails (Never Violate)
 1. **No Synthetic Self-Confirmation**: `DataProvenance.THEORY_SIMULATION` must raise an error if passed into empirical loss, likelihood, or SPRT/e-process validity updates.

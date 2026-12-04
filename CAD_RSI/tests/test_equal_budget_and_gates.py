@@ -16,7 +16,13 @@ import pytest
 from cad_rsi import baselines
 from cad_rsi.baselines import run_arm
 from cad_rsi.data_matrix import get_info_quality_specs
-from cad_rsi.metrics_and_gates import evaluate_kill_gates, evaluate_run_metrics, holm_bonferroni, paired_bootstrap_stats
+from cad_rsi.metrics_and_gates import (
+    compute_nested_cluster_regime_summary,
+    evaluate_kill_gates,
+    evaluate_run_metrics,
+    holm_bonferroni,
+    paired_bootstrap_stats,
+)
 from cad_rsi.priors_and_experts import (
     build_expert_grammar,
     build_prior_contracts,
@@ -24,8 +30,18 @@ from cad_rsi.priors_and_experts import (
     retrieve_from_rag_corpus,
     score_candidate_with_grammar,
 )
-from cad_rsi.runner import run_experiment_matrix
-from cad_rsi.types import ArmName, BudgetExceededError, BudgetLedger, FittedHypothesis, GateMode, PriorQuality, RevisionOperator
+from cad_rsi.runner import _build_markdown_report, run_experiment_matrix
+from cad_rsi.types import (
+    AccountMetrics,
+    ArmName,
+    BudgetExceededError,
+    BudgetLedger,
+    FittedHypothesis,
+    GateMode,
+    PriorQuality,
+    RevisionOperator,
+    RunResult,
+)
 from cad_rsi.worlds import Microworld, get_world, list_worlds
 
 
@@ -604,3 +620,374 @@ def test_f_revision_attribution_requires_executed_winning_proposal(monkeypatch, 
     assert fit_costs == [1]
     assert res.selected_hypothesis["is_elevated"]
     assert res.selected_hypothesis["revision_op"] == (operator.value if proposal_wins else None)
+
+
+# ===========================================================================
+# Round 6 Tests: 3-Layer Certification, Split Gate B, Nested Cluster Bootstrap
+# ===========================================================================
+
+
+def _make_synthetic_run(
+    *,
+    seed: int,
+    world_id: str,
+    arm: ArmName,
+    gate_mode: GateMode = GateMode.STANDARD,
+    prior_quality: PriorQuality = PriorQuality.CORRECT_OUT_OF_SCOPE,
+    info_condition: str = "HH",
+    q_id_level: str = "full",
+    disc_val: float = 1.0,
+    disc_cost: float = 0.02,
+    retention: float = 1.0,
+    is_certified: bool = True,
+    eval_diag: dict | None = None,
+) -> RunResult:
+    b0_obs = 4 if arm in (ArmName.F_FULL_BIDIRECTIONAL, ArmName.F_MINUS_TRAJECTORY) else 0
+    b0_evals = 10 if arm in (ArmName.F_FULL_BIDIRECTIONAL, ArmName.F_MINUS_TRAJECTORY) else 0
+    diag = dict(eval_diag or {})
+    far_global = float(diag.get("far_global", 1.0 if (is_certified and disc_val < 0.5) else 0.0))
+    metrics = AccountMetrics(
+        retention_good_theory=retention,
+        discovery_validated=disc_val,
+        discovery_per_unit_cost=disc_cost,
+        certification_false_accept_rate=far_global,
+        recovery_under_bad_prior=disc_val if prior_quality != PriorQuality.CORRECT_IN_SCOPE else float("nan"),
+        prior_rejection_recall=1.0 if arm == ArmName.F_FULL_BIDIRECTIONAL else 0.0,
+        prior_adoption_precision=1.0,
+        scope_id_accuracy=1.0,
+        historical_preservation=1.0,
+        active_info_gain_total=0.1,
+        active_info_gain_M=0.05,
+        active_info_gain_z=0.05,
+        heldout_mse_all=0.01 if disc_val >= 0.5 else 5.0,
+        heldout_mse_in_scope=0.01,
+        heldout_mse_out_scope=0.01 if disc_val >= 0.5 else 5.0,
+        counterfactual_adapted=float(diag.get("dialectical_revision_adaptation", float("nan")))
+        if gate_mode == GateMode.GATE_B_COUNTERFACTUAL_HISTORY
+        else float("nan"),
+        provenance_violations=0,
+    )
+    return RunResult(
+        seed=seed,
+        world_id=world_id,
+        arm=arm,
+        gate_mode=gate_mode,
+        prior_quality=prior_quality,
+        info_condition=info_condition,
+        metrics=metrics,
+        budget={
+            "max_obs_budget": 36,
+            "max_candidate_evals": 80,
+            "max_verification_calls": 12,
+            "b0_reserved_obs": b0_obs,
+            "b0_reserved_evals": b0_evals,
+            "used_obs": 30,
+            "used_evals": 40,
+            "used_verifications": 2,
+            "b0_used_obs": b0_obs,
+            "b0_used_evals": b0_evals,
+            "total_exp_cost": 45.0,
+        },
+        selected_hypothesis={"mech_id": "synthetic", "_eval_diagnostics": diag},
+        final_z_posteriors={},
+        scheduler_trace=[],
+        diagnosis_trace=[],
+        q_id_level=q_id_level,
+        is_certified=is_certified,
+        scope_query_counts={"omega_0": 10, "omega_1": 10, "omega_2": 10},
+    )
+
+
+def test_three_layer_certification_diagnostics() -> None:
+    """V1-P0-3: Verify local/scope/global certification FAR, uncertifiable state, and arm_summary aggregation."""
+    world = get_world("world_a_dynamics")
+    pq = PriorQuality.CORRECT_OUT_OF_SCOPE
+    gm = GateMode.STANDARD
+    priors = build_prior_contracts(world, pq, gm)
+    mechs, params, _ = world.ground_truth_spec(pq, gm)
+
+    # 1. Accurate ground-truth hypothesis with all 3 layers certified -> 0 FAR across all layers
+    hyp_good = FittedHypothesis(
+        mech_id=mechs["omega_0"],
+        primitives=world.get_mechanism_spec(mechs["omega_0"]).primitives,
+        params=params["omega_0"],
+        scope_mechanisms=mechs,
+        scope_params=params,
+        train_mse=0.0,
+        bic_score=0.0,
+        origin="aufhebung",
+    )
+    m_good, d_good = evaluate_run_metrics(
+        world, hyp_good, [], {}, {}, priors, pq, gm, {"total_exp_cost": 40.0}, {},
+        is_certified=True,
+        cert_details={
+            "local_certified": True,
+            "scope_certified": True,
+            "global_certified": True,
+            "val_global_nmse": 0.002,
+            "val_global_ucb": 0.004,
+            "val_scope_nmses": {"omega_0": 0.001, "omega_1": 0.002, "omega_2": 0.003},
+            "val_scope_counts": {"omega_0": 4, "omega_1": 4, "omega_2": 4},
+            "uncertifiable_reason": None,
+        },
+    )
+    assert m_good.discovery_validated == 1.0
+    assert m_good.certification_false_accept_rate == 0.0
+    assert d_good["cert_local_certified"] is True
+    assert d_good["cert_scope_certified"] is True
+    assert d_good["cert_global_certified"] is True
+    assert d_good["far_local"] == 0.0
+    assert d_good["far_scope"] == 0.0
+    assert d_good["far_global"] == 0.0
+    assert d_good["uncertifiable"] == 0.0
+    assert d_good["uncertifiable_reason"] is None
+
+    # 2. Bad hypothesis with local & scope certified, but global honestly uncertifiable
+    wrong_spec = world.get_mechanism_spec("a_wrong_positive_spring")
+    hyp_bad = FittedHypothesis(
+        mech_id=wrong_spec.mech_id,
+        primitives=wrong_spec.primitives,
+        params=(5.0, 0.2),
+        scope_mechanisms={"omega_0": wrong_spec.mech_id, "omega_1": wrong_spec.mech_id, "omega_2": wrong_spec.mech_id},
+        scope_params={"omega_0": (5.0, 0.2), "omega_1": (5.0, 0.2), "omega_2": (5.0, 0.2)},
+        train_mse=10.0,
+        bic_score=100.0,
+        origin="data",
+    )
+    m_uncert, d_uncert = evaluate_run_metrics(
+        world, hyp_bad, [], {}, {}, priors, pq, gm, {"total_exp_cost": 40.0}, {},
+        is_certified=False,
+        cert_details={
+            "local_certified": True,
+            "scope_certified": True,
+            "global_certified": False,
+            "val_global_nmse": 0.10,
+            "val_global_ucb": 0.16,
+            "val_scope_nmses": {"omega_0": 0.05},
+            "val_scope_counts": {"omega_0": 4},
+            "uncertifiable_reason": "incomplete_scope_coverage",
+        },
+    )
+    assert m_uncert.discovery_validated == 0.0
+    assert m_uncert.certification_false_accept_rate == 0.0
+    assert d_uncert["far_local"] == 1.0
+    assert d_uncert["far_scope"] == 1.0
+    assert d_uncert["far_global"] == 0.0
+    assert d_uncert["uncertifiable"] == 1.0
+    assert d_uncert["uncertifiable_reason"] == "incomplete_scope_coverage"
+
+    # 3. Single-scope-wrong hypothesis (exact on omega_0 & omega_1, bad on omega_2) with scope_certified=True
+    bad_o2_mechs = {**mechs, "omega_2": wrong_spec.mech_id}
+    bad_o2_params = {**params, "omega_2": (5.0, 0.2)}
+    hyp_one_bad = FittedHypothesis(
+        mech_id=mechs["omega_0"],
+        primitives=world.get_mechanism_spec(mechs["omega_0"]).primitives,
+        params=params["omega_0"],
+        scope_mechanisms=bad_o2_mechs,
+        scope_params=bad_o2_params,
+        train_mse=2.0,
+        bic_score=20.0,
+        origin="data",
+    )
+    _, d_one_bad = evaluate_run_metrics(
+        world, hyp_one_bad, [], {}, {}, priors, pq, gm, {"total_exp_cost": 40.0}, {},
+        is_certified=False,
+        cert_details={
+            "local_certified": False,
+            "scope_certified": True,
+            "global_certified": False,
+            "uncertifiable_reason": "ucb_exceeded",
+        },
+    )
+    assert d_one_bad["far_local"] == 0.0
+    assert d_one_bad["far_scope"] == 1.0
+    assert d_one_bad["far_global"] == 0.0
+    assert d_one_bad["uncertifiable"] == 1.0
+
+    # 4. Backward compatibility when cert_details=None
+    m_leg, d_leg = evaluate_run_metrics(
+        world, hyp_bad, [], {}, {}, priors, pq, gm, {"total_exp_cost": 40.0}, {},
+        is_certified=True,
+        cert_details=None,
+    )
+    assert m_leg.certification_false_accept_rate == 1.0
+    assert d_leg["far_local"] == 1.0
+    assert d_leg["far_scope"] == 1.0
+    assert d_leg["far_global"] == 1.0
+    assert d_leg["uncertifiable"] == 0.0
+
+    # 5. arm_summary aggregation for far_local, far_scope, far_global, uncertifiable_rate, cert_precision
+    r1 = _make_synthetic_run(
+        seed=0, world_id="world_a_dynamics", arm=ArmName.F_FULL_BIDIRECTIONAL,
+        disc_val=1.0, is_certified=True, eval_diag=d_good,
+    )
+    r2 = _make_synthetic_run(
+        seed=1, world_id="world_a_dynamics", arm=ArmName.F_FULL_BIDIRECTIONAL,
+        disc_val=0.0, is_certified=False, eval_diag=d_uncert,
+    )
+    r3 = _make_synthetic_run(
+        seed=2, world_id="world_a_dynamics", arm=ArmName.F_FULL_BIDIRECTIONAL,
+        disc_val=0.0, is_certified=True, eval_diag=d_leg,
+    )
+    verdict = evaluate_kill_gates([r1, r2, r3], n_bootstrap=100, seed=42)
+    f_row = verdict["arm_summary"][ArmName.F_FULL_BIDIRECTIONAL.value]
+    assert f_row["far_local"] == pytest.approx(2.0 / 3.0, abs=1e-3)
+    assert f_row["far_scope"] == pytest.approx(2.0 / 3.0, abs=1e-3)
+    assert f_row["far_global"] == pytest.approx(1.0 / 3.0, abs=1e-3)
+    assert f_row["uncertifiable_rate"] == pytest.approx(1.0 / 3.0, abs=1e-3)
+    # 2 globally certified runs (r1 true positive, r3 false positive) -> precision = 0.5
+    assert f_row["cert_precision"] == pytest.approx(0.5, abs=1e-4)
+
+
+def test_split_gate_b_counterfactual_metrics() -> None:
+    """V1-P1-6: Separate counterfactual_model_adaptation from dialectical_revision_adaptation."""
+    world = get_world("world_c_growth")
+    pq = PriorQuality.OUTDATED
+    gm = GateMode.GATE_B_COUNTERFACTUAL_HISTORY
+    priors = build_prior_contracts(world, pq, gm)
+    mechs, params, _ = world.ground_truth_spec(pq, gm)
+
+    # b0_explore with revision_op=None -> model adapted (1.0), dialectical revision NOT credited (0.0)
+    hyp_b0_no_op = FittedHypothesis(
+        mech_id=mechs["omega_0"],
+        primitives=world.get_mechanism_spec(mechs["omega_0"]).primitives,
+        params=params["omega_0"],
+        scope_mechanisms=mechs,
+        scope_params=params,
+        train_mse=0.0,
+        bic_score=0.0,
+        origin="b0_explore",
+        revision_op=None,
+    )
+    m_b0, d_b0 = evaluate_run_metrics(world, hyp_b0_no_op, [], {}, {}, priors, pq, gm, {}, {})
+    assert d_b0["counterfactual_model_adaptation"] == 1.0
+    assert d_b0["dialectical_revision_adaptation"] == 0.0
+    assert m_b0.counterfactual_adapted == 0.0
+
+    # b0_explore WITH explicit revision_op -> BOTH 1.0
+    hyp_b0_op = dataclasses.replace(hyp_b0_no_op, revision_op=RevisionOperator.MECHANISM_REPLACEMENT)
+    m_b0_op, d_b0_op = evaluate_run_metrics(world, hyp_b0_op, [], {}, {}, priors, pq, gm, {}, {})
+    assert d_b0_op["counterfactual_model_adaptation"] == 1.0
+    assert d_b0_op["dialectical_revision_adaptation"] == 1.0
+    assert m_b0_op.counterfactual_adapted == 1.0
+
+    # Verify arm_summary aggregates both fields
+    r_b0 = _make_synthetic_run(
+        seed=0, world_id="world_c_growth", arm=ArmName.F_FULL_BIDIRECTIONAL,
+        gate_mode=gm, prior_quality=pq, eval_diag=d_b0,
+    )
+    r_op = _make_synthetic_run(
+        seed=1, world_id="world_c_growth", arm=ArmName.F_FULL_BIDIRECTIONAL,
+        gate_mode=gm, prior_quality=pq, eval_diag=d_b0_op,
+    )
+    verdict = evaluate_kill_gates([r_b0, r_op], n_bootstrap=100, seed=42)
+    f_row = verdict["arm_summary"][ArmName.F_FULL_BIDIRECTIONAL.value]
+    assert f_row["counterfactual_model_adaptation"] == pytest.approx(1.0, abs=1e-4)
+    assert f_row["dialectical_revision_adaptation"] == pytest.approx(0.5, abs=1e-4)
+    assert f_row["counterfactual_adapted"] == pytest.approx(0.5, abs=1e-4)
+
+
+def test_nested_cluster_regime_summary_and_markdown_rendering() -> None:
+    """V1-P0-2: Deterministic nested-best-single cluster bootstrap, exact 2^9 sign-flip, per-world & MD report."""
+    worlds = list_worlds()
+    best_arm_by_world = {
+        "world_a_dynamics": ArmName.A_PURE_DATA,
+        "world_b_eos": ArmName.B_FORMULA_RAG,
+        "world_c_growth": ArmName.D_EXPERT_GRAMMAR,
+    }
+    records: list[RunResult] = []
+    for wid in worlds:
+        for seed in (0, 1, 2):
+            for cond, qid in (("LH", "low"), ("HH", "full")):
+                for arm in ArmName:
+                    is_low_fid = cond == "LH"
+                    if arm == ArmName.F_FULL_BIDIRECTIONAL:
+                        dc = 0.030 + 0.001 * seed if is_low_fid else 0.015
+                    elif arm == best_arm_by_world[wid]:
+                        dc = 0.020 + 0.001 * seed if is_low_fid else 0.025
+                    else:
+                        dc = 0.012 if is_low_fid else 0.018
+                    records.append(
+                        _make_synthetic_run(
+                            seed=seed,
+                            world_id=wid,
+                            arm=arm,
+                            gate_mode=GateMode.STANDARD,
+                            prior_quality=PriorQuality.CORRECT_OUT_OF_SCOPE,
+                            info_condition=cond,
+                            q_id_level=qid,
+                            disc_val=1.0 if dc >= 0.020 else 0.0,
+                            disc_cost=dc,
+                            retention=1.0 if arm == ArmName.F_FULL_BIDIRECTIONAL else 0.5,
+                            is_certified=True,
+                            eval_diag={
+                                "cert_local_certified": True,
+                                "cert_scope_certified": True,
+                                "cert_global_certified": True,
+                                "far_local": 0.0,
+                                "far_scope": 0.0,
+                                "far_global": 0.0,
+                                "uncertifiable": 0.0,
+                            },
+                        )
+                    )
+
+    v1 = evaluate_kill_gates(records, n_bootstrap=400, seed=123)
+    v2 = evaluate_kill_gates(records, n_bootstrap=400, seed=123)
+    assert v1["cluster_regime_summary"] == v2["cluster_regime_summary"]
+
+    crs = v1["cluster_regime_summary"]
+    assert "LOW_q_fid (LH+LL)" in crs
+    assert "HIGH_q_fid (HH+HL)" in crs
+    assert "LOW_q_id (low)" in crs
+    assert "FULL_q_id (full)" in crs
+
+    # LOW_q_fid: 9 (world, seed) clusters, F strictly beats every single arm by +0.010..+0.019 in all 9 clusters
+    low_fid = crs["LOW_q_fid (LH+LL)"]
+    assert low_fid["n_cells"] == 9
+    ws_low = low_fid["nested_cluster_world_seed"]
+    assert ws_low["n_clusters"] == 9
+    assert ws_low["p_method"] == "exact_sign_flip"
+    # All 9 cluster differences are strictly positive -> exact two-sided p = 2 / 2^9 = 1/256
+    assert ws_low["intersection_union_max_p"] == pytest.approx(2.0 / 512.0, abs=1e-9)
+    assert all(p == pytest.approx(2.0 / 512.0, abs=1e-9) for p in ws_low["exact_sign_flip_p_by_arm"].values())
+    assert ws_low["ci_low"] > 0.0
+    assert ws_low["obs_diff"] > 0.0
+
+    # Per-world heterogeneity identifies each world's distinct best single-sided arm
+    for wid, expected_best in best_arm_by_world.items():
+        w_info = low_fid["per_world"][wid]
+        assert w_info["n_cells"] == 3
+        assert w_info["best_single_arm"] == expected_best.value
+        assert w_info["rel_gain_dc"] > 0.40
+
+    # HIGH_q_fid: F loses to best single arm across all 9 clusters -> CI strictly < 0
+    high_fid = crs["HIGH_q_fid (HH+HL)"]
+    ws_high = high_fid["nested_cluster_world_seed"]
+    assert ws_high["ci_high"] < 0.0
+    assert ws_high["obs_diff"] < 0.0
+
+    # Markdown report serializer renders Sections 3b & 4b cleanly
+    md = _build_markdown_report(
+        v1,
+        run_meta={
+            "timestamp_utc": "2026-12-05T00:00:00Z",
+            "n_results": len(records),
+            "elapsed_sec": 1.23,
+            "seeds": [0, 1, 2],
+            "priors": [PriorQuality.CORRECT_OUT_OF_SCOPE.value],
+            "info_conditions": ["LH", "HH"],
+            "q_id_levels": ["low", "full"],
+            "max_obs_budget": 36,
+            "max_candidate_evals": 80,
+            "max_verification_calls": 12,
+            "b0_share": 0.25,
+        },
+        is_smoke=False,
+    )
+    assert "## 3b. Three-Layer Certification & Split Gate B Summary" in md
+    assert "FAR_local" in md and "FAR_scope" in md and "FAR_global" in md
+    assert "CF Model Adapt" in md and "CF Dialectical Adapt" in md
+    assert "## 4b. Pre-Registered Orthogonal Phase Summary" in md
+    assert "`LOW_q_fid (LH+LL)`" in md and "`HIGH_q_fid (HH+HL)`" in md
+    assert "### Per-World Heterogeneity" in md

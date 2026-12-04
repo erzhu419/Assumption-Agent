@@ -206,6 +206,29 @@ def _build_markdown_report(
         )
     lines.append("")
 
+    # 3b. Three-Layer Certification & Split Gate B Summary (V1-P0-3 & V1-P1-6)
+    arm_sum = verdict.get("arm_summary", {})
+    if arm_sum:
+        lines.append("## 3b. Three-Layer Certification & Split Gate B Summary")
+        lines.append("")
+        lines.append(
+            "| Arm | FAR_local | FAR_scope | FAR_global | Uncertifiable | Cert Prec | "
+            "CF Model Adapt | CF Dialectical Adapt |"
+        )
+        lines.append("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        for arm_name, row in arm_sum.items():
+            lines.append(
+                f"| `{arm_name}` | "
+                f"{_format_md_val(row.get('far_local'), 3)} | "
+                f"{_format_md_val(row.get('far_scope'), 3)} | "
+                f"{_format_md_val(row.get('far_global'), 3)} | "
+                f"{_format_md_val(row.get('uncertifiable_rate'), 3)} | "
+                f"{_format_md_val(row.get('cert_precision'), 3)} | "
+                f"{_format_md_val(row.get('counterfactual_model_adaptation'), 3)} | "
+                f"{_format_md_val(row.get('dialectical_revision_adaptation'), 3)} |"
+            )
+        lines.append("")
+
     # 4. Phase-Regime Breakdown
     reg = verdict.get("regime_breakdown", {})
     if reg:
@@ -224,6 +247,62 @@ def _build_markdown_report(
                 f"| `{reg_name}` | {c_str} | `{info['best_single_arm']}` | "
                 f"{_format_md_val(st.get('mean_diff'), 5)} | {rg_str} | {ci_str} | {win_str} |"
             )
+        lines.append("")
+
+    # 4b. Pre-Registered Orthogonal Phase Summary (Per-World + Nested-Best-Single Cluster Bootstrap)
+    crs = verdict.get("cluster_regime_summary", {})
+    if crs:
+        lines.append(
+            "## 4b. Pre-Registered Orthogonal Phase Summary (Per-World + Nested-Best-Single Cluster Bootstrap)"
+        )
+        lines.append("")
+        lines.append(
+            "| Slice | Cells | (W,S) Clusters | Best Single | Obs Diff | Rel Gain | "
+            "Nested 95% CI (W,S) | IU Max-p (W,S) | Nested 95% CI (W,G,P) |"
+        )
+        lines.append("| :--- | ---: | ---: | :--- | ---: | ---: | :--- | :---: | :--- |")
+        for slice_name, sinfo in crs.items():
+            ws = sinfo.get("nested_cluster_world_seed", {})
+            wgp = sinfo.get("nested_cluster_world_gate_prior", {})
+            rg = ws.get("rel_gain")
+            rg_str = f"{rg * 100:+.1f}%" if isinstance(rg, (int, float)) and math.isfinite(rg) else "—"
+            ws_ci = f"[{_format_md_val(ws.get('ci_low'), 5)}, {_format_md_val(ws.get('ci_high'), 5)}]"
+            wgp_ci = f"[{_format_md_val(wgp.get('ci_low'), 5)}, {_format_md_val(wgp.get('ci_high'), 5)}]"
+            lines.append(
+                f"| `{slice_name}` | {sinfo.get('n_cells', 0)} | {ws.get('n_clusters', 0)} | "
+                f"`{ws.get('obs_best_single') or '—'}` | "
+                f"{_format_md_val(ws.get('obs_diff'), 5)} | {rg_str} | "
+                f"{ws_ci} | {_format_md_val(ws.get('intersection_union_max_p'), 4)} | {wgp_ci} |"
+            )
+        lines.append("")
+
+        # Per-world heterogeneity breakdown (highlight LOW_q_fid vs HIGH_q_fid and any present slices)
+        priority_slices = [s for s in ("LOW_q_fid (LH+LL)", "HIGH_q_fid (HH+HL)") if s in crs]
+        if not priority_slices:
+            priority_slices = list(crs.keys())
+        lines.append("### Per-World Heterogeneity (`LOW_q_fid` vs `HIGH_q_fid`)")
+        lines.append("")
+        lines.append(
+            "| Slice | World | Cells | F D/C (Disc, Ret) | Best Single | Best D/C (Disc, Ret) | Rel Gain |"
+        )
+        lines.append("| :--- | :--- | ---: | :--- | :--- | :--- | ---: |")
+        for slice_name in priority_slices:
+            pw = crs[slice_name].get("per_world", {})
+            for wid, winfo in sorted(pw.items()):
+                rgw = winfo.get("rel_gain_dc")
+                rgw_str = f"{rgw * 100:+.1f}%" if isinstance(rgw, (int, float)) and math.isfinite(rgw) else "—"
+                f_str = (
+                    f"{_format_md_val(winfo.get('F_dc'), 5)} "
+                    f"({_format_md_val(winfo.get('F_disc'), 3)}, {_format_md_val(winfo.get('F_ret'), 3)})"
+                )
+                b_str = (
+                    f"{_format_md_val(winfo.get('best_single_dc'), 5)} "
+                    f"({_format_md_val(winfo.get('best_single_disc'), 3)}, {_format_md_val(winfo.get('best_single_ret'), 3)})"
+                )
+                lines.append(
+                    f"| `{slice_name}` | `{wid}` | {winfo.get('n_cells', 0)} | {f_str} | "
+                    f"`{winfo.get('best_single_arm', '—')}` | {b_str} | {rgw_str} |"
+                )
         lines.append("")
 
     return "\n".join(lines) + "\n"

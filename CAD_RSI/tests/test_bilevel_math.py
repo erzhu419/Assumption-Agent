@@ -349,38 +349,42 @@ def test_world_c_live_composite_batch_conditional_null_mean(condition, monkeypat
     seen = set()
 
     def observe(self, prior_id, scope_id, real_obs_batch, min_null_residuals,
-                noise_scale, tolerance=0.0, alt_residuals=None):
+                noise_scale, tolerance=0.0, alt_residuals=None, frozen_betting_params=None):
         assert all(p.scope_id == scope_id for p in real_obs_batch)
         assert not seen.intersection(map(id, real_obs_batch))
         seen.update(map(id, real_obs_batch))
-        ramp = self.batch_ramp_parameters(prior_id, scope_id, noise_scale, tolerance)
+        bp = (
+            frozen_betting_params
+            if frozen_betting_params is not None
+            else self.batch_betting_parameters(prior_id, scope_id, noise_scale, tolerance)
+        )
         before = self.get_log_e_reject(prior_id, scope_id)
         state = original(self, prior_id, scope_id, real_obs_batch, min_null_residuals,
-                         noise_scale, tolerance, alt_residuals)
+                         noise_scale, tolerance, alt_residuals, frozen_betting_params=frozen_betting_params)
         if scope_id == "omega_0":
-            valid_batches.append((real_obs_batch[:], np.array(min_null_residuals), ramp,
-                                  self.get_log_e_reject(prior_id, scope_id) - before,
-                                  self._bounded_bet_null_mean(*ramp, tolerance)))
+            valid_batches.append((real_obs_batch[:], np.array(min_null_residuals), bp,
+                                  self.get_log_e_reject(prior_id, scope_id) - before))
         return state
 
     monkeypatch.setattr(SequentialValidityTracker, "update_composite_null_batch", observe)
-    result = run_arm(world, ArmName.F_FULL_BIDIRECTIONAL, quality, gate, spec, seed=0)
+    result = run_arm(world, ArmName.F_FULL_BIDIRECTIONAL, quality, gate, spec, seed=0, max_obs_budget=48, max_candidate_evals=100)
     assert world.fit_call_count == result.budget["used_evals"]
     assert valid_batches, "The live run must exercise the formerly miscalibrated valid scope."
 
     rng = np.random.default_rng(731)
     probe = get_world(world.world_id)
-    for points, observed_residuals, ramp, log_factor, null_mean in valid_batches:
+    for points, observed_residuals, bp, log_factor in valid_batches:
         X = np.array([pt.x for pt in points])
         y = np.array([pt.y for pt in points])
         truth = probe.eval_ground_truth(X, ["omega_0"] * len(points), quality, gate)
-        center, start, width = ramp
+        center, start, width, null_mean, lam = bp
+        ramp = (center, start, width)
 
         def score(residuals):
             return np.clip((abs(residuals - center) - start) / width, 0.0, 1.0)
 
-        log_den = len(points) * math.log1p(null_mean * math.expm1(1.6))
-        assert log_factor == pytest.approx(1.6 * sum(score(observed_residuals)) - log_den)
+        log_den = len(points) * math.log1p(null_mean * math.expm1(lam))
+        assert log_factor == pytest.approx(lam * sum(score(observed_residuals)) - log_den)
         assert sum(score(observed_residuals)) <= sum(score(y - truth)) + 1e-12
 
         # Hold the actual live batch calibration and query locations fixed.
@@ -392,7 +396,7 @@ def test_world_c_live_composite_batch_conditional_null_mean(condition, monkeypat
             theta, _, _ = probe.fit_mechanism(prior.base_mech_id, X, y_new, null_ramp=ramp)
             minimum = sum(score(y_new - probe.eval_mechanism(prior.base_mech_id, theta, X)))
             assert minimum <= sum(score(y_new - truth)) + 1e-12
-            factors.append(math.exp(1.6 * minimum - log_den))
+            factors.append(math.exp(lam * minimum - log_den))
         assert np.mean(factors) < 1.0
 
         # Independent deterministic bound: integrate the true-parameter
@@ -403,12 +407,86 @@ def test_world_c_live_composite_batch_conditional_null_mean(condition, monkeypat
             bias = spec.measurement_bias - center
             tail = (ndtr((bias - threshold) / spec.noise_std)
                     + ndtr((-bias - threshold) / spec.noise_std))
-            return 1.6 * math.exp(1.6 * u) * tail
+            return lam * math.exp(lam * u) * tail
 
         integral, error = quad(integrand, 0.0, 1.0)
         clean_mgf = 1.0 + integral + error
-        upper = (1 - spec.outlier_rate) * clean_mgf + spec.outlier_rate * math.exp(1.6)
+        upper = (1 - spec.outlier_rate) * clean_mgf + spec.outlier_rate * math.exp(lam)
         assert upper ** len(points) * math.exp(-log_den) < 1.0
+
+
+@pytest.mark.parametrize("condition", ["LH", "LL", "envelope"])
+@pytest.mark.parametrize("batch_size", [3, 4])
+def test_predictable_betting_composite_null_envelope_m3_and_m4(condition: str, batch_size: int) -> None:
+    """Verify E[E_B(lambda_b) | F_{b-1}] < 1.0 via BOTH 512-rep MC and exact quad
+    across LH, LL, and worst-case composite-null envelope for BOTH m=3 and m=4."""
+    world = get_world("world_c_growth")
+    quality, gate = PriorQuality.OUTDATED, GateMode.STANDARD
+    prior = build_prior_contracts(world, quality, gate)[0]
+    specs = get_info_quality_specs()
+    spec = (
+        replace(specs["LL"], measurement_bias=0.30, noise_std=0.30, outlier_rate=0.18)
+        if condition == "envelope"
+        else specs[condition]
+    )
+    tracker = SequentialValidityTracker([prior.prior_id], prior.claimed_scopes)
+    # Seed F_{b-1} history with high past diagnostic scores so lambda_b moves up toward upper cap!
+    tracker.record_pre_batch_diagnostic_score(prior.prior_id, "omega_0", 0.90)
+    tracker.record_pre_batch_diagnostic_score(prior.prior_id, "omega_0", 0.85)
+
+    bp = tracker.batch_betting_parameters(prior.prior_id, "omega_0", 0.12, prior.tolerance)
+    center, start, width, null_mean, lam = bp
+    ramp = (center, start, width)
+    assert 1.4 <= lam <= 3.2
+
+    tile = world.scopes[0]
+    rng = np.random.default_rng(1000 + batch_size * 17 + len(condition))
+    X = world.sample_points_in_scope(tile.scope_id, batch_size, rng)
+    truth = world.eval_ground_truth(X, [tile.scope_id] * batch_size, quality, gate)
+    log_den = batch_size * math.log1p(null_mean * math.expm1(lam))
+
+    def score(residuals: np.ndarray) -> np.ndarray:
+        return np.clip((np.abs(residuals - center) - start) / width, 0.0, 1.0)
+
+    # 1. Exact deterministic quad bound
+    def integrand(u: float) -> float:
+        threshold = start + width * u
+        bias = spec.measurement_bias - center
+        tail = ndtr((bias - threshold) / spec.noise_std) + ndtr((-bias - threshold) / spec.noise_std)
+        return lam * math.exp(lam * u) * tail
+
+    integral, error = quad(integrand, 0.0, 1.0)
+    clean_mgf = 1.0 + integral + error
+    upper = (1.0 - spec.outlier_rate) * clean_mgf + spec.outlier_rate * math.exp(lam)
+    assert upper ** batch_size * math.exp(-log_den) < 1.0
+
+    # 2. 512-replicate Monte Carlo conditional expectation under refit composite null
+    factors = []
+    for _ in range(512):
+        y_new = np.array([_apply_measurement_model(t, spec, rng)[0] for t in truth])
+        theta, _, _ = world.fit_mechanism(prior.base_mech_id, X, y_new, null_ramp=ramp)
+        minimum = float(score(y_new - world.eval_mechanism(prior.base_mech_id, theta, X)).sum())
+        factors.append(math.exp(lam * minimum - log_den))
+    assert float(np.mean(factors)) < 1.0
+
+    # 3. Verify rapid rejection on strongly invalid scope omega_2 in <= 2 batches of size m
+    X_inv = np.column_stack((np.full(batch_size, 1.44), np.arange(batch_size, dtype=float)))
+    sig_inv = world.eval_mechanism("c_power_harvest", (4.0, 0.65, 3.0, 2.5), X_inv)
+    for _ in range(2):
+        y_inv = np.array([_apply_measurement_model(t, specs["LH"], rng)[0] for t in sig_inv])
+        pts_inv = [
+            ObservationPoint(tuple(row), float(yy), "omega_2", DataProvenance.REAL_OBSERVATION)
+            for row, yy in zip(X_inv, y_inv)
+        ]
+        bp_inv = tracker.batch_betting_parameters(prior.prior_id, "omega_2", 0.12, prior.tolerance)
+        theta_inv, _, _ = world.fit_mechanism(prior.base_mech_id, X_inv, y_inv, null_ramp=bp_inv[:3])
+        res_inv = y_inv - world.eval_mechanism(prior.base_mech_id, theta_inv, X_inv)
+        tracker.update_composite_null_batch(
+            prior.prior_id, "omega_2", pts_inv, res_inv, 0.12, prior.tolerance, frozen_betting_params=bp_inv
+        )
+        if tracker.has_crossed(prior.prior_id, "omega_2"):
+            break
+    assert tracker.has_crossed(prior.prior_id, "omega_2")
 
 
 def test_composite_batch_power_on_identifiable_growth_alternatives() -> None:
@@ -639,6 +717,35 @@ def test_mi_quadrature_rejects_unverified_adaptive_error(monkeypatch) -> None:
         solver_bilevel._gaussian_mixture_entropy_1d(np.ones(2), np.zeros(2), np.array([1.0, 1000.0]))
 
 
+def test_diagnose_conflict_role_mapping_rms_guard() -> None:
+    """Bug 2b: swapping features that reduces a 100-sigma wrong prior from RMS 95 to 60
+    MUST NOT falsely block refutation as ROLE_MAPPING_ERROR!"""
+    prior = _make_prior()
+    obs_5 = _make_obs(5, scope_id="omega_1")
+    alpha_kj = 0.01
+    high_log_e = math.log(1.0 / alpha_kj) + 2.0
+
+    # Large perm_gain (0.37) BUT permuted RMS is still huge (60.0 >> 2.2 * sigma_eff) -> NOT role mapping error!
+    d_wrong_prior = diagnose_conflict(
+        prior, "omega_1", 5.0, obs_5, np.array([95.0, 88.0, 102.0, 91.0, 99.0]), 0.2,
+        {"omega_0": np.array([0.05, -0.05, 0.04]), "omega_1": np.array([95.0, 88.0, 102.0, 91.0, 99.0])},
+        tracker_log_e_reject=high_log_e, alpha_kj=alpha_kj,
+        mapping_perm_gain=0.37, mapping_perm_rms=60.0,
+    )
+    assert d_wrong_prior["stage2_cause"] == DiagnosisCause.SCOPE_EXCEEDED.value
+    assert d_wrong_prior["stage3_authorize_aufhebung"] is True
+
+    # True role mapping error: perm_gain >= 0.35 AND permuted predictor actually explains data (rms <= 2.2 * sigma_eff)!
+    d_true_role = diagnose_conflict(
+        prior, "omega_1", 5.0, obs_5, np.array([3.0, 2.5, 4.0, 3.2, 2.8]), 0.2,
+        {"omega_0": np.array([0.05, -0.05, 0.04]), "omega_1": np.array([3.0, 2.5, 4.0, 3.2, 2.8])},
+        tracker_log_e_reject=high_log_e, alpha_kj=alpha_kj,
+        mapping_perm_gain=0.92, mapping_perm_rms=0.25,
+    )
+    assert d_true_role["stage2_cause"] == DiagnosisCause.ROLE_MAPPING_ERROR.value
+    assert d_true_role["stage3_authorize_aufhebung"] is False
+
+
 def test_meta_scheduler_all_four_actions() -> None:
     sched = MetaScheduler(delta=0.05, min_gain=1e-3)
     assert sched.decide(0, s_up=0.20, s_down=0.05, s_both=0.18) == "construct"
@@ -646,3 +753,13 @@ def test_meta_scheduler_all_four_actions() -> None:
     assert sched.decide(2, s_up=0.15, s_down=0.14, s_both=0.30) == "bidirectional"
     assert sched.decide(3, s_up=0.10, s_down=0.11, s_both=0.12) == "abstain"
     assert len(sched.trace) == 4
+
+
+def test_online_prequential_meta_scheduler_routing() -> None:
+    sched = MetaScheduler(delta=0.05, min_gain=1e-4, lambda_cost=0.02)
+    # Contested scope forces focused exclusion
+    assert sched.decide_online(1, has_contested_scope=True, all_scopes_covered=True, can_construct=True) == "exclude"
+    # When unconstrained consistently beats constrained prequentially -> data_fallback
+    for _ in range(4):
+        sched.record_prequential(ll_con=-3.0, ll_all_off=-0.5, ll_grammar=-1.0, ll_prev=-3.0, cost=1.0)
+    assert sched.decide_online(2, has_contested_scope=False, all_scopes_covered=True, can_construct=False) == "data_fallback"

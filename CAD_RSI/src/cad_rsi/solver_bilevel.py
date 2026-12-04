@@ -422,7 +422,9 @@ def estimate_robust_noise_scale(
 _NULL_BIAS_MAX = 0.30
 _NULL_INLIER_SD_MAX = 0.30
 _NULL_CONTAMINATION_MAX = 0.18
-_BATCH_LAMBDA = 1.6
+_BATCH_LAMBDA_MIN = 1.4
+_BATCH_LAMBDA_MAX = 3.2
+_BATCH_LAMBDA = 1.6  # Legacy fallback constant kept for external callers
 
 
 def _integrated_normal_cdf(z: float) -> float:
@@ -441,6 +443,8 @@ class _PairValidityRecord:
     exceedance_sum: float = 0.0
     past_locations: list[float] = field(default_factory=list)
     past_alt_residuals: list[float] = field(default_factory=list)
+    past_batch_scores: list[float] = field(default_factory=list)
+    past_diag_scores: list[float] = field(default_factory=list)
     batch_observations: dict[int, ObservationPoint] = field(default_factory=dict)
     crossing_reached: bool = False
     last_shadow_price: float = 0.0  # Stage-1 diagnostic metadata ONLY; never mutates z!
@@ -480,8 +484,8 @@ class SequentialValidityTracker:
         prior_init_prob: float = 0.5,
         mu_0: float = 0.22,
         eta: float = 3.8,
-        kappa_0: float = 1.5,
-        kappa_1: float = 4.0,
+        kappa_0: float = 1.25,
+        kappa_1: float = 2.75,
         min_obs_reject: int = 3,
         min_obs_accept: int = 4,
         require_diagnosis_for_release: bool = True,
@@ -540,13 +544,16 @@ class SequentialValidityTracker:
         if not np.isfinite([noise_scale, tolerance]).all() or noise_scale < 0 or tolerance < 0:
             raise ValueError("noise_scale and tolerance must be finite and nonnegative.")
         offset = tolerance + max(center, _NULL_BIAS_MAX - center)
-        mad = max(0.05, noise_scale)
-        start = max(offset, tolerance + self.kappa_0 * max(mad, _NULL_INLIER_SD_MAX))
+        mad = float(np.clip(noise_scale, 0.05, 0.40))
+        sd_ref = max(mad, _NULL_INLIER_SD_MAX)
+        # Anchor start above the worst-case bias+tolerance offset by 0.75*sd_ref
+        # so the Gaussian null tail stays tight (low mu_b) while moderate invalid signals exceed start!
+        start = max(offset + 0.75 * sd_ref, tolerance + self.kappa_0 * sd_ref)
         width = (self.kappa_1 - self.kappa_0) * mad
         return start, width
 
     def _bounded_bet_null_mean(self, center: float, start: float, width: float, tolerance: float) -> float:
-        """Upper bound the conditional mean of one bounded ramp under the null."""
+        """Upper bound the conditional mean of one bounded ramp under the composite null."""
         offset = tolerance + max(center, _NULL_BIAS_MAX - center)
 
         # For t >= |mean| a Gaussian two-sided tail increases with its SD,
@@ -559,7 +566,7 @@ class SequentialValidityTracker:
 
         clean_bound = integrated_tail(offset) + integrated_tail(-offset)
         bound = _NULL_CONTAMINATION_MAX + (1.0 - _NULL_CONTAMINATION_MAX) * clean_bound
-        return max(self.mu_0, math.nextafter(bound, 1.0))
+        return max(1e-4, math.nextafter(bound, 1.0))
 
     def _bounded_bet(
         self, residual: float, center: float, noise_scale: float, tolerance: float,
@@ -567,20 +574,57 @@ class SequentialValidityTracker:
         """Return the bounded score and its point-null linear betting factor."""
         start, width = self._ramp_limits(center, noise_scale, tolerance)
         score = float(np.clip((abs(residual - center) - start) / width, 0.0, 1.0))
-        null_mean = self._bounded_bet_null_mean(center, start, width, tolerance)
+        null_mean = max(self.mu_0, self._bounded_bet_null_mean(center, start, width, tolerance))
         # Preserve the positive margin 1/eta - mu_0 as calibration increases.
         margin = 1.0 / self.eta - self.mu_0
         return score, (margin + score) / (margin + null_mean)
 
+    def record_pre_batch_diagnostic_score(self, prior_id: str, scope_id: str, score: float) -> None:
+        """Record a pre-query diagnostic ramp score observed strictly BEFORE batch b starts."""
+        rec = self._get_record(prior_id, scope_id)
+        if math.isfinite(score):
+            rec.past_diag_scores.append(float(np.clip(score, 0.0, 1.0)))
+
+    def predictable_batch_lambda(
+        self, prior_id: str, scope_id: str, null_mean: float,
+    ) -> float:
+        """Compute strictly F_{b-1}-measurable Kelly-optimal convex-MGF betting parameter lambda_b."""
+        rec = self._get_record(prior_id, scope_id)
+        mu_b = float(np.clip(null_mean, 1e-4, 0.85))
+        past_scores = rec.past_batch_scores + rec.past_diag_scores
+        n_past = len(past_scores)
+        sum_past = float(sum(past_scores))
+        p_hat = (1.5 * 0.78 + sum_past) / (1.5 + float(n_past))
+        p_hat = float(np.clip(p_hat, min(mu_b + 0.08, 0.94), 0.94))
+        odds_ratio = (p_hat * (1.0 - mu_b)) / max(mu_b * (1.0 - p_hat), 1e-9)
+        lam = math.log(max(odds_ratio, 1e-9))
+        return float(np.clip(lam, _BATCH_LAMBDA_MIN, _BATCH_LAMBDA_MAX))
+
     def batch_ramp_parameters(
         self, prior_id: str, scope_id: str, noise_scale: float, tolerance: float = 0.0,
     ) -> tuple[float, float, float]:
-        """Freeze (center, start, width) for both the batch fit and its e-factor."""
+        """Freeze predictable (center, start, width) for both the batch fit and its e-factor.
+
+        Before any batch completes, use the minimax bias midpoint 0.5 * _NULL_BIAS_MAX
+        (= 0.15), which halves the worst-case bias radius over [0, 0.30] using zero data!
+        """
         rec = self._get_record(prior_id, scope_id)
-        center = float(np.median(rec.past_locations)) if rec.past_locations else 0.0
-        if len(rec.past_alt_residuals) >= 3:
-            noise_scale = max(noise_scale, estimate_robust_noise_scale(rec.past_alt_residuals))
-        return center, *self._ramp_limits(center, noise_scale, tolerance)
+        center = float(np.median(rec.past_locations)) if rec.past_locations else (0.5 * _NULL_BIAS_MAX)
+        if len(rec.past_alt_residuals) >= 4:
+            scale = estimate_robust_noise_scale(rec.past_alt_residuals)
+        else:
+            scale = min(float(noise_scale), 0.30)
+        scale = float(np.clip(scale, 0.05, 0.40))
+        return center, *self._ramp_limits(center, scale, tolerance)
+
+    def batch_betting_parameters(
+        self, prior_id: str, scope_id: str, noise_scale: float, tolerance: float = 0.0,
+    ) -> tuple[float, float, float, float, float]:
+        """Freeze predictable (center, start, width, null_mean, lambda_b) BEFORE batch b starts."""
+        center, start, width = self.batch_ramp_parameters(prior_id, scope_id, noise_scale, tolerance)
+        null_mean = self._bounded_bet_null_mean(center, start, width, tolerance)
+        lam = self.predictable_batch_lambda(prior_id, scope_id, null_mean)
+        return center, start, width, null_mean, lam
 
     def update_composite_null_batch(
         self,
@@ -591,14 +635,16 @@ class SequentialValidityTracker:
         noise_scale: float,
         tolerance: float = 0.0,
         alt_residuals: np.ndarray | None = None,
+        frozen_betting_params: tuple[float, float, float, float, float] | None = None,
     ) -> ValidityState:
         """Accumulate one disjoint batch at its globally minimizing null parameter.
 
-        The caller freezes noise_scale before acquiring the batch and supplies
-        the uncentered residuals y - f(theta_min) at the joint ramp minimum.
-        For s in [0,1], exp(lambda*s) <= 1 + s*expm1(lambda). Thus under
-        every fixed true parameter the product of pointwise normalized bets
-        has conditional mean <= 1. The batch factor is pathwise no larger.
+        The caller freezes (center, start, width, null_mean, lam) strictly BEFORE
+        acquiring the first observation of batch b (F_{b-1}-measurable!) and
+        supplies the uncentered residuals y - f(theta_min) at the joint ramp
+        minimum. For s in [0,1] and any F_{b-1}-measurable lam > 0,
+        exp(lam*s) <= 1 + s*expm1(lam). Thus under every fixed true parameter the
+        product of pointwise normalized bets has conditional mean <= 1 given F_{b-1}.
         """
         assert_real_provenance(real_obs_batch)
         rec = self._get_record(prior_id, scope_id)
@@ -617,13 +663,21 @@ class SequentialValidityTracker:
         if n == 0:
             return rec.state
 
-        center, start, width = self.batch_ramp_parameters(prior_id, scope_id, noise_scale, tolerance)
-        null_mean = self._bounded_bet_null_mean(center, start, width, tolerance)
+        if frozen_betting_params is not None:
+            center, start, width, null_mean, lam = frozen_betting_params
+        else:
+            center, start, width, null_mean, lam = self.batch_betting_parameters(
+                prior_id, scope_id, noise_scale, tolerance
+            )
+        if not np.isfinite([center, start, width, null_mean, lam]).all() or width <= 0 or lam <= 0:
+            raise ValueError("Frozen batch betting parameters must be finite with positive width and lambda.")
+
         total = float(np.clip((np.abs(residuals - center) - start) / width, 0.0, 1.0).sum())
-        rec.log_e_reject += _BATCH_LAMBDA * total - n * math.log1p(null_mean * math.expm1(_BATCH_LAMBDA))
+        rec.log_e_reject += lam * total - n * math.log1p(null_mean * math.expm1(lam))
         rec.exceedance_sum += total
         rec.n_obs += n
         rec.batch_observations.update(points)
+        rec.past_batch_scores.append(total / float(n))
         rec.past_locations.extend(np.clip(residuals, 0.0, _NULL_BIAS_MAX).tolist())
         if alt is not None:
             rec.past_alt_residuals.extend(alt[np.isfinite(alt)].tolist())
@@ -767,6 +821,7 @@ def diagnose_conflict(
     alpha_kj: float,
     implementation_check_ok: bool = True,
     mapping_perm_gain: float = 0.0,
+    mapping_perm_rms: float | None = None,
     role_mapping_error_detected: bool | None = None,
     lambda_threshold: float = 1e-3,
     min_obs_for_refutation: int = 3,
@@ -829,8 +884,14 @@ def diagnose_conflict(
         cause = DiagnosisCause.IMPLEMENTATION_ERROR
     else:
         # 2b. Observable role-mapping check (ZERO reading of prior.mapping_corrupted!)
+        # Bug 2b fix: a permutation gain >= 0.35 only indicates ROLE_MAPPING_ERROR when
+        # the permuted predictor actually explains the data near the noise floor
+        # (mapping_perm_rms <= 2.2 * sigma_eff), NOT when swapping features drops a
+        # 100-sigma wrong prior from MSE 95 to 60!
         if role_mapping_error_detected is not None:
             role_err = bool(role_mapping_error_detected)
+        elif mapping_perm_rms is not None:
+            role_err = bool(float(mapping_perm_gain) >= 0.35 and float(mapping_perm_rms) <= 2.2 * sigma_eff)
         else:
             role_err = float(mapping_perm_gain) >= 0.35
 
@@ -845,20 +906,25 @@ def diagnose_conflict(
             )
             res_mean = float(np.mean(res)) if res.size > 0 else 0.0
             res_std = float(np.std(res)) if res.size > 1 else 0.0
+            # A genuine global additive measurement bias must be near-constant within the scope
+            # AND consistent in sign & magnitude across >= 1 other tested scope (never a local
+            # structural mismatch that already broke the composite-null bias envelope!).
+            other_means = [
+                float(np.mean(arr[np.isfinite(arr)]))
+                for sid, arr in scope_residuals_map.items()
+                if sid != scope_id and np.sum(np.isfinite(arr)) >= 2
+            ]
+            consistent_global_offset = (
+                bool(other_means)
+                and all(abs(m - res_mean) <= 0.35 * abs(res_mean) for m in other_means)
+            )
             is_additive_bias = (
                 res.size >= 5
                 and abs(res_mean) > 2.2 * sigma_eff
                 and res_std < 0.35 * abs(res_mean)
                 and res_std <= 1.35 * sigma_eff
+                and (consistent_global_offset or abs(res_mean) <= _NULL_BIAS_MAX + 0.5 * sigma_eff)
             )
-            if is_additive_bias and len(scope_residuals_map) >= 2:
-                other_means = [
-                    float(np.mean(arr))
-                    for sid, arr in scope_residuals_map.items()
-                    if sid != scope_id and arr.size >= 2
-                ]
-                if other_means and all(abs(m) < 0.4 * abs(res_mean) for m in other_means):
-                    is_additive_bias = False
 
             if is_outlier_dominated or is_additive_bias:
                 cause = DiagnosisCause.MEASUREMENT_BIAS
@@ -1240,17 +1306,23 @@ def select_joint_mi_experiment(
 
 
 # ---------------------------------------------------------------------------
-# 5. Interpretable v1 3-Way Meta-Scheduler pi_t
+# 5. Scale-Invariant Online Prequential Meta-Scheduler pi_t (v2)
 # ---------------------------------------------------------------------------
 
 
 @dataclass
 class MetaScheduler:
-    """Interpretable v1 3-way meta-scheduler comparing unit-cost held-out gains."""
+    """Scale-invariant online prequential MetaScheduler with v1 decide() compatibility."""
 
     delta: float = 0.02
     min_gain: float = 1e-4
+    lambda_cost: float = 0.02
     trace: list[dict[str, Any]] = field(default_factory=list)
+    _deltas_up: list[float] = field(default_factory=list)
+    _deltas_down: list[float] = field(default_factory=list)
+    _deltas_both: list[float] = field(default_factory=list)
+    _deltas_fallback: list[float] = field(default_factory=list)
+    _costs: list[float] = field(default_factory=list)
 
     def decide(
         self,
@@ -1280,6 +1352,81 @@ class MetaScheduler:
                 "S_up": round(s_up_f, 6),
                 "S_down": round(s_down_f, 6),
                 "S_both": round(s_both_f, 6),
+                "action": action,
+                "note": note,
+            }
+        )
+        return action
+
+    def record_prequential(
+        self,
+        ll_con: float,
+        ll_all_off: float,
+        ll_grammar: float,
+        ll_prev: float,
+        cost: float,
+    ) -> None:
+        """Record one strictly pre-query log predictive density comparison."""
+        vals = (ll_con, ll_all_off, ll_grammar, ll_prev, cost)
+        if not all(math.isfinite(v) for v in vals):
+            return
+        # Clip individual log-density diffs to [-10, 10] so single LH/LL outliers don't explode variance
+        d_up = float(np.clip(ll_grammar - ll_prev, -10.0, 10.0))
+        d_down = float(np.clip(ll_con - ll_all_off, -10.0, 10.0))
+        d_both = float(np.clip(max(ll_con, ll_grammar) - ll_prev, -10.0, 10.0))
+        d_fb = float(np.clip(ll_all_off - ll_con, -10.0, 10.0))
+        self._deltas_up.append(d_up)
+        self._deltas_down.append(d_down)
+        self._deltas_both.append(d_both)
+        self._deltas_fallback.append(d_fb)
+        self._costs.append(max(float(cost), 0.1))
+
+    @staticmethod
+    def _normalized_score(deltas: list[float], mean_cost: float, lam_cost: float) -> float:
+        if not deltas:
+            return 0.0
+        arr = np.asarray(deltas, dtype=np.float64)
+        mean_d = float(np.mean(arr))
+        sd_d = float(np.std(arr, ddof=1)) if arr.size >= 2 else 0.0
+        return mean_d / (sd_d + 0.05) - lam_cost * mean_cost
+
+    def decide_online(
+        self,
+        step: int,
+        has_contested_scope: bool,
+        all_scopes_covered: bool,
+        can_construct: bool,
+        note: str = "",
+    ) -> str:
+        """Scale-invariant prequential decision rule with contested-scope & data_fallback routing."""
+        mean_cost = float(np.mean(self._costs)) if self._costs else 1.0
+        s_up = self._normalized_score(self._deltas_up, mean_cost, self.lambda_cost)
+        s_down = self._normalized_score(self._deltas_down, mean_cost, self.lambda_cost)
+        s_both = self._normalized_score(self._deltas_both, mean_cost, self.lambda_cost)
+        s_fallback = self._normalized_score(self._deltas_fallback, mean_cost, 0.0)
+
+        if has_contested_scope:
+            action = "exclude"
+        elif len(self._deltas_fallback) >= 3 and all_scopes_covered and s_fallback > self.delta:
+            action = "data_fallback"
+        elif s_both > max(s_up, s_down) + self.delta and s_both > self.min_gain:
+            action = "bidirectional"
+        elif can_construct and s_up > s_down + self.delta and s_up > self.min_gain:
+            action = "construct"
+        elif s_down > s_up + self.delta and s_down > self.min_gain:
+            action = "exclude"
+        elif all_scopes_covered and s_fallback > 0.0 and len(self._deltas_fallback) >= 2:
+            action = "data_fallback"
+        else:
+            action = "abstain"
+
+        self.trace.append(
+            {
+                "step": int(step),
+                "S_up": round(s_up, 6),
+                "S_down": round(s_down, 6),
+                "S_both": round(s_both, 6),
+                "S_fallback": round(s_fallback, 6),
                 "action": action,
                 "note": note,
             }
