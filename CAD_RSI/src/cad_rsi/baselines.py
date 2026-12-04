@@ -1356,16 +1356,22 @@ def run_arm(
         def record_observation(pt: ObservationPoint, alt: FittedHypothesis) -> None:
             assert_real_provenance([pt])
             sid = pt.scope_id
-            if not _observation_in_scope(world, pt):
-                raise ValueError(f"Invalid real observation in scope {sid}.")
+            in_scope = _observation_in_scope(world, pt)
             X = np.array([pt.x], dtype=np.float64)
-            alt_res = pt.y - predict_hypothesis(world, alt, X, [sid])[0]
+            alt_res = float(pt.y - predict_hypothesis(world, alt, X, [sid])[0]) if in_scope else math.nan
             for prior in priors:
                 pair = (prior.prior_id, sid)
                 if pair not in evidence:
                     continue
                 local = evidence[pair]
                 ref = local.reference
+                if not in_scope:
+                    if ref is not None:
+                        local.diagnostic_points.append(pt)
+                        local.diagnostic_refs.append(ref)
+                        local.diagnostic_residuals.append(math.nan)
+                    local.implementation_error = True
+                    continue
                 if ref is not None:
                     prediction = predict_hypothesis(world, ref, X, [sid])
                     ok = _implementation_check_ok(world, pt, prediction)
@@ -1376,7 +1382,7 @@ def run_arm(
 
                 local.past.append(pt)
                 local.batch.append(pt)
-                local.alt_residuals.append(float(alt_res))
+                local.alt_residuals.append(alt_res)
                 if len(local.batch) == 4:
                     score_null_batch(pair)
 
@@ -1560,9 +1566,9 @@ def run_arm(
                 if pair[1] == pt.scope_id:
                     diagnose_pair(pair, float(lambdas[idx_p]), frozen_noise_scale, "live")
 
-        for pair, local in evidence.items():
-            if len(local.batch) >= 3 and ledger.remaining_evals("main") > 0:
-                score_null_batch(pair)
+        # Score ONLY fixed-size (m=4) complete disjoint batches to guarantee
+        # exact stopping-time-independent composite-null batch-mean validity
+        # (never selectively flushing partial tails of size 1..3).
 
         # --- Final Full-Data Refit + Dynamic Composition + Authorized Aufhebung ---
         if not dynamic_expanded and ledger.remaining_evals("main") >= len(world.scopes) * 3 + 4:
