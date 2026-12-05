@@ -1,0 +1,656 @@
+"""Hegel Machine U6 Living-Tree Engine (`U6_Tree_NoPrior`, `U6_Tree_WithPrior`):
+non-destructive Aufhebung derivation DAG, preserved ancestor provenance, blanket-scoped
+retroactive revision, and immediate epoch/certificate invalidation (`U6_FROZEN_SPEC_v5`,
+Appendix B.4–B.6).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+from dataclasses import dataclass
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
+
+import numpy as np
+
+from .u6_adaptive_flat import (
+    DeployedDomainModel,
+    EventStepTelemetry,
+    _symmetric_active_query_points,
+)
+from .u6_coding_and_eb import (
+    BranchState,
+    CodingDictionary,
+    ConceptSnapshotEntry,
+    ModelState,
+    OrbitMember,
+    ast_structure_digest,
+    decoded_params_digest,
+    fit_template_surrogate_and_decode,
+    predict_decoded_model,
+    robust_residual_scale,
+    wire_roundtrip,
+)
+from .u6_manifest import (
+    CATALOG_BY_ID,
+    U6_MAX_ACTIVE_QUERIES_PER_LINEAGE,
+    U6_MAX_ACTIVE_QUERY_ROWS_PER_LINEAGE,
+    U6_MAX_AUXILIARY_EVALS_PER_EVENT,
+    U6_MAX_CANDIDATE_EVALS_PER_EVENT,
+    U6_MAX_SCREEN_EVALS_PER_EVENT,
+    U6_MAX_SOLVES_PER_EVENT,
+    U6_RETRO_MAX_TARGETS,
+    U6_RETRO_RESERVE_AUX_EVALS,
+    U6_RETRO_RESERVE_CAND_EVALS,
+    U6_RETRO_RESERVE_SOLVES,
+    U6_TOL,
+    check_public_domain_guard,
+)
+from .u6_prior_quarantine import (
+    AssessmentReceipt,
+    DomainEvidenceStore,
+    PriorPackage,
+    PriorQuarantineRegistry,
+    compute_train_support_box,
+)
+from .u6_shared_proposer import (
+    EventBudgetTracker,
+    build_single_orbit,
+    canonical_asc_roles,
+    propose_for_domain,
+)
+
+
+@dataclass
+class TreeConceptNode:
+    concept_id: str
+    mint_seq: int
+    type_id: int
+    quantized_params: Tuple[float, ...]
+    role_hint: Tuple[int, ...]
+    origin_domain_id: str
+    origin_epoch_id: int
+    # Descriptive empirical covariate envelope from origin TRAIN rows ONLY (no auto authority!)
+    origin_train_envelope: Tuple[Tuple[float, float], ...]
+    origin_receipt: AssessmentReceipt
+    sublates: Tuple[str, ...] = ()  # Directed acyclic derivation pointers: C_high -> C_low
+
+
+class U6TreeEngine:
+    """Non-destructive Aufhebung tree engine with acyclic derivation DAG, preserved ancestor
+    concepts in I_active, blanket-scoped retroactive revision, and exact epoch invalidation."""
+
+    def __init__(
+        self,
+        arm_name: str,
+        use_prior: bool,
+        prior_package: Optional[PriorPackage] = None,
+    ) -> None:
+        self.arm_name = arm_name
+        self.use_prior = bool(use_prior)
+        pkg = prior_package if (self.use_prior and prior_package is not None) else PriorPackage("empty")
+        self.prior_registry = PriorQuarantineRegistry(pkg)
+        self.domain_stores: Dict[str, DomainEvidenceStore] = {}
+        self.deployed: Dict[str, DeployedDomainModel] = {}
+        self._domain_creation_counter: int = 0
+        self._concept_mint_counter: int = 0
+
+        # Non-destructive concept pool (ALL certified concepts including sublated ancestors stay active!)
+        self.nodes: Dict[str, TreeConceptNode] = {}
+        # Directed derivation DAG edges: child_cid -> set of parent/sublated ancestor cids
+        self.sublates_edges: Dict[str, Set[str]] = {}
+        # Predictive routing table (explicitly separated from derivation DAG!): domain_id -> concept_id
+        self.routing_table: Dict[str, str] = {}
+        # Blanket membership: concept_id -> set of linked domain_ids (blanket neighbors)
+        self.concept_blanket_domains: Dict[str, Set[str]] = {}
+        # Public structural prior affinity graph (derived strictly from public PriorPackage relations!)
+        self._prior_domain_links: Dict[str, Set[str]] = {}
+        self._build_public_prior_links()
+
+        self.active_queries_used: int = 0
+        self.active_query_rows_used: int = 0
+        self.contract_errors: List[str] = []
+        self.event_telemetry: List[EventStepTelemetry] = []
+        self.distinct_receipts_issued: int = 0
+
+    def _build_public_prior_links(self) -> None:
+        """Build undirected domain-blanket hints purely from public PriorPackage template sharing."""
+        if self.prior_registry.package.is_empty:
+            return
+        by_tmpl: Dict[str, Set[str]] = {}
+        for r in self.prior_registry.package.relations:
+            by_tmpl.setdefault(r.tgt_template_id, set()).add(r.target_domain_hint)
+            by_tmpl.setdefault(r.src_template_id, set()).add(r.target_domain_hint)
+        for t in self.prior_registry.package.templates:
+            if t.target_domain_hint is not None:
+                by_tmpl.setdefault(t.template_id, set()).add(t.target_domain_hint)
+        for doms in by_tmpl.values():
+            if len(doms) >= 2:
+                for d1 in doms:
+                    for d2 in doms:
+                        if d1 != d2:
+                            self._prior_domain_links.setdefault(d1, set()).add(d2)
+
+    def _get_or_create_store(self, domain_id: str) -> DomainEvidenceStore:
+        if domain_id not in self.domain_stores:
+            store = DomainEvidenceStore(domain_id=domain_id, creation_seq=self._domain_creation_counter)
+            self._domain_creation_counter += 1
+            self.domain_stores[domain_id] = store
+        return self.domain_stores[domain_id]
+
+    def _build_dictionary(self) -> CodingDictionary:
+        act = [
+            ConceptSnapshotEntry(
+                concept_id=n.concept_id,
+                mint_seq=n.mint_seq,
+                type_id=n.type_id,
+                quantized_params=n.quantized_params,
+            )
+            for n in self.nodes.values()
+        ]
+        priors = self.prior_registry.prior_snapshot_entries if not self.prior_registry.package.is_empty else ()
+        return CodingDictionary.build(active_concepts=act, prior_templates=priors)
+
+    def _concept_role_hints(self) -> Dict[str, Tuple[int, ...]]:
+        return {cid: n.role_hint for cid, n in self.nodes.items()}
+
+    def _routing_digest(self, domain_id: str, concept_id: Optional[str]) -> str:
+        sub = tuple(sorted(self.sublates_edges.get(concept_id, set()))) if concept_id else ()
+        return hashlib.sha256(f"tree|{domain_id}|{concept_id}|{sub}".encode("utf-8")).hexdigest()
+
+    def is_dag_acyclic(self) -> bool:
+        """Verify strict acyclicity of the sublates derivation DAG via 3-color DFS."""
+        color: Dict[str, int] = {}  # 0=unvisited, 1=visiting, 2=done
+
+        def dfs(u: str) -> bool:
+            color[u] = 1
+            for v in self.sublates_edges.get(u, ()):
+                c = color.get(v, 0)
+                if c == 1:
+                    return False
+                if c == 0 and not dfs(v):
+                    return False
+            color[u] = 2
+            return True
+
+        for node_id in self.nodes:
+            if color.get(node_id, 0) == 0:
+                if not dfs(node_id):
+                    return False
+        return True
+
+    def _mint_concept_non_destructive(
+        self,
+        domain_id: str,
+        store: DomainEvidenceStore,
+        model: ModelState,
+        receipt: AssessmentReceipt,
+        sublated_ancestor_cid: Optional[str],
+    ) -> str:
+        """Mint new certified concept node while PRESERVING sublated ancestor in I_active!"""
+        if model.has_unresolved_orbit:
+            raise RuntimeError("Unresolved orbit cannot be minted as tree concept")
+        br = model.primary_branch
+        self._concept_mint_counter += 1
+        c_id = f"tree_c_{self._concept_mint_counter:04d}"
+        X_tr, _, _ = store.get_train_arrays()
+        env = compute_train_support_box(X_tr)
+        sublates_tup = (sublated_ancestor_cid,) if (sublated_ancestor_cid and sublated_ancestor_cid in self.nodes) else ()
+
+        node = TreeConceptNode(
+            concept_id=c_id,
+            mint_seq=self._concept_mint_counter,
+            type_id=br.type_id,
+            quantized_params=br.params,
+            role_hint=br.orbit[0].roles,
+            origin_domain_id=domain_id,
+            origin_epoch_id=store.domain_epoch_id,
+            origin_train_envelope=env,
+            origin_receipt=receipt,
+            sublates=sublates_tup,
+        )
+        # Non-destructive: NEVER delete sublated_ancestor_cid from self.nodes!
+        self.nodes[c_id] = node
+        self.sublates_edges[c_id] = set(sublates_tup)
+        if not self.is_dag_acyclic():
+            del self.nodes[c_id]
+            del self.sublates_edges[c_id]
+            raise RuntimeError(f"Cycle detected in sublates DAG when minting {c_id} -> {sublates_tup}")
+
+        # Update predictive routing table (separate from derivation DAG)
+        self.routing_table[domain_id] = c_id
+        # Blanket inheritance: new concept inherits origin domain + sublated ancestor's blanket
+        blanket = {domain_id}
+        if sublated_ancestor_cid and sublated_ancestor_cid in self.concept_blanket_domains:
+            blanket |= self.concept_blanket_domains[sublated_ancestor_cid]
+        self.concept_blanket_domains[c_id] = blanket
+        return c_id
+
+    def _blanket_retro_targets(self, source_domain_id: str, concept_id: Optional[str]) -> List[str]:
+        """Collect eligible uncertified/scarce domains in the active concept's blanket,
+        ranked deterministically by (-round(latest_train_rob_err, 6), -last_seen_event_idx, creation_seq)."""
+        candidate_doms: Set[str] = set()
+        # 1. Blanket domains of current concept and its sublated ancestors
+        if concept_id is not None:
+            candidate_doms |= self.concept_blanket_domains.get(concept_id, set())
+            for anc in self.sublates_edges.get(concept_id, set()):
+                candidate_doms |= self.concept_blanket_domains.get(anc, set())
+        # 2. Public prior-relation structural blanket links (WithPrior only; empty in NoPrior!)
+        candidate_doms |= self._prior_domain_links.get(source_domain_id, set())
+        # 3. Also include previously observed uncertified domains that lacked a verified concept
+        #    and had covariate overlap with this domain's blanket when no prior links exist
+        for dom_id, dep in self.deployed.items():
+            if dom_id == source_domain_id or dep.certified_closure:
+                continue
+            if dep.concept_id is not None and (
+                dep.concept_id == concept_id
+                or dep.concept_id in self.sublates_edges.get(concept_id or "", set())
+            ):
+                candidate_doms.add(dom_id)
+            elif self.prior_registry.package.is_empty and dep.permission_state in ("trial_link", "cold_trial_prediction"):
+                # With empty prior package (NoPrior or WithPrior(empty)), open uncertified scarce domains join blanket
+                candidate_doms.add(dom_id)
+
+        ranked: List[Tuple[Tuple[float, int, int], str]] = []
+        for dom_id in candidate_doms:
+            if dom_id == source_domain_id or dom_id not in self.domain_stores:
+                continue
+            dep = self.deployed.get(dom_id)
+            if dep is not None and dep.certified_closure:
+                continue  # Strict protected-B noninterference guard!
+            store = self.domain_stores[dom_id]
+            err = dep.latest_train_rob_err if dep is not None else math.inf
+            key = (-round(float(err), 6), -store.last_seen_event_idx, store.creation_seq)
+            ranked.append((key, dom_id))
+        ranked.sort(key=lambda item: item[0])
+        return [dom_id for _, dom_id in ranked[:U6_RETRO_MAX_TARGETS]]
+
+    def _has_any_retro_target_for_domain(self, source_domain_id: str) -> bool:
+        """Public check BEFORE main search whether >= 1 uncertified blanket target exists
+        (for Appendix B.4 bounded reservation trigger)."""
+        prev_cid = self.routing_table.get(source_domain_id)
+        return len(self._blanket_retro_targets(source_domain_id, prev_cid)) > 0
+
+    def _run_retroactive_blanket_revision(
+        self,
+        new_concept_id: str,
+        target_domains: List[str],
+        budget: EventBudgetTracker,
+    ) -> Tuple[int, int]:
+        """Blanket-scoped retroactive propagation inside reserved 4/16/32 sub-budget."""
+        node = self.nodes[new_concept_id]
+        dictionary = self._build_dictionary()
+        c_idx = dictionary.active_index(new_concept_id)
+        checked = 0
+        updated = 0
+
+        for dom_id in target_domains:
+            dep = self.deployed.get(dom_id)
+            if dep is not None and dep.certified_closure:
+                continue  # NEVER touch certified domains (e.g. B1)
+            store = self.domain_stores[dom_id]
+            X_t, y_t, _ = store.get_train_arrays()
+            if X_t.shape[0] == 0:
+                continue
+            if not check_public_domain_guard(node.type_id, node.role_hint, X_t):
+                continue
+            if not budget.charge_aux_eval(1, is_retro=True):
+                break
+            checked += 1
+
+            best_fit = None
+            best_rob = math.inf
+            asc_r = canonical_asc_roles(node.type_id, node.role_hint)
+            if budget.can_charge_retro_cand(1, U6_RETRO_RESERVE_CAND_EVALS):
+                br_f = BranchState(
+                    source_tag="01",
+                    type_id=node.type_id,
+                    orbit=(OrbitMember(roles=asc_r, swap_bit=0),),
+                    params=node.quantized_params,
+                    guard_clauses=(),
+                    ref_index=c_idx,
+                    refit_flag=False,
+                )
+                m_f, bits_f, l_pf_f, sha_f = wire_roundtrip(ModelState(branches=(br_f,)), dictionary)
+                budget.charge_cand_eval(1, is_retro=True)
+                pred_f = predict_decoded_model(m_f, X_t)
+                if np.all(np.isfinite(pred_f)):
+                    rob_f = robust_residual_scale(y_t - pred_f)
+                    best_rob = rob_f
+                    best_fit = (m_f, bits_f, l_pf_f, sha_f, rob_f)
+
+            spec = CATALOG_BY_ID[node.type_id]
+            if best_rob > 0.35 * U6_TOL and budget.can_run_retro_solve(
+                spec.n_restarts, U6_RETRO_RESERVE_SOLVES, U6_RETRO_RESERVE_CAND_EVALS
+            ):
+                orb = build_single_orbit(node.type_id, asc_r, X_t)
+                if orb is not None:
+                    fit_r = fit_template_surrogate_and_decode(
+                        type_id=orb.type_id,
+                        semantic_roles=orb.semantic_roles,
+                        orbit_members=orb.orbit_members,
+                        is_semantic_reversed_singleton=orb.is_reversed_singleton,
+                        source_tag="01",
+                        ref_index=c_idx,
+                        dictionary=dictionary,
+                        X_tr=X_t,
+                        y_tr=y_t,
+                    )
+                    budget.charge_solve(fit_r.surrogate_fg_evals, fit_r.candidate_evals_charged, is_retro=True)
+                    if fit_r.status in ("OK", "OPT_TRUNCATED") and fit_r.model is not None:
+                        if fit_r.train_rob_err < best_rob:
+                            best_rob = fit_r.train_rob_err
+                            best_fit = (fit_r.model, fit_r.wire_bits, fit_r.l_pf_bits, fit_r.wire_sha256, fit_r.train_rob_err)
+
+            if best_fit is None:
+                continue
+
+            cur_err = dep.latest_train_rob_err if dep is not None else math.inf
+            if best_fit[4] + 0.05 * U6_TOL < cur_err:
+                store.increment_epoch(reset_train_window=False)
+                m_new, bits_new, l_pf_new, sha_new, rob_new = best_fit
+                self.routing_table[dom_id] = new_concept_id
+                self.concept_blanket_domains.setdefault(new_concept_id, set()).add(dom_id)
+                self.deployed[dom_id] = DeployedDomainModel(
+                    domain_id=dom_id,
+                    model=m_new,
+                    wire_bits=bits_new,
+                    l_pf_bits=l_pf_new,
+                    wire_sha256=sha_new,
+                    permission_state="trial_link",
+                    certified_closure=False,
+                    can_be_donor=False,
+                    can_be_incumbent_fallback=False,
+                    latest_train_rob_err=rob_new,
+                    domain_epoch_id=store.domain_epoch_id,
+                    routing_digest=self._routing_digest(dom_id, new_concept_id),
+                    dependency_digests=(new_concept_id,),
+                    concept_id=new_concept_id,
+                    active_receipt=None,
+                )
+                updated += 1
+        return checked, updated
+
+    def _preferred_concepts_for_domain(self, domain_id: str, X_tr: np.ndarray) -> List[str]:
+        """Order active concepts by descriptive envelope proximity (purely advisory ordering
+        for Phase 1; final selection is strictly by wire-decoded Kraft MDL!)."""
+        if not self.nodes:
+            return []
+        scored: List[Tuple[float, int, str]] = []
+        box_lo = np.min(X_tr, axis=0)
+        box_hi = np.max(X_tr, axis=0)
+        for cid, node in self.nodes.items():
+            # Simple L1 gap between current TRAIN box and node's descriptive origin envelope
+            gap = 0.0
+            for j, (elo, ehi) in enumerate(node.origin_train_envelope):
+                if box_hi[j] < elo:
+                    gap += elo - float(box_hi[j])
+                elif box_lo[j] > ehi:
+                    gap += float(box_lo[j]) - ehi
+            scored.append((round(gap, 6), node.mint_seq, cid))
+        scored.sort(key=lambda t: (t[0], t[1]))
+        return [cid for _, _, cid in scored]
+
+    def observe_event(
+        self,
+        event_idx: int,
+        event_id: str,
+        domain_id: str,
+        raw_rows: Sequence[Tuple[str, Tuple[float, float, float, float], float]],
+        allow_active_queries: bool,
+        query_callback: Optional[Callable[[str, np.ndarray, int], Sequence[Tuple[str, Tuple[float, float, float, float], float]]]] = None,
+    ) -> EventStepTelemetry:
+        store = self._get_or_create_store(domain_id)
+        prev_cid = self.routing_table.get(domain_id)
+        _, new_assess, support_shifted = store.ingest_batch(raw_rows, event_idx=event_idx, is_active_query=False)
+        is_abundant = len(new_assess) > 0
+
+        if support_shifted and domain_id in self.deployed:
+            old_dep = self.deployed[domain_id]
+            self.deployed[domain_id] = DeployedDomainModel(
+                **{**old_dep.__dict__, "certified_closure": False, "domain_epoch_id": store.domain_epoch_id, "active_receipt": None}
+            )
+
+        # Bounded reservation policy (Appendix B.4): reserve 4/16/32 ONLY on abundant events with >= 1 eligible target
+        has_retro = is_abundant and self._has_any_retro_target_for_domain(domain_id)
+        if has_retro:
+            main_solve_cap = U6_MAX_SOLVES_PER_EVENT - U6_RETRO_RESERVE_SOLVES
+            main_cand_cap = U6_MAX_CANDIDATE_EVALS_PER_EVENT - U6_RETRO_RESERVE_CAND_EVALS
+            main_aux_cap = U6_MAX_AUXILIARY_EVALS_PER_EVENT - U6_RETRO_RESERVE_AUX_EVALS
+            retro_aux_cap = U6_RETRO_RESERVE_AUX_EVALS
+        else:
+            main_solve_cap = U6_MAX_SOLVES_PER_EVENT
+            main_cand_cap = U6_MAX_CANDIDATE_EVALS_PER_EVENT
+            main_aux_cap = U6_MAX_AUXILIARY_EVALS_PER_EVENT
+            retro_aux_cap = 0
+
+        budget = EventBudgetTracker(
+            main_solve_cap=main_solve_cap,
+            main_cand_eval_cap=main_cand_cap,
+            main_aux_eval_cap=main_aux_cap,
+            retro_aux_eval_cap=retro_aux_cap,
+        )
+        X_tr, y_tr, _ = store.get_train_arrays()
+        dictionary = self._build_dictionary()
+        pref_cids = self._preferred_concepts_for_domain(domain_id, X_tr)
+
+        outcome = propose_for_domain(
+            domain_id=domain_id,
+            domain_epoch_id=store.domain_epoch_id,
+            X_tr=X_tr,
+            y_tr=y_tr,
+            dictionary=dictionary,
+            prior_registry=self.prior_registry if not self.prior_registry.package.is_empty else None,
+            budget=budget,
+            active_concept_role_hints=self._concept_role_hints(),
+            preferred_concept_ids=pref_cids,
+        )
+
+        # Optional symmetric active query on scarce events (strictly gated by allow_active_queries)
+        queries_made = 0
+        query_rows_added = 0
+        if (
+            allow_active_queries
+            and not is_abundant
+            and query_callback is not None
+            and outcome.winner.fit_result.train_rob_err > 0.45 * U6_TOL
+            and self.active_queries_used < U6_MAX_ACTIVE_QUERIES_PER_LINEAGE
+            and self.active_query_rows_used + 4 <= U6_MAX_ACTIVE_QUERY_ROWS_PER_LINEAGE
+            and budget.solves_used + 2 <= main_solve_cap
+        ):
+            X_q = _symmetric_active_query_points(X_tr)
+            q_rows = query_callback(domain_id, X_q, self.active_queries_used + 1)
+            store.ingest_batch(q_rows, event_idx=event_idx, is_active_query=True)
+            self.active_queries_used += 1
+            self.active_query_rows_used += len(q_rows)
+            queries_made = 1
+            query_rows_added = len(q_rows)
+            X_tr, y_tr, _ = store.get_train_arrays()
+            outcome = propose_for_domain(
+                domain_id=domain_id,
+                domain_epoch_id=store.domain_epoch_id,
+                X_tr=X_tr,
+                y_tr=y_tr,
+                dictionary=dictionary,
+                prior_registry=self.prior_registry if not self.prior_registry.package.is_empty else None,
+                budget=budget,
+                active_concept_role_hints=self._concept_role_hints(),
+                preferred_concept_ids=pref_cids,
+            )
+
+        winner = outcome.winner
+        win_model = winner.fit_result.model
+        assert win_model is not None
+
+        prev_dep = self.deployed.get(domain_id)
+        predictor_changed = (
+            prev_dep is None
+            or ast_structure_digest(prev_dep.model) != ast_structure_digest(win_model)
+            or decoded_params_digest(prev_dep.model) != decoded_params_digest(win_model)
+        )
+        if predictor_changed and prev_dep is not None and not support_shifted:
+            store.increment_epoch(reset_train_window=False)
+
+        if not is_abundant:
+            perm_state = "cold_trial_prediction" if winner.source_kind == "prior_template" else "trial_link"
+            cert_closure = False
+            can_donor = False
+            can_incumbent = False
+            receipt_issued = False
+            receipt_certified = False
+            active_receipt = None
+            rev_events: List[Dict[str, object]] = []
+            minted_cid = winner.concept_id
+            if minted_cid is not None:
+                self.concept_blanket_domains.setdefault(minted_cid, set()).add(domain_id)
+            r_digest = self._routing_digest(domain_id, minted_cid)
+            dep_digests = (minted_cid,) if minted_cid else ()
+        else:
+            # Single-use FRESH_ASSESS consumption
+            X_val, y_val, val_uids = store.consume_fresh_assess_once(event_idx)
+            rev_events = []
+            if self.use_prior and not self.prior_registry.package.is_empty:
+                for rel_id, rel_prop in outcome.tested_relations.items():
+                    rel_spec = self.prior_registry.relations_by_id[rel_id]
+                    if not budget.charge_aux_eval(1):
+                        rec = self.prior_registry.mark_unassessed(rel_spec, event_idx, "aux_eval_cap_reached")
+                    else:
+                        rec = self.prior_registry.evaluate_relation_revocation(
+                            relation=rel_spec,
+                            event_idx=event_idx,
+                            fit_status=rel_prop.fit_result.status,
+                            rel_model=rel_prop.fit_result.model,
+                            rel_l_pf=rel_prop.fit_result.l_pf_bits,
+                            winner_model=win_model,
+                            winner_l_pf=winner.fit_result.l_pf_bits,
+                            X_tr=X_tr,
+                            y_tr=y_tr,
+                            X_val=X_val,
+                            y_val=y_val,
+                            domain_epoch_id=store.domain_epoch_id,
+                        )
+                    rev_events.append(rec.__dict__.copy())
+                for rel_spec in outcome.untested_relations:
+                    rec = self.prior_registry.mark_unassessed(rel_spec, event_idx, "budget_overflow_before_test")
+                    rev_events.append(rec.__dict__.copy())
+
+            budget.charge_aux_eval(1)
+            r_digest = self._routing_digest(domain_id, winner.concept_id)
+            dep_digests = (winner.concept_id,) if winner.concept_id else ()
+            authority_eligible = not win_model.has_unresolved_orbit
+            receipt, _ = store.attempt_certification(
+                model=win_model,
+                X_val=X_val,
+                y_val=y_val,
+                val_uids=val_uids,
+                routing_digest=r_digest,
+                dependency_digests=dep_digests,
+                authority_eligible=authority_eligible,
+            )
+            self.distinct_receipts_issued += 1
+            receipt_issued = True
+            receipt_certified = receipt.certified
+            cert_closure = receipt.certified
+            active_receipt = receipt if receipt.certified else None
+
+            if winner.source_kind == "prior_template":
+                perm_state = "assessed_prior_receipt" if cert_closure else "cold_trial_prediction"
+            else:
+                perm_state = "verified_non_prior" if cert_closure else "trial_link"
+
+            can_donor = bool(cert_closure and not win_model.has_unresolved_orbit)
+            can_incumbent = bool(cert_closure and not win_model.has_unresolved_orbit)
+
+            if can_donor:
+                # Non-destructive Aufhebung: if domain had an earlier concept prev_cid that differs,
+                # mint C_high with sublates -> prev_cid while KEEPING prev_cid alive in self.nodes!
+                sublated_anc = prev_cid if (prev_cid is not None and (support_shifted or predictor_changed)) else None
+                minted_cid = self._mint_concept_non_destructive(
+                    domain_id=domain_id,
+                    store=store,
+                    model=win_model,
+                    receipt=receipt,
+                    sublated_ancestor_cid=sublated_anc,
+                )
+            else:
+                minted_cid = winner.concept_id
+
+        self.deployed[domain_id] = DeployedDomainModel(
+            domain_id=domain_id,
+            model=win_model,
+            wire_bits=winner.fit_result.wire_bits,
+            l_pf_bits=winner.fit_result.l_pf_bits,
+            wire_sha256=winner.fit_result.wire_sha256,
+            permission_state=perm_state,
+            certified_closure=cert_closure,
+            can_be_donor=can_donor,
+            can_be_incumbent_fallback=can_incumbent,
+            latest_train_rob_err=winner.fit_result.train_rob_err,
+            domain_epoch_id=store.domain_epoch_id,
+            routing_digest=r_digest,
+            dependency_digests=dep_digests,
+            concept_id=minted_cid,
+            active_receipt=active_receipt,
+        )
+
+        # (v) Blanket-scoped retroactive revision strictly AFTER FRESH_ASSESS
+        retro_checked = 0
+        retro_updated = 0
+        if is_abundant and can_donor and minted_cid is not None and has_retro:
+            retro_targets = self._blanket_retro_targets(domain_id, minted_cid)
+            if retro_targets:
+                retro_checked, retro_updated = self._run_retroactive_blanket_revision(minted_cid, retro_targets, budget)
+
+        if budget.solves_used > U6_MAX_SOLVES_PER_EVENT:
+            self.contract_errors.append(f"E{event_idx}: solves_used={budget.solves_used} > {U6_MAX_SOLVES_PER_EVENT}")
+        if budget.cand_evals_used > U6_MAX_CANDIDATE_EVALS_PER_EVENT:
+            self.contract_errors.append(f"E{event_idx}: cand_evals={budget.cand_evals_used} > {U6_MAX_CANDIDATE_EVALS_PER_EVENT}")
+        if budget.screen_evals_used > U6_MAX_SCREEN_EVALS_PER_EVENT:
+            self.contract_errors.append(f"E{event_idx}: screen_evals={budget.screen_evals_used} > {U6_MAX_SCREEN_EVALS_PER_EVENT}")
+        if budget.aux_evals_used > U6_MAX_AUXILIARY_EVALS_PER_EVENT:
+            self.contract_errors.append(f"E{event_idx}: aux_evals={budget.aux_evals_used} > {U6_MAX_AUXILIARY_EVALS_PER_EVENT}")
+        if not self.is_dag_acyclic():
+            self.contract_errors.append(f"E{event_idx}: sublates DAG acyclicity violated")
+
+        tel = EventStepTelemetry(
+            event_idx=event_idx,
+            event_id=event_id,
+            domain_id=domain_id,
+            solves_used=budget.solves_used,
+            candidate_evals_used=budget.cand_evals_used,
+            screen_evals_used=budget.screen_evals_used,
+            auxiliary_evals_used=budget.aux_evals_used,
+            surrogate_fg_evals_used=budget.surrogate_fg_evals_used,
+            retro_solves_used=budget.retro_solves_used,
+            retro_targets_checked=retro_checked,
+            retro_targets_updated=retro_updated,
+            active_queries_made=queries_made,
+            active_query_rows_added=query_rows_added,
+            support_shifted=support_shifted,
+            winner_status=winner.fit_result.status,
+            winner_source_kind=winner.source_kind,
+            winner_type_id=winner.type_id,
+            winner_l_pf_bits=winner.fit_result.l_pf_bits,
+            certified_closure=cert_closure,
+            receipt_issued=receipt_issued,
+            receipt_certified=receipt_certified,
+            revocation_events=rev_events,
+            truncated_by_budget=budget.truncated_by_budget,
+        )
+        self.event_telemetry.append(tel)
+        return tel
+
+    def predict_domain(self, domain_id: str, X: np.ndarray) -> Tuple[np.ndarray, bool]:
+        dep = self.deployed.get(domain_id)
+        if dep is None:
+            return np.zeros(X.shape[0], dtype=np.float64), False
+        store = self.domain_stores[domain_id]
+        is_cert = bool(
+            dep.certified_closure
+            and dep.active_receipt is not None
+            and dep.active_receipt.matches_deployment(
+                dep.model, dep.routing_digest, dep.dependency_digests, store.domain_epoch_id
+            )
+        )
+        preds = predict_decoded_model(dep.model, X)
+        return preds, is_cert
