@@ -42,39 +42,16 @@ Determine rigorously — via a **1-Week Minimal Falsifiable Kill-Gate** — **wh
 
 ---
 
-### Phase 2.6 (ACTIVE — ROADMAP_UPDATE: Option A Capped Final `2×2` Diagnostic + Fair Coverage Control + Fresh-Seed Confirmation Gate)
-> **Human PI Directive**: Approved **Option A** (GPT-6 Pro's final capped diagnostic + independent confirmation test). If the independent fresh-seed confirmation gate fails ANY pre-registered criterion below, immediately stop patching and archive Paper 2!
+### Phase 2.6 [COMPLETED — `HARD STOP & ARCHIVE` OF ORIGINAL PAPER 2 BIDIRECTIONAL SUPERIORITY CLAIM]
+> **Final Dual-Model Ruling (`milestone_passed`, `goal_achieved: yes`, `disagreement_status: aligned`)**: Frozen audited build (`b2718ffa1`, `115/115` pytest, 3 Codex read-only audits `0 P0`, zero algorithm drift) completed both the **15,840-run dev `2×2`** (`seeds = 0..2`) and the **9,600-run unseen fresh-seed confirmation** (`seeds = [100..104]`, `600 paired cells / 15 clusters` per budget, `0d4a3bda9`).
+> - **Pre-Registered Stop Trigger Fired**: `all_5_strict_passed = false`, `all_5_charter_plus_residual_passed = false` (C2/C3/C5 PASS; **C1 FAIL** `+0.452%` CI `[-0.000193, +0.000271]` IU $p=0.793$; **C4 FAIL** `+0.452%` CI `[-0.000202, +0.000272]` $p=0.793$). Pure data `A_fair_coverage` reproduced ~97.8% of `F`'s observed mean D/C increment over Huber `A_pure_data` (`+25.42%`) while attaining higher Discovery (`85.7%` vs `83.0%` at `N=72`; `77.3%` vs `74.0%` at `N=48`) and fewer evals (`51.1` vs `68.1`), and `F` vs `F_minus_trajectory` showed no positive gain (`498/600` vs `498/600` at `N=72`; `444/600` vs `445/600` at `N=48`).
+> - **Disposition**: Stop patching immediately, archive original Paper 2's overall bidirectional superiority & trajectory-module claims cleanly on `paper2/constructive-admissibility-rsi`, and preserve all 6 verified methodological/diagnostic artifacts (fair coverage control confound detection, L2-vs-Huber estimator sensitivity forensics, parameter-sharing structural identity, untouched `val_obs` certification auditing, conditional predictable-betting e-process validity, and full negative/nuanced confirmation archive).
 
-**Pre-Registered Engineering & Diagnostic Scope (Frozen BEFORE Implementation):**
-1. **Shared Fair Robust Huber Fitter (`worlds.py`, ALL arms identically)**:
-   - Add `fit_loss: str = "l2" | "huber"` to linear and nonlinear prediction fitters using unified bounds, non-oracle MAD-based scale rule (`delta = 1.345 * sigma_hat`), unified small-sample ridge guard, and identical budget accounting across ALL arms.
-   - **P0 GUARDRAIL**: `minimize_null_ramp` (`null_ramp is not None`) MUST remain 100% UNCHANGED regardless of `fit_loss`!
-2. **Fix Option B Parameter-Sharing Collapse (`R8-P1-3`) & `Top-K` Refit (`baselines.py`, `K = 1` vs `K = 3`)**:
-   - Explicitly preserve per-scope-parameter vs shared-parameter hypothesis class (`is_scope_wise` flag + `_hypothesis_structure_key`); never collapse a same-formula per-scope-parameter model into `_fit_global_hypothesis`.
-   - Allow `b0_refit_top_k: int = 1 | 3` ranked strictly on training data (`b0_winner` + top `(K-1)` structurally distinct `b0_hyps` scored on `all_train_obs`, **ZERO `val_obs` touched**, every refit strictly budget-charged).
-3. **Mandatory Fair Coverage Control (`ArmName.A_FAIR_COVERAGE`)**:
-   - Pure data-only arm (ZERO priors, ZERO grammar, ZERO constraints, ZERO trajectory) receiving the EXACT SAME `b0_share` (`25%`), identical `_run_b0_isolated_branch` balanced scope exploration, identical `all_train_obs` fitting + Option B `Top-K` refit, and identical untouched `val_obs` 3-layer certification under identical total budget caps.
-   - Directly tests whether `F`'s gain is genuinely bidirectional or merely generic scope coverage + refit.
-4. **Fix 40-Regime Multiplicity Bug (`R8-P1-1`, `metrics_and_gates.py`)**:
-   - Apply true Holm-Bonferroni correction across ALL present regimes (`p_holm_all_regimes`) and separately across the pre-specified complementary family (`p_holm_complementary`); require `p_holm_all_regimes < alpha_holm` before marking any regime `YES` or triggering `REGIME_CONDITIONAL`. Include `A_FAIR_COVERAGE` in `active_single_arms` whenever present AND report explicit `F_vs_A_fair_coverage` and `F_vs_best_charter_A_to_E` contrasts.
-5. **Development `2×2` Diagnostic + Matched-Input Forensics (Dev Seeds `0, 1, 2`, `STANDARD`, `N=48` & `N=72, b0=25%`)**:
-   - Matched-input paired causal check (`L2` vs `Huber` on identical training inputs & structural class, evaluated on clean holdout) + World B 3-step `Ret-vs-Disc` decomposition (Step 1 ranking -> Step 2 refit -> Step 3 final selection).
-   - Full `2×2` (`L2 vs Huber` × `Top-1 vs Top-3`) across ALL 8 arms (`A..F`, `F_minus`, `A_fair_coverage`) at both `N=48, evals=100, b0=25%` and `N=72, evals=120, b0=25%`.
-6. **ONE Pre-Registered Fresh-Seed Independent Confirmation Gate (Unseen Seeds `[100, 101, 102, 103, 104]` — Fixed Upfront, NO Adding Seeds!)**:
-   - Select ONE winning `(fit_loss, b0_refit_top_k)` from the dev `2×2` (ONLY if dev `2×2` justifies confirmation; if dev `2×2` clearly fails -> route directly to GPT-6 Pro for hard stop/archive without wasting confirmation runs!).
-   - Freeze code & pass Codex read-only audit (`0 P0`) BEFORE running confirmation.
-   - **Hard Pre-Registered Continuation Criteria (ALL 5 required on fresh seeds `100..104`; otherwise STOP & ARCHIVE Paper 2)**:
-     1. **Primary Endpoint (`N=72, b0=25%, STANDARD`, overall `F` vs best fair single-sided `max(A..E, A_fair_coverage)`)**: relative D/C gain **`>= +10%`** with nested cluster 95% CI lower bound **`> 0`**.
-     2. **Non-Inferiority on Discovery**: `N=48` overall Discovery AND `N=72` `HIGH_q_fid` & `LOW_q_fid` Discovery satisfy non-inferiority (`CI_low >= -0.05` vs `A_pure_data`).
-     3. **`KG2` Per-Bad-Prior Floor (`N=72, b0=25%`)**: ALL 3 bad priors (`correct_out_of_scope`, `outdated`, `wrong_plausible`) achieve `Retention >= 0.70` AND `Recovery >= 0.50`, with `FalseRev <= 0.05`.
-     4. **Residual Bidirectional Gain over Fair Coverage Control**: `F` beats `A_fair_coverage` on `N=72` D/C with nested cluster 95% CI lower bound **`> 0`**.
-     5. **Zero Integrity/Certification Regression**: `GLOBAL_INTEGRITY_GATE = PASS`, `world.fit_call_count == used_evals <= max_evals` 100%, `FAR_global <= 0.03`, `minimize_null_ramp` untouched, `val_obs` strictly untouched during selection.
+- [x] **Worker `worlds-experts`**: Implemented fair non-oracle `fit_loss="l2"|"huber"` linear & nonlinear fitters (`worlds.py`, `minimize_null_ramp` 432/432 bitwise unchanged) + unit/speed tests (`tests/test_bilevel_math.py`).
+- [x] **Worker `bilevel-harness`**: Fixed `R8-P1-3` Option B parameter-sharing collapse, implemented training-side `b0_refit_top_k`, implemented zero-prior `ArmName.A_FAIR_COVERAGE`, fixed `R8-P1-1` / `R9-P1-1` within-regime IU + 40-regime Holm, hardened `R9-P1-2` integrity checks, and froze `R9-P1-3` 5-criterion confirmation evaluator (`baselines.py`, `metrics_and_gates.py`, `runner.py`, `tests/test_equal_budget_and_gates.py`).
+- [x] **Codex Audits (Rounds 9–11) -> 15,840-Run Dev `2×2` + Forensics -> 9,600-Run Unseen Fresh-Seed Confirmation (`100..104`) -> GPT-6 Pro Final `HARD STOP & ARCHIVE` Convergence (`milestone_passed`)**.
 
-- [ ] **Worker `worlds-experts`**: Implement fair `fit_loss="l2"|"huber"` linear & nonlinear fitters in `worlds.py` (with `minimize_null_ramp` bitwise-unchanged P0 guard), expose `is_scope_wise` / `A_FAIR_COVERAGE` in `types.py`, and add mathematical/robustness/null-ramp invariance unit tests in `tests/test_bilevel_math.py`.
-- [ ] **Worker `bilevel-harness`**: Fix `R8-P1-3` Option B parameter-sharing collapse + implement training-side `b0_refit_top_k` (`1|3`) + implement `ArmName.A_FAIR_COVERAGE` in `baselines.py`; fix `R8-P1-1` 40-regime Holm + `A_FAIR_COVERAGE` contrasts in `metrics_and_gates.py`; thread `fit_loss` & `b0_refit_top_k` in `runner.py`; add full regression & equal-budget/invariance tests in `tests/test_equal_budget_and_gates.py`.
-- [ ] **Codex Read-Only Audit -> Dev `2×2` + Matched Forensics -> (Conditional) Fresh-Seed Confirmation (`100..104`) -> GPT-6 Pro Final Stop/Go Verdict**.
-
-### Phase 3 (Strictly Conditional on Passing ALL 5 Criteria of Phase 2.6 Fresh-Seed Confirmation Gate)
+### Phase 3 [NOT AUTHORIZED — ARCHIVED PER PRE-REGISTERED PHASE 2.6 STOP RULE]
 - Expand label-blind combinatorial primitive space (`80–150` candidates, equal `max_evals=48`, strong residual-driven `A`), redesign `KG4` trajectory-causal ablation (`F` vs `F_minus`), add independent unseen microworlds & continuous `q_fid/q_sel` regimes, then scale to `NewtonBench` / `SciLaws-Bench`.
 
 ## Hard Guardrails (Never Violate)
