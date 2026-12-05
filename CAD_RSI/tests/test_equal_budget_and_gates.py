@@ -1549,15 +1549,12 @@ def test_r9_p1_3_evaluate_phase26_confirmation_gate_pass_and_fail_modes() -> Non
     worlds = list_worlds()
     seeds = (100, 101, 102, 103, 104)
     conds = ("HH", "HL", "LH", "LL")
-    priors = (
-        PriorQuality.CORRECT_IN_SCOPE,
-        PriorQuality.CORRECT_OUT_OF_SCOPE,
-        PriorQuality.OUTDATED,
-        PriorQuality.WRONG_PLAUSIBLE,
-    )
+    qids = ("low", "full")
+    priors = tuple(PriorQuality)
 
     def build_dataset(
         *,
+        obs_cap: int = 72,
         f_dc: float = 0.0080,
         acov_dc: float = 0.0070,
         ae_dc: float = 0.0055,
@@ -1570,58 +1567,60 @@ def test_r9_p1_3_evaluate_phase26_confirmation_gate_pass_and_fail_modes() -> Non
         for wid in worlds:
             for s in seeds:
                 for cond in conds:
-                    for pq in priors:
-                        for arm in ArmName:
-                            is_f = arm == ArmName.F_FULL_BIDIRECTIONAL
-                            if is_f:
-                                dc = f_dc + 0.0001 * (s - 100)
-                                disc = f_disc
-                                far_g = f_far
-                                frev = float("nan") if pq == PriorQuality.WRONG_PLAUSIBLE else f_frev
-                                ret = 0.90
-                            elif arm == ArmName.A_FAIR_COVERAGE:
-                                dc = acov_dc + 0.0001 * (s - 100)
-                                disc = a_disc + 0.02
-                                far_g = 0.01
-                                frev = 0.0
-                                ret = 0.70
-                            elif arm == ArmName.C_STATIC_CONSTRAINTS:
-                                dc = ae_dc
-                                disc = 0.40 if pq != PriorQuality.CORRECT_IN_SCOPE else a_disc
-                                far_g = 0.01
-                                frev = 0.0
-                                ret = 0.65
-                            else:
-                                dc = ae_dc
-                                disc = a_disc
-                                far_g = 0.01
-                                frev = 0.0
-                                ret = 0.65
-                            r = _make_synthetic_run(
-                                seed=s,
-                                world_id=wid,
-                                arm=arm,
-                                gate_mode=GateMode.STANDARD,
-                                prior_quality=pq,
-                                info_condition=cond,
-                                q_id_level="full",
-                                disc_val=disc,
-                                disc_cost=dc,
-                                retention=ret,
-                                is_certified=True,
-                                eval_diag={
-                                    "cert_global_certified": True,
-                                    "far_global": far_g,
-                                    "false_revision_rate_valid": frev,
-                                },
-                            )
-                            r.budget["world_fit_call_count"] = r.budget["used_evals"]
-                            recs.append(r)
+                    for qid in qids:
+                        for pq in priors:
+                            for arm in ArmName:
+                                is_f = arm == ArmName.F_FULL_BIDIRECTIONAL
+                                if is_f:
+                                    dc = f_dc + 0.0001 * (s - 100)
+                                    disc = f_disc
+                                    far_g = f_far
+                                    frev = float("nan") if pq == PriorQuality.WRONG_PLAUSIBLE else f_frev
+                                    ret = 0.90
+                                elif arm == ArmName.A_FAIR_COVERAGE:
+                                    dc = acov_dc + 0.0001 * (s - 100)
+                                    disc = a_disc + 0.02
+                                    far_g = 0.01
+                                    frev = 0.0
+                                    ret = 0.70
+                                elif arm == ArmName.C_STATIC_CONSTRAINTS:
+                                    dc = ae_dc
+                                    disc = 0.40 if pq != PriorQuality.CORRECT_IN_SCOPE else a_disc
+                                    far_g = 0.01
+                                    frev = 0.0
+                                    ret = 0.65
+                                else:
+                                    dc = ae_dc
+                                    disc = a_disc
+                                    far_g = 0.01
+                                    frev = 0.0
+                                    ret = 0.65
+                                r = _make_synthetic_run(
+                                    seed=s,
+                                    world_id=wid,
+                                    arm=arm,
+                                    gate_mode=GateMode.STANDARD,
+                                    prior_quality=pq,
+                                    info_condition=cond,
+                                    q_id_level=qid,
+                                    disc_val=disc,
+                                    disc_cost=dc,
+                                    retention=ret,
+                                    is_certified=True,
+                                    eval_diag={
+                                        "cert_global_certified": True,
+                                        "far_global": far_g,
+                                        "false_revision_rate_valid": frev,
+                                    },
+                                )
+                                r.budget["max_obs_budget"] = obs_cap
+                                r.budget["world_fit_call_count"] = r.budget["used_evals"]
+                                recs.append(r)
         return recs
 
     # 1. Strict pass: F beats A_fair_coverage by +14.3% (>10%) AND A..E by +45.5%
-    n72_strict = build_dataset(f_dc=0.0080, acov_dc=0.0070, ae_dc=0.0055)
-    n48_ok = build_dataset(f_dc=0.0075, acov_dc=0.0070, ae_dc=0.0055)
+    n72_strict = build_dataset(obs_cap=72, f_dc=0.0080, acov_dc=0.0070, ae_dc=0.0055)
+    n48_ok = build_dataset(obs_cap=48, f_dc=0.0075, acov_dc=0.0070, ae_dc=0.0055)
     gate_strict = evaluate_phase26_confirmation_gate(n72_strict, n48_ok, n_bootstrap=400, seed=42)
     assert gate_strict["all_5_strict_passed"] is True
     assert gate_strict["all_5_charter_plus_residual_passed"] is True
@@ -1635,7 +1634,7 @@ def test_r9_p1_3_evaluate_phase26_confirmation_gate_pass_and_fail_modes() -> Non
     assert "outdated" in gate_strict["criterion_4_residual_over_fair_coverage_n72"]["by_prior_quality"]
 
     # 2. Charter + residual pass: F beats A..E by +34.5% (>10%) and beats A_fair_coverage by +4.2% (CI>0, <10%)
-    n72_charter = build_dataset(f_dc=0.0074, acov_dc=0.0071, ae_dc=0.0055)
+    n72_charter = build_dataset(obs_cap=72, f_dc=0.0074, acov_dc=0.0071, ae_dc=0.0055)
     gate_charter = evaluate_phase26_confirmation_gate(n72_charter, n48_ok, n_bootstrap=400, seed=42)
     assert gate_charter["all_5_strict_passed"] is False
     assert gate_charter["all_5_charter_plus_residual_passed"] is True
@@ -1643,27 +1642,51 @@ def test_r9_p1_3_evaluate_phase26_confirmation_gate_pass_and_fail_modes() -> Non
     assert gate_charter["criterion_1_primary_dc_n72"]["pass_vs_charter_AE_10pct_ci_gt_0"] is True
     assert gate_charter["criterion_4_residual_over_fair_coverage_n72"]["passed"] is True
 
-    # 3. Single-criterion failure checks (Criteria 2, 3, 4, 5)
+    # 3. Exact boundary tolerance (+10% D/C and -0.05 Discovery) MUST PASS (no float ULP false rejection!)
+    n72_exact_10 = [
+        dataclasses.replace(
+            r,
+            metrics=dataclasses.replace(
+                r.metrics,
+                discovery_per_unit_cost=0.0110 if r.arm == ArmName.F_FULL_BIDIRECTIONAL else 0.0100,
+            ),
+        )
+        for r in build_dataset(obs_cap=72, f_dc=0.0110, acov_dc=0.0100, ae_dc=0.0100, f_disc=0.75, a_disc=0.80)
+    ]
+    n48_exact_ni = build_dataset(obs_cap=48, f_disc=0.75, a_disc=0.80)
+    g_exact = evaluate_phase26_confirmation_gate(n72_exact_10, n48_exact_ni, n_bootstrap=200, seed=42)
+    assert g_exact["criterion_1_primary_dc_n72"]["pass_vs_all_single_10pct_ci_gt_0"] is True
+    assert g_exact["criterion_1_primary_dc_n72"]["pass_vs_charter_AE_10pct_ci_gt_0"] is True
+    assert g_exact["criterion_2_discovery_non_inferiority"]["passed"] is True
+
+    # 4. Invalid inputs MUST FAIL Criterion 5 (aliased N=48 slots, missing fit_count, deleted cell, missing arm)
+    assert evaluate_phase26_confirmation_gate(n48_ok, n48_ok, n_bootstrap=200, seed=42)["all_5_strict_passed"] is False
+    n72_no_fit = [dataclasses.replace(r, budget=dict(r.budget)) for r in n72_strict]
+    del n72_no_fit[0].budget["world_fit_call_count"]
+    assert evaluate_phase26_confirmation_gate(n72_no_fit, n48_ok, n_bootstrap=200, seed=42)["all_5_strict_passed"] is False
+    assert evaluate_phase26_confirmation_gate(n72_strict[:-len(ArmName)], n48_ok, n_bootstrap=200, seed=42)["all_5_strict_passed"] is False
+
+    # 5. Single-criterion failure checks (Criteria 2, 3, 4, 5)
     g_c2_fail = evaluate_phase26_confirmation_gate(
-        n72_strict, build_dataset(f_disc=0.60, a_disc=0.80), n_bootstrap=400, seed=42
+        n72_strict, build_dataset(obs_cap=48, f_disc=0.60, a_disc=0.80), n_bootstrap=400, seed=42
     )
     assert g_c2_fail["criterion_2_discovery_non_inferiority"]["passed"] is False
     assert g_c2_fail["all_5_charter_plus_residual_passed"] is False
 
     g_c3_fail = evaluate_phase26_confirmation_gate(
-        build_dataset(f_frev=0.08), n48_ok, n_bootstrap=400, seed=42
+        build_dataset(obs_cap=72, f_frev=0.08), n48_ok, n_bootstrap=400, seed=42
     )
     assert g_c3_fail["criterion_3_kg2_bad_prior_floors_n72"]["passed"] is False
     assert g_c3_fail["all_5_charter_plus_residual_passed"] is False
 
     g_c4_fail = evaluate_phase26_confirmation_gate(
-        build_dataset(f_dc=0.0070, acov_dc=0.0070, ae_dc=0.0055), n48_ok, n_bootstrap=400, seed=42
+        build_dataset(obs_cap=72, f_dc=0.0070, acov_dc=0.0070, ae_dc=0.0055), n48_ok, n_bootstrap=400, seed=42
     )
     assert g_c4_fail["criterion_4_residual_over_fair_coverage_n72"]["passed"] is False
     assert g_c4_fail["all_5_charter_plus_residual_passed"] is False
 
     g_c5_fail = evaluate_phase26_confirmation_gate(
-        build_dataset(f_far=0.05), n48_ok, n_bootstrap=400, seed=42
+        build_dataset(obs_cap=72, f_far=0.05), n48_ok, n_bootstrap=400, seed=42
     )
     assert g_c5_fail["criterion_5_integrity_and_cert"]["passed"] is False
     assert g_c5_fail["all_5_charter_plus_residual_passed"] is False

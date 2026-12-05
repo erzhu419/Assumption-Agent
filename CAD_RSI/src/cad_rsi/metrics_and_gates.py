@@ -1800,11 +1800,60 @@ def evaluate_phase26_confirmation_gate(
       5. `criterion_5_integrity_and_cert`: `GLOBAL_INTEGRITY_GATE == PASS` AND `F far_global <= 0.03`
          on BOTH `N=72` and `N=48` (+ `cert_precision`, `certified_rate`, `conditional_error_rate`).
     """
+    # ------------------------------------------------------------------
+    # Strict Input, Budget-Tier, Fit-Count & Complete-Grid Validation
+    # ------------------------------------------------------------------
+    _BOUNDARY_TOL = 1e-12
+    validation_errors: list[str] = []
+    required_arms = set(ArmName)
+    required_priors = {p.value for p in PriorQuality}
+    required_conds = {"HH", "HL", "LH", "LL"}
+    required_qids = {"low", "full"}
+
+    def _validate_tier(label: str, recs: list[RunResult], expected_obs_cap: int, by_cell: dict[Any, dict[ArmName, RunResult]]) -> None:
+        if not recs:
+            validation_errors.append(f"{label}: empty results")
+            return
+        present_arms = {r.arm for r in recs}
+        missing_arms = sorted(a.value for a in (required_arms - present_arms))
+        if missing_arms:
+            validation_errors.append(f"{label}: missing required arms {missing_arms}")
+        bad_obs_caps = sorted({int(r.budget.get("max_obs_budget", -1)) for r in recs if int(r.budget.get("max_obs_budget", -1)) != expected_obs_cap})
+        if bad_obs_caps:
+            validation_errors.append(f"{label}: expected max_obs_budget={expected_obs_cap}, found {bad_obs_caps}")
+        missing_fit_cnt = sum(1 for r in recs if "world_fit_call_count" not in r.budget)
+        if missing_fit_cnt > 0:
+            validation_errors.append(f"{label}: {missing_fit_cnt} records missing world_fit_call_count evidence")
+        seeds_t = sorted({ck[0] for ck in by_cell})
+        worlds_t = sorted({ck[1] for ck in by_cell})
+        gates_t = sorted({ck[2] for ck in by_cell})
+        if len(worlds_t) < 3:
+            validation_errors.append(f"{label}: expected all 3 worlds, found {worlds_t}")
+        for s_t in seeds_t:
+            for g_t in gates_t:
+                for w_t in worlds_t:
+                    for pq_t in sorted(required_priors):
+                        for c_t in sorted(required_conds):
+                            for q_t in sorted(required_qids):
+                                ck_exp = (s_t, w_t, g_t, pq_t, c_t, q_t)
+                                if ck_exp not in by_cell:
+                                    validation_errors.append(f"{label}: missing cell {ck_exp}")
+                                    return
+                                if set(by_cell[ck_exp].keys()) != required_arms:
+                                    validation_errors.append(f"{label}: incomplete arm coverage in cell {ck_exp}")
+                                    return
+
     verdict_n72 = evaluate_kill_gates(results_n72, n_bootstrap=n_bootstrap, seed=seed)
     verdict_n48 = evaluate_kill_gates(results_n48, n_bootstrap=n_bootstrap, seed=seed + 1000)
 
     by_cell_72 = _index_results_by_cell(results_n72)
     by_cell_48 = _index_results_by_cell(results_n48)
+    _validate_tier("N72", results_n72, 72, by_cell_72)
+    _validate_tier("N48", results_n48, 48, by_cell_48)
+    if set(by_cell_72.keys()) != set(by_cell_48.keys()):
+        validation_errors.append(
+            f"Cell grid mismatch between N72 ({len(by_cell_72)} cells) and N48 ({len(by_cell_48)} cells)"
+        )
     present_72 = {r.arm for r in results_n72}
     active_single_72 = _active_single_arms(present_72)
 
@@ -1830,7 +1879,7 @@ def evaluate_phase26_confirmation_gate(
         items_72_ae,
         cluster_key_fn=lambda ck: (ck[1], ck[0]),
         n_bootstrap=n_bootstrap,
-        seed=seed + 502,
+        seed=seed + 501,
         single_arms=_SINGLE_SIDED_ARMS,
     )
 
@@ -1839,14 +1888,14 @@ def evaluate_phase26_confirmation_gate(
         and math.isfinite(st_all["ci_low"])
         and st_all["ci_low"] > 0.0
         and st_all["rel_gain"] is not None
-        and st_all["rel_gain"] >= 0.10
+        and st_all["rel_gain"] >= 0.10 - _BOUNDARY_TOL
     )
     pass_c1_ae = bool(
         st_ae["n_clusters"] > 0
         and math.isfinite(st_ae["ci_low"])
         and st_ae["ci_low"] > 0.0
         and st_ae["rel_gain"] is not None
-        and st_ae["rel_gain"] >= 0.10
+        and st_ae["rel_gain"] >= 0.10 - _BOUNDARY_TOL
     )
     c1 = {
         "obs_diff": st_all["obs_diff"],
@@ -1905,7 +1954,7 @@ def evaluate_phase26_confirmation_gate(
             n_bootstrap=n_bootstrap, seed=seed + 601 + 2 * s_idx,
         )
     c2_passed = all(
-        st["n_clusters"] > 0 and math.isfinite(st["ci_low"]) and st["ci_low"] >= -0.05
+        st["n_clusters"] > 0 and math.isfinite(st["ci_low"]) and st["ci_low"] >= -0.05 - _BOUNDARY_TOL
         for st in f_vs_a_disc.values()
     )
     c2 = {
@@ -1938,16 +1987,16 @@ def evaluate_phase26_confirmation_gate(
         # wrong_plausible has 0 true valid prior scopes (frev is NaN); if finite, enforce <= 0.05.
         requires_finite_frev = pq_val != PriorQuality.WRONG_PLAUSIBLE.value
         frev_ok = (
-            (math.isfinite(frev_pq) and frev_pq <= 0.05)
+            (math.isfinite(frev_pq) and frev_pq <= 0.05 + _BOUNDARY_TOL)
             if requires_finite_frev
-            else ((not math.isfinite(frev_pq)) or frev_pq <= 0.05)
+            else ((not math.isfinite(frev_pq)) or frev_pq <= 0.05 + _BOUNDARY_TOL)
         )
         pq_ok = bool(
             recs_pq
             and math.isfinite(ret_pq)
-            and ret_pq >= 0.70
+            and ret_pq >= 0.70 - _BOUNDARY_TOL
             and math.isfinite(rec_pq)
-            and rec_pq >= 0.50
+            and rec_pq >= 0.50 - _BOUNDARY_TOL
             and frev_ok
         )
         if not pq_ok:
@@ -1960,7 +2009,7 @@ def evaluate_phase26_confirmation_gate(
             "passed": pq_ok,
         }
 
-    overall_frev_ok = bool(math.isfinite(overall_frev_72) and overall_frev_72 <= 0.05)
+    overall_frev_ok = bool(math.isfinite(overall_frev_72) and overall_frev_72 <= 0.05 + _BOUNDARY_TOL)
     c3 = {
         "passed": bool(kg2_status_72 == "GO" and floors_ok and overall_frev_ok),
         "kg2_status": kg2_status_72,
@@ -2025,15 +2074,17 @@ def evaluate_phase26_confirmation_gate(
     cert_72 = _cert_account_stats(f_recs_72)
     cert_48 = _cert_account_stats(f_recs_48)
     c5_passed = bool(
-        ig_72 == "PASS"
+        not validation_errors
+        and ig_72 == "PASS"
         and ig_48 == "PASS"
         and math.isfinite(cert_72["far_global"])
-        and cert_72["far_global"] <= 0.03
+        and cert_72["far_global"] <= 0.03 + _BOUNDARY_TOL
         and math.isfinite(cert_48["far_global"])
-        and cert_48["far_global"] <= 0.03
+        and cert_48["far_global"] <= 0.03 + _BOUNDARY_TOL
     )
     c5 = {
         "passed": c5_passed,
+        "input_validation_errors": validation_errors,
         "integrity_n72": ig_72,
         "integrity_n48": ig_48,
         "F_cert_n72": cert_72,

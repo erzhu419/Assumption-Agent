@@ -1,0 +1,8 @@
+# Round 10 Neon PI Triage Decision — Pre-Confirmation P1 Closure & Final `R9-P1-3` Hardening
+
+- **Audited Base Commit**: `590de60d3` (`0 P0`, `R9-P1-1` & `R9-P1-2` RESOLVED, zero algorithm drift verified across 72 matched 8-arm cases byte-identical to `cccea7ef9`, all `P2-1..4` verified).
+- **Codex Round 10 Remaining 2 Tiny `R9-P1-3` Defects (Closed Immediately in `+63/-12` Lines)**:
+  1. **Strict input/grid/fit-count validation in `evaluate_phase26_confirmation_gate`**: Now enforces `max_obs_budget == 72` (`N72`) and `48` (`N48`), mandatory `"world_fit_call_count"` on every record, all 8 required arms (`ArmName`) in every cell, exact matching cell grids across `N72` and `N48`, and complete `(3 worlds × 5 priors × 4 info × 2 q_id)` Cartesian grid per seed (rejects aliased `N=48` slots, missing fit counts, deleted cells, or missing arms!).
+  2. **Numerical boundary tolerance & shared bootstrap seed**: Added `1e-12` boundary tolerance on inclusive thresholds (`+10%`, `-0.05`, `0.70`, `0.50`, `0.05`, `0.03`) and unified `seed + 501` across `F_vs_all_single` and `F_vs_charter_AE` so identical arm sets share identical bootstrap draws.
+- **Verification**: Permanent regression tests added in `test_r9_p1_3_evaluate_phase26_confirmation_gate_pass_and_fail_modes`; full `pytest tests/ -q` green (`115/115`).
+- **Next Action**: Freeze this commit, pass `check-pre-experiment --experiment-tier pilot`, and execute the **ONE pre-registered unseen fresh-seed confirmation gate (`seeds = [100, 101, 102, 103, 104]`, `Huber + Top-3`, all 8 arms, `N=72` & `N=48` = 9,600 runs)**, then hand off the complete Phase 2.6 package to ChatGPT Web `6 Pro` (`hegel-next-gen-gpt`) for the final Stop/Go ruling!
