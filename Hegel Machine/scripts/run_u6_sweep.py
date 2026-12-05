@@ -23,6 +23,7 @@ os.environ["NUMEXPR_NUM_THREADS"] = "1"
 
 import argparse
 import concurrent.futures
+import fcntl
 import hashlib
 import json
 import subprocess
@@ -30,6 +31,11 @@ import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+# Hard-locked confirmation freeze token. Remains None until dual Codex + 6 Pro Max GO_U6CONF
+# explicitly approves the simultaneous freeze commit; while None, conf_track_a & conf_track_b are REFUSED.
+APPROVED_GO_U6CONF_FREEZE_TOKEN: Optional[str] = None
+REQUIRED_FORMAL_P_IN_MC_DRAWS: int = 4096
 
 import numpy as np
 import scipy
@@ -239,8 +245,8 @@ def _aggregate_track_a(
     p3_solves_tnp = sum(int(r["compute"]["total_solves"]) for r in p3_tnp)
     p3_evals_twp = sum(int(r["compute"]["total_candidate_evals"]) for r in p3_twp)
     p3_evals_tnp = sum(int(r["compute"]["total_candidate_evals"]) for r in p3_tnp)
-    p3_solves_ratio = float(p3_solves_twp / p3_solves_tnp) if p3_solves_tnp > 0 else float("inf")
-    p3_evals_ratio = float(p3_evals_twp / p3_evals_tnp) if p3_evals_tnp > 0 else float("inf")
+    p3_solves_ratio: Optional[float] = float(p3_solves_twp / p3_solves_tnp) if p3_solves_tnp > 0 else None
+    p3_evals_ratio: Optional[float] = float(p3_evals_twp / p3_evals_tnp) if p3_evals_tnp > 0 else None
 
     payload = {
         "g0_all_14_passed": bool(g0_all_14_passed),
@@ -437,6 +443,10 @@ def main() -> int:
     g0_code_sha = str(g0_data.get("git_head_sha") or "")
 
     if args.mode in ("conf_track_a", "conf_track_b"):
+        if APPROVED_GO_U6CONF_FREEZE_TOKEN is None:
+            raise SystemExit(
+                f"REFUSED: --mode {args.mode} is HARD-LOCKED (APPROVED_GO_U6CONF_FREEZE_TOKEN is None pending dual GO_U6CONF)."
+            )
         if not args.confirm_locked_authorized or not args.go_u6conf_token.strip():
             raise SystemExit(
                 f"REFUSED: --mode {args.mode} accesses LOCKED confirmation seeds! "
@@ -453,9 +463,9 @@ def main() -> int:
         if src_diff:
             raise SystemExit(f"REFUSED: src/hegel_machine/u6/ differs from G0 receipt code pin {g0_code_sha}: {src_diff}")
         expected_token = f"{g0_code_sha}:{src_tree_sha}:{cur_manifest_sha}"
-        if args.go_u6conf_token.strip() != expected_token:
+        if args.go_u6conf_token.strip() != APPROVED_GO_U6CONF_FREEZE_TOKEN or expected_token != APPROVED_GO_U6CONF_FREEZE_TOKEN:
             raise SystemExit(
-                f"REFUSED: --go-u6conf-token mismatch! Expected exact freeze pin '{expected_token}'."
+                f"REFUSED: --go-u6conf-token / live tree does not match APPROVED_GO_U6CONF_FREEZE_TOKEN!"
             )
 
     if args.mode == "dev":
@@ -476,148 +486,166 @@ def main() -> int:
 
     out_dir = Path(args.out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    ckpt_path = out_dir / f"{args.mode}_runs_checkpoint.jsonl"
-    summary_path = out_dir / f"{args.mode}_summary.json"
-    require_formal = not args.no_formal_p_in
-    expected_ckpt_meta = {
-        "mode": args.mode,
-        "track": track,
-        "u6_src_tree_sha256": src_tree_sha,
-        "manifest_sha256": cur_manifest_sha,
-        "audit_formal_p_in": require_formal,
-    }
+    lock_path = out_dir / f".{args.mode}.lock"
+    lock_fh = lock_path.open("w", encoding="utf-8")
+    try:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as exc:
+        lock_fh.close()
+        raise SystemExit(f"REFUSED: another run_u6_sweep.py instance already holds exclusive lock {lock_path}") from exc
 
-    # Load existing completed runs if resuming, strictly validating provenance & recovering a torn final line!
-    completed: Dict[Tuple[str, int, str], Dict[str, Any]] = {}
-    if ckpt_path.exists():
-        raw_lines = ckpt_path.read_text(encoding="utf-8").splitlines()
-        valid_lines: List[str] = []
-        torn_recovered = False
-        for idx, raw_line in enumerate(raw_lines):
-            line = raw_line.strip()
-            if not line:
-                continue
-            try:
-                rec = json.loads(line)
-            except json.JSONDecodeError as exc:
-                if idx == len(raw_lines) - 1:
-                    torn_recovered = True
-                    print(f"[u6_sweep] WARN: recovered torn final checkpoint line ({exc}); truncating cleanly.", flush=True)
-                    break
-                raise ValueError(f"Corrupt non-final checkpoint line {idx + 1} in {ckpt_path}: {exc}") from exc
-            key = (str(rec["regime"]), int(rec["lineage_idx"]), str(rec["arm"]))
-            if key in completed:
-                raise ValueError(f"Duplicate checkpoint key {key} in {ckpt_path}")
-            li = key[1]
-            if not (0 <= li < len(seeds)) or int(rec.get("seed", -1)) != seeds[li]:
-                raise ValueError(f"Checkpoint seed mismatch for {key}: got {rec.get('seed')}, expected {seeds[li] if 0 <= li < len(seeds) else 'OOB'}")
-            rec_meta = rec.get("_ckpt_meta")
-            if rec_meta != expected_ckpt_meta:
-                raise ValueError(f"Checkpoint provenance mismatch for {key}: got {rec_meta}, expected {expected_ckpt_meta}")
-            if require_formal and int(rec.get("formal_p_in_audit", {}).get("n_mc_per_receipt", 0)) <= 0:
-                raise ValueError(f"Checkpoint record {key} lacks required formal p_in audit")
-            completed[key] = rec
-            valid_lines.append(line)
-        if torn_recovered:
-            tmp_ckpt = ckpt_path.with_suffix(".jsonl.tmp")
-            tmp_ckpt.write_text("\n".join(valid_lines) + ("\n" if valid_lines else ""), encoding="utf-8")
-            os.replace(tmp_ckpt, ckpt_path)
-
-    pending_tasks: List[Tuple[str, int, int, str, Tuple[str, ...], bool]] = []
-    for reg in regimes:
-        for li, seed in enumerate(seeds):
-            missing_arms = tuple(arm for arm in U6_ALL_ARMS if (reg, li, arm) not in completed)
-            if missing_arms:
-                pending_tasks.append((track, li, seed, reg, missing_arms, require_formal))
-
-    total_expected = len(regimes) * len(seeds) * len(U6_ALL_ARMS)
-    print(
-        f"[u6_sweep] mode={args.mode} track={track} expected={total_expected} "
-        f"already_done={len(completed)} pending_world_tasks={len(pending_tasks)} workers={args.workers}",
-        flush=True,
-    )
-
-    t0 = time.perf_counter()
-    if pending_tasks:
-        n_workers = max(1, min(int(args.workers), len(pending_tasks)))
-        with ckpt_path.open("a", encoding="utf-8") as ckpt_fh:
-            if n_workers == 1:
-                for idx, task in enumerate(pending_tasks, 1):
-                    recs = _run_world_all_arms(task)
-                    for rec in recs:
-                        rec["_ckpt_meta"] = expected_ckpt_meta
-                        ckpt_fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
-                        completed[(str(rec["regime"]), int(rec["lineage_idx"]), str(rec["arm"]))] = rec
-                    ckpt_fh.flush()
-                    if idx % 8 == 0 or idx == len(pending_tasks):
-                        print(f"  progress: {len(completed)}/{total_expected} runs ({time.perf_counter() - t0:.1f}s)", flush=True)
-            else:
-                with concurrent.futures.ProcessPoolExecutor(max_workers=n_workers) as pool:
-                    done_worlds = 0
-                    for recs in pool.map(_run_world_all_arms, pending_tasks):
-                        done_worlds += 1
-                        for rec in recs:
-                            rec["_ckpt_meta"] = expected_ckpt_meta
-                            ckpt_fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
-                            completed[(str(rec["regime"]), int(rec["lineage_idx"]), str(rec["arm"]))] = rec
-                        ckpt_fh.flush()
-                        if done_worlds % 8 == 0 or done_worlds == len(pending_tasks):
-                            print(
-                                f"  progress: {len(completed)}/{total_expected} runs ({time.perf_counter() - t0:.1f}s)",
-                                flush=True,
-                            )
-
-    assert len(completed) == total_expected, f"Incomplete sweep: {len(completed)} != {total_expected}"
-    ordered_runs = [
-        completed[(reg, li, arm)]
-        for reg in regimes
-        for li in range(len(seeds))
-        for arm in U6_ALL_ARMS
-    ]
-
-    if track == "track_a":
-        agg = _aggregate_track_a(ordered_runs, n_lineages=len(seeds), allow_dev_n=allow_dev_n, g0_all_14_passed=g0_passed)
-    else:
-        agg = _aggregate_track_b(ordered_runs, n_lineages=len(seeds))
-
-    elapsed_sec = time.perf_counter() - t0
-    ckpt_sha = hashlib.sha256(ckpt_path.read_bytes()).hexdigest()
-    summary_obj = {
-        "mode": args.mode,
-        "track": track,
-        "spec_version": U6_SPEC_VERSION,
-        "n_lineages": len(seeds),
-        "seeds": seeds,
-        "regimes": regimes,
-        "arms": list(U6_ALL_ARMS),
-        "total_runs": len(ordered_runs),
-        "elapsed_sec": round(elapsed_sec, 3),
-        "provenance": {
-            "git_head_sha": git_head,
+    try:
+        ckpt_path = out_dir / f"{args.mode}_runs_checkpoint.jsonl"
+        summary_path = out_dir / f"{args.mode}_summary.json"
+        require_formal = not args.no_formal_p_in
+        expected_ckpt_meta = {
+            "mode": args.mode,
+            "track": track,
             "u6_src_tree_sha256": src_tree_sha,
             "manifest_sha256": cur_manifest_sha,
-            "g0_receipts_sha256": g0_sha,
-            "g0_receipts_git_head_sha": g0_code_sha,
-            "g0_all_14_passed": g0_passed,
-            "go_u6conf_token": args.go_u6conf_token if args.mode != "dev" else None,
-            "checkpoint_file": str(ckpt_path.name),
-            "checkpoint_sha256": ckpt_sha,
-            "python_version": sys.version.split()[0],
-            "numpy_version": np.__version__,
-            "scipy_version": scipy.__version__,
-            "openblas_num_threads": os.environ.get("OPENBLAS_NUM_THREADS"),
-        },
-        **agg,
-    }
-    summary_path.write_text(json.dumps(summary_obj, indent=2, sort_keys=True), encoding="utf-8")
-    summary_sha = hashlib.sha256(summary_path.read_bytes()).hexdigest()
-    verdict = summary_obj["gate_evaluation"]["verdict"]
-    print(
-        f"[u6_sweep] DONE mode={args.mode} runs={len(ordered_runs)} elapsed={elapsed_sec:.2f}s "
-        f"verdict={verdict} summary={summary_path} sha256={summary_sha}",
-        flush=True,
-    )
-    return 0
+            "audit_formal_p_in": require_formal,
+            "formal_p_in_mc_draws": REQUIRED_FORMAL_P_IN_MC_DRAWS if require_formal else 0,
+        }
+
+        # Load existing completed runs if resuming, strictly validating provenance & normalizing torn/unterminated tails!
+        completed: Dict[Tuple[str, int, str], Dict[str, Any]] = {}
+        if ckpt_path.exists():
+            raw_text = ckpt_path.read_text(encoding="utf-8")
+            raw_lines = raw_text.splitlines()
+            valid_lines: List[str] = []
+            needs_rewrite = bool(raw_text and not raw_text.endswith("\n"))
+            for idx, raw_line in enumerate(raw_lines):
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    if idx == len(raw_lines) - 1:
+                        needs_rewrite = True
+                        print(f"[u6_sweep] WARN: recovered torn final checkpoint line ({exc}); truncating cleanly.", flush=True)
+                        break
+                    raise ValueError(f"Corrupt non-final checkpoint line {idx + 1} in {ckpt_path}: {exc}") from exc
+                key = (str(rec["regime"]), int(rec["lineage_idx"]), str(rec["arm"]))
+                if key in completed:
+                    raise ValueError(f"Duplicate checkpoint key {key} in {ckpt_path}")
+                li = key[1]
+                if not (0 <= li < len(seeds)) or int(rec.get("seed", -1)) != seeds[li]:
+                    raise ValueError(f"Checkpoint seed mismatch for {key}: got {rec.get('seed')}, expected {seeds[li] if 0 <= li < len(seeds) else 'OOB'}")
+                rec_meta = rec.get("_ckpt_meta")
+                if rec_meta != expected_ckpt_meta:
+                    raise ValueError(f"Checkpoint provenance mismatch for {key}: got {rec_meta}, expected {expected_ckpt_meta}")
+                if require_formal and int(rec.get("formal_p_in_audit", {}).get("n_mc_per_receipt", 0)) != REQUIRED_FORMAL_P_IN_MC_DRAWS:
+                    raise ValueError(
+                        f"Checkpoint record {key} lacks required {REQUIRED_FORMAL_P_IN_MC_DRAWS}-draw formal p_in audit"
+                    )
+                completed[key] = rec
+                valid_lines.append(line)
+            if needs_rewrite:
+                tmp_ckpt = ckpt_path.with_suffix(".jsonl.tmp")
+                tmp_ckpt.write_text("\n".join(valid_lines) + ("\n" if valid_lines else ""), encoding="utf-8")
+                os.replace(tmp_ckpt, ckpt_path)
+
+        pending_tasks: List[Tuple[str, int, int, str, Tuple[str, ...], bool]] = []
+        for reg in regimes:
+            for li, seed in enumerate(seeds):
+                missing_arms = tuple(arm for arm in U6_ALL_ARMS if (reg, li, arm) not in completed)
+                if missing_arms:
+                    pending_tasks.append((track, li, seed, reg, missing_arms, require_formal))
+
+        total_expected = len(regimes) * len(seeds) * len(U6_ALL_ARMS)
+        print(
+            f"[u6_sweep] mode={args.mode} track={track} expected={total_expected} "
+            f"already_done={len(completed)} pending_world_tasks={len(pending_tasks)} workers={args.workers}",
+            flush=True,
+        )
+
+        t0 = time.perf_counter()
+        if pending_tasks:
+            n_workers = max(1, min(int(args.workers), len(pending_tasks)))
+            with ckpt_path.open("a", encoding="utf-8") as ckpt_fh:
+                if n_workers == 1:
+                    for idx, task in enumerate(pending_tasks, 1):
+                        recs = _run_world_all_arms(task)
+                        for rec in recs:
+                            rec["_ckpt_meta"] = expected_ckpt_meta
+                            ckpt_fh.write(json.dumps(rec, separators=(",", ":"), allow_nan=False) + "\n")
+                            completed[(str(rec["regime"]), int(rec["lineage_idx"]), str(rec["arm"]))] = rec
+                        ckpt_fh.flush()
+                        if idx % 8 == 0 or idx == len(pending_tasks):
+                            print(f"  progress: {len(completed)}/{total_expected} runs ({time.perf_counter() - t0:.1f}s)", flush=True)
+                else:
+                    with concurrent.futures.ProcessPoolExecutor(max_workers=n_workers) as pool:
+                        done_worlds = 0
+                        for recs in pool.map(_run_world_all_arms, pending_tasks):
+                            done_worlds += 1
+                            for rec in recs:
+                                rec["_ckpt_meta"] = expected_ckpt_meta
+                                ckpt_fh.write(json.dumps(rec, separators=(",", ":"), allow_nan=False) + "\n")
+                                completed[(str(rec["regime"]), int(rec["lineage_idx"]), str(rec["arm"]))] = rec
+                            ckpt_fh.flush()
+                            if done_worlds % 8 == 0 or done_worlds == len(pending_tasks):
+                                print(
+                                    f"  progress: {len(completed)}/{total_expected} runs ({time.perf_counter() - t0:.1f}s)",
+                                    flush=True,
+                                )
+
+        assert len(completed) == total_expected, f"Incomplete sweep: {len(completed)} != {total_expected}"
+        ordered_runs = [
+            completed[(reg, li, arm)]
+            for reg in regimes
+            for li in range(len(seeds))
+            for arm in U6_ALL_ARMS
+        ]
+
+        if track == "track_a":
+            agg = _aggregate_track_a(ordered_runs, n_lineages=len(seeds), allow_dev_n=allow_dev_n, g0_all_14_passed=g0_passed)
+        else:
+            agg = _aggregate_track_b(ordered_runs, n_lineages=len(seeds))
+
+        elapsed_sec = time.perf_counter() - t0
+        ckpt_sha = hashlib.sha256(ckpt_path.read_bytes()).hexdigest()
+        summary_obj = {
+            "mode": args.mode,
+            "track": track,
+            "spec_version": U6_SPEC_VERSION,
+            "n_lineages": len(seeds),
+            "seeds": seeds,
+            "regimes": regimes,
+            "arms": list(U6_ALL_ARMS),
+            "total_runs": len(ordered_runs),
+            "elapsed_sec": round(elapsed_sec, 3),
+            "provenance": {
+                "git_head_sha": git_head,
+                "u6_src_tree_sha256": src_tree_sha,
+                "manifest_sha256": cur_manifest_sha,
+                "g0_receipts_sha256": g0_sha,
+                "g0_receipts_git_head_sha": g0_code_sha,
+                "g0_all_14_passed": g0_passed,
+                "go_u6conf_token": args.go_u6conf_token if args.mode != "dev" else None,
+                "checkpoint_file": str(ckpt_path.name),
+                "checkpoint_sha256": ckpt_sha,
+                "python_version": sys.version.split()[0],
+                "numpy_version": np.__version__,
+                "scipy_version": scipy.__version__,
+                "openblas_num_threads": os.environ.get("OPENBLAS_NUM_THREADS"),
+            },
+            **agg,
+        }
+        summary_path.write_text(json.dumps(summary_obj, indent=2, sort_keys=True, allow_nan=False), encoding="utf-8")
+        summary_sha = hashlib.sha256(summary_path.read_bytes()).hexdigest()
+        verdict = summary_obj["gate_evaluation"]["verdict"]
+        print(
+            f"[u6_sweep] DONE mode={args.mode} runs={len(ordered_runs)} elapsed={elapsed_sec:.2f}s "
+            f"verdict={verdict} summary={summary_path} sha256={summary_sha}",
+            flush=True,
+        )
+        return 0
+    finally:
+        try:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+        finally:
+            lock_fh.close()
 
 
 if __name__ == "__main__":
