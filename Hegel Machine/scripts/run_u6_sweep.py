@@ -521,7 +521,7 @@ def main() -> int:
         agg = _aggregate_track_b(ordered_runs, n_lineages=len(seeds))
 
     git_head = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=str(PROJECT_ROOT), capture_output=True, text=True, check=True
+        ["git", "rev-parse", "HEAD"], cwd=str(PROJECT_ROOT), capture_output=True, text=True, check=True, timeout=15
     ).stdout.strip()
 
     elapsed_sec = time.perf_counter() - t0
