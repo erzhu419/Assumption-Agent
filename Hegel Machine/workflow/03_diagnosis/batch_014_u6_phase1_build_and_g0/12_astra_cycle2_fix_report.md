@@ -1,0 +1,5 @@
+**P0-7 is fixed and locally verified on both engines.** In the exact three-batch reproduction, changing only the nine assessment labels to `100` produced the same result in Tree and Flat. The epoch sequence was `0 → 1 → 1`, the live route and dependency stayed on `0002`, certification failed, and the active receipt cleared. Both engines assessed the epoch-1 Type-15 fit as `OK / KEPT`. Every deployed concept ID existed.
+
+G0 #6 also verified the passing case. A fresh receipt certified `0002`, removing that concept immediately invalidated live certification, and a genuine predictor change advanced the epoch to `2`. The fix also preserves a Tree donor’s receipt when another domain certifies and clears references to an evicted Flat donor.
+
+The requested single-threaded pytest suite passed **21/21** in 20.06 seconds. `git diff --check` exited `0`. The uncommitted diff against `5344ea7a2` contains exactly the three whitelisted files.
