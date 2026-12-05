@@ -637,9 +637,14 @@ class PriorHeritageRegistry:
         key: PriorInstanceKey,
         receipt_sha256: str | None,
     ) -> PriorInstanceRecord | None:
-        if not receipt_sha256 or self.is_retired(key):
+        if not receipt_sha256:
             return None
         cur = self._instances.get(key)
+        if cur is not None and (
+            cur.s_c in ("retired", "unsupported")
+            or (cur.s_c == "verified_active" and cur.a_c == 0)
+        ):
+            return None
         if (
             cur is not None
             and cur.s_c == "verified_active"
@@ -704,7 +709,10 @@ class PriorHeritageRegistry:
         rec = self._resolve_verified_record(key, receipt_sha256) if receipt_sha256 else self._instances.get(key)
         if rec is None:
             rec = self._instances.get(key)
-        return frozenset(rec.source_provenance_ids) if rec is not None else frozenset()
+        if rec is None:
+            return frozenset()
+        receipt_ids = rec.assessment_receipt.evidence_ids if rec.assessment_receipt is not None else frozenset()
+        return rec.source_provenance_ids | receipt_ids
 
     def active_verified_instances(self, domain_id: str | None = None) -> list[PriorInstanceRecord]:
         """Return ONLY instances with verified_active authority (empty right after registration!)."""
@@ -749,20 +757,26 @@ class PriorHeritageRegistry:
         self,
         *,
         valid_template_scopes: Iterable[tuple[str, str]] = (),
+        valid_prior_keys: Iterable[PriorInstanceKey] | None = None,
         false_relation_ids: Iterable[str] = (),
     ) -> dict[str, Any]:
         """Post-hoc evaluator helper computing valid-prior destruction and false-relation revocation counts.
 
         `valid_template_scopes`: iterable of `(template_id, scope_guard_digest)` pairs that are genuinely valid
         and MUST NOT be falsely retired.
+        `valid_prior_keys`: exact domain/version/scope truth units, in place of the legacy scope pairs.
         `false_relation_ids`: iterable of `relation_id` strings that are genuinely false analogies
         and SHOULD be revoked.
         """
-        valid_set = set(valid_template_scopes)
-        destroyed = 0
-        for key, rec in self._instances.items():
-            if rec.s_c == "retired" and (key.template_id, key.scope_guard_digest) in valid_set:
-                destroyed += 1
+        if valid_prior_keys is not None:
+            valid_set = set(valid_prior_keys)
+            destroyed = sum(1 for key in valid_set if self.is_retired(key))
+        else:
+            valid_set = set(valid_template_scopes)
+            destroyed = len(valid_set & {
+                (key.template_id, key.scope_guard_digest) for key, rec in self._instances.items()
+                if rec.s_c == "retired"
+            })
 
         false_rel_set = set(false_relation_ids)
         revoked_false = sum(

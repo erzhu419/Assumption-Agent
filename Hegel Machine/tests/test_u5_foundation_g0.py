@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -31,6 +32,8 @@ from hegel_machine.u5.u5_benchmark_worlds import (
 from hegel_machine.u5.u5_coding_and_eb import (
     BitReader,
     BitWriter,
+    _decode_model_scalar,
+    _encode_model_scalar,
     decode_ast,
     decode_concatenated_models,
     decode_gamma,
@@ -45,6 +48,7 @@ from hegel_machine.u5.u5_coding_and_eb import (
     eval_ast,
     estimate_posterior_prec_sqrt,
     gamma_bit_length,
+    gaussian_mixture_bin_nll_bits,
     huber_bin_log_prob_nats,
     huber_bin_nll_bits,
     huber_cdf,
@@ -87,6 +91,7 @@ from hegel_machine.u5.u5_manifest import (
     U5_GENERATOR_RANGES,
     U5_STRESS_REGIMES,
     U5_SUITE_SEEDS,
+    manifest_dict,
 )
 from hegel_machine.u5.u5_prior_quarantine import (
     AssessmentReceipt,
@@ -94,6 +99,7 @@ from hegel_machine.u5.u5_prior_quarantine import (
     PriorInstanceKey,
     compute_scope_guard_digest,
 )
+from hegel_machine.u5.u5_shared_proposer import quantize_guard_threshold
 
 
 # =====================================================================
@@ -141,6 +147,22 @@ def test_quantize_param_non_multiple_interval_and_malformed_rejection() -> None:
     bad_w.write_bits(15, 4)
     with pytest.raises(ValueError, match="Malformed quantized parameter"):
         decode_param(bounds, BitReader(bad_w.to_bytes(), bit_length=4), step=0.1)
+
+
+def test_canonical_ticks_share_scalar_codes_across_boxes_but_reject_one_ulp() -> None:
+    bounds = (-20.0, 20.0)
+    assert quantize_param(1.234, (-5.0, 5.0), 0.001)[1] == quantize_param(1.234, bounds, 0.001)[1] == 1.234
+    assert math.copysign(1.0, quantize_param(-0.0, (-0.0, -0.0), 0.001)[1]) == 1.0
+    for value, step, expected_bits in (
+        (1.234, PARAM_GRID_STEP, 16),
+        (quantize_guard_threshold(0.17), GUARD_GRID_STEP, 12),
+        (math.nextafter(1.234, 2.0), PARAM_GRID_STEP, 80),
+    ):
+        writer = BitWriter()
+        _encode_model_scalar(value, bounds, step, writer)
+        assert writer.bit_length == expected_bits
+        reader = BitReader(writer.to_bytes(), bit_length=expected_bits)
+        assert _decode_model_scalar(bounds, step, reader) == value
 
 
 def test_r2_p0_01_ast_counterexample_and_bounded_kraft_enumeration() -> None:
@@ -460,6 +482,22 @@ def test_huber_tail_keeps_exact_log_mass_when_the_endpoints_coincide() -> None:
         assert huber_bin_log_prob_nats([value], [0.0], s_o=1.0, bin_width=width)[0] == pytest.approx(exact)
 
 
+def test_fixed_floor_measurement_bins_have_identical_codes_for_same_bin() -> None:
+    assert manifest_dict()["data_bin_convention"] == "fixed_floor_partition"
+    for nll in (huber_bin_nll_bits, gaussian_mixture_bin_nll_bits):
+        y1 = nll([1.000001], [0.0], s_o=0.024, bin_width=1e-4)
+        y2 = nll([1.000099], [0.0], s_o=0.024, bin_width=1e-4)
+        y3 = nll([1.000101], [0.0], s_o=0.024, bin_width=1e-4)
+        assert y2 - y1 == 0.0
+        assert y3 > y2
+    nll_gauss = gaussian_mixture_bin_nll_bits
+    centers = np.arange(-2.0, 2.0, 0.05) + 0.025
+    assert sum(2.0 ** -nll_gauss([y], [0.0], s_o=0.024, bin_width=0.05) for y in centers) == pytest.approx(1.0)
+    assert math.isfinite(nll_gauss([1e12, -1e12], [0.0, 0.0], s_o=1.0))
+    # The Gaussian log mass itself exceeds binary64 range; avoid NaN when both terms underflow.
+    assert nll_gauss([1e306], [0.0], s_o=1.0) == math.inf
+
+
 def test_robust_fit_decode_execution_and_budget_enforcement() -> None:
     rng = np.random.default_rng(42)
     x = rng.uniform(0.0, 2.0, size=(30, 1))
@@ -475,6 +513,7 @@ def test_robust_fit_decode_execution_and_budget_enforcement() -> None:
     assert ledger.solve_count == 1
     assert ledger.refit_count == 1
     assert ledger.optimizer_nfev_total > 0
+    assert ledger.auxiliary_eval_count == 2
     ledger.assert_invariants(DEFAULT_U5_BUDGET, per_event=True)
 
     # Decode-based execution invariant: params_decoded == Decode(Encode(params_raw))
@@ -489,6 +528,7 @@ def test_robust_fit_decode_execution_and_budget_enforcement() -> None:
     fit2 = u5_robust_fit(eval_fn, x, y, 0.024, ("a", "b"), bounds, ledger=ledger, budget=tight_budget)
     assert fit2.budget_exhausted
     assert ledger.solve_count == 1
+    assert ledger.auxiliary_eval_count == 2
 
 
 def test_objective_hard_cap_stops_an_optimizer_overrun(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -513,6 +553,7 @@ def test_objective_hard_cap_stops_an_optimizer_overrun(monkeypatch: pytest.Monke
     assert fit.budget_exhausted and not fit.success
     assert nfev == fit.nfev == ledger.optimizer_nfev_total == DEFAULT_U5_BUDGET.max_nfev_per_solve
     assert ledger.solve_count == 1
+    assert ledger.auxiliary_eval_count == 0
 
 
 def test_eb_rejects_failed_modes_and_retains_exact_prior_hessian() -> None:
@@ -545,6 +586,68 @@ def test_eb_rejects_failed_modes_and_retains_exact_prior_hessian() -> None:
     np.testing.assert_allclose(root.T @ root, (1.0 / 25.0) * np.eye(2) + rho * (prior_root.T @ prior_root))
 
 
+def test_conditional_robust_source_precision_contaminated_tails_and_eval_ledger() -> None:
+    from hegel_machine.u5.u5_adaptive_flat import estimate_conditional_robust_source_prec_sqrt
+
+    x = np.zeros((4, 1))
+    y = np.array([-10.0, -10.0, 10.0, 10.0])
+    bounds = {"theta": (-5.0, 5.0)}
+    eval_count = 0
+
+    def constant(z: np.ndarray, params: dict[str, float]) -> np.ndarray:
+        nonlocal eval_count
+        eval_count += 1
+        return np.full(len(z), params["theta"])
+
+    ledger = U5ResourceLedger()
+    root, diag = estimate_conditional_robust_source_prec_sqrt(
+        constant, x, y, {"theta": 0.0}, ("theta",), bounds, 0.024, ledger=ledger,
+    )
+    assert diag["valid"] and root is not None
+    np.testing.assert_allclose(root.T @ root, [[0.04]], rtol=0.0, atol=1e-5)
+    assert eval_count == ledger.auxiliary_eval_count == 4
+    assert ledger.optimizer_nfev_total == ledger.solve_count == ledger.candidate_eval_count == 0
+
+    invalid, diag = estimate_conditional_robust_source_prec_sqrt(
+        constant, x, y, {"theta": 5.0}, ("theta",), bounds, 0.024, ledger=ledger,
+    )
+    assert invalid is None and not diag["valid"] and diag["reason"] == "boundary_mode"
+    assert eval_count == ledger.auxiliary_eval_count == 4
+
+    combined = U5ResourceLedger(auxiliary_eval_count=2, cpu_ms=2.0, wall_ms_total=3.0)
+    ledger.wall_ms_total = 5.0
+    combined.merge_from(ledger)
+    assert combined.auxiliary_eval_count == 6 and combined.wall_ms_total == 8.0
+    assert combined.cpu_ms == 2.0
+
+
+def test_engine_wall_time_is_once_per_step_or_multi_batch_event(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hegel_machine.u5 import u5_adaptive_flat, u5_tree_engine
+
+    world = build_u5_lineage_world(suite="dev", lineage_idx=0, regime="P1_ValidAbstractPrior")
+    first, second, third = world.public_events[:3]
+    multi_batch = replace(second, batches=(second.batches[0], third.batches[0]))
+    for module, engine_type, arm in (
+        (u5_adaptive_flat, u5_adaptive_flat.AdaptiveFlatEngine, ARM_FLAT_NOPRIOR),
+        (u5_tree_engine, u5_tree_engine.U5TreeEngine, ARM_TREE_NOPRIOR),
+    ):
+        clock = iter((1.0, 21.0, 22.0, 53.0))
+        monkeypatch.setattr(module, "time", SimpleNamespace(perf_counter=lambda: next(clock)))
+        engine = engine_type(arm=arm, budget=U5BudgetConfig(max_solves_per_event=5))
+        single = engine.step(first.batches[0])["ledger"]
+        multi = engine.process_event(multi_batch)
+        assert len(multi["batches"]) == 2 and len(engine.event_ledgers) == 2
+        assert single["wall_ms_total"] == 20_000.0 and multi["ledger"]["wall_ms_total"] == 31_000.0
+        assert engine.ledger.wall_ms_total == 51_000.0
+        assert engine.ledger.wall_ms_total >= engine.ledger.cpu_ms > 0.0
+        assert engine.ledger.auxiliary_eval_count > 0
+
+        digest = engine.state_digest()
+        engine.ledger.cpu_ms += 99.0
+        engine.ledger.wall_ms_total += 123.0
+        assert engine.state_digest() == digest
+
+
 def test_laplace_eb_rho_selection_boundary_fallback_and_provenance_guard() -> None:
     rng = np.random.default_rng(123)
     x = rng.uniform(0.2, 2.0, size=(12, 1))
@@ -574,6 +677,8 @@ def test_laplace_eb_rho_selection_boundary_fallback_and_provenance_guard() -> No
     assert res_good.fallback_reason is None
     assert res_good.selected_rho > 0.0
     assert ledger_good.solve_count == len(RHO_GRID)
+    assert res_good.posterior_prec_sqrt is not None
+    assert ledger_good.auxiliary_eval_count > 2 * ledger_good.solve_count  # Fit scoring plus curvature
 
     # 2. Transitive provenance overlap -> immediate fallback rho=0.0!
     ledger_ov = U5ResourceLedger()
@@ -1118,11 +1223,18 @@ def test_gate_evaluator_rejects_incomplete_fixed_cohorts() -> None:
         assert any(reason in error for error in report["hard_failure_reasons"])
 
     assert evaluate_u5_gates(_make_synthetic_records(n=16), suite="dev", g0_passed=True)["verdict"] == "PASS"
+
+
+def test_gate_evaluator_cohort_override_is_test_only() -> None:
     clean_eight = _make_synthetic_records(n=8, noise_sd=0.0)
-    assert evaluate_u5_gates(clean_eight, expected_n=8, g0_passed=True)["verdict"] == "PASS"
-    report = evaluate_u5_gates(_make_synthetic_records(n=2), expected_n=2, g0_passed=True)
-    assert report["verdict"] == "FAIL"
-    assert "expected_n must be an integer >= 8" in report["hard_failure_reasons"][0]
+    for suite, expected_n in (("confirmation", 8), ("unit_test", None)):
+        report = evaluate_u5_gates(clean_eight, suite=suite, expected_n=expected_n, g0_passed=True)
+        assert report["verdict"] == "TEST_ONLY"
+        assert report["is_primary_decision"] is report["all_gates_passed"] is False
+        assert report["diagnostic_all_gates_passed"] is True
+        assert all(report["gates"][gate]["passed"] for gate in ("G0", "G1", "G2", "G3", "G4"))
+    full = evaluate_u5_gates(_make_synthetic_records(), suite="confirmation", g0_passed=True)
+    assert full["verdict"] == "PASS" and full["is_primary_decision"] is True
 
 
 @pytest.mark.parametrize(
@@ -1167,7 +1279,10 @@ def test_g3_exact_115_percent_boundary_for_solves_and_evals() -> None:
                 resource = 0
                 if record.lineage_idx == 0:
                     resource = prior_total if record.arm == ARM_TREE_PRIOR else 100
-                record = replace(record, solve_count=resource, candidate_eval_count=resource)
+                record = replace(
+                    record, solve_count=resource, candidate_eval_count=resource,
+                    auxiliary_eval_count=resource * 2, cpu_ms=resource * 0.25, wall_ms_total=resource * 0.5,
+                )
             records.append(record)
         report = evaluate_u5_gates(records, g0_passed=True, expected_n=8, bootstrap_resamples=100)
         gate = report["gates"]["G3"]
@@ -1175,6 +1290,10 @@ def test_g3_exact_115_percent_boundary_for_solves_and_evals() -> None:
         assert gate["solves_within_115x"] is legal
         assert gate["evals_within_115x"] is legal
         assert gate["passed"] is legal
+        assert gate["preregistered_proxy_budget_ratio"] == 1.15
+        assert gate["compute_telemetry"][ARM_TREE_PRIOR] == {
+            "auxiliary_eval_count": prior_total * 2, "cpu_ms": prior_total * 0.25, "wall_ms_total": prior_total * 0.5,
+        }
 
 
 def test_malformed_bitstream_rejection_and_eval_ast_safety() -> None:

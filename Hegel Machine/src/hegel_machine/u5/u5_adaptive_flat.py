@@ -19,6 +19,7 @@ from copy import deepcopy
 import hashlib
 import json
 import math
+import time
 from typing import Any
 
 import numpy as np
@@ -83,8 +84,10 @@ _MAX_FLAT_ARCHIVE_LEN: int = 48
 # 1. Core Module Integration Bridges (`u5_coding_and_eb` & `u5_prior_quarantine`)
 # =====================================================================
 from .u5_coding_and_eb import (
+    EmpiricalBayesRhoResult,
     decode_model_state,
     encode_model_state,
+    estimate_posterior_prec_sqrt,
     huber_bin_nll_bits,
     model_code_length_bits,
     quantize_and_decode_params,
@@ -167,6 +170,8 @@ def branch_execution_digest(branch: Mapping[str, Any]) -> str:
 def prior_branch_has_authority(
     registry: PriorHeritageRegistry, branch: Mapping[str, Any], domain: str, *, closure: bool = False
 ) -> bool:
+    if branch.get("permission_state") == "trial_grounded" or branch.get("target_authority") is False:
+        return False
     key = branch_prior_key(branch, domain, branch["feature_names"])
     if key is None:
         return True
@@ -174,6 +179,75 @@ def prior_branch_has_authority(
         return False
     return registry.has_verified_receipt_authority(
         key, branch["params"], branch.get("prior_receipt_sha256"), closure=closure
+    )
+
+
+def _verified_transfer_source(
+    registry: PriorHeritageRegistry, branch: Mapping[str, Any], key: PriorInstanceKey,
+    target_ids: frozenset[str], *, require_same_template: bool = True,
+) -> frozenset[str] | None:
+    """Validate a distinct, provenance-disjoint source without borrowing its receipt."""
+    donor_key = branch.get("donor_prior_key")
+    donor_receipt = branch.get("donor_receipt_sha256")
+    if (
+        not isinstance(donor_key, PriorInstanceKey)
+        or donor_key.domain_id == key.domain_id
+        or registry.is_retired(key)
+        or (require_same_template and (donor_key.template_id, donor_key.version) != (key.template_id, key.version))
+        or not donor_has_authority(
+            registry, donor_key.template_id, donor_key, False, donor_receipt,
+            template_version=donor_key.version,
+        )
+    ):
+        return None
+    provenance = donor_provenance_ids(registry, donor_key, branch.get("donor_provenance_ids"), donor_receipt)
+    return None if provenance & target_ids else provenance
+
+
+def prior_trial_candidate_eligible(
+    registry: PriorHeritageRegistry, branch: Mapping[str, Any], domain: str,
+    target_ids: frozenset[str], n_target: int, k_free: int,
+) -> bool:
+    key = branch_prior_key(branch, domain, branch["feature_names"])
+    return bool(
+        key is not None
+        and max(int(branch.get("k_free", k_free)) + 2, CERTIFIED_CLOSURE_MIN_BASE)
+        <= n_target < DEFAULT_U5_BUDGET.assessment_min_batch_rows
+        and _verified_transfer_source(registry, branch, key, target_ids) is not None
+    )
+
+
+def prior_branch_can_predict(
+    registry: PriorHeritageRegistry, branch: Mapping[str, Any], domain: str,
+    target_evidence_ids: Iterable[str],
+) -> bool:
+    if prior_branch_has_authority(registry, branch, domain):
+        return True
+    if (
+        branch.get("permission_state") != "trial_grounded"
+        or branch.get("target_authority") is not False
+        or branch.get("certified_closure", False) is not False
+        or branch.get("prior_receipt_sha256") is not None
+        or branch.get("prior_execution_sha256") != branch_execution_digest(branch)
+    ):
+        return False
+    key = branch_prior_key(branch, domain, branch["feature_names"])
+    if key is None:
+        return False
+    record = registry.get_instance(key)
+    provenance = _verified_transfer_source(registry, branch, key, frozenset(target_evidence_ids))
+    return bool(
+        record is not None and record.s_c == "trial_grounded" and record.a_c == 0
+        and record.assessment_receipt is None
+        and record.frozen_params_decoded == branch["params"]
+        and provenance is not None and provenance <= record.source_provenance_ids
+    )
+
+
+def observation_provenance_ids(observations: Iterable[WorldObservation]) -> frozenset[str]:
+    return frozenset(
+        str(e) for obs in observations
+        for e in (obs.evidence_id, *(obs.observable_context.get("row_evidence_ids") or ()))
     )
 
 
@@ -249,6 +323,7 @@ def donor_has_authority(
     key: PriorInstanceKey | None, verified_non_prior: bool, receipt_sha256: str | None = None,
     *, template_version: int | None = None,
 ) -> bool:
+    """Admit established learned non-priors, or require the exact prior donor receipt."""
     if template_id is None:
         return verified_non_prior
     if key is None or (key.template_id, key.version) != (template_id, template_version or 1):
@@ -486,8 +561,12 @@ def authorize_prior_candidate(
     ir: dict[str, Any], prior_pkg: PriorHeritagePackage | None, domain_index: int,
     assessment_x: np.ndarray, assessment_y: np.ndarray, target_x: np.ndarray,
     evidence_ids: Sequence[str], target_provenance: frozenset[str], tolerance: float,
-    ledger: U5ResourceLedger, budget: U5BudgetConfig, k_free: int,
+    ledger: U5ResourceLedger, budget: U5BudgetConfig, k_free: int, *, allow_trial: bool = True,
 ) -> bool:
+    for branch in branches:
+        if branch.get("template_id") is None:
+            branch.setdefault("permission_state", "learned_non_prior")
+            branch.setdefault("target_authority", True)
     pending = [
         (idx, branch, key) for idx, branch in enumerate(branches)
         if (key := branch_prior_key(branch, domain, branch["feature_names"])) is not None
@@ -498,22 +577,41 @@ def authorize_prior_candidate(
     if any(registry.is_retired(key) for _, _, key in pending):
         return False
     all_target_ids = target_provenance | frozenset(str(e) for e in evidence_ids)
-    for _, branch, _ in pending:
+    provenance_by_index: dict[int, frozenset[str]] = {}
+    for idx, branch, key in pending:
         donor_ids = frozenset(branch.get("donor_provenance_ids") or ())
         if donor_ids & all_target_ids:
             return False
-    if len(assessment_y) < 2 or ledger.verify_count >= budget.max_verifies_per_event:
-        return False
-    ledger.verify_count += 1
+        if branch.get("donor_prior_key") is not None or branch.get("donor_receipt_sha256") is not None:
+            verified_ids = _verified_transfer_source(
+                registry, branch, key, all_target_ids, require_same_template=len(assessment_y) < 2,
+            )
+            if verified_ids is None:
+                return False
+            provenance_by_index[idx] = verified_ids
+    trial = len(assessment_y) < 2
+    if trial:
+        if not allow_trial or not all(
+            prior_trial_candidate_eligible(registry, branch, domain, all_target_ids, len(target_x), k_free)
+            for _, branch, _ in pending
+        ):
+            return False
+    else:
+        if ledger.verify_count >= budget.max_verifies_per_event:
+            return False
+        ledger.verify_count += 1
     decoded_ir = decode_wire_state(ir, prior_pkg)
     enc_bindings = [b for b in ir["domain_bindings"] if int(b["domain_index"]) == domain_index]
     dom_bindings = [b for b in decoded_ir["domain_bindings"] if b["domain_index"] == domain_index]
-    y_assess, assessed_masks = predict_decoded_domain_with_masks(decoded_ir, domain_index, assessment_x, prior_pkg)
+    if not trial:
+        y_assess, assessed_masks = predict_decoded_domain_with_masks(decoded_ir, domain_index, assessment_x, prior_pkg)
+    else:
+        ledger.auxiliary_eval_count += 1  # Decoded support evaluation without a holdout verification.
     _, support_masks = predict_decoded_domain_with_masks(decoded_ir, domain_index, target_x, prior_pkg)
     if (
         len(enc_bindings) != len(branches)
         or len(dom_bindings) != len(branches)
-        or len(assessed_masks) != len(branches)
+        or (not trial and len(assessed_masks) != len(branches))
         or len(support_masks) != len(branches)
     ):
         return False
@@ -523,6 +621,7 @@ def authorize_prior_candidate(
     ):
         return False
     receipts = []
+    trial_records = []
     for idx, branch, key in pending:
         if compute_scope_guard_digest(dom_bindings[idx]["guards"]) != key.scope_guard_digest:
             return False
@@ -531,6 +630,11 @@ def authorize_prior_candidate(
         )
         if decoded_params is None:
             return False
+        if trial:
+            if int(support_masks[idx].sum()) < max(int(branch.get("k_free", k_free)) + 2, CERTIFIED_CLOSURE_MIN_BASE):
+                return False
+            trial_records.append((branch, key, decoded_params, provenance_by_index[idx]))
+            continue
         mask = assessed_masks[idx]
         n_assessed = int(mask.sum())
         if n_assessed < 2 or not np.all(np.isfinite(y_assess[mask])):
@@ -543,19 +647,37 @@ def authorize_prior_candidate(
         else:
             branch_ev_ids = tuple(str(ev_id) for ev_id in evidence_ids)
         receipts.append((idx, branch, key, decoded_params, branch_ev_ids, n_assessed, rmse))
+    for branch, key, decoded_params, donor_ids in trial_records:
+        provenance = donor_ids | all_target_ids | frozenset(branch.get("source_provenance_ids") or ())
+        rho = float(branch.get("rho_value") or 0.0)
+        registry.ground_trial(
+            template_id=key.template_id, version=key.version, scope_guard_digest=key.scope_guard_digest,
+            domain_id=domain, frozen_params_decoded=decoded_params, source_provenance_ids=provenance,
+            rho_c=rho if rho in RHO_GRID else 0.0,
+        )
+        branch.update(
+            permission_state="trial_grounded", target_authority=False, certified_closure=False,
+            prior_receipt_sha256=None, prior_execution_sha256=branch_execution_digest(branch),
+            donor_provenance_ids=donor_ids, source_provenance_ids=provenance,
+        )
+    if trial:
+        return all(prior_branch_can_predict(registry, branch, domain, all_target_ids) for branch in branches)
     for idx, branch, key, decoded_params, branch_ev_ids, n_assessed, rmse in receipts:
+        donor_ids = provenance_by_index.get(idx, frozenset())
+        provenance = all_target_ids | donor_ids | frozenset(branch.get("source_provenance_ids") or ())
         registry_record_promotion(
             registry, template_id=key.template_id, template_version=key.version,
             guard_digest=key.scope_guard_digest, domain=domain,
             evidence_ids=branch_ev_ids, frozen_params=decoded_params,
             assessed_n=n_assessed, assessment_rmse=rmse, tolerance=tolerance,
             n_target=int(support_masks[idx].sum()), k_free=int(branch.get("k_free", k_free)),
-            provenance_ids=all_target_ids | frozenset(branch.get("source_provenance_ids") or ()),
+            provenance_ids=provenance,
             posterior_mean=branch.get("posterior_mean"),
             posterior_prec_sqrt=branch.get("posterior_prec_sqrt"),
             rho_value=float(branch.get("rho_value") or 0.0),
         )
         receipt = registry.get_instance(key).assessment_receipt
+        branch.update(permission_state="verified_active", target_authority=True, source_provenance_ids=provenance)
         branch["prior_receipt_sha256"] = receipt.evidence_receipt_sha256
         branch["prior_execution_sha256"] = branch_execution_digest(branch)
     return all(prior_branch_has_authority(registry, branch, domain) for branch in branches)
@@ -711,7 +833,7 @@ def check_regional_coherence_equivariant(
     }
 
 
-def run_eb_rho_selection(
+def run_eb_rho_selection_full(
     *,
     eval_fn: Any,
     x_mat: np.ndarray,
@@ -726,13 +848,13 @@ def run_eb_rho_selection(
     target_evidence_ids: frozenset[str],
     ledger: U5ResourceLedger,
     budget: U5BudgetConfig,
-) -> tuple[float, dict[str, float], str | None]:
+) -> EmpiricalBayesRhoResult:
     p_names = tuple(str(p) for p in param_names)
     if isinstance(prior_mean, Mapping):
         pm_seq: Sequence[float] | np.ndarray = [float(prior_mean[p]) for p in p_names]
     else:
         pm_seq = prior_mean
-    eb_res = select_empirical_bayes_rho(
+    return select_empirical_bayes_rho(
         eval_fn,
         x_mat,
         y_vec,
@@ -747,36 +869,69 @@ def run_eb_rho_selection(
         budget=budget,
         init_params=dict(init_params),
     )
-    return float(eb_res.selected_rho), dict(eb_res.params_decoded) if eb_res.fit_success else {}, eb_res.fallback_reason
 
 
-def estimate_source_precision_sqrt(
+def run_eb_rho_selection(**kwargs: Any) -> tuple[float, dict[str, float], str | None]:
+    """Retain the existing three-value caller and replay seam."""
+    result = run_eb_rho_selection_full(**kwargs)
+    return float(result.selected_rho), dict(result.params_decoded) if result.fit_success else {}, result.fallback_reason
+
+
+_DEFAULT_EB_SELECTOR = run_eb_rho_selection
+
+
+def estimate_conditional_robust_source_prec_sqrt(
     eval_fn: Any,
     x_mat: np.ndarray,
+    y_vec: np.ndarray,
     params: Mapping[str, float],
     param_names: Sequence[str],
+    bounds: Mapping[str, tuple[float, float]],
     s_o: float,
-) -> np.ndarray:
-    """Compute Gauss-Newton square-root precision `R_C` on grounded source domain observations."""
-    d = len(param_names)
-    n = int(x_mat.shape[0])
-    if d == 0 or n == 0:
-        return np.zeros((d, d), dtype=float)
-    base_pred = eval_fn(x_mat, params)
-    jac = np.zeros((n, d), dtype=float)
-    eps = 1e-5
-    for j, pname in enumerate(param_names):
-        p_plus = dict(params)
-        p_minus = dict(params)
-        p_plus[pname] = float(params[pname]) + eps
-        p_minus[pname] = float(params[pname]) - eps
-        jac[:, j] = (eval_fn(x_mat, p_plus) - eval_fn(x_mat, p_minus)) / (2.0 * eps * max(s_o, 1e-6))
-    if not np.all(np.isfinite(jac)) or not np.all(np.isfinite(base_pred)):
-        return np.eye(d, dtype=float) * 0.2
-    prec = jac.T @ jac + (1.0 / (BASELINE_PRIOR_SIGMA0_SQ := 25.0)) * np.eye(d, dtype=float)
-    eigvals, eigvecs = np.linalg.eigh(0.5 * (prec + prec.T))
-    safe_sqrt = np.sqrt(np.clip(eigvals, 1e-8, 1e6))
-    return (np.diag(safe_sqrt) @ eigvecs.T).astype(float)
+    *,
+    ledger: U5ResourceLedger | None = None,
+) -> tuple[np.ndarray | None, dict[str, Any]]:
+    """Robust posterior precision in shape coordinates with local gauges held fixed."""
+    return estimate_posterior_prec_sqrt(
+        eval_fn, x_mat, y_vec, s_o, param_names, dict(bounds), dict(params), ledger=ledger,
+    )
+
+
+def precision_metadata(kind: str, matrix: np.ndarray | None, diag: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "precision_kind": kind,
+        "precision_valid": matrix is not None and bool(diag.get("valid")),
+        "precision_fallback_reason": diag.get("reason"),
+    }
+
+
+def run_eb_candidate_precision(
+    selector: Any, **kwargs: Any,
+) -> tuple[float, dict[str, float], str | None, np.ndarray | None, dict[str, Any]]:
+    """Reuse EB's joint curvature, or honor a legacy three-value test selector."""
+    if selector is _DEFAULT_EB_SELECTOR:
+        result = run_eb_rho_selection_full(**kwargs)
+        matrix = result.posterior_prec_sqrt
+        selected = result.diagnostics.get(result.selected_rho, {})
+        diag = selected.get("posterior_precision", selected)
+        fields = precision_metadata("eb_joint_robust_posterior", matrix, diag)
+        if matrix is None and fields["precision_fallback_reason"] is None:
+            fields["precision_fallback_reason"] = result.fallback_reason
+        fields["eb_laplace_valid"] = result.laplace_valid
+        fields["eb_fallback_reason"] = result.fallback_reason
+        params = dict(result.params_decoded) if result.fit_success else {}
+        return float(result.selected_rho), params, result.fallback_reason, matrix, fields
+
+    rho, params, reason = selector(**kwargs)
+    matrix, diag = (None, {"valid": False, "reason": reason})
+    if params:
+        matrix, diag = estimate_conditional_robust_source_prec_sqrt(
+            kwargs["eval_fn"], kwargs["x_mat"], kwargs["y_vec"], params, kwargs["param_names"],
+            kwargs["bounds"], kwargs["s_o"], ledger=kwargs["ledger"],
+        )
+    fields = precision_metadata("conditional_robust_posterior", matrix, diag)
+    fields["eb_fallback_reason"] = reason
+    return rho, params, reason, matrix, fields
 
 
 # =====================================================================
@@ -844,7 +999,7 @@ class AdaptiveFlatEngine:
         return compute_exact_model_bits(self.to_canonical_model_ir(), self.effective_prior_pkg)
 
     def state_digest(self) -> str:
-        det_ledger = {k: v for k, v in self.ledger.to_dict().items() if k != "cpu_ms"}
+        det_ledger = {k: v for k, v in self.ledger.to_dict().items() if k not in {"cpu_ms", "wall_ms_total"}}
         payload = {
             "canonical_ir": self.to_canonical_model_ir(),
             "archived_count": len(self.archived_models),
@@ -884,7 +1039,8 @@ class AdaptiveFlatEngine:
         if tuple(entry["feature_names"]) != f_names:
             return {"status": "abstained", "predictions": None, "certified_closure": False, "error_message": ""}
         branches = entry.get("branches") or [entry]
-        if not all(prior_branch_has_authority(self.prior_registry, branch, dom) for branch in branches):
+        target_ids = observation_provenance_ids(self.domain_observations.get(dom, ()))
+        if not all(prior_branch_can_predict(self.prior_registry, branch, dom, target_ids) for branch in branches):
             return {"status": "abstained", "predictions": None, "certified_closure": False, "error_message": ""}
         cert = bool(entry.get("certified_closure")) and all(
             prior_branch_has_authority(self.prior_registry, branch, dom, closure=True) for branch in branches
@@ -977,6 +1133,8 @@ class AdaptiveFlatEngine:
                 domain_wire_index(dom, self.domain_first_seen_order),
                 support_x, established_non_prior=True,
             )
+            for branch in branches:
+                branch["certified_closure"] = trial["certified_closure"]
             self.domain_models[dom] = trial
             self.version += 1
             record_zero_work_reuse(ledger)
@@ -1104,8 +1262,13 @@ class AdaptiveFlatEngine:
                         "relation_id": matched_rel_id,
                         "source_provenance_ids": source_ids,
                         "donor_provenance_ids": source_ids,
+                        "donor_prior_key": s_entry.get("prior_key"),
+                        "donor_receipt_sha256": s_entry.get("prior_receipt_sha256"),
                         "posterior_mean": tuple(s_entry["prior_mean"][p] for p in sh_pnames),
                         "posterior_prec_sqrt": s_entry.get("prior_precision_sqrt"),
+                        "precision_kind": s_entry.get("precision_kind"),
+                        "precision_valid": s_entry.get("precision_valid", False),
+                        "precision_fallback_reason": s_entry.get("precision_fallback_reason"),
                         "local_param_names": loc_free,
                         "expanded_param_names": fitted_g.expanded_param_names,
                         "params": fitted_g.fitted_params,
@@ -1150,7 +1313,8 @@ class AdaptiveFlatEngine:
                     merged = {**p_map, "loc_s": 1.0}
                     return evaluate_grammar_ast(exp_ast, env_in, merged, n_rows=int(x_in.shape[0]))
 
-                rho_sel, q_eb_params, eb_reason = run_eb_rho_selection(
+                rho_sel, q_eb_params, eb_reason, r_eb, eb_fields = run_eb_candidate_precision(
+                    run_eb_rho_selection,
                     eval_fn=_eb_eval,
                     x_mat=x_train,
                     y_vec=y_train,
@@ -1186,8 +1350,11 @@ class AdaptiveFlatEngine:
                     "relation_id": matched_rel_id,
                     "source_provenance_ids": source_ids,
                     "donor_provenance_ids": source_ids,
+                    "donor_prior_key": s_entry.get("prior_key"),
+                    "donor_receipt_sha256": s_entry.get("prior_receipt_sha256"),
                     "posterior_mean": tuple(q_eb_full[p] for p in eb_pnames),
-                    "posterior_prec_sqrt": estimate_source_precision_sqrt(_eb_eval, x_train, q_eb_params, eb_pnames, s_o),
+                    "posterior_prec_sqrt": r_eb,
+                    **eb_fields,
                     "local_param_names": eb_pnames,
                     "expanded_param_names": (*eb_pnames, "loc_s"),
                     "params": q_eb_full,
@@ -1304,6 +1471,8 @@ class AdaptiveFlatEngine:
                         "relation_id": rel_for_dom.get(arch.get("template_id")),
                         "source_provenance_ids": source_ids,
                         "donor_provenance_ids": source_ids,
+                        "donor_prior_key": arch.get("prior_key"),
+                        "donor_receipt_sha256": arch.get("prior_receipt_sha256"),
                         "local_param_names": (*a_pnames, *loc_free_a),
                         "expanded_param_names": fitted_a.expanded_param_names,
                         "params": fitted_a.fitted_params,
@@ -1474,7 +1643,15 @@ class AdaptiveFlatEngine:
             if donor else frozenset()
         )
         cross_domain_donor = bool(donor and donor.get("anchor_domain") != dom)
-        if cross_domain_donor and (source_ids & train_ev_ids):
+        if cross_domain_donor and (
+            source_ids & train_ev_ids
+            or not donor_has_authority(
+                self.prior_registry, donor.get("template_id"), donor.get("prior_key"),
+                bool(donor.get("verified_non_prior")), donor.get("prior_receipt_sha256"),
+                template_version=donor.get("template_version"),
+            )
+            or (donor.get("template_id") is not None and cand.template_id is None)
+        ):
             return {
                 "branch": {"feature_names": cand.feature_names, "params": {}, "expanded_ast": cand.expanded_ast},
                 "rmse": math.inf,
@@ -1562,7 +1739,10 @@ class AdaptiveFlatEngine:
                     env_c = {fn: x_in[:, idx] for idx, fn in enumerate(cand.feature_names)}
                     return evaluate_grammar_ast(exp_ast_m, env_c, {**p_c, **loc_q}, n_rows=int(x_in.shape[0]))
 
-                r_c = estimate_source_precision_sqrt(_c_eval, x_train, c_params, c_pnames, s_o)
+                r_c, c_diag = estimate_conditional_robust_source_prec_sqrt(
+                    _c_eval, x_train, y_train, c_params, c_pnames, c_bounds, s_o, ledger=ev_ledger,
+                )
+                c_fields = precision_metadata("conditional_robust_posterior", r_c, c_diag)
                 shared_override = (
                     mint_id,
                     {
@@ -1578,6 +1758,7 @@ class AdaptiveFlatEngine:
                         "param_bounds": c_bounds,
                         "prior_mean": dict(c_params),
                         "prior_precision_sqrt": r_c,
+                        **c_fields,
                         "provenance_evidence_ids": set(source_ids | train_ev_ids),
                         "member_domains": [dom],
                         "mint_seq": max(
@@ -1601,8 +1782,11 @@ class AdaptiveFlatEngine:
                     "template_version": cand.template_version,
                     "source_provenance_ids": source_ids,
                     "donor_provenance_ids": source_ids if cross_domain_donor else frozenset(),
+                    "donor_prior_key": donor.get("prior_key") if cross_domain_donor else None,
+                    "donor_receipt_sha256": donor.get("prior_receipt_sha256") if cross_domain_donor else None,
                     "posterior_mean": tuple(c_params[p] for p in c_pnames),
                     "posterior_prec_sqrt": r_c,
+                    **c_fields,
                     "relation_id": cand.relation_id,
                     "local_param_names": mint_pnames,
                     "expanded_param_names": (*c_pnames, *mint_pnames),
@@ -1640,6 +1824,8 @@ class AdaptiveFlatEngine:
             "template_version": cand.template_version,
             "source_provenance_ids": source_ids,
             "donor_provenance_ids": source_ids if cross_domain_donor else frozenset(),
+            "donor_prior_key": donor.get("prior_key") if cross_domain_donor else None,
+            "donor_receipt_sha256": donor.get("prior_receipt_sha256") if cross_domain_donor else None,
             "relation_id": cand.relation_id,
             "local_param_names": loc_pnames,
             "expanded_param_names": cand.expanded_param_names,
@@ -1676,15 +1862,16 @@ class AdaptiveFlatEngine:
         fnames = obs.feature_names
         tol = float(obs.tolerance)
         s_o = max(NOISE_SCALE_TO_TOL_RATIO * max(tol, 1e-6), 1e-6)
+        assessment_min = max(self.budget.assessment_min_batch_rows, DEFAULT_U5_BUDGET.assessment_min_batch_rows)
         train_obs, assess_x, assess_y = deterministic_assessment_split(
-            obs, min_batch_rows=self.budget.assessment_min_batch_rows,
+            obs, min_batch_rows=assessment_min,
             holdout_frac=self.budget.assessment_holdout_frac,
         )
         x_batch = np.asarray(train_obs.x_rows, dtype=float)
         y_batch = np.asarray(train_obs.y_values, dtype=float)
         evidence_ids = assessment_evidence_ids(
             obs, train_obs,
-            min_batch_rows=self.budget.assessment_min_batch_rows,
+            min_batch_rows=assessment_min,
             holdout_frac=self.budget.assessment_holdout_frac,
         )
 
@@ -1721,6 +1908,8 @@ class AdaptiveFlatEngine:
                         established_non_prior=True,
                     )
                     incumbent["certified_closure"] = certified
+                    for branch in inc_branches:
+                        branch["certified_closure"] = certified
                     record_zero_work_reuse(ev_ledger)
                     return {"domain": dom, "action": "cache_reuse", "rmse": inc_rmse, "certified_closure": certified}
         if common_bank is None:
@@ -1786,6 +1975,9 @@ class AdaptiveFlatEngine:
         best_transfer_rmse = min(
             (c["rmse"] for c in scored_pool if can_assess_prior or all(
                 prior_branch_has_authority(self.prior_registry, branch, dom)
+                or (len(assess_y) < 2 and prior_trial_candidate_eligible(
+                    self.prior_registry, branch, dom, target_ev_ids, len(target_x), int(c["k_free"]),
+                ))
                 for branch in (c["branch"].get("branches") or [c["branch"]])
             )),
             default=math.inf,
@@ -1878,9 +2070,10 @@ class AdaptiveFlatEngine:
                             for item in top2
                         )
                         if float(np.max(np.abs(p0_q - p1_q))) > 1.5 * tol:
+                            q_ids: tuple[str, ...] = ()
                             if hasattr(self.oracle, "query"):
                                 pre_c = self.ledger.active_query_calls
-                                y_q_arr, _ = self.oracle.query(dom, q_mat)
+                                y_q_arr, q_ids = self.oracle.query(dom, q_mat)
                                 if self.ledger.active_query_calls == pre_c:
                                     ev_ledger.active_query_calls += 1
                                     ev_ledger.active_query_rows += n_q
@@ -1899,13 +2092,15 @@ class AdaptiveFlatEngine:
                                 x_rows=tuple(tuple(float(v) for v in r) for r in q_mat),
                                 y_values=tuple(float(v) for v in y_q),
                                 tolerance=tol,
+                                observable_context={"row_evidence_ids": list(q_ids)} if q_ids else {},
                             )
                             self.domain_observations[dom].append(q_obs)
                             self.domain_train_observations[dom].append(q_obs)
                             x_train = np.vstack([x_train, q_mat])
                             y_train = np.concatenate([y_train, np.asarray(y_q, dtype=float)])
                             target_x = np.vstack((target_x, q_mat))
-                            train_ev_ids |= {q_obs.evidence_id}
+                            train_ev_ids |= observation_provenance_ids((q_obs,))
+                            target_ev_ids |= observation_provenance_ids((q_obs,))
                             for item in scored_pool:
                                 j_new, m_new, d_new, rmse_new = self._score_candidate_full_mdl(
                                     dom, item["branch"], x_train, y_train, s_o, ev_ledger, shared_override=item["shared_override"]
@@ -1943,7 +2138,10 @@ class AdaptiveFlatEngine:
         top_leaf = branches[-1]
         win_tmpl = top_leaf.get("template_id")
         for branch in branches:
-            if (key := branch_prior_key(branch, dom, fnames)) is not None:
+            if (
+                (key := branch_prior_key(branch, dom, fnames)) is not None
+                and prior_branch_has_authority(self.prior_registry, branch, dom)
+            ):
                 self.verified_template_domains.add((key.template_id, key.version, dom))
         established = bool(winner.get("is_incumbent"))
         win_ir = self._candidate_model_ir(dom, winner["branch"], winner["shared_override"])
@@ -1957,6 +2155,8 @@ class AdaptiveFlatEngine:
         )
         if established:
             incumbent["certified_closure"] = certified_closure
+            for branch in branches:
+                branch["certified_closure"] = certified_closure
         else:
             # Commit shared model override if minted
             if winner["shared_override"] is not None:
@@ -1965,6 +2165,7 @@ class AdaptiveFlatEngine:
                     self.archived_models = [*self.archived_models, {"kind": "shared", **deepcopy(self.shared_models[m_id])}][-_MAX_FLAT_ARCHIVE_LEN:]
                 m_entry["prior_key"] = branch_prior_key(top_leaf, dom, fnames)
                 m_entry["prior_receipt_sha256"] = top_leaf.get("prior_receipt_sha256")
+                m_entry["permission_state"] = top_leaf["permission_state"]
                 if m_entry["prior_key"] is not None:
                     m_entry["provenance_evidence_ids"].update(
                         self.prior_registry.get_instance(m_entry["prior_key"]).source_provenance_ids
@@ -1980,6 +2181,7 @@ class AdaptiveFlatEngine:
             win_br = deepcopy(winner["branch"])
             for branch in win_br.get("branches") or [win_br]:
                 branch.setdefault("k_free", int(winner["k_free"]))
+                branch["certified_closure"] = certified_closure
                 branch["source_provenance_ids"] = train_ev_ids | frozenset(branch.get("source_provenance_ids") or ())
             if "branches" in win_br:
                 dom_record = {
@@ -2089,6 +2291,7 @@ class AdaptiveFlatEngine:
         common_bank_ledger: U5ResourceLedger | None = None,
     ) -> dict[str, Any]:
         """Process one public observation or `U5PublicDomainBatch` under per-event resource invariants."""
+        start = time.perf_counter()
         from .u5_tree_engine import coerce_to_world_observation
 
         obs = coerce_to_world_observation(obs_or_batch, len(self.public_history))
@@ -2097,6 +2300,7 @@ class AdaptiveFlatEngine:
             ev_ledger.merge_from(common_bank_ledger)
         out = self._step_single_observation(obs, ev_ledger, common_bank=common_bank)
         ev_ledger.assert_invariants(self.budget, per_event=True)
+        ev_ledger.wall_ms_total += (time.perf_counter() - start) * 1000.0
         self.event_ledgers.append(ev_ledger)
         self.ledger.merge_from(ev_ledger)
         return {**out, "ledger": ev_ledger.to_dict()}
@@ -2109,6 +2313,7 @@ class AdaptiveFlatEngine:
         common_bank_ledger: U5ResourceLedger | None = None,
     ) -> dict[str, Any]:
         """Process a complete `U5PublicEvent` sharing one per-event `U5ResourceLedger`."""
+        start = time.perf_counter()
         from .u5_tree_engine import coerce_to_world_observation
 
         ev_ledger = U5ResourceLedger()
@@ -2121,6 +2326,7 @@ class AdaptiveFlatEngine:
             b_out = self._step_single_observation(obs, ev_ledger, common_bank=cb)
             batch_outputs.append(b_out)
         ev_ledger.assert_invariants(self.budget, per_event=True)
+        ev_ledger.wall_ms_total += (time.perf_counter() - start) * 1000.0
         self.event_ledgers.append(ev_ledger)
         self.ledger.merge_from(ev_ledger)
         return {

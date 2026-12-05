@@ -16,6 +16,7 @@ Implements:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from decimal import Decimal
 import math
 import struct
 import time
@@ -23,7 +24,7 @@ from typing import Any, Callable, Iterable, Sequence
 
 import numpy as np
 from scipy.optimize import minimize
-from scipy.special import erf, log_ndtr
+from scipy.special import erf, erfcx, log_ndtr
 
 from hegel_machine.u5.u5_manifest import (
     BASELINE_PRIOR_SIGMA0,
@@ -253,16 +254,28 @@ def _grid_spec(bounds: tuple[float, float], step: float) -> tuple[float, float, 
     return lo, hi, n_bins, n_bits
 
 
+def canonical_tick_value(tick: int, step: float) -> float:
+    """Convert an integer tick on the decimal lattice to its canonical binary64 value."""
+    if tick == 0:
+        return 0.0
+    return float(Decimal(int(tick)) * Decimal(str(step)))
+
+
 def _bin_representative(idx: int, lo: float, hi: float, n_bins: int, step: float) -> float:
     """Deterministic legal representative for bin `idx` in [0, n_bins - 1], always inside [lo, hi]."""
     if idx < 0 or idx >= n_bins:
         raise ValueError(f"Bin index {idx} out of legal range [0, {n_bins - 1}]")
     if idx == 0:
-        return lo
-    if idx == n_bins - 1:
-        return hi
-    val = lo + idx * step
-    return hi if val > hi else val
+        return 0.0 if lo == 0.0 else lo
+    lo_in_ticks = lo / step
+    lo_tick = round(lo_in_ticks) if math.isfinite(lo_in_ticks) else None
+    if lo_tick is not None and lo == canonical_tick_value(lo_tick, step):
+        val = min(canonical_tick_value(lo_tick + idx, step), hi)
+    elif idx == n_bins - 1:
+        val = hi
+    else:
+        val = min(lo + idx * step, hi)
+    return 0.0 if val == 0.0 else val
 
 
 def param_bit_length(bounds: tuple[float, float] = PARAM_DEFAULT_BOX, step: float = PARAM_GRID_STEP) -> int:
@@ -281,7 +294,7 @@ def quantize_param(
         raise ValueError(f"Cannot quantize non-finite value {value!r}")
     lo, hi, n_bins, _ = _grid_spec(bounds, step)
     if n_bins == 1:
-        return 0, lo
+        return 0, _bin_representative(0, lo, hi, n_bins, step)
     clamped = min(max(float(value), lo), hi)
     est = int(round((clamped - lo) / step))
     est = min(max(est, 0), n_bins - 1)
@@ -1164,6 +1177,16 @@ def _log_huber_segment_prob(a: float, b: float, delta: float, z_norm: float) -> 
     return log_scale + math.log(max(diff_phi, 1e-300))
 
 
+def _fixed_floor_bin_midpoints(y_obs: np.ndarray, bin_width: float) -> np.ndarray:
+    """Return centers of the fixed bins [k * bin_width, (k + 1) * bin_width]."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        k_idx = np.floor(y_obs / bin_width)
+        midpoints = (k_idx + 0.5) * bin_width
+    # If the quotient or midpoint overflows, the bin is narrower than the
+    # observation's ULP. Its floating-point center is then the observation.
+    return np.where(np.isfinite(midpoints), midpoints, y_obs)
+
+
 def huber_bin_log_prob_nats(
     y_obs: np.ndarray | Sequence[float],
     y_pred: np.ndarray | Sequence[float],
@@ -1171,7 +1194,7 @@ def huber_bin_log_prob_nats(
     delta: float = HUBER_DELTA,
     bin_width: float = DATA_BIN_WIDTH,
 ) -> np.ndarray:
-    """Exact per-sample log probability in nats for bins centered on the measured observations."""
+    """Exact per-sample log probability in nats in the fixed-floor measurement partition."""
     if s_o <= 0.0 or not math.isfinite(s_o):
         raise ValueError(f"Scale s_o must be finite and > 0, got {s_o}")
     if bin_width <= 0.0 or not math.isfinite(bin_width):
@@ -1182,8 +1205,9 @@ def huber_bin_log_prob_nats(
         raise ValueError(f"Shape mismatch: y_obs {yo.shape} vs y_pred {yp.shape}")
 
     z_norm = huber_normalizer(delta)
+    y_bin_mid = _fixed_floor_bin_midpoints(yo, bin_width)
     with np.errstate(over="ignore", invalid="ignore"):
-        z_mid = (yo - yp) / s_o
+        z_mid = (y_bin_mid - yp) / s_o
     dz = 0.5 * bin_width / s_o
     scaled_half_width = delta * dz
     scaled_span = 2.0 * scaled_half_width
@@ -1252,33 +1276,57 @@ def gaussian_mixture_bin_nll_bits(
     k_scale: float = 8.0,
     bin_width: float = DATA_BIN_WIDTH,
 ) -> float:
-    """Documented development sensitivity-check likelihood: exact 2-component Gaussian mixture bin CDF NLL."""
+    """Two-component Gaussian-mixture bin NLL on the same fixed partition as Huber."""
+    if s_o <= 0.0 or not math.isfinite(s_o):
+        raise ValueError(f"Scale s_o must be finite and > 0, got {s_o}")
+    if bin_width <= 0.0 or not math.isfinite(bin_width):
+        raise ValueError(f"bin_width must be finite and > 0, got {bin_width}")
     yo = np.atleast_1d(np.asarray(y_obs, dtype=np.float64))
     yp = np.atleast_1d(np.asarray(y_pred, dtype=np.float64))
-    k_idx = np.floor(yo / bin_width)
-    b_lo = k_idx * bin_width
-    b_hi = (k_idx + 1.0) * bin_width
+    if yo.shape != yp.shape:
+        raise ValueError(f"Shape mismatch: y_obs {yo.shape} vs y_pred {yp.shape}")
+    y_bin_mid = _fixed_floor_bin_midpoints(yo, bin_width)
 
     def _gauss_bin_logp(scale: float) -> np.ndarray:
-        zl = (b_lo - yp) / scale
-        zh = (b_hi - yp) / scale
+        with np.errstate(over="ignore", invalid="ignore"):
+            z_mid = (y_bin_mid - yp) / scale
+        dz = 0.5 * bin_width / scale
+        log_width = math.log(bin_width) - math.log(scale)
+        midpoint_limit = math.sqrt(np.finfo(np.float64).eps)
+        log_density_normalizer = math.log(_SQRT_2PI)
         res = np.empty(yo.shape[0], dtype=np.float64)
-        for i in range(yo.shape[0]):
-            a, b = float(zl[i]), float(zh[i])
-            if b <= 0.0:
-                la, lb = float(log_ndtr(a)), float(log_ndtr(b))
-                res[i] = lb + _log_expm1_neg(lb - la)
-            elif a >= 0.0:
-                la, lb = float(log_ndtr(-a)), float(log_ndtr(-b))
-                res[i] = la + _log_expm1_neg(la - lb)
+        for i, mid in enumerate(z_mid):
+            magnitude = abs(float(mid))
+            if not math.isfinite(magnitude):
+                res[i] = -math.inf
+                continue
+            if dz * max(1.0, magnitude) <= midpoint_limit:
+                # The midpoint error is second order in normalized width,
+                # already below machine precision before CDF gaps cancel.
+                res[i] = -0.5 * magnitude * magnitude - log_density_normalizer + log_width
+                continue
+            a, b = magnitude - dz, magnitude + dz
+            if a >= 0.0:
+                # Gaussian survival S(a) = exp(-a*a/2) * erfcx(a/sqrt(2)) / 2.
+                # Keep b*b-a*a factored in terms of the midpoint and width,
+                # even when the rounded endpoints themselves coincide.
+                log_tail = -0.5 * a * a
+                if not math.isfinite(log_tail):
+                    res[i] = -math.inf
+                    continue
+                log_erfcx_a = math.log(float(erfcx(a / _SQRT_2)))
+                log_erfcx_b = math.log(float(erfcx(b / _SQRT_2))) if math.isfinite(b) else -math.inf
+                gap = 2.0 * dz * magnitude + (log_erfcx_a - log_erfcx_b)
+                log_mass = log_tail + log_erfcx_a - _LN2 + _log_expm1_neg(gap)
             else:
-                res[i] = math.log(max(0.5 * (math.erf(b / _SQRT_2) - math.erf(a / _SQRT_2)), 1e-300))
+                mass = 0.5 * (math.erf(b / _SQRT_2) - math.erf(a / _SQRT_2))
+                log_mass = math.log(mass) if mass > 0.0 else -math.inf
+            res[i] = log_mass
         return res
 
     lp1 = math.log(1.0 - pi) + _gauss_bin_logp(s_o)
     lp2 = math.log(pi) + _gauss_bin_logp(k_scale * s_o)
-    m = np.maximum(lp1, lp2)
-    lpmix = m + np.log(np.exp(lp1 - m) + np.exp(lp2 - m))
+    lpmix = np.logaddexp(lp1, lp2)
     return float(-np.sum(lpmix) / _LN2)
 
 
@@ -1381,6 +1429,8 @@ def _central_diff_hessian(
     theta: np.ndarray,
     bounds_list: list[tuple[float, float]],
     base_step: float = 1e-4,
+    *,
+    ledger: U5ResourceLedger | None = None,
 ) -> np.ndarray:
     """Exact central-finite-difference Hessian of `fn` at interior point `theta`."""
     d = theta.shape[0]
@@ -1390,21 +1440,26 @@ def _central_diff_hessian(
         margin = min(theta[j] - lo, hi - theta[j])
         h[j] = min(base_step, max(1e-7, 0.25 * margin))
 
-    f0 = float(fn(theta))
+    def _evaluate(point: np.ndarray) -> float:
+        if ledger is not None:
+            ledger.auxiliary_eval_count += 1
+        return float(fn(point))
+
+    f0 = _evaluate(theta)
     hess = np.zeros((d, d), dtype=np.float64)
     for j in range(d):
         ej = np.zeros(d, dtype=np.float64)
         ej[j] = h[j]
-        fp = float(fn(theta + ej))
-        fm = float(fn(theta - ej))
+        fp = _evaluate(theta + ej)
+        fm = _evaluate(theta - ej)
         hess[j, j] = ((fp - f0) + (fm - f0)) / (h[j] * h[j])
         for k in range(j + 1, d):
             ek = np.zeros(d, dtype=np.float64)
             ek[k] = h[k]
-            fpp = float(fn(theta + ej + ek))
-            fpm = float(fn(theta + ej - ek))
-            fmp = float(fn(theta - ej + ek))
-            fmm = float(fn(theta - ej - ek))
+            fpp = _evaluate(theta + ej + ek)
+            fpm = _evaluate(theta + ej - ek)
+            fmp = _evaluate(theta - ej + ek)
+            fmm = _evaluate(theta - ej - ek)
             val = ((fpp - fpm) - (fmp - fmm)) / (4.0 * h[j] * h[k])
             hess[j, k] = val
             hess[k, j] = val
@@ -1444,6 +1499,8 @@ def u5_robust_fit(
     bounds_list = [bounds_dict[name] for name in names]
 
     if d == 0:
+        if ledger is not None:
+            ledger.auxiliary_eval_count += 1
         yp = np.asarray(eval_fn(x_arr, {}), dtype=np.float64).reshape(-1)
         nll_bits = huber_bin_nll_bits(y_arr, yp, s_o, delta=delta, bin_width=bin_width)
         return U5FitResult(
@@ -1559,8 +1616,12 @@ def u5_robust_fit(
 
     nll_bits_dec = nll_nats_raw = math.inf
     if not exhausted:
+        if ledger is not None:
+            ledger.auxiliary_eval_count += 1
         yp_dec = np.asarray(eval_fn(x_arr, decoded_dict), dtype=np.float64).reshape(-1)
         nll_bits_dec = huber_bin_nll_bits(y_arr, yp_dec, s_o, delta=delta, bin_width=bin_width)
+        if ledger is not None:
+            ledger.auxiliary_eval_count += 1
         yp_raw = np.asarray(eval_fn(x_arr, raw_dict), dtype=np.float64).reshape(-1)
         nll_nats_raw = float(-np.sum(huber_bin_log_prob_nats(y_arr, yp_raw, s_o, delta=delta, bin_width=bin_width)))
 
@@ -1593,6 +1654,7 @@ def estimate_posterior_prec_sqrt(
     bin_width: float = DATA_BIN_WIDTH,
     delta: float = HUBER_DELTA,
     sigma0: float = BASELINE_PRIOR_SIGMA0,
+    ledger: U5ResourceLedger | None = None,
 ) -> tuple[np.ndarray | None, dict[str, Any]]:
     """Compute data curvature by central differences and add the exact Gaussian prior precision."""
     names = tuple(param_names)
@@ -1625,7 +1687,7 @@ def estimate_posterior_prec_sqrt(
         yp = np.asarray(eval_fn(x_arr, p_d), dtype=np.float64).reshape(-1)
         return float(-np.sum(huber_bin_log_prob_nats(y_arr, yp, s_o, delta=delta, bin_width=bin_width)))
 
-    hess = _central_diff_hessian(_data_nll, theta, bounds_list) + lam_rho
+    hess = _central_diff_hessian(_data_nll, theta, bounds_list, ledger=ledger) + lam_rho
     if not np.all(np.isfinite(hess)):
         return None, {"valid": False, "reason": "non_finite_hessian"}
 
@@ -1653,6 +1715,8 @@ def estimate_posterior_prec_sqrt(
     chol_lower = np.linalg.cholesky(hess)
     r_mat = chol_lower.T
     log_det_h = float(np.sum(np.log(eigs)))
+    if ledger is not None:
+        ledger.auxiliary_eval_count += 1   # Log-posterior at the mode for Laplace evidence
     return r_mat, {
         "valid": True,
         "reason": None,
@@ -1757,8 +1821,9 @@ def select_empirical_bayes_rho(
             sigma0=sigma0,
         )
         r_mat = None
+        precision_diag = {"valid": False, "reason": "budget_exhausted" if fit0.budget_exhausted else "optimizer_failed"}
         if fit0.success:
-            r_mat, _ = estimate_posterior_prec_sqrt(
+            r_mat, precision_diag = estimate_posterior_prec_sqrt(
                 eval_fn,
                 x_mat,
                 y_vec,
@@ -1770,6 +1835,7 @@ def select_empirical_bayes_rho(
                 bin_width=bin_width,
                 delta=delta,
                 sigma0=sigma0,
+                ledger=ledger,
             )
         return EmpiricalBayesRhoResult(
             selected_rho=LAPLACE_INVALID_FALLBACK_RHO,
@@ -1780,7 +1846,11 @@ def select_empirical_bayes_rho(
             laplace_valid=False,
             fallback_reason="ungrounded_prior_skeleton",
             log_evidences={r: None for r in RHO_GRID},
-            diagnostics={LAPLACE_INVALID_FALLBACK_RHO: {"valid": False, "reason": "ungrounded_prior_skeleton"}},
+            diagnostics={LAPLACE_INVALID_FALLBACK_RHO: {
+                "valid": False,
+                "reason": "ungrounded_prior_skeleton",
+                "posterior_precision": precision_diag,
+            }},
             posterior_prec_sqrt=r_mat,
             fit_success=fit0.success,
         )
@@ -1834,6 +1904,7 @@ def select_empirical_bayes_rho(
             bin_width=bin_width,
             delta=delta,
             sigma0=sigma0,
+            ledger=ledger,
         )
         diagnostics[rho] = diag
         r_mats[rho] = r_mat

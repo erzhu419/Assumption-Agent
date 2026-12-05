@@ -404,14 +404,12 @@ def _generic_prior_templates(regime: str) -> tuple[PriorTemplateIR, ...]:
         ),
         ("param", 3),
     )
-    # 3. Quadratic hinge breakdown modifier: -p0 * square(pos_part(x0 - p1))
+    # 3. Quadratic hinge breakdown modifier: p0 * square(pos_part(x0 + p1))
+    # Both signs from v1 are absorbed into the parameters; the symmetric box is unchanged.
     ast_hinge_quad = (
-        "neg",
-        (
-            "mul",
-            ("param", 0),
-            ("square", ("pos_part", ("add", ("var", 0), ("neg", ("param", 1))))),
-        ),
+        "mul",
+        ("param", 0),
+        ("square", ("pos_part", ("add", ("var", 0), ("param", 1)))),
     )
     # 4. Linear hinge + quadratic diag (B-like generic saturation family): p0*pos_part(x0 - p1) + p2*x0*x1^2
     ast_hinge_lin_qdiag = (
@@ -419,17 +417,17 @@ def _generic_prior_templates(regime: str) -> tuple[PriorTemplateIR, ...]:
         ("mul", ("param", 0), ("pos_part", ("add", ("var", 0), ("neg", ("param", 1))))),
         ("mul", ("param", 2), ("mul", ("var", 0), ("square", ("var", 1)))),
     )
-    # 5. Local thresholded quadratic exception modifier: p0 * pos_part(x1 - p1) * x0^2
+    # 5. Local thresholded quadratic exception modifier: p0 * pos_part(x1 + p1) * x0^2
     ast_local_exc = (
         "mul",
         ("param", 0),
         (
             "mul",
-            ("pos_part", ("add", ("var", 1), ("neg", ("param", 1)))),
+            ("pos_part", ("add", ("var", 1), ("param", 1))),
             ("square", ("var", 0)),
         ),
     )
-    # 6. Damped oscillation generic family: p0*sin(p1*x0)*exp(-p2*x0) + p3*x1 + p4
+    # 6. Damped oscillation generic family: p0*sin(p1*x0)*exp(p2*x0) + p3*x1 + p4
     ast_damped_wave = (
         "add",
         (
@@ -440,7 +438,7 @@ def _generic_prior_templates(regime: str) -> tuple[PriorTemplateIR, ...]:
                 (
                     "mul",
                     ("sin", ("mul", ("param", 1), ("var", 0))),
-                    ("exp", ("neg", ("mul", ("param", 2), ("var", 0)))),
+                    ("exp", ("mul", ("param", 2), ("var", 0))),
                 ),
             ),
             ("mul", ("param", 3), ("var", 1)),
@@ -487,10 +485,10 @@ def _generic_prior_templates(regime: str) -> tuple[PriorTemplateIR, ...]:
     )
     tpl_hinge_quad = PriorTemplateIR(
         template_id="tpl_quad_hinge_modifier",
-        version=1,
+        version=2,
         input_roles=("x0", "x1", "x2"),
         body_ast=ast_hinge_quad,
-        expression="-p0*pos_part(x0 - p1)^2",
+        expression="p0*pos_part(x0 + p1)**2",
         parameter_names=("p0", "p1"),
         parameter_bounds=_box_map(("p0", "p1")),
         limiting_parent_id="tpl_sat_rational_core",
@@ -506,19 +504,19 @@ def _generic_prior_templates(regime: str) -> tuple[PriorTemplateIR, ...]:
     )
     tpl_exc = PriorTemplateIR(
         template_id="tpl_local_exc_modifier",
-        version=1,
+        version=2,
         input_roles=("x0", "x1", "x2"),
         body_ast=ast_local_exc,
-        expression="p0*pos_part(x1 - p1)*x0^2",
+        expression="p0*(pos_part(x1 + p1)*x0**2)",
         parameter_names=("p0", "p1"),
         parameter_bounds=_box_map(("p0", "p1")),
     )
     tpl_wave = PriorTemplateIR(
         template_id="tpl_damped_wave_family",
-        version=1,
+        version=2,
         input_roles=("x0", "x1", "x2"),
         body_ast=ast_damped_wave,
-        expression="p0*sin(p1*x0)*exp(-p2*x0) + p3*x1 + p4",
+        expression="p0*(sin(p1*x0)*exp(p2*x0)) + p3*x1 + p4",
         parameter_names=("p0", "p1", "p2", "p3", "p4"),
         parameter_bounds=_box_map(("p0", "p1", "p2", "p3", "p4")),
     )
@@ -672,6 +670,64 @@ def _package_schema_id(
         relations=neutral_relations,
     )
     return schema_pkg.canonical_digest()
+
+
+def verify_u5_prior_package_reachability() -> dict[str, Any]:
+    """Exercise frozen package templates through the live bounded proposer without fitting."""
+    from .u5_manifest import GRAMMAR_MAX_FRAGMENT_DEPTH
+    from .u5_shared_proposer import (
+        ast_depth,
+        decompose_additive_terms,
+        enumerate_generic_grammar_skeletons,
+    )
+
+    slots = {slot: f"d_{i:02d}" for i, slot in enumerate(_PRIVATE_SLOTS, start=1)}
+    u = np.linspace(0.2, 3.0, 16)
+    x_mat = np.column_stack((u, np.sin(u), np.square(u)))
+    features = ("x0", "x1", "x2")
+    shared_id = "g0_shared_shape"
+    shared_shape = {
+        "input_roles": ("v0",),
+        "body_ast": ("mul", ("param", "p_shared"), ("var", "v0")),
+        "param_names": ("p_shared",),
+        "params": {"p_shared": 1.0},
+    }
+    by_regime = {}
+    for regime in U5_STRESS_REGIMES:
+        package, _ = _build_prior_package(regime, slots)
+        templates = {f"{t.template_id}_v{t.version}": t for t in package.templates}
+        modifiers = {key for key, t in templates.items() if len(t.parameter_names) <= 3}
+        candidates = enumerate_generic_grammar_skeletons(
+            slots["A2"], features, x_mat, u + np.sin(u),
+            prior_ir=package,
+            neutral_state={"active_shared_models": {shared_id: shared_shape}},
+        )
+        direct = {
+            f"{c.template_id}_v{c.template_version}" for c in candidates
+            if c.template_id is not None and c.proposal_source == "prior_template"
+        }
+        composed = {
+            f"{c.template_id}_v{c.template_version}" for c in candidates
+            if c.template_id is not None and c.proposal_source == "residual_extension"
+            and c.shared_id == shared_id
+        }
+        depths = {
+            key: max(ast_depth(term) for term in decompose_additive_terms(t.body_ast))
+            for key, t in templates.items()
+        }
+        by_regime[regime] = {
+            "passed": direct == templates.keys() and composed == modifiers
+            and all(depth <= GRAMMAR_MAX_FRAGMENT_DEPTH for depth in depths.values()),
+            "package_sha256": package.canonical_digest(),
+            "declared_template_count": len(templates),
+            "direct_template_count": len(direct),
+            "expected_modifier_count": len(modifiers),
+            "composed_modifier_count": len(composed),
+            "missing_direct_templates": sorted(templates.keys() - direct),
+            "missing_composed_modifiers": sorted(modifiers - composed),
+            "template_term_depths": depths,
+        }
+    return {"passed": all(regime["passed"] for regime in by_regime.values()), "regimes": by_regime}
 
 
 # =====================================================================

@@ -1,0 +1,15 @@
+Closed `R3-P1-01..07` in the worktree. The required pytest run passed **154/154** tests, and G0 passed **13/13** checks with **9/9** module hashes verified.
+
+| Item | Closure and regression evidence |
+|---|---|
+| **R3-P1-01** | Tree and Flat now allow eligible scarce-target trial predictions without granting donor, incumbent, archive-reuse, or closure authority. See `u5_prior_quarantine.py:635`, `u5_adaptive_flat.py:220`, and `u5_tree_engine.py:1329`. Engine regressions at `test_u5_engines_g0.py:1270`, `:1282`, and `:1405` cover revocation, tampering, and direct EB trial links. G0 #13 recorded one certified 20-row update and one separate 4-row trial update, with zero protected-sibling execution-closure drift. |
+| **R3-P1-02** | All 13 declared template entries and all six eligible modifier compositions reach the live proposer at depth ≤4. See `u5_benchmark_worlds.py:380`, `:675`, and `u5_shared_proposer.py:852`. Regressions at `test_u5_engines_g0.py:585` and `:602`. |
+| **R3-P1-03** | Parameters and guards use one canonical tick lattice. The regression confirms **16-bit** parameter and **12-bit** guard codes, while a deliberate one-ULP fault still takes the **80-bit** escape. See `u5_coding_and_eb.py:257`, `u5_shared_proposer.py:2055`, and `test_u5_foundation_g0.py:152`. |
+| **R3-P1-04** | Huber and Gaussian use the same fixed floor partition. Same-bin scores are exactly equal, and normalization and extreme-tail checks pass. See `u5_manifest.py:42`, `u5_coding_and_eb.py:1180`, `:1270`, and `test_u5_foundation_g0.py:443`, `:485`. |
+| **R3-P1-05** | Both engines use conditional robust source curvature and retain selected EB curvature without recomputing it. The contaminated fixture gives \(R^\top R=0.04\). See `u5_adaptive_flat.py:883`, `:908`, `u5_tree_engine.py:917`, `:1205`, and regressions at `test_u5_foundation_g0.py:589` and `test_u5_engines_g0.py:1991`. |
+| **R3-P1-06** | The runner scores the actual 12-event stream and production cohorts are locked to 16/32. The eight-record override is `TEST_ONLY`, the synthetic 32-record cohort can pass, and G0 #12 routes real lineage records to `TEST_ONLY`. See `u5_runner.py:79`, `:225`, `u5_gate_evaluator.py:293`, `scripts/run_u5_g0_receipts.py:555`, and regressions at `test_u5_foundation_g0.py:1228` and `test_u5_engines_g0.py:1922`, `:1963`. |
+| **R3-P1-07** | Auxiliary evaluations and once-per-event wall time are ledgered. G3 reports them alongside the unchanged 1.15× solve/eval proxy. See `u5_manifest.py:165`, `u5_coding_and_eb.py:1427`, `u5_adaptive_flat.py:2286`, `u5_tree_engine.py:2199`, and `u5_gate_evaluator.py:611`. Regressions at `test_u5_foundation_g0.py:624` and `:1274`. |
+
+The default receipt and `workflow/03_diagnosis/batch_004_u5_phase1_closure_pass/g0_receipts.json` are byte-identical. The Round 4 copy exists locally and is Git-ignored.
+
+The merge-base diff touches **zero sealed U4 files**. No `u5dev` or `u5conf` performance sweep ran, and nothing was committed or pushed.

@@ -13,6 +13,7 @@ from .u5_manifest import (
     manifest_dict,
     manifest_sha256,
 )
+from .u5_runner import run_single_lineage_arm, run_u5_suite
 
 __all__ = [
     "DEFAULT_U5_BUDGET",
@@ -26,4 +27,6 @@ __all__ = [
     "U5ResourceLedger",
     "manifest_dict",
     "manifest_sha256",
+    "run_single_lineage_arm",
+    "run_u5_suite",
 ]

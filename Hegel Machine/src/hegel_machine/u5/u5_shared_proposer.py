@@ -673,12 +673,14 @@ def extract_quantile_thresholds(
     grid_step: float = GUARD_GRID_STEP,
 ) -> tuple[float, ...]:
     """Compute quantized training covariate quantiles `{q25, q50, q75}` (zero magic constants)."""
+    from .u5_coding_and_eb import canonical_tick_value
+
     if col.size == 0:
         return (0.0,)
     raw_q = np.quantile(col, quantiles)
     out: list[float] = []
     for val in raw_q:
-        q_val = round(round(float(val) / grid_step) * grid_step, 6)
+        q_val = canonical_tick_value(round(float(val) / grid_step), grid_step)
         if all(abs(q_val - ex) > 1e-9 for ex in out):
             out.append(q_val)
     return tuple(out) if out else (0.0,)
@@ -845,6 +847,51 @@ def _data_driven_envelope_inits(u_col: np.ndarray, y_vec: np.ndarray) -> tuple[f
     span_u = max(float(u_s[-1] - u_s[0]), 0.5)
     omega0 = float(np.clip(math.pi * max(zero_crossings, 1) / span_u, 0.8, 3.8))
     return amp0, omega0, neg_decay0
+
+
+def _data_driven_prior_shape_inits(
+    body: tuple[Any, ...],
+    role_columns: Mapping[str, np.ndarray],
+    y_vec: np.ndarray,
+) -> dict[str, float]:
+    """Initialize signed shifts and envelopes by AST shape, never by template ID."""
+    inits: dict[str, float] = {}
+
+    def _param_times_var(node: tuple[Any, ...]) -> tuple[str, str] | None:
+        if node[0] == "mul":
+            for factor, covariate in ((node[1], node[2]), (node[2], node[1])):
+                if factor[0] == "param" and covariate[0] == "var":
+                    return factor[1], covariate[1]
+        return None
+
+    def _walk(node: tuple[Any, ...]) -> None:
+        tag = node[0]
+        if tag == "pos_part" and node[1][0] == "add":
+            lhs, rhs = node[1][1:]
+            for covariate, shift in ((lhs, rhs), (rhs, lhs)):
+                if covariate[0] != "var":
+                    continue
+                is_negative = shift[0] == "neg"
+                shift_param = shift[1] if is_negative else shift
+                col = role_columns.get(covariate[1])
+                if shift_param[0] == "param" and col is not None:
+                    median = extract_quantile_thresholds(col, (0.5,))[0]
+                    inits[shift_param[1]] = median if is_negative else -median
+        if tag == "mul":
+            for wave, env in ((node[1], node[2]), (node[2], node[1])):
+                if wave[0] != "sin" or env[0] != "exp":
+                    continue
+                freq = _param_times_var(wave[1])
+                decay = _param_times_var(env[1])
+                if freq is not None and decay is not None and freq[1] == decay[1] and freq[1] in role_columns:
+                    _, omega, neg_decay = _data_driven_envelope_inits(role_columns[freq[1]], y_vec)
+                    inits[freq[0]], inits[decay[0]] = omega, neg_decay
+        if tag in _UNARY_SET or tag in _BINARY_SET:
+            for child in node[1:]:
+                _walk(child)
+
+    _walk(body)
+    return inits
 
 
 def _build_candidate_spec(
@@ -1166,10 +1213,15 @@ def enumerate_generic_grammar_skeletons(
                 continue
             rmap_t = {t_roles[i]: ranked_cols[min(i, n_cols - 1)][1] for i in range(len(t_roles))}
             t_bounds = {str(k): (float(v[0]), float(v[1])) for k, v in tmpl.parameter_bounds.items()}
+            role_columns = {role: x_mat[:, ranked_cols[min(i, n_cols - 1)][0]] for i, role in enumerate(t_roles)}
+            shape_inits = _data_driven_prior_shape_inits(t_ast, role_columns, y_vec)
             default_seeds = (2.0, 1.1, 0.45, 0.0, 0.25, 0.18)
             t_init = {
                 p: min(
-                    max(default_seeds[idx % len(default_seeds)], t_bounds.get(p, PARAM_DEFAULT_BOX)[0] + 0.05),
+                    max(
+                        shape_inits.get(p, default_seeds[idx % len(default_seeds)]),
+                        t_bounds.get(p, PARAM_DEFAULT_BOX)[0] + 0.05,
+                    ),
                     t_bounds.get(p, PARAM_DEFAULT_BOX)[1] - 0.05,
                 )
                 for idx, p in enumerate(t_params)
@@ -1208,10 +1260,10 @@ def enumerate_generic_grammar_skeletons(
                 mod_ast_ren = substitute_ast_vars(t_ast, {}, param_rename=mod_rename)
                 mod_pnames = tuple(mod_rename[p] for p in t_params)
                 mod_bounds = {mod_rename[p]: t_bounds.get(p, PARAM_DEFAULT_BOX) for p in t_params}
-                u_q_med = float(extract_quantile_thresholds(np.maximum(x_mat[:, ranked_cols[0][0]], 0.0))[1]) if x_mat.shape[0] > 0 else 1.5
+                u_q_med = extract_quantile_thresholds(np.maximum(x_mat[:, ranked_cols[0][0]], 0.0), (0.5,))[0]
                 mod_init = {
-                    mod_pnames[i]: ([0.6, u_q_med, 0.4][i % 3])
-                    for i in range(len(mod_pnames))
+                    mod_rename[p]: t_init[p] if p in shape_inits else (0.6, u_q_med, 0.4)[i]
+                    for i, p in enumerate(t_params)
                 }
                 for sid in sorted(active_shared.keys()):
                     sdata = active_shared[sid]
@@ -2008,7 +2060,7 @@ def quantize_guard_threshold(
     """Decode-based quantized guard threshold on finite grid `Delta_g` (`R2-P1-01`)."""
     from .u5_coding_and_eb import quantize_param
 
-    return round(quantize_param(val, bounds, step=step)[1], 8)
+    return quantize_param(val, bounds, step=step)[1]
 
 
 def scope_guard_digest(clauses: Sequence[Mapping[str, Any]] | None) -> str:

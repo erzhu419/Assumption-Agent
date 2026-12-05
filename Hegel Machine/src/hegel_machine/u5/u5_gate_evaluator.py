@@ -68,6 +68,9 @@ class U5LineageScoreRecord:
     false_branch_count: int = 0
     event5_exception_recovered: bool | None = None
     incorrect_closure_count: int = 0
+    auxiliary_eval_count: int = 0
+    cpu_ms: float = 0.0
+    wall_ms_total: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -298,8 +301,8 @@ def evaluate_u5_gates(
 ) -> dict[str, Any]:
     """Evaluate all frozen Boolean gates G0-G4 + 2x2 Interaction Gamma + Holm-Bonferroni.
 
-    Mode B uses the full zero-based cohort for the selected suite or explicit
-    `expected_n`. Mode A may report diagnostics for a partial cohort.
+    A primary decision requires Mode B and the suite's full zero-based manifest
+    cohort. A different size or unknown suite may only report test diagnostics.
 
     Returns a JSON-serializable structured report with exact verdict:
     - `'PASS'`: Mode B AND `G0 & G1 & G2 & G3 & G4` all true.
@@ -307,23 +310,23 @@ def evaluate_u5_gates(
       point-estimate failures, but >= 1 confidence lower bound straddles its threshold at fixed n.
     - `'FAIL'`: Mode B AND G0 failed OR any hard safety/resource/point-estimate criterion failed.
     - `'DIAGNOSTIC_ONLY'`: eval_mode != PRIMARY_EVAL_MODE (Mode A cannot certify or rescue Mode B).
+    - `'TEST_ONLY'`: unknown suite or non-manifest `expected_n` (cannot certify).
     """
-    is_primary_mode = eval_mode == PRIMARY_EVAL_MODE
+    manifest_n = U5_SUITE_SEEDS.get(suite, {}).get("n_lineages")
+    test_only = manifest_n is None or (expected_n is not None and expected_n != manifest_n)
+    is_primary_mode = eval_mode == PRIMARY_EVAL_MODE and not test_only
     if expected_n is None:
-        expected_n = U5_SUITE_SEEDS.get(suite, {}).get("n_lineages")
+        expected_n = manifest_n
 
     cohort_errors = []
     table = {}
-    if not isinstance(expected_n, int) or expected_n < 8:
-        cohort_errors.append(f"expected_n must be an integer >= 8 or a known suite (got {suite=}, {expected_n=})")
+    try:
+        table = _index_records(records)
+    except ValueError as exc:
+        cohort_errors.append(str(exc))
     else:
-        try:
-            table = _index_records(records)
-        except ValueError as exc:
-            cohort_errors.append(str(exc))
-        else:
-            if is_primary_mode:
-                cohort_errors.extend(_cohort_errors(table, expected_n))
+        if is_primary_mode:
+            cohort_errors.extend(_cohort_errors(table, manifest_n))
 
     if cohort_errors:
         return {
@@ -332,8 +335,9 @@ def evaluate_u5_gates(
             "is_primary_decision": is_primary_mode,
             "interval_convention": INTERVAL_CONVENTION,
             "expected_n": expected_n,
-            "verdict": "FAIL" if is_primary_mode else "DIAGNOSTIC_ONLY",
+            "verdict": "TEST_ONLY" if test_only else ("FAIL" if is_primary_mode else "DIAGNOSTIC_ONLY"),
             "all_gates_passed": False,
+            "diagnostic_all_gates_passed": False,
             "hard_failure_reasons": [f"INVALID_COHORT: {reason}" for reason in cohort_errors],
             "uncertain_reasons": [],
             "gates": {
@@ -466,6 +470,14 @@ def evaluate_u5_gates(
     sum_solves_tn = sum(int(p3_tn_map[lid].solve_count) for lid in common_p3)
     sum_evals_tp = sum(int(p3_tp_map[lid].candidate_eval_count) for lid in common_p3)
     sum_evals_tn = sum(int(p3_tn_map[lid].candidate_eval_count) for lid in common_p3)
+    compute_telemetry = {
+        arm: {
+            "auxiliary_eval_count": sum(arm_map[lid].auxiliary_eval_count for lid in common_p3),
+            "cpu_ms": sum(arm_map[lid].cpu_ms for lid in common_p3),
+            "wall_ms_total": sum(arm_map[lid].wall_ms_total for lid in common_p3),
+        }
+        for arm, arm_map in ((ARM_TREE_PRIOR, p3_tp_map), (ARM_TREE_NOPRIOR, p3_tn_map))
+    }
 
     # Exact aggregate inequality (safe even when reference total == 0!)
     resource_ratio = Fraction(str(G3_MAX_AGGREGATE_RESOURCE_RATIO))
@@ -544,7 +556,9 @@ def evaluate_u5_gates(
     # Overall Conjunction Verdict
     # =================================================================
     all_gates_passed = bool(g0_passed and g1_passed and g2_passed and g3_passed and g4_passed)
-    if not is_primary_mode:
+    if test_only:
+        verdict = "TEST_ONLY"
+    elif not is_primary_mode:
         verdict = "DIAGNOSTIC_ONLY"
     elif all_gates_passed:
         verdict = "PASS"
@@ -561,6 +575,7 @@ def evaluate_u5_gates(
         "expected_n": expected_n,
         "verdict": verdict,
         "all_gates_passed": all_gates_passed if is_primary_mode else False,
+        "diagnostic_all_gates_passed": all_gates_passed,
         "hard_failure_reasons": hard_failure_reasons,
         "uncertain_reasons": uncertain_reasons,
         "gates": {
@@ -593,6 +608,8 @@ def evaluate_u5_gates(
             },
             "G3": {
                 "passed": g3_passed,
+                "preregistered_proxy_budget_ratio": G3_MAX_AGGREGATE_RESOURCE_RATIO,
+                "compute_telemetry": compute_telemetry,
                 "noninferiority_margin": G3_NONINFERIORITY_MARGIN,
                 "delta_cum_vs_tree_noprior": asdict(s_p3_cum),
                 "aggregate_solves_tree_prior": sum_solves_tp,

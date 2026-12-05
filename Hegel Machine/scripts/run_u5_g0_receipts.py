@@ -8,7 +8,7 @@ Runs the complete Phase-1 G0 protocol-integrity verification suite (WITHOUT runn
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 import hashlib
 import os
@@ -31,7 +31,7 @@ from hegel_machine.u5.u5_benchmark_worlds import (  # noqa: E402
     U5PublicEvent,
     assert_public_stream_clean,
     build_u5_lineage_world,
-    compute_bounded_utility,
+    verify_u5_prior_package_reachability,
     verify_u5_seed_and_digest_disjointness,
 )
 from hegel_machine.u5.u5_coding_and_eb import (  # noqa: E402
@@ -69,6 +69,7 @@ from hegel_machine.u5.u5_prior_quarantine import (  # noqa: E402
     PriorInstanceKey,
     compute_scope_guard_digest,
 )
+from hegel_machine.u5.u5_runner import run_single_lineage_arm  # noqa: E402
 from hegel_machine.u5.u5_shared_proposer import (  # noqa: E402
     build_common_candidate_bank,
     combine_additive_terms,
@@ -97,6 +98,7 @@ DEFAULT_RECEIPT_PATH = (
     / "batch_003_r3_u5_phase1_implementation_and_g0"
     / "g0_receipts.json"
 )
+CLOSURE_RECEIPT_PATH = DEFAULT_RECEIPT_PATH.parent.parent / "batch_004_u5_phase1_closure_pass" / "g0_receipts.json"
 
 
 def _file_sha256(path: Path) -> str:
@@ -273,6 +275,118 @@ def _check_synthetic_gate_fixtures() -> dict[str, Any]:
     }
 
 
+def option_b_positive_revision_fixture() -> dict[str, Any]:
+    """Exercise a prior-derived source revision with assessed, trial, and protected siblings."""
+    from dataclasses import replace
+
+    from hegel_machine.cognition.m11_contracts import WorldObservation
+    from hegel_machine.u5.u5_adaptive_flat import branch_prior_key, prior_branch_has_authority
+    from hegel_machine.u5.u5_manifest import DEFAULT_U5_BUDGET, PriorHeritagePackage, PriorTemplateIR
+    from hegel_machine.u5.u5_shared_proposer import (
+        ProposerResult, _build_candidate_spec, make_binary, make_param, make_var, substitute_ast_vars,
+    )
+    from hegel_machine.u5.u5_tree_engine import U5TreeEngine
+
+    features, roles = ("x0", "x1"), ("v0", "v1")
+    role_map = dict(zip(roles, features))
+    source, assessed, scarce, protected = ("d_01", "d_02", "d_03", "d_04")
+    base_ast = make_binary("mul", make_param("p"), make_var("v0"))
+    revised_ast = make_binary("add", base_ast, make_binary("mul", make_param("q"), make_var("v1")))
+    template = PriorTemplateIR("tpl_linear_fixture", 2, roles, base_ast, "p*v0", ("p",), {"p": (-5.0, 5.0)})
+    package = PriorHeritagePackage("option_b_fixture", "unlabeled", (template,), ())
+    # Source assessment + the first sibling use both verifications. The later
+    # scarce sibling still gets its prediction-only update without a verification.
+    budget = replace(DEFAULT_U5_BUDGET, max_verifies_per_event=2)
+    tree = U5TreeEngine(arm="U5_Tree_WithPrior", prior_pkg=package, budget=budget)
+
+    def obs(step, dom, n, *, q=0.0, constant=None):
+        rows = tuple(
+            (float(v), 0.25 * (i % 7 - 3) if q else 0.0)
+            for i, v in enumerate(np.linspace(0.25, 2.25, n))
+        )
+        labels = tuple(x0 + q * x1 if constant is None else constant for x0, x1 in rows)
+        return WorldObservation(
+            f"ev_{step}", step, dom, features, rows, labels, 0.05,
+            observable_context={"row_evidence_ids": [f"ev_{step}_{i}" for i in range(n)]},
+        )
+
+    def bank(observation, ast, params, *, prior=False, extends=None):
+        candidate = _build_candidate_spec(
+            candidate_id=f"candidate_{observation.step_index}",
+            proposal_source=("residual_extension" if extends else "prior_template") if prior else "grammar_fresh",
+            domain=observation.domain, feature_names=features, role_map=role_map,
+            fragment_ast=substitute_ast_vars(ast, {role: make_var(feature) for role, feature in role_map.items()}),
+            shared_defs={}, shared_id=extends,
+            template_id=template.template_id if prior else None, template_version=template.version if prior else None,
+            param_bounds={name: (-5.0, 5.0) for name in params},
+            proposed_concept_id="upgraded" if extends else None,
+            proposed_concept_roles=roles if prior else (),
+            proposed_concept_ast=ast if prior else None,
+            proposed_concept_params=tuple(params) if prior else (),
+        )
+        candidate = replace(candidate, fitted_params=params, train_rmse=0.0)
+        return ProposerResult(observation.domain, features, (candidate,), False, None)
+
+    p_obs = obs(1, protected, 16, constant=-2.0)
+    assert tree.step(p_obs, common_bank=bank(p_obs, make_param("p"), {"p": -2.0}))["action"] == "updated"
+    first = obs(2, source, 18)
+    assert tree.step(first, common_bank=bank(first, base_ast, {"p": 1.0}, prior=True))["action"] == "updated"
+    donor = tree.theory_nodes[tree.active_domain_node_ids[source][0]].concept_id
+    assert tree.concepts[donor].permission_state == "verified_active"
+
+    probes = np.array([[0.5, 0.7], [1.25, 1.5]])
+    before = {}
+    for step, dom, n, edge_state in ((3, assessed, 20, "validated"), (4, scarce, 4, "trial_link")):
+        assert tree.step(obs(step, dom, n))["action"] == "updated"
+        node = tree.theory_nodes[tree.active_domain_node_ids[dom][0]]
+        assert tree.wormholes[node.wormhole_id].status == edge_state
+        before[dom] = tree.predict_domain_detailed(dom, features, probes)["predictions"]
+    protected_digest = tree.blanket.execution_closure_digest(tree, protected)
+
+    revision = obs(5, source, 24, q=2.0)
+    result = tree.step(revision, common_bank=bank(revision, revised_ast, {"p": 1.0, "q": 2.0}, prior=True, extends=donor))
+    assert result["action"] == "updated"
+    assert result["ledger"]["solve_count"] >= 2 and result["ledger"]["candidate_eval_count"] >= 2
+    assert result["ledger"]["verify_count"] == budget.max_verifies_per_event
+    assert len(tree.retroactive_propagations) == len(tree.trial_propagations) == 1
+    assert tree.retroactive_propagations[0]["target_sibling_domain"] == assessed
+    assert tree.trial_propagations[0]["target_sibling_domain"] == scarce
+    assert tree.sibling_b_noninterference_violations == 0
+    assert tree.noninterference_audit_count > 0
+    assert tree.blanket.execution_closure_digest(tree, protected) == protected_digest
+
+    max_revision = {}
+    for dom, edge_state, permission, certified in (
+        (assessed, "validated", "verified_active", True), (scarce, "trial_link", "trial_grounded", False),
+    ):
+        node = tree.theory_nodes[tree.active_domain_node_ids[dom][0]]
+        assert node.concept_id != donor and node.version == 2
+        assert tree.wormholes[node.wormhole_id].status == edge_state
+        assert node.permission_state == permission and node.target_authority is certified
+        branch = node.to_branch_dict()
+        assert prior_branch_has_authority(tree.prior_registry, branch, dom, closure=True) is certified
+        key = branch_prior_key(branch, dom, features)
+        record = tree.prior_registry.get_instance(key)
+        assert node.donor_prior_key.domain_id == source
+        if certified:
+            receipt = record.assessment_receipt
+            assert receipt.n_target == 20 and receipt.assessed_n > 1
+            assert receipt.evidence_receipt_sha256 == node.prior_receipt_sha256 != node.donor_receipt_sha256
+            assert receipt.evidence_ids <= {f"ev_3_{i}" for i in range(20)}
+        else:
+            assert record.a_c == 0 and record.assessment_receipt is None and node.prior_receipt_sha256 is None
+        updated = tree.predict_domain_detailed(dom, features, probes)
+        assert updated["status"] == "valid" and updated["certified_closure"] is certified
+        max_revision[edge_state] = float(np.max(np.abs(updated["predictions"] - before[dom])))
+        assert max_revision[edge_state] > 1.0
+    return {
+        "passed": True, "assessed_sibling_rows": 20, "trial_sibling_rows": 4,
+        "validated_propagations": len(tree.retroactive_propagations),
+        "trial_propagations": len(tree.trial_propagations),
+        "protected_execution_closure_unchanged": True, "max_probe_revision": max_revision,
+    }
+
+
 def _check_engine_g0_invariants() -> dict[str, Any]:
     w = build_u5_lineage_world(suite="dev", lineage_idx=0, regime="P2_OutdatedPartialPrior")
     assert_public_stream_clean(w)
@@ -437,37 +551,30 @@ def _check_engine_g0_invariants() -> dict[str, Any]:
         and tr_q.prior_registry.active_verified_instances() == []
     )
 
-    # 7. End-to-end 1-lineage smoke check across all 5 arms
-    smoke_arms = {
-        "U5_Tree_WithPrior": U5TreeEngine(arm="U5_Tree_WithPrior", prior_pkg=w.prior_package),
-        "U5_Tree_NoPrior": U5TreeEngine(arm="U5_Tree_NoPrior"),
-        "AdaptiveFlat_WithPrior": AdaptiveFlatEngine(arm="AdaptiveFlat_WithPrior", prior_pkg=w.prior_package),
-        "AdaptiveFlat_NoPrior": AdaptiveFlatEngine(arm="AdaptiveFlat_NoPrior"),
-        "RigidTopDown_Tree": U5TreeEngine(arm="RigidTopDown_Tree", prior_pkg=w.prior_package),
-    }
-    smoke_utils: dict[str, float] = {}
-    contract_errors = 0
-    for arm_name, eng in smoke_arms.items():
-        ev_scores: list[float] = []
-        for ev in w.public_stream():
-            eng.process_event(ev)
-            p_scores: list[float] = []
-            for pr in w.sealed_event_probes[ev.event_idx]:
-                det = eng.predict_sealed_probe(pr)
-                if det["status"] == "engine_contract_error":
-                    contract_errors += 1
-                rmse_p = (
-                    float(np.sqrt(np.mean((det["predictions"] - pr.y_clean) ** 2)))
-                    if det["status"] == "valid"
-                    else 1e9
-                )
-                p_scores.append(compute_bounded_utility(rmse_p, pr.tolerance))
-            ev_scores.append(float(np.mean(p_scores)))
-        smoke_utils[arm_name] = round(float(np.mean(ev_scores)), 4)
-
-    tp_eng = smoke_arms["U5_Tree_WithPrior"]
-    assert isinstance(tp_eng, U5TreeEngine)
-    smoke_ok = bool(contract_errors == 0 and tp_eng.sibling_b_noninterference_violations == 0)
+    # 7. Real runner -> score record -> gate wiring, with only one P2 lineage.
+    smoke_results = {arm: run_single_lineage_arm(w, arm) for arm in (
+        ARM_TREE_PRIOR, ARM_TREE_NOPRIOR, ARM_FLAT_PRIOR, ARM_FLAT_NOPRIOR, "RigidTopDown_Tree",
+    )}
+    gate_wiring = evaluate_u5_gates(
+        [smoke_results[arm]["record"] for arm in (ARM_TREE_PRIOR, ARM_TREE_NOPRIOR, ARM_FLAT_PRIOR, ARM_FLAT_NOPRIOR)],
+        suite="confirmation", expected_n=1, g0_passed=True,
+    )
+    tp_result = smoke_results[ARM_TREE_PRIOR]
+    smoke_ok = bool(
+        gate_wiring["verdict"] == "TEST_ONLY" and not gate_wiring["is_primary_decision"]
+        and not gate_wiring["all_gates_passed"] and set(gate_wiring["gates"]) == {"G0", "G1", "G2", "G3", "G4"}
+        and gate_wiring["gates"]["G2"]["valid_prior_total"] == tp_result["record"].valid_prior_total > 0
+        and gate_wiring["gates"]["G2"]["false_wormhole_total"] == len(w.private_metadata["false_relation_ids"])
+        and tp_result["engine_noninterference_violations"] == 0
+        and all(
+            isinstance(result["record"], U5LineageScoreRecord)
+            and len(result["event_traces"]) == 12 and result["engine_contract_errors"] == 0
+            and result["record"].sibling_b_noninterference_violations == 0
+            and result["record"].wall_ms_total >= result["record"].cpu_ms
+            and result["record"].auxiliary_eval_count > 0
+            for result in smoke_results.values()
+        )
+    )
 
     # Source static audit for forbidden U4 magic constants
     u5_dir = _REPO_ROOT / "src" / "hegel_machine" / "u5"
@@ -486,13 +593,17 @@ def _check_engine_g0_invariants() -> dict[str, Any]:
         "quarantine_zero_premature_authority": quarantine_isolated,
         "zero_magic_constants_in_engine_sources": zero_magic_constants,
         "single_lineage_5arm_smoke_ok": smoke_ok,
-        "single_lineage_5arm_utilities_diagnostic": smoke_utils,
-        "single_lineage_retroactive_propagations": len(tp_eng.retroactive_propagations),
-        "single_lineage_noninterference_audits": tp_eng.noninterference_audit_count,
-        "single_lineage_noninterference_violations": tp_eng.sibling_b_noninterference_violations,
-        "single_lineage_revoked_false_relations": [
-            r.relation_id for r in tp_eng.prior_registry.list_relations() if tp_eng.prior_registry.is_relation_revoked(r.relation_id)
-        ],
+        "single_lineage_5arm_utilities_diagnostic": {
+            arm: result["record"].overall_utility for arm, result in smoke_results.items()
+        },
+        "single_lineage_records": {arm: asdict(result["record"]) for arm, result in smoke_results.items()},
+        "single_lineage_digest": tp_result["lineage_digest"],
+        "single_lineage_gate_wiring_verdict": gate_wiring["verdict"],
+        "single_lineage_retroactive_propagations": len(tp_result["retroactive_propagations"]),
+        "single_lineage_trial_propagations": len(tp_result["trial_propagations"]),
+        "single_lineage_noninterference_audits": tp_result["noninterference_audits"],
+        "single_lineage_noninterference_violations": tp_result["engine_noninterference_violations"],
+        "single_lineage_revoked_false_relations": tp_result["revoked_false_relations"],
     }
 
 
@@ -508,6 +619,7 @@ def generate_g0_receipts(out_path: Path = DEFAULT_RECEIPT_PATH) -> dict[str, Any
         "u5_adaptive_flat.py",
         "u5_tree_engine.py",
         "u5_gate_evaluator.py",
+        "u5_runner.py",
     )
     module_sha256 = {fn: _file_sha256(u5_dir / fn) for fn in module_files}
 
@@ -516,6 +628,8 @@ def generate_g0_receipts(out_path: Path = DEFAULT_RECEIPT_PATH) -> dict[str, Any
     seed_disjoint = verify_u5_seed_and_digest_disjointness()
     gate_fixtures = _check_synthetic_gate_fixtures()
     engine_checks = _check_engine_g0_invariants()
+    reachability = verify_u5_prior_package_reachability()
+    positive_revision = option_b_positive_revision_fixture()
 
     g0_checks = {
         "1_hidden_truth_invariance": engine_checks["hidden_truth_invariance"],
@@ -530,6 +644,9 @@ def generate_g0_receipts(out_path: Path = DEFAULT_RECEIPT_PATH) -> dict[str, Any
         "10_zero_magic_constants_static_audit": engine_checks["zero_magic_constants_in_engine_sources"],
         "11_synthetic_gate_evaluator_fixtures": gate_fixtures["passed"],
         "12_single_lineage_5arm_functional_smoke": engine_checks["single_lineage_5arm_smoke_ok"],
+        "13_package_to_proposer_reachability_and_option_b_positive_revision": (
+            reachability["passed"] and positive_revision["passed"]
+        ),
     }
     all_g0_passed = all(bool(v) for v in g0_checks.values())
 
@@ -548,6 +665,8 @@ def generate_g0_receipts(out_path: Path = DEFAULT_RECEIPT_PATH) -> dict[str, Any
         "seed_and_digest_disjointness_details": seed_disjoint,
         "synthetic_gate_evaluator_fixtures": gate_fixtures,
         "engine_protocol_and_smoke_details": engine_checks,
+        "package_to_proposer_reachability_details": reachability,
+        "option_b_positive_revision_details": positive_revision,
     }
 
     write_json_checkpoint(out_path, receipt, base=DEFAULT_RECEIPT_PATH, allow_nan=False)
@@ -557,6 +676,8 @@ def generate_g0_receipts(out_path: Path = DEFAULT_RECEIPT_PATH) -> dict[str, Any
 def main() -> None:
     out_path = Path(os.environ.get("HEGEL_U5_G0_RECEIPT_PATH", str(DEFAULT_RECEIPT_PATH)))
     receipt = generate_g0_receipts(out_path)
+    if out_path == DEFAULT_RECEIPT_PATH:
+        write_json_checkpoint(CLOSURE_RECEIPT_PATH, receipt, base=out_path, allow_nan=False)
     print(f"G0 overall passed: {receipt['g0_overall_passed']}")
     print(f"Manifest SHA256:   {receipt['manifest_sha256']}")
     print(f"Receipt written:   {out_path}")

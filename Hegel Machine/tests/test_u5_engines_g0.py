@@ -582,6 +582,52 @@ def test_g0_grammar_representability_and_zero_magic_constants() -> None:
             assert lit not in src_text, f"Forbidden hardcoded constant {lit!r} found in {fname}!"
 
 
+def test_g0_frozen_prior_packages_reach_live_proposer() -> None:
+    from hegel_machine.u5.u5_benchmark_worlds import verify_u5_prior_package_reachability
+
+    receipt = verify_u5_prior_package_reachability()
+    assert receipt["passed"], receipt
+    regimes = receipt["regimes"]
+    assert set(regimes) == {
+        "P1_ValidAbstractPrior", "P2_OutdatedPartialPrior", "P3_AdversarialGarbagePrior", "P4_PairedContamination",
+    }
+    assert [stats["direct_template_count"] for stats in regimes.values()] == [6, 2, 3, 2]
+    assert [stats["composed_modifier_count"] for stats in regimes.values()] == [3, 0, 3, 0]
+    p1_depths = regimes["P1_ValidAbstractPrior"]["template_term_depths"]
+    assert p1_depths["tpl_quad_hinge_modifier_v2"] == 4
+    assert p1_depths["tpl_local_exc_modifier_v2"] == 4
+    assert p1_depths["tpl_damped_wave_family_v2"] == 4
+
+
+def test_signed_prior_templates_use_bound_covariate_for_initialization() -> None:
+    from hegel_machine.u5.u5_shared_proposer import (
+        expression_to_grammar_ast,
+        extract_quantile_thresholds,
+        normalize_ast_tuple,
+    )
+
+    world = build_u5_lineage_world(suite="dev", lineage_idx=0, regime="P1_ValidAbstractPrior")
+    features = ("f0", "f1", "f2")
+    u = np.linspace(0.1, 2.5, 16)
+    x_mat = np.column_stack((u, -2.0 - np.square(u), np.cos(u)))
+    direct = {
+        c.template_id: c for c in enumerate_generic_grammar_skeletons(
+            "d_01", features, x_mat, u, prior_ir=world.prior_package,
+        ) if c.proposal_source == "prior_template"
+    }
+    for template in world.prior_package.templates:
+        if template.version != 2:
+            continue
+        assert expression_to_grammar_ast(template.expression, template.input_roles, template.parameter_names) == (
+            normalize_ast_tuple(template.body_ast, template.input_roles, template.parameter_names)
+        )
+    for template_id, role in (("tpl_quad_hinge_modifier", "x0"), ("tpl_local_exc_modifier", "x1")):
+        proposal = direct[template_id]
+        shift_col = features.index(proposal.role_map[role])
+        assert proposal.param_init["p1"] == -extract_quantile_thresholds(x_mat[:, shift_col], (0.5,))[0]
+    assert direct["tpl_damped_wave_family"].param_init["p2"] < 0.0
+
+
 # =====================================================================
 # (8) Budget Exhaustion Fallback, Active-Query Caps & 4-Shot vs Closure
 # =====================================================================
@@ -897,6 +943,9 @@ def test_incumbent_cache_decision_ignores_assessment_rows(engine_cls, arm):
     train2, _, _ = deterministic_assessment_split(obs2)
     mutated = replace(obs2, y_values=tuple(1.0 if row in train2.x_rows else 50.0 for row in obs2.x_rows))
     retained = [engine.step(obs) for engine, obs in zip(engines, (obs2, mutated))]
+    for result in retained:
+        for timing_field in ("cpu_ms", "wall_ms_total"):
+            result["ledger"].pop(timing_field)
     assert retained[0] == retained[1]
     assert retained[0]["action"] == "cache_reuse"
 
@@ -1216,6 +1265,176 @@ def test_event4_sibling_upgrade_preserves_public_gauge_coordinates() -> None:
     assert prediction["status"] == "valid"
     np.testing.assert_allclose(prediction["predictions"], expected, rtol=0, atol=0.003)
     ledger.assert_invariants(tree.budget, per_event=True)
+
+
+def test_option_b_positive_revision_and_protected_noninterference() -> None:
+    from run_u5_g0_receipts import option_b_positive_revision_fixture
+
+    result = option_b_positive_revision_fixture()
+    assert result["passed"] and result["protected_execution_closure_unchanged"]
+    assert result["validated_propagations"] == result["trial_propagations"] == 1
+
+
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (U5TreeEngine, "U5_Tree_WithPrior"),
+    (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior"),
+])
+def test_option_b_scarce_predictions_never_gain_prior_authority(engine_cls, arm) -> None:
+    from hegel_machine.u5.u5_adaptive_flat import branch_execution_digest, prior_branch_has_authority
+
+    donor = _donor_concept(template_id="tpl_linear", template_version=2)
+    template = PriorTemplateIR(
+        "tpl_linear", 2, donor.input_roles, donor.body_ast, donor.expression, donor.param_names, donor.param_bounds,
+    )
+    engine = engine_cls(arm=arm, prior_pkg=PriorHeritagePackage("fixture", "unlabeled", (template,), ()))
+    reg = engine.prior_registry
+    guard = compute_scope_guard_digest(None)
+    donor.prior_key = PriorInstanceKey("tpl_linear", 2, guard, donor.anchor_domain)
+    obs = WorldObservation(
+        "target_batch", 1, "d_target", ("x0", "x1"),
+        ((0.5, 0.0), (1.0, 0.0), (1.5, 0.0), (2.0, 0.0)),
+        (0.5, 1.0, 1.5, 2.0), 0.05,
+        observable_context={"row_evidence_ids": ["target_0", "target_1", "target_2", "target_3"]},
+    )
+    empty_bank = ProposerResult(obs.domain, obs.feature_names, (), False, None)
+    key = PriorInstanceKey("tpl_linear", 2, guard, obs.domain)
+    _install_donor(engine, donor)
+    assert deepcopy(engine).step(obs, common_bank=empty_bank)["action"] == "abstain"
+    raw = _build_candidate_spec(
+        candidate_id="unverified_prior", proposal_source="prior_template", domain=obs.domain,
+        feature_names=obs.feature_names, role_map={"v0": "x0", "v1": "x1"},
+        fragment_ast=make_binary("mul", make_param("p"), make_var("x0")), shared_defs={},
+        template_id=template.template_id, template_version=template.version,
+        param_bounds=donor.param_bounds,
+    )
+    raw = replace(raw, fitted_params=donor.params, train_rmse=0.0)
+    assert deepcopy(engine).step(obs, common_bank=replace(empty_bank, candidates=(raw,)))["action"] == "abstain"
+
+    assert registry_record_promotion(
+        reg, template_id="tpl_linear", template_version=2, guard_digest=guard, domain=donor.anchor_domain,
+        evidence_ids=("source_holdout_1", "source_holdout_2"), frozen_params=donor.params, assessed_n=2,
+        assessment_rmse=0.0, tolerance=0.05, n_target=16, k_free=1,
+        provenance_ids=frozenset(donor.provenance_evidence_ids | {"source_holdout_1", "source_holdout_2"}),
+        posterior_mean=(1.0,), posterior_prec_sqrt=np.eye(1),
+    )
+    donor.prior_receipt_sha256 = reg.get_instance(donor.prior_key).assessment_receipt.evidence_receipt_sha256
+    _install_donor(engine, donor)
+    overlapping = replace(obs, observable_context={"row_evidence_ids": ["ancestor", "t1", "t2", "t3"]})
+    assert deepcopy(engine).step(overlapping, common_bank=empty_bank)["action"] == "abstain"
+    retired_engine = deepcopy(engine)
+    retired_engine.prior_registry.retire_instance(key, "retired_fixture", "retired_sha")
+    assert retired_engine.step(obs, common_bank=empty_bank)["action"] == "abstain"
+
+    result = engine.step(obs)
+    assert result["action"] == "updated" and not result["certified_closure"]
+    assert result["ledger"]["solve_count"] > 0 and result["ledger"]["candidate_eval_count"] > 0
+    assert result["ledger"]["verify_count"] == 0
+    record = reg.get_instance(key)
+    assert (record.s_c, record.a_c, record.assessment_receipt) == ("trial_grounded", 0, None)
+    assert set(obs.observable_context["row_evidence_ids"]) | donor.provenance_evidence_ids <= record.source_provenance_ids
+    assert not reg.has_donor_authority(key) and not reg.has_closure_authority(key)
+
+    def read(target=engine):
+        return target.predict_domain_detailed(obs.domain, obs.feature_names, obs.x_rows)
+
+    def active(target):
+        if isinstance(target, U5TreeEngine):
+            node = target.theory_nodes[target.active_domain_node_ids[obs.domain][0]]
+            return node, node.to_branch_dict()
+        branch = target.domain_models[obs.domain]["branches"][0]
+        return None, branch
+
+    node, branch = active(engine)
+    assert branch["template_id"] == "tpl_linear" and branch["template_version"] == 2
+    assert branch["donor_prior_key"] == donor.prior_key
+    assert branch["donor_receipt_sha256"] == donor.prior_receipt_sha256
+    assert branch["prior_receipt_sha256"] is None
+    assert branch["permission_state"] == "trial_grounded" and branch["target_authority"] is False
+    assert branch["k_free"] == 2  # Four points admit a fixed-scale gauge, not a 3-DOF gauge.
+    assert not prior_branch_has_authority(reg, branch, obs.domain)
+    if node is not None:
+        assert engine.wormholes[node.wormhole_id].status == "trial_link"
+    assert read()["status"] == "valid" and read()["certified_closure"] is False
+    np.testing.assert_allclose(read()["predictions"], obs.y_values, rtol=0, atol=0.001)
+
+    # Even recomputing the execution digest does not make tampered decoded params match.
+    corrupt = deepcopy(engine)
+    node, branch = active(corrupt)
+    branch["params"]["p"] = float(np.nextafter(branch["params"]["p"], 2.0))
+    branch["prior_execution_sha256"] = branch_execution_digest(branch)
+    if node is not None:
+        node.params.update(branch["params"])
+        node.prior_execution_sha256 = branch["prior_execution_sha256"]
+    assert read(corrupt)["status"] == "abstained"
+    corrupt = deepcopy(engine)
+    node, branch = active(corrupt)
+    if node is not None:
+        node.prior_execution_sha256 = "tampered"
+    else:
+        branch["prior_execution_sha256"] = "tampered"
+    assert read(corrupt)["status"] == "abstained"
+
+    revoked = deepcopy(engine)
+    revoked.prior_registry.set_structural_activation(donor.prior_key, 0)
+    assert not revoked.prior_registry.has_verified_donor_receipt_authority(donor.prior_key, donor.prior_receipt_sha256)
+    assert not revoked.prior_registry.has_verified_receipt_authority(donor.prior_key, donor.params, donor.prior_receipt_sha256)
+    assert read(revoked)["status"] == "abstained"
+    unsupported = deepcopy(engine)
+    unsupported.prior_registry.mark_unsupported(donor.prior_key, "unsupported_fixture")
+    assert read(unsupported)["status"] == "abstained"
+    retired = deepcopy(engine)
+    retired.prior_registry.retire_instance(key, "retired_fixture", "retired_sha")
+    assert read(retired)["status"] == "abstained"
+
+    # A valid trial can predict, but is neither an archived reuse candidate nor a protected fallback.
+    if isinstance(engine, U5TreeEngine):
+        engine._archive_active_domain_snapshot(obs.domain)
+        reuse = engine._try_historical_domain_reuse
+    else:
+        engine.archived_models.append({"kind": "domain", **deepcopy(engine.domain_models[obs.domain])})
+        reuse = engine._try_archived_domain_reuse
+    ledger = U5ResourceLedger()
+    assert reuse(obs.domain, obs.feature_names, np.array(obs.x_rows), np.array(obs.y_values), obs.tolerance, ledger) is None
+    assert ledger.retrieval_count == 0
+    assert engine.step(replace(obs, step_index=2, evidence_id="target_second"))["action"] != "cache_reuse"
+    engine.budget = replace(DEFAULT_U5_BUDGET, max_candidate_evals_per_event=0)
+    exhausted = engine.step(replace(obs, step_index=3, evidence_id="target_exhausted"))
+    assert exhausted["action"] == "abstain" and exhausted["budget_exhausted"]
+
+
+def test_option_b_direct_eb_trial_keeps_dependency_without_shared_execution(monkeypatch) -> None:
+    donor = _donor_concept(template_id="tpl_linear", template_version=2)
+    template = PriorTemplateIR(
+        "tpl_linear", 2, donor.input_roles, donor.body_ast, donor.expression, donor.param_names, donor.param_bounds,
+    )
+    tree = U5TreeEngine(arm="U5_Tree_WithPrior", prior_pkg=PriorHeritagePackage("fixture", "unlabeled", (template,), ()))
+    donor.prior_key = PriorInstanceKey("tpl_linear", 2, compute_scope_guard_digest(None), donor.anchor_domain)
+    assert registry_record_promotion(
+        tree.prior_registry, template_id="tpl_linear", template_version=2,
+        guard_digest=donor.prior_key.scope_guard_digest, domain=donor.anchor_domain,
+        evidence_ids=("source_holdout_1", "source_holdout_2"), frozen_params=donor.params, assessed_n=2,
+        assessment_rmse=0.0, tolerance=0.05, n_target=16, k_free=1,
+        posterior_mean=(1.0,), posterior_prec_sqrt=np.eye(1),
+    )
+    donor.prior_receipt_sha256 = tree.prior_registry.get_instance(donor.prior_key).assessment_receipt.evidence_receipt_sha256
+    _install_donor(tree, donor)
+    original = tree._try_concept_and_limiting_transfer
+
+    def only_eb(*args, **kwargs):
+        return [item for item in original(*args, **kwargs) if item["wormhole_morphism"] == "eb_partial_pool"]
+
+    monkeypatch.setattr(tree, "_try_concept_and_limiting_transfer", only_eb)
+    rows = tuple((0.25 * i, 0.0) for i in range(1, 7))
+    obs = WorldObservation("ev_target", 1, "d_01", ("x0", "x1"), rows, tuple(x for x, _ in rows), 0.05)
+    result = tree.step(obs, common_bank=ProposerResult(obs.domain, obs.feature_names, (), False, None))
+    assert result["action"] == "updated"
+    node = tree.active_nodes()[0]
+    assert node.concept_id is None and node.permission_state == "trial_grounded" and not node.certified_closure
+    binding = tree.to_canonical_model_ir()["domain_bindings"][0]
+    assert binding["kind"] == "direct"
+    edge = tree.wormholes[node.wormhole_id]
+    assert (edge.status, edge.concept_id, edge.source_domain) == ("trial_link", donor.concept_id, donor.anchor_domain)
+    assert tree.predict_domain_detailed(obs.domain, obs.feature_names, rows)["status"] == "valid"
 
 
 @pytest.mark.parametrize(("engine_cls", "arm"), [
@@ -1698,6 +1917,96 @@ def test_assessment_evidence_ids_handles_duplicate_and_truncated_row_ids_positio
     ev_col = assessment_evidence_ids(obs_col, tr_col)
     assert len(ev_col) == 4 and len(set(ev_col)) == 4
     assert "batch_d_01_s2#row_15" not in ev_col
+
+
+def test_locked_runner_scores_canonical_roles_and_exact_prior_audit() -> None:
+    from hegel_machine.u5 import run_single_lineage_arm, run_u5_suite
+    from hegel_machine.u5.u5_gate_evaluator import U5LineageScoreRecord, evaluate_u5_gates
+    from hegel_machine.u5.u5_runner import _valid_limiting_prior_keys
+
+    world = build_u5_lineage_world(suite="dev", lineage_idx=3, regime="P2_OutdatedPartialPrior")
+    assert world.event_roles[2] == "E03_B1_protected" and world.event_roles[7] == "E09_D1_early"
+    result = run_single_lineage_arm(world, "U5_Tree_WithPrior")
+    record = result["record"]
+    events = {trace["role"]: trace for trace in result["event_traces"]}
+    assert isinstance(record, U5LineageScoreRecord) and len(events) == 12
+    assert result["lineage_digest"] == world.lineage_digest
+    assert result["engine_contract_errors"] == 0
+    for event in events.values():
+        assert event["utility"] == np.mean([probe["utility"] for probe in event["probes"]])
+    assert record.overall_utility == np.mean([event["utility"] for event in events.values()])
+    assert record.scarce_shot_utility == np.mean([events[role]["utility"] for role in (
+        "E02_A2_scarce_low", "E06_A3_post_rev", "E07_N1_scarce", "E11_A_lim_ancestor",
+    )])
+    assert record.event4_sibling_utility == next(p["utility"] for p in events["E04_A1_high_retro"]["probes"]
+                                                if p["probe_name"] == "A2_retroactive_high_field")
+    assert isinstance(record.event5_exception_recovered, bool)
+    assert record.auxiliary_eval_count == sum(ev["ledger"]["auxiliary_eval_count"] for ev in events.values())
+    assert record.wall_ms_total == sum(ev["ledger"]["wall_ms_total"] for ev in events.values())
+
+    gates = evaluate_u5_gates([record], suite="confirmation", expected_n=1, g0_passed=True)
+    assert gates["verdict"] == "TEST_ONLY" and gates["is_primary_decision"] is False
+    assert gates["gates"]["G2"]["false_wormhole_total"] == len(world.private_metadata["false_relation_ids"])
+    keys = _valid_limiting_prior_keys(world)
+    assert gates["gates"]["G2"]["valid_prior_total"] == len(keys) == 3
+    registry = U5TreeEngine(prior_pkg=world.prior_package).prior_registry
+    registry.retire_instance(replace(keys[0], domain_id=world.private_metadata["n1_domain"]), "true_negative", "n1")
+    unscoped = compute_scope_guard_digest(())
+    assert keys[0].scope_guard_digest != unscoped and keys[1].scope_guard_digest != unscoped
+    registry.retire_instance(replace(keys[0], scope_guard_digest=unscoped), "true_negative", "global_a1")
+    registry.retire_instance(keys[-1], "false_positive", "limiting")
+    assert registry.audit_against_ground_truth(valid_prior_keys=keys)["valid_prior_destruction_count"] == 1
+    with pytest.raises(ValueError, match="Unknown U5 production suite"):
+        run_u5_suite("small", g0_passed=True)
+
+
+def test_production_runner_cannot_pass_with_an_engine_contract_error(monkeypatch) -> None:
+    from hegel_machine.u5 import u5_runner
+    from types import SimpleNamespace
+
+    def fake_world(*, suite, lineage_idx, regime):
+        return SimpleNamespace(suite=suite, lineage_idx=lineage_idx, regime=regime)
+
+    def fake_run(world, arm, **_):
+        treatment = arm == "U5_Tree_WithPrior"
+        return {
+            "record": u5_runner.U5LineageScoreRecord(
+                world.lineage_idx, world.regime, arm, 0.8 if treatment else 0.7,
+                event4_sibling_utility=0.8 if treatment else 0.7, false_relation_revoked=int(treatment),
+                false_relation_total=int(treatment), valid_prior_total=int(treatment),
+            ),
+            "engine_contract_errors": int(treatment and world.lineage_idx == 0 and world.regime.startswith("P2")),
+        }
+
+    monkeypatch.setattr(u5_runner, "build_u5_lineage_world", fake_world)
+    monkeypatch.setattr(u5_runner, "run_single_lineage_arm", fake_run)
+    result = u5_runner.run_u5_suite("dev", g0_passed=True, record_traces=False)
+    assert len(result["results"]) == 16 * 4 * 4 and result["engine_contract_errors"] == 1
+    report = result["gates"]
+    assert report["is_primary_decision"] and report["verdict"] == "FAIL"
+    assert all(report["gates"][g]["passed"] for g in ("G1", "G2", "G3", "G4"))
+    assert not report["gates"]["G0"]["passed"]
+
+
+def test_engine_eb_keeps_selected_joint_curvature_without_recomputing(monkeypatch) -> None:
+    from hegel_machine.u5 import u5_adaptive_flat as flat
+    from hegel_machine.u5.u5_coding_and_eb import EmpiricalBayesRhoResult
+
+    r_mat = np.array([[2.0]])
+    result = EmpiricalBayesRhoResult(
+        0.5, 3, {"p": 1.0}, (1.0,), 0.0, True, None, {}, {0.5: {"valid": True, "reason": None}}, r_mat, True,
+    )
+    monkeypatch.setattr(flat, "run_eb_rho_selection_full", lambda **_: result)
+
+    def unexpected_curvature(*_args, **_kwargs):
+        pytest.fail("The engine must retain the already-paid EB curvature")
+
+    monkeypatch.setattr(flat, "estimate_conditional_robust_source_prec_sqrt", unexpected_curvature)
+    assert flat.run_eb_rho_selection() == (0.5, {"p": 1.0}, None)
+    rho, params, reason, matrix, fields = flat.run_eb_candidate_precision(flat.run_eb_rho_selection)
+    assert (rho, params, reason) == (0.5, {"p": 1.0}, None)
+    assert matrix is r_mat and fields["precision_valid"] and fields["eb_laplace_valid"]
+    assert fields["precision_kind"] == "eb_joint_robust_posterior"
 
 
 

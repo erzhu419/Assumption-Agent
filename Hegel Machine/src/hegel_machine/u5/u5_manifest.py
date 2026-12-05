@@ -39,6 +39,7 @@ PRIMARY_LIKELIHOOD_KIND: str = "huber_bin_cdf"  # Single frozen primary likeliho
 HUBER_DELTA: float = 1.345
 NOISE_SCALE_TO_TOL_RATIO: float = 0.20  # s_o = 0.20 * tol_o (exact U4 public scale)
 DATA_BIN_WIDTH: float = 1e-4            # Fixed measurement precision Delta_y
+DATA_BIN_CONVENTION: str = "fixed_floor_partition"
 
 PARAM_GRID_STEP: float = 1e-3           # Quantization step Delta_theta for active params
 GUARD_GRID_STEP: float = 1e-2           # Quantization step Delta_g for scope guard thresholds
@@ -161,6 +162,8 @@ class U5ResourceLedger:
     no_numerical_refit_events: int = 0
     no_active_query_events: int = 0
     cpu_ms: float = 0.0
+    auxiliary_eval_count: int = 0   # Model evaluations outside optimize/candidate caps
+    wall_ms_total: float = 0.0      # Complete top-level event elapsed time
 
     def record_solve(self, *, nfev: int, is_refit: bool = False, cpu_ms: float = 0.0) -> None:
         self.solve_count += 1
@@ -200,6 +203,8 @@ class U5ResourceLedger:
         self.no_numerical_refit_events += other.no_numerical_refit_events
         self.no_active_query_events += other.no_active_query_events
         self.cpu_ms += other.cpu_ms
+        self.auxiliary_eval_count += other.auxiliary_eval_count
+        self.wall_ms_total += other.wall_ms_total
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -252,6 +257,7 @@ def manifest_dict() -> dict[str, Any]:
         "huber_delta": HUBER_DELTA,
         "noise_scale_to_tol_ratio": NOISE_SCALE_TO_TOL_RATIO,
         "data_bin_width": DATA_BIN_WIDTH,
+        "data_bin_convention": DATA_BIN_CONVENTION,
         "param_grid_step": PARAM_GRID_STEP,
         "guard_grid_step": GUARD_GRID_STEP,
         "baseline_prior_sigma0": BASELINE_PRIOR_SIGMA0,

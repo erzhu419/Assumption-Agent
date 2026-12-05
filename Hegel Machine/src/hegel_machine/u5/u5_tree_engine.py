@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 import hashlib
 import json
 import math
+import time
 from typing import Any
 
 import numpy as np
@@ -43,8 +44,11 @@ from .u5_adaptive_flat import (
     donor_provenance_ids,
     domain_wire_index,
     donor_relations_for_domain,
+    observation_provenance_ids,
     predict_active_wire,
+    prior_branch_can_predict,
     prior_branch_has_authority,
+    prior_trial_candidate_eligible,
     record_zero_work_reuse,
     resolve_shared_residual,
     score_wire_candidate,
@@ -52,13 +56,15 @@ from .u5_adaptive_flat import (
     check_regional_coherence_equivariant,
     compute_exact_model_bits,
     create_isolated_prior_registry,
-    estimate_source_precision_sqrt,
+    estimate_conditional_robust_source_prec_sqrt,
+    precision_metadata,
     quantize_decoded_params,
     registry_record_retirement,
     registry_retired_templates_for_domain,
     registry_revoke_relation,
     registry_revoked_relations,
     run_eb_rho_selection,
+    run_eb_candidate_precision,
 )
 from .u5_prior_quarantine import PriorHeritageRegistry, PriorInstanceKey, compute_scope_guard_digest
 from .u5_manifest import (
@@ -155,12 +161,23 @@ class TheoryNode:
     params: dict[str, float]
     param_bounds: dict[str, tuple[float, float]]
     rho_value: float | None = None
+    precision_kind: str | None = None
+    precision_valid: bool = False
+    precision_fallback_reason: str | None = None
+    posterior_prec_sqrt: np.ndarray | None = None
+    eb_laplace_valid: bool | None = None
+    eb_fallback_reason: str | None = None
     certified_closure: bool = False
     template_version: int | None = None
     k_free: int = 0
     source_provenance_ids: frozenset[str] = frozenset()
     prior_receipt_sha256: str | None = None
     prior_execution_sha256: str | None = None
+    permission_state: str | None = None
+    target_authority: bool | None = None
+    donor_prior_key: PriorInstanceKey | None = None
+    donor_receipt_sha256: str | None = None
+    donor_provenance_ids: frozenset[str] = frozenset()
 
     def to_branch_dict(self) -> dict[str, Any]:
         return {
@@ -180,12 +197,24 @@ class TheoryNode:
             "source_provenance_ids": self.source_provenance_ids,
             "prior_receipt_sha256": self.prior_receipt_sha256,
             "prior_execution_sha256": self.prior_execution_sha256,
+            "permission_state": self.permission_state,
+            "target_authority": self.target_authority,
+            "certified_closure": self.certified_closure,
+            "donor_prior_key": self.donor_prior_key,
+            "donor_receipt_sha256": self.donor_receipt_sha256,
+            "donor_provenance_ids": self.donor_provenance_ids,
             "relation_id": self.relation_id,
             "local_param_names": self.local_param_names,
             "expanded_param_names": self.expanded_param_names,
             "params": dict(self.params),
             "param_bounds": dict(self.param_bounds),
             "rho_value": self.rho_value,
+            "precision_kind": self.precision_kind,
+            "precision_valid": self.precision_valid,
+            "precision_fallback_reason": self.precision_fallback_reason,
+            "posterior_prec_sqrt": self.posterior_prec_sqrt,
+            "eb_laplace_valid": self.eb_laplace_valid,
+            "eb_fallback_reason": self.eb_fallback_reason,
             "scope_guard": self.scope_guard,
         }
 
@@ -215,7 +244,11 @@ class ConceptNode:
     template_version: int | None = None
     prior_key: PriorInstanceKey | None = None
     prior_receipt_sha256: str | None = None
-    verified_non_prior: bool = False
+    verified_non_prior: bool = False  # Compatibility marker for a transferable training-fit non-prior.
+    permission_state: str | None = None
+    precision_kind: str | None = None
+    precision_valid: bool = False
+    precision_fallback_reason: str | None = None
 
     def to_shared_def_dict(self) -> dict[str, Any]:
         return {
@@ -233,9 +266,13 @@ class ConceptNode:
             "param_bounds": dict(self.param_bounds),
             "prior_mean": dict(self.prior_mean),
             "prior_precision_sqrt": self.prior_precision_sqrt,
+            "precision_kind": self.precision_kind,
+            "precision_valid": self.precision_valid,
+            "precision_fallback_reason": self.precision_fallback_reason,
             "prior_key": self.prior_key,
             "prior_receipt_sha256": self.prior_receipt_sha256,
             "verified_non_prior": self.verified_non_prior,
+            "permission_state": self.permission_state,
             "anchor_domain": self.anchor_domain,
             "provenance_evidence_ids": set(self.provenance_evidence_ids),
             "mint_seq": int(self.mint_seq),
@@ -254,7 +291,7 @@ class WormholeEdge:
     morphism_kind: str
     role_map: dict[str, str]
     gauge_params: dict[str, float]
-    status: str = "validated"  # 'candidate' | 'validated' | 'stale_requires_reverify' | 'revoked'
+    status: str = "validated"  # 'candidate' | 'validated' | 'trial_link' | 'stale_requires_reverify' | 'revoked'
     version: int = 1
 
 
@@ -275,13 +312,13 @@ class DynamicRevisionBlanket:
             for dep_dom in c_node.dependent_domain_ids:
                 if dep_dom == edited_domain:
                     continue
-                has_valid_wh = any(
-                    wh.target_domain == dep_dom
+                has_active_link = any(
+                    wh.source_domain == edited_domain and wh.target_domain == dep_dom
                     and wh.concept_id == edited_concept_id
-                    and wh.status == "validated"
+                    and wh.status in ("validated", "trial_link")
                     for wh in wormholes.values()
                 )
-                if has_valid_wh:
+                if has_active_link:
                     blanket.add(str(dep_dom))
         protected = {str(d) for d in active_domains if str(d) not in blanket}
         return blanket, protected
@@ -309,6 +346,12 @@ class DynamicRevisionBlanket:
                     "params": {k: float(tn.params[k]) for k in sorted(tn.params.keys())},
                     "rho_value": tn.rho_value,
                     "certified_closure": bool(tn.certified_closure),
+                    "permission_state": tn.permission_state,
+                    "target_authority": tn.target_authority,
+                    "prior_execution_sha256": tn.prior_execution_sha256,
+                    "prior_receipt_sha256": tn.prior_receipt_sha256,
+                    "donor_prior_key": tn.donor_prior_key,
+                    "donor_receipt_sha256": tn.donor_receipt_sha256,
                 }
             )
             if tn.concept_id and tn.concept_id in engine.concepts and tn.concept_id not in seen_concepts:
@@ -332,7 +375,7 @@ class DynamicRevisionBlanket:
                 "gauge_params": {k: float(wh.gauge_params[k]) for k in sorted(wh.gauge_params.keys())},
             }
             for wh in sorted(engine.wormholes.values(), key=lambda w: w.wormhole_id)
-            if wh.target_domain == dom and wh.status == "validated"
+            if wh.target_domain == dom and wh.status in ("validated", "trial_link")
         ]
 
         # Include exact IEEE-754 prediction values on retained inputs of this protected domain
@@ -411,6 +454,7 @@ class U5TreeEngine:
         self.noninterference_audit_count: int = 0
         self.sibling_b_noninterference_violations: int = 0
         self.retroactive_propagations: list[dict[str, Any]] = []
+        self.trial_propagations: list[dict[str, Any]] = []
         self.scoped_branch_creations: int = 0
 
         self.ledger: U5ResourceLedger = U5ResourceLedger()
@@ -465,7 +509,7 @@ class U5TreeEngine:
         return compute_exact_model_bits(self.to_canonical_model_ir(), self.effective_prior_pkg)
 
     def state_digest(self) -> str:
-        det_ledger = {k: v for k, v in self.ledger.to_dict().items() if k != "cpu_ms"}
+        det_ledger = {k: v for k, v in self.ledger.to_dict().items() if k not in {"cpu_ms", "wall_ms_total"}}
         payload = {
             "canonical_ir": self.to_canonical_model_ir(),
             "n_concepts": len(self.concepts),
@@ -493,7 +537,8 @@ class U5TreeEngine:
         if root_node.feature_names != f_names:
             return {"status": "abstained", "predictions": None, "certified_closure": False, "error_message": ""}
         branches = [self.theory_nodes[nid].to_branch_dict() for nid in nids]
-        if not all(prior_branch_has_authority(self.prior_registry, branch, dom) for branch in branches):
+        target_ids = observation_provenance_ids(self.domain_observations.get(dom, ()))
+        if not all(prior_branch_can_predict(self.prior_registry, branch, dom, target_ids) for branch in branches):
             return {"status": "abstained", "predictions": None, "certified_closure": False, "error_message": ""}
         cert = all(self.theory_nodes[nid].certified_closure for nid in nids) and all(
             prior_branch_has_authority(self.prior_registry, branch, dom, closure=True) for branch in branches
@@ -596,6 +641,11 @@ class U5TreeEngine:
                     source_provenance_ids=frozenset(br.get("source_provenance_ids") or ()),
                     prior_receipt_sha256=br.get("prior_receipt_sha256"),
                     prior_execution_sha256=br.get("prior_execution_sha256"),
+                    permission_state=br.get("permission_state"),
+                    target_authority=br.get("target_authority"),
+                    donor_prior_key=br.get("donor_prior_key"),
+                    donor_receipt_sha256=br.get("donor_receipt_sha256"),
+                    donor_provenance_ids=frozenset(br.get("donor_provenance_ids") or ()),
                     relation_id=br.get("relation_id"),
                     wormhole_id=None,
                     role_map=dict(br.get("role_map") or {}),
@@ -609,6 +659,12 @@ class U5TreeEngine:
                     params=dict(br["params"]),
                     param_bounds=dict(br.get("param_bounds") or {}),
                     rho_value=br.get("rho_value"),
+                    precision_kind=br.get("precision_kind"),
+                    precision_valid=br.get("precision_valid", False),
+                    precision_fallback_reason=br.get("precision_fallback_reason"),
+                    posterior_prec_sqrt=br.get("posterior_prec_sqrt"),
+                    eb_laplace_valid=br.get("eb_laplace_valid"),
+                    eb_fallback_reason=br.get("eb_fallback_reason"),
                     certified_closure=certified,
                 )
                 if br_idx > 0 and new_dom_nids:
@@ -804,8 +860,13 @@ class U5TreeEngine:
                         "template_version": cn.template_version,
                         "source_provenance_ids": source_ids,
                         "donor_provenance_ids": source_ids,
+                        "donor_prior_key": cn.prior_key,
+                        "donor_receipt_sha256": cn.prior_receipt_sha256,
                         "posterior_mean": tuple(cn.prior_mean[p] for p in sh_pnames),
                         "posterior_prec_sqrt": cn.prior_precision_sqrt,
+                        "precision_kind": cn.precision_kind,
+                        "precision_valid": cn.precision_valid,
+                        "precision_fallback_reason": cn.precision_fallback_reason,
                         "relation_id": matched_rel_id,
                         "local_param_names": loc_free,
                         "expanded_param_names": fitted_w.expanded_param_names,
@@ -853,7 +914,8 @@ class U5TreeEngine:
                     env_in = {fn: x_in[:, idx] for idx, fn in enumerate(fnames)}
                     return evaluate_grammar_ast(exp_ast, env_in, {**p_map, "loc_s": 1.0}, n_rows=int(x_in.shape[0]))
 
-                rho_sel, q_eb_params, eb_reason = run_eb_rho_selection(
+                rho_sel, q_eb_params, eb_reason, r_eb, eb_fields = run_eb_candidate_precision(
+                    run_eb_rho_selection,
                     eval_fn=_eb_eval,
                     x_mat=x_train,
                     y_vec=y_train,
@@ -889,8 +951,12 @@ class U5TreeEngine:
                     "template_version": cn.template_version,
                     "source_provenance_ids": source_ids,
                     "donor_provenance_ids": source_ids,
+                    "donor_prior_key": cn.prior_key,
+                    "donor_receipt_sha256": cn.prior_receipt_sha256,
+                    "donor_concept_id": cn.concept_id if cn.prior_key is not None else None,
                     "posterior_mean": tuple(q_eb_full[p] for p in eb_pnames),
-                    "posterior_prec_sqrt": estimate_source_precision_sqrt(_eb_eval, x_train, q_eb_params, eb_pnames, s_o),
+                    "posterior_prec_sqrt": r_eb,
+                    **eb_fields,
                     "relation_id": matched_rel_id,
                     "local_param_names": eb_pnames,
                     "expanded_param_names": (*eb_pnames, "loc_s"),
@@ -1036,7 +1102,14 @@ class U5TreeEngine:
             if donor is not None else frozenset()
         )
         cross_domain_donor = bool(donor is not None and donor.anchor_domain != dom)
-        if cross_domain_donor and (source_ids & train_ev_ids):
+        if cross_domain_donor and (
+            source_ids & train_ev_ids
+            or not donor_has_authority(
+                self.prior_registry, donor.template_id, donor.prior_key, donor.verified_non_prior,
+                donor.prior_receipt_sha256, template_version=donor.template_version,
+            )
+            or (donor.template_id is not None and cand.template_id is None)
+        ):
             return {
                 "branches": [{"feature_names": cand.feature_names, "params": {}, "expanded_ast": cand.expanded_ast}],
                 "rmse": math.inf,
@@ -1128,7 +1201,10 @@ class U5TreeEngine:
                     env_c = {fn: x_in[:, idx] for idx, fn in enumerate(cand.feature_names)}
                     return evaluate_grammar_ast(exp_ast_m, env_c, {**p_c, **loc_q}, n_rows=int(x_in.shape[0]))
 
-                r_c = estimate_source_precision_sqrt(_c_eval, x_train, c_params, c_pnames, s_o)
+                r_c, c_diag = estimate_conditional_robust_source_prec_sqrt(
+                    _c_eval, x_train, y_train, c_params, c_pnames, c_bounds, s_o, ledger=ev_ledger,
+                )
+                c_fields = precision_metadata("conditional_robust_posterior", r_c, c_diag)
                 # Link `limiting_case_of` when sublating an existing anchor concept on this domain!
                 if incumbent_concept_id and incumbent_concept_id in self.concepts:
                     old_cn = self.concepts[incumbent_concept_id]
@@ -1154,6 +1230,7 @@ class U5TreeEngine:
                     param_bounds=c_bounds,
                     prior_mean=dict(c_params),
                     prior_precision_sqrt=r_c,
+                    **c_fields,
                     provenance_evidence_ids=set(source_ids | train_ev_ids),
                     anchor_domain=dom,
                     dependent_domain_ids={dom},
@@ -1176,8 +1253,12 @@ class U5TreeEngine:
                     "template_version": cand.template_version,
                     "source_provenance_ids": source_ids,
                     "donor_provenance_ids": source_ids if cross_domain_donor else frozenset(),
+                    "donor_prior_key": donor.prior_key if cross_domain_donor else None,
+                    "donor_receipt_sha256": donor.prior_receipt_sha256 if cross_domain_donor else None,
+                    "donor_concept_id": donor.concept_id if cross_domain_donor and donor.prior_key is not None else None,
                     "posterior_mean": tuple(c_params[p] for p in c_pnames),
                     "posterior_prec_sqrt": r_c,
+                    **c_fields,
                     "relation_id": cand.relation_id,
                     "local_param_names": mint_pnames,
                     "expanded_param_names": (*c_pnames, *mint_pnames),
@@ -1219,6 +1300,9 @@ class U5TreeEngine:
             "template_version": cand.template_version,
             "source_provenance_ids": source_ids,
             "donor_provenance_ids": source_ids if cross_domain_donor else frozenset(),
+            "donor_prior_key": donor.prior_key if cross_domain_donor else None,
+            "donor_receipt_sha256": donor.prior_receipt_sha256 if cross_domain_donor else None,
+            "donor_concept_id": donor.concept_id if cross_domain_donor and donor.prior_key is not None else None,
             "relation_id": cand.relation_id,
             "local_param_names": cand.new_param_names,
             "expanded_param_names": cand.expanded_param_names,
@@ -1255,8 +1339,8 @@ class U5TreeEngine:
     ) -> list[dict[str, Any]]:
         """Selective Blanket Retroactive Propagation (`Event 4 -> Event 2 sibling`).
 
-        Upgrades dependent sibling domains linked via validated `WormholeEdge`s to `old_concept`
-        inside `ev_ledger` (`B_verify` & `B_solve`), preserving all protected siblings untouched!
+        Only linked siblings participate. Trial-link updates preserve prediction-only
+        permission and are recorded separately from validated propagation.
         """
         propagated: list[dict[str, Any]] = []
         if not donor_has_authority(
@@ -1275,22 +1359,23 @@ class U5TreeEngine:
             key=lambda d: (self.domain_first_seen_order.get(d, 0), d),
         )
         for sib_dom in target_siblings:
-            if ev_ledger.verify_count >= self.budget.max_verifies_per_event:
-                break
             sib_nids = self.active_domain_node_ids.get(sib_dom, [])
             if len(sib_nids) != 1:
                 continue
             sib_node = self.theory_nodes[sib_nids[0]]
-            if sib_node.concept_id != old_concept.concept_id:
+            # An EB branch has a dependency edge but executes its own parameter vector.
+            if sib_node.concept_id not in (None, old_concept.concept_id):
                 continue
 
-            # Locate active WormholeEdge linking source -> sib_dom
-            wh_match: WormholeEdge | None = None
-            for wh in self.wormholes.values():
-                if wh.target_domain == sib_dom and wh.concept_id == old_concept.concept_id and wh.status == "validated":
-                    wh_match = wh
-                    break
-            if wh_match is None:
+            wh_match = self.wormholes.get(sib_node.wormhole_id) if sib_node.wormhole_id else None
+            if (
+                wh_match is None or wh_match.source_domain != source_domain or wh_match.target_domain != sib_dom
+                or wh_match.concept_id != old_concept.concept_id
+                or wh_match.status not in ("validated", "trial_link")
+            ):
+                continue
+            trial_link = wh_match.status == "trial_link"
+            if not trial_link and ev_ledger.verify_count >= self.budget.max_verifies_per_event:
                 continue
 
             sib_obs_list = [o for o in self.domain_train_observations.get(sib_dom, ()) if o.feature_names == sib_node.feature_names]
@@ -1300,20 +1385,38 @@ class U5TreeEngine:
             y_sib = np.concatenate([np.asarray(o.y_values, dtype=float) for o in sib_obs_list])
             tol_sib = float(sib_obs_list[-1].tolerance)
             n_sib = int(y_sib.shape[0])
-            sibling_guard = tuple(_clauses_to_quarantine_guards(
-                sib_node.scope_guard, sib_node.feature_names, sib_node.role_map,
-            ))
-
-            sibling_ids = frozenset(
-                row_id for obs in (*sib_obs_list, *self.domain_observations.get(sib_dom, ()))
-                for row_id in (obs.evidence_id, *(obs.observable_context.get("row_evidence_ids") or ()))
-            )
+            sibling_guard = sib_node.scope_guard
+            sibling_public = self.domain_observations.get(sib_dom, ())
+            sibling_ids = observation_provenance_ids((*sib_obs_list, *sibling_public))
             source_ids = donor_provenance_ids(
                 self.prior_registry, new_concept.prior_key,
                 new_concept.provenance_evidence_ids, new_concept.prior_receipt_sha256,
             )
             if source_ids & sibling_ids:
                 continue
+            assessment_min = max(self.budget.assessment_min_batch_rows, DEFAULT_U5_BUDGET.assessment_min_batch_rows)
+            assessment = []
+            if new_concept.template_id is not None:
+                for observation in sibling_public:
+                    if observation.feature_names != sib_node.feature_names:
+                        continue
+                    train, x, y = deterministic_assessment_split(
+                        observation, min_batch_rows=assessment_min, holdout_frac=self.budget.assessment_holdout_frac,
+                    )
+                    if len(y):
+                        ids = assessment_evidence_ids(
+                            observation, train, min_batch_rows=assessment_min,
+                            holdout_frac=self.budget.assessment_holdout_frac,
+                        )
+                        assessment.append((x, y, ids))
+                if (trial_link and assessment) or (not trial_link and not assessment):
+                    continue  # Validated edges need assessment; trial links stay prediction-only.
+            elif trial_link:
+                continue
+            assessed_x = np.vstack([x for x, _, _ in assessment]) if assessment else x_sib[:0]
+            assessed_y = np.concatenate([y for _, y, _ in assessment]) if assessment else y_sib[:0]
+            assessment_ids = tuple(rid for _, _, ids in assessment for rid in ids)
+            support_x = np.vstack((x_sib, assessed_x))
             c_roles = new_concept.input_roles
             role_pairs = zip(c_roles, old_concept.input_roles)
             new_rmap_sib = {}
@@ -1361,6 +1464,8 @@ class U5TreeEngine:
                 if sib_mode == "align3" and (n_sib < 4 or (fitted_sib is not None and best_rmse <= tol_sib)):
                     break
                 if sib_mode == "align2" and not 0.35 <= mapped_s <= 2.5:
+                    continue
+                if trial_link and n_sib < len(loc_free_sib) + 2:
                     continue
                 if (
                     ev_ledger.solve_count >= self.budget.max_solves_per_event
@@ -1416,8 +1521,13 @@ class U5TreeEngine:
                     "param_bounds": cand_fit.param_bounds, "rho_value": 1.0,
                     "k_free": len(loc_free_sib), "source_provenance_ids": source_ids,
                     "donor_provenance_ids": source_ids,
+                    "donor_prior_key": new_concept.prior_key,
+                    "donor_receipt_sha256": new_concept.prior_receipt_sha256,
                     "posterior_mean": tuple(new_concept.prior_mean[p] for p in new_concept.param_names),
                     "posterior_prec_sqrt": new_concept.prior_precision_sqrt,
+                    "precision_kind": new_concept.precision_kind,
+                    "precision_valid": new_concept.precision_valid,
+                    "precision_fallback_reason": new_concept.precision_fallback_reason,
                 }
                 s_o_sib = max(NOISE_SCALE_TO_TOL_RATIO * max(tol_sib, 1e-6), 1e-6)
                 _, _, _, sibling_rmse = self._score_candidate_full_mdl(
@@ -1427,43 +1537,26 @@ class U5TreeEngine:
                     fitted_sib, best_branch, best_rmse = cand_fit, branch, sibling_rmse
 
             if fitted_sib is not None and best_rmse <= 1.25 * tol_sib:
+                best_ir = self._candidate_model_ir(sib_dom, [best_branch])
+                wire_idx = domain_wire_index(sib_dom, self.domain_first_seen_order)
                 if best_branch["template_id"]:
-                    held_out = [
-                        (observation, deterministic_assessment_split(
-                            observation, min_batch_rows=self.budget.assessment_min_batch_rows,
-                            holdout_frac=self.budget.assessment_holdout_frac,
-                        ))
-                        for observation in self.domain_observations.get(sib_dom, ())
-                        if observation.feature_names == sib_node.feature_names
-                    ]
-                    assessment = [(o, x, y) for o, (_, x, y) in held_out if len(y)]
-                    if not assessment:
-                        continue
-                    assessed_x = np.vstack([x for _, x, _ in assessment])
-                    assessed_y = np.concatenate([y for _, _, y in assessment])
-                    assessment_ids = tuple(
-                        rid for o, _, _ in assessment
-                        for rid in assessment_evidence_ids(
-                            o,
-                            deterministic_assessment_split(
-                                o, min_batch_rows=self.budget.assessment_min_batch_rows,
-                                holdout_frac=self.budget.assessment_holdout_frac,
-                            )[0],
-                            min_batch_rows=self.budget.assessment_min_batch_rows,
-                            holdout_frac=self.budget.assessment_holdout_frac,
-                        )
-                    )
                     if not authorize_prior_candidate(
-                        self.prior_registry, sib_dom, [best_branch],
-                        self._candidate_model_ir(sib_dom, [best_branch]),
-                        self.effective_prior_pkg,
-                        domain_wire_index(sib_dom, self.domain_first_seen_order),
-                        assessed_x, assessed_y, np.vstack((x_sib, assessed_x)), assessment_ids,
+                        self.prior_registry, sib_dom, [best_branch], best_ir, self.effective_prior_pkg, wire_idx,
+                        assessed_x, assessed_y, support_x, assessment_ids,
                         sibling_ids, tol_sib, ev_ledger, self.budget, best_branch["k_free"],
+                        allow_trial=trial_link,
                     ):
                         continue
                 else:
                     ev_ledger.verify_count += 1
+                    best_branch.update(permission_state="learned_non_prior", target_authority=True)
+                certified = bool(
+                    not trial_link and best_rmse <= tol_sib and closure_authorized(
+                        self.prior_registry, sib_dom, [best_branch], best_ir, self.effective_prior_pkg,
+                        wire_idx, support_x, established_non_prior=not best_branch["template_id"],
+                        k_free=best_branch["k_free"],
+                    )
+                )
                 self._archive_active_domain_snapshot(sib_dom)
                 sib_node.status = "limiting_case"
                 new_nid = f"tn_{self._node_seq:03d}"
@@ -1483,6 +1576,11 @@ class U5TreeEngine:
                     template_version=new_concept.template_version,
                     prior_receipt_sha256=best_branch.get("prior_receipt_sha256"),
                     prior_execution_sha256=best_branch.get("prior_execution_sha256"),
+                    permission_state=best_branch["permission_state"],
+                    target_authority=best_branch["target_authority"],
+                    donor_prior_key=best_branch["donor_prior_key"],
+                    donor_receipt_sha256=best_branch["donor_receipt_sha256"],
+                    donor_provenance_ids=source_ids,
                     source_provenance_ids=source_ids | sibling_ids,
                     k_free=best_branch["k_free"],
                     relation_id=sib_node.relation_id,
@@ -1498,10 +1596,11 @@ class U5TreeEngine:
                     params=dict(fitted_sib.fitted_params),
                     param_bounds=dict(fitted_sib.param_bounds),
                     rho_value=1.0,
-                    certified_closure=bool(
-                        best_branch["template_id"] and best_rmse <= tol_sib
-                        and prior_branch_has_authority(self.prior_registry, best_branch, sib_dom, closure=True)
-                    ),
+                    certified_closure=certified,
+                    precision_kind=best_branch["precision_kind"],
+                    precision_valid=best_branch["precision_valid"],
+                    precision_fallback_reason=best_branch["precision_fallback_reason"],
+                    posterior_prec_sqrt=best_branch["posterior_prec_sqrt"],
                 )
                 sib_node.child_node_ids.append(new_nid)
                 self.theory_nodes[new_nid] = upgraded_node
@@ -1521,9 +1620,13 @@ class U5TreeEngine:
                     "old_concept_id": old_concept.concept_id,
                     "new_concept_id": new_concept.concept_id,
                     "sibling_low_field_rmse": best_rmse,
+                    "certified_closure": certified,
                 }
-                self.retroactive_propagations.append(rec_prop)
-                propagated.append(rec_prop)
+                if trial_link:
+                    self.trial_propagations.append(rec_prop)
+                else:
+                    self.retroactive_propagations.append(rec_prop)
+                    propagated.append(rec_prop)
         return propagated
 
     def _step_single_observation(
@@ -1541,15 +1644,16 @@ class U5TreeEngine:
         fnames = obs.feature_names
         tol = float(obs.tolerance)
         s_o = max(NOISE_SCALE_TO_TOL_RATIO * max(tol, 1e-6), 1e-6)
+        assessment_min = max(self.budget.assessment_min_batch_rows, DEFAULT_U5_BUDGET.assessment_min_batch_rows)
         train_obs, assess_x, assess_y = deterministic_assessment_split(
-            obs, min_batch_rows=self.budget.assessment_min_batch_rows,
+            obs, min_batch_rows=assessment_min,
             holdout_frac=self.budget.assessment_holdout_frac,
         )
         x_batch = np.asarray(train_obs.x_rows, dtype=float)
         y_batch = np.asarray(train_obs.y_values, dtype=float)
         evidence_ids = assessment_evidence_ids(
             obs, train_obs,
-            min_batch_rows=self.budget.assessment_min_batch_rows,
+            min_batch_rows=assessment_min,
             holdout_frac=self.budget.assessment_holdout_frac,
         )
 
@@ -1664,7 +1768,10 @@ class U5TreeEngine:
         best_transfer_rmse = min(
             (c["rmse"] for c in scored_pool if can_assess_prior or all(
                 prior_branch_has_authority(self.prior_registry, branch, dom)
-                for branch in (c["branches"])
+                or (len(assess_y) < 2 and prior_trial_candidate_eligible(
+                    self.prior_registry, branch, dom, target_ev_ids, len(target_x), int(c["k_free"]),
+                ))
+                for branch in c["branches"]
             )),
             default=math.inf,
         )
@@ -1762,15 +1869,14 @@ class U5TreeEngine:
                             for item in top2
                         )
                         if float(np.max(np.abs(p0_q - p1_q))) > 1.5 * tol:
+                            q_ids: tuple[str, ...] = ()
                             if hasattr(self.oracle, "query"):
                                 pre_c = self.ledger.active_query_calls
-                                pre_r = self.ledger.active_query_rows
-                                y_q_arr, _ = self.oracle.query(dom, q_mat)
+                                y_q_arr, q_ids = self.oracle.query(dom, q_mat)
                                 # Avoid double-counting if oracle shares self.ledger directly
                                 if self.ledger.active_query_calls == pre_c:
                                     ev_ledger.active_query_calls += 1
                                     ev_ledger.active_query_rows += n_q
-                                _ = pre_r
                                 y_q = [float(v) for v in y_q_arr]
                             else:
                                 q_rows_t = [tuple(float(v) for v in r) for r in q_mat]
@@ -1786,13 +1892,15 @@ class U5TreeEngine:
                                 x_rows=tuple(tuple(float(v) for v in r) for r in q_mat),
                                 y_values=tuple(float(v) for v in y_q),
                                 tolerance=tol,
+                                observable_context={"row_evidence_ids": list(q_ids)} if q_ids else {},
                             )
                             self.domain_observations[dom].append(q_obs)
                             self.domain_train_observations[dom].append(q_obs)
                             x_train = np.vstack([x_train, q_mat])
                             y_train = np.concatenate([y_train, np.asarray(y_q, dtype=float)])
                             target_x = np.vstack((target_x, q_mat))
-                            train_ev_ids |= {q_obs.evidence_id}
+                            train_ev_ids |= observation_provenance_ids((q_obs,))
+                            target_ev_ids |= observation_provenance_ids((q_obs,))
                             for item in scored_pool:
                                 j_new, m_new, d_new, rmse_new = self._score_candidate_full_mdl(
                                     dom, item["branches"], x_train, y_train, s_o, ev_ledger, concept_override=item["concept_override"]
@@ -1830,7 +1938,10 @@ class U5TreeEngine:
         top_leaf = branches[-1]
         win_tmpl = top_leaf.get("template_id")
         for branch in branches:
-            if (key := branch_prior_key(branch, dom, fnames)) is not None:
+            if (
+                (key := branch_prior_key(branch, dom, fnames)) is not None
+                and prior_branch_has_authority(self.prior_registry, branch, dom)
+            ):
                 self.verified_template_domains.add((key.template_id, key.version, dom))
         established = bool(winner.get("is_incumbent"))
         win_ir = self._candidate_model_ir(dom, winner["branches"], winner["concept_override"])
@@ -1851,8 +1962,12 @@ class U5TreeEngine:
 
         # Determine exact DynamicRevisionBlanket for this winning edit
         superseded_cid: str | None = winner.get("supersedes_concept_id")
+        active_links = {
+            node.wormhole_id: self.wormholes[node.wormhole_id]
+            for node in self.active_nodes() if node.wormhole_id in self.wormholes
+        }
         blanket_domains, protected_domains = self.blanket.compute_blanket(
-            dom, superseded_cid, self.concepts, self.wormholes, self.active_domains()
+            dom, superseded_cid, self.concepts, active_links, self.active_domains()
         )
 
         # Commit ConceptNode update & preserve superseded ancestor as `limiting_case` (Event 4 -> Event 11!)
@@ -1867,6 +1982,7 @@ class U5TreeEngine:
                 new_cn_for_prop = new_cn
             new_cn.prior_key = branch_prior_key(top_leaf, dom, fnames)
             new_cn.prior_receipt_sha256 = top_leaf.get("prior_receipt_sha256")
+            new_cn.permission_state = top_leaf["permission_state"]
             if new_cn.prior_key is not None:
                 new_cn.provenance_evidence_ids.update(
                     self.prior_registry.get_instance(new_cn.prior_key).source_provenance_ids
@@ -1889,27 +2005,33 @@ class U5TreeEngine:
                 self._node_seq += 1
                 wh_id: str | None = None
                 w_cid = br.get("shared_id")
-                if w_cid and w_cid in self.concepts:
-                    cn_ref = self.concepts[w_cid]
+                cn_ref = self.concepts.get(w_cid)
+                if cn_ref is not None:
                     cn_ref.dependent_domain_ids.add(dom)
-                    if cn_ref.anchor_domain != dom:
-                        wh_id = f"wh_{self._wormhole_seq:03d}"
-                        self._wormhole_seq += 1
-                        self.wormholes[wh_id] = WormholeEdge(
-                            wormhole_id=wh_id,
-                            source_domain=cn_ref.anchor_domain,
-                            target_domain=dom,
-                            concept_id=w_cid,
-                            relation_id=br.get("relation_id"),
-                            morphism_kind=str(winner.get("wormhole_morphism") or "affine_gauge"),
-                            role_map=dict(br["role_map"]),
-                            gauge_params={
-                                "loc_s": float(br["params"].get("loc_s", 1.0)),
-                                "loc_a": float(br["params"].get("loc_a", 1.0)),
-                                "loc_c": float(br["params"].get("loc_c", 0.0)),
-                            },
-                            status="validated",
-                        )
+                # The dependency can be real even if EB or a local revision has its own executable shape.
+                linked_concept = (
+                    cn_ref if cn_ref is not None and cn_ref.anchor_domain != dom
+                    else self.concepts.get(br.get("donor_concept_id"))
+                )
+                if linked_concept is not None and linked_concept.anchor_domain != dom:
+                    linked_concept.dependent_domain_ids.add(dom)
+                    wh_id = f"wh_{self._wormhole_seq:03d}"
+                    self._wormhole_seq += 1
+                    self.wormholes[wh_id] = WormholeEdge(
+                        wormhole_id=wh_id,
+                        source_domain=linked_concept.anchor_domain,
+                        target_domain=dom,
+                        concept_id=linked_concept.concept_id,
+                        relation_id=br.get("relation_id"),
+                        morphism_kind=str(winner.get("wormhole_morphism") or "affine_gauge"),
+                        role_map=dict(br["role_map"]),
+                        gauge_params={
+                            "loc_s": float(br["params"].get("loc_s", 1.0)),
+                            "loc_a": float(br["params"].get("loc_a", 1.0)),
+                            "loc_c": float(br["params"].get("loc_c", 0.0)),
+                        },
+                        status="trial_link" if br["permission_state"] == "trial_grounded" else "validated",
+                    )
 
                 tn_new = TheoryNode(
                     node_id=nid,
@@ -1928,6 +2050,11 @@ class U5TreeEngine:
                     source_provenance_ids=train_ev_ids | frozenset(br.get("source_provenance_ids") or ()),
                     prior_receipt_sha256=br.get("prior_receipt_sha256"),
                     prior_execution_sha256=br.get("prior_execution_sha256"),
+                    permission_state=br.get("permission_state"),
+                    target_authority=br.get("target_authority"),
+                    donor_prior_key=br.get("donor_prior_key"),
+                    donor_receipt_sha256=br.get("donor_receipt_sha256"),
+                    donor_provenance_ids=frozenset(br.get("donor_provenance_ids") or ()),
                     relation_id=br.get("relation_id"),
                     wormhole_id=wh_id,
                     role_map=dict(br["role_map"]),
@@ -1941,6 +2068,12 @@ class U5TreeEngine:
                     params=dict(br["params"]),
                     param_bounds=dict(br["param_bounds"]),
                     rho_value=br.get("rho_value"),
+                    precision_kind=br.get("precision_kind"),
+                    precision_valid=br.get("precision_valid", False),
+                    precision_fallback_reason=br.get("precision_fallback_reason"),
+                    posterior_prec_sqrt=br.get("posterior_prec_sqrt"),
+                    eb_laplace_valid=br.get("eb_laplace_valid"),
+                    eb_fallback_reason=br.get("eb_fallback_reason"),
                     certified_closure=certified_closure,
                 )
                 if br_idx > 0 and new_dom_nids:
@@ -1952,6 +2085,7 @@ class U5TreeEngine:
 
         # 6. Selective Blanket Retroactive Propagation (`Event 4 -> Event 2 sibling`)
         propagated_siblings: list[dict[str, Any]] = []
+        trial_propagations_before = len(self.trial_propagations)
         if old_cn_for_prop is not None and new_cn_for_prop is not None and not self.is_rigid_topdown:
             propagated_siblings = self._propagate_sublated_concept_across_blanket(
                 dom, old_cn_for_prop, new_cn_for_prop, blanket_domains, ev_ledger,
@@ -2059,6 +2193,7 @@ class U5TreeEngine:
             "total_bits": winner["total_bits"],
             "certified_closure": certified_closure,
             "retroactive_propagations": propagated_siblings,
+            "trial_propagations": self.trial_propagations[trial_propagations_before:],
         }
 
     def step(
@@ -2069,12 +2204,14 @@ class U5TreeEngine:
         common_bank_ledger: U5ResourceLedger | None = None,
     ) -> dict[str, Any]:
         """Process one public observation or batch and record per-event budget invariants."""
+        start = time.perf_counter()
         obs = coerce_to_world_observation(obs_or_batch, len(self.public_history))
         ev_ledger = U5ResourceLedger()
         if common_bank_ledger is not None:
             ev_ledger.merge_from(common_bank_ledger)
         out = self._step_single_observation(obs, ev_ledger, common_bank=common_bank)
         ev_ledger.assert_invariants(self.budget, per_event=True)
+        ev_ledger.wall_ms_total += (time.perf_counter() - start) * 1000.0
         self.event_ledgers.append(ev_ledger)
         self.ledger.merge_from(ev_ledger)
         return {**out, "ledger": ev_ledger.to_dict()}
@@ -2087,6 +2224,7 @@ class U5TreeEngine:
         common_bank_ledger: U5ResourceLedger | None = None,
     ) -> dict[str, Any]:
         """Process a complete `U5PublicEvent` (1 or more batches) sharing one per-event `U5ResourceLedger`."""
+        start = time.perf_counter()
         ev_ledger = U5ResourceLedger()
         if common_bank_ledger is not None:
             ev_ledger.merge_from(common_bank_ledger)
@@ -2097,6 +2235,7 @@ class U5TreeEngine:
             b_out = self._step_single_observation(obs, ev_ledger, common_bank=cb)
             batch_outputs.append(b_out)
         ev_ledger.assert_invariants(self.budget, per_event=True)
+        ev_ledger.wall_ms_total += (time.perf_counter() - start) * 1000.0
         self.event_ledgers.append(ev_ledger)
         self.ledger.merge_from(ev_ledger)
         return {
