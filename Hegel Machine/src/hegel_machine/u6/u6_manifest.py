@@ -30,6 +30,7 @@ U6_FALSE_CERT_SQ_NUM = 90601   # (301/1000)^2 = 90601 / 1000000
 U6_FALSE_CERT_SQ_DEN = 1000000
 U6_FALSE_CERT_THRESHOLD = 0.301
 U6_DELTA_THETA = 1e-3
+U6_PARAM_STEP = U6_DELTA_THETA
 U6_GUARD_MIN = -10.0
 U6_GUARD_MAX = 10.0
 U6_GUARD_STEP = 0.01
@@ -964,12 +965,14 @@ def manifest_dict() -> Dict[str, object]:
     def _ser_gen(g: MechanismGenSpec) -> Dict[str, object]:
         return {
             "type_id": g.type_id,
+            "high_box": [list(b) for b in g.high_box],
             "high_box_str": [list(b) for b in g.high_box_str],
             "param_ranges": [list(r) for r in g.param_ranges],
             "signed_param_indices": list(g.signed_param_indices),
             "coupled_id": g.coupled_id,
             "low_type_id": g.low_type_id,
             "low_active_role_pos": g.low_active_role_pos,
+            "low_box": [list(b) for b in g.low_box] if g.low_box is not None else None,
             "low_box_str": [list(b) for b in g.low_box_str] if g.low_box_str is not None else None,
         }
 
@@ -996,6 +999,11 @@ def manifest_dict() -> Dict[str, object]:
             "cp_p0": U6_CP_P0,
             "emp_rms_screen_mult": U6_EMP_RMS_SCREEN_MULT,
             "ridge_lambda0": U6_RIDGE_LAMBDA0,
+            "guard_min": U6_GUARD_MIN,
+            "guard_max": U6_GUARD_MAX,
+            "guard_step": U6_GUARD_STEP,
+            "guard_levels": U6_GUARD_LEVELS,
+            "param_step": U6_PARAM_STEP,
         },
         "budgets": {
             "max_solves": U6_MAX_SOLVES_PER_EVENT,

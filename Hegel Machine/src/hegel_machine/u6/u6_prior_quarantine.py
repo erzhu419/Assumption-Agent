@@ -53,6 +53,12 @@ def _row_uid_hash(row_uid: str) -> str:
     return hashlib.sha256(row_uid.encode("ascii")).hexdigest()
 
 
+def _assess_data_sha256(X_val: np.ndarray, y_val: np.ndarray) -> str:
+    digest = hashlib.sha256(X_val.tobytes(order="C"))
+    digest.update(y_val.tobytes(order="C"))
+    return digest.hexdigest()
+
+
 def compute_train_support_box(X_tr: np.ndarray) -> Tuple[Tuple[float, float], ...]:
     """Quantize TRAIN empirical covariate bounding box at 0.01 resolution (TRAIN-only!)."""
     X_tr = np.asarray(X_tr, dtype=np.float64)
@@ -150,6 +156,7 @@ class DomainEvidenceStore:
         self._reserved_attempt_m: Optional[int] = None
         self._issued_attempt_ms: Set[int] = set()
         self._used_cert_uids: Set[str] = set()
+        self._pending_assess_token: Optional[Tuple[Tuple[str, ...], str]] = None
 
     def archive_prior_spent_rows(self, current_event_idx: int) -> None:
         """Transition SPENT_ASSESS rows from strictly earlier events into ARCHIVED_TRAIN_ONLY."""
@@ -167,6 +174,8 @@ class DomainEvidenceStore:
     ) -> Tuple[List[ObservationRow], List[ObservationRow], bool]:
         """Ingest a batch, split deterministically by SHA-256(row_uid) BEFORE reading any
         FRESH_ASSESS covariate or label values, and run TRAIN-only support-shift check."""
+        self._pending_assess_token = None
+        self._reserved_attempt_m = None
         if not is_active_query:
             self.archive_prior_spent_rows(event_idx)
         self.last_seen_event_idx = max(self.last_seen_event_idx, event_idx)
@@ -255,6 +264,8 @@ class DomainEvidenceStore:
         """Increment domain_epoch_id and immediately invalidate active deployment receipt."""
         self.domain_epoch_id += 1
         self.active_receipt = None
+        self._pending_assess_token = None
+        self._reserved_attempt_m = None
         if reset_train_window:
             # Start new epoch training window at current row list end
             self._epoch_train_rows_start = len(self.rows)
@@ -306,8 +317,12 @@ class DomainEvidenceStore:
         if not self._fresh_assess_rows_current_event:
             raise RuntimeError(f"No FRESH_ASSESS rows available on domain={self.domain_id} event={event_idx}")
         for r in self._fresh_assess_rows_current_event:
+            if r.event_idx != event_idx:
+                raise RuntimeError(f"FRESH_ASSESS row {r.row_uid} does not belong to event={event_idx}")
             if r.state != "FRESH_ASSESS":
                 raise RuntimeError(f"Anti-adaptive-reuse violation: row {r.row_uid} is in state {r.state}, not FRESH_ASSESS")
+        if self._reserved_attempt_m is None:
+            self.reserve_next_attempt_m()
         ordered = sorted(self._fresh_assess_rows_current_event, key=lambda r: _row_uid_hash(r.row_uid))
         for r in ordered:
             r.materialize()
@@ -318,6 +333,7 @@ class DomainEvidenceStore:
         for r in self._fresh_assess_rows_current_event:
             r.state = "SPENT_ASSESS"
         self._fresh_assess_consumed_event_idx = event_idx
+        self._pending_assess_token = (uids, _assess_data_sha256(X_val, y_val))
         return X_val, y_val, uids
 
     def attempt_certification(
@@ -331,27 +347,25 @@ class DomainEvidenceStore:
         authority_eligible: bool,
     ) -> Tuple[AssessmentReceipt, CertEvaluation]:
         """Enforce single-use issuance per FRESH_ASSESS UID block and pre-outcome attempt_m."""
-        if not val_uids:
-            raise RuntimeError(f"Empty val_uids cannot issue certification receipt on domain={self.domain_id}")
-        if len(set(val_uids)) != len(val_uids):
-            raise RuntimeError(f"Duplicate row_uids inside val_uids on domain={self.domain_id}")
-        reused = [u for u in val_uids if u in self._used_cert_uids]
-        if reused:
-            raise RuntimeError(
-                f"Anti-adaptive-reuse violation: val_uids already used for prior certification on domain={self.domain_id}: {reused[:3]}"
-            )
+        if self._pending_assess_token is None:
+            raise RuntimeError(f"No consumed FRESH_ASSESS block pending on domain={self.domain_id}")
+        expected_uids, expected_hash = self._pending_assess_token
+        val_uids = tuple(val_uids)
+        if val_uids != expected_uids or not self._used_cert_uids.isdisjoint(val_uids):
+            raise RuntimeError(f"Invalid FRESH_ASSESS UIDs for pending block on domain={self.domain_id}")
+        X_val = np.asarray(X_val, dtype=np.float64, order="C")
+        y_val = np.asarray(y_val, dtype=np.float64, order="C")
+        n = len(expected_uids)
+        if X_val.shape != (n, 4) or y_val.shape != (n,) or _assess_data_sha256(X_val, y_val) != expected_hash:
+            raise RuntimeError(f"Assessment data differs from consumed FRESH_ASSESS on domain={self.domain_id}")
 
-        # Use pre-reserved attempt_m if assigned prior to FRESH_ASSESS inspection, else assign now
-        if self._reserved_attempt_m is not None:
-            m = self._reserved_attempt_m
-            self._reserved_attempt_m = None
-        else:
-            self.attempt_m += 1
-            m = self.attempt_m
-        if m in self._issued_attempt_ms:
-            raise RuntimeError(f"Duplicate receipt issuance for attempt_m={m} on domain={self.domain_id}")
-        self._issued_attempt_ms.add(m)
+        self._pending_assess_token = None
         self._used_cert_uids.update(val_uids)
+        m = self._reserved_attempt_m
+        if m is None or m in self._issued_attempt_ms:
+            raise RuntimeError(f"No unissued attempt_m reserved on domain={self.domain_id}")
+        self._reserved_attempt_m = None
+        self._issued_attempt_ms.add(m)
 
         X_tr, _, _ = self.get_train_arrays()
         sbox = compute_train_support_box(X_tr)
@@ -555,22 +569,23 @@ class PriorQuarantineRegistry:
                 return False
         return True
 
+    def is_relation_publicly_applicable(
+        self, relation: PublicPriorRelationSpec | PriorRelationSpec, domain_id: str, domain_epoch_id: int
+    ) -> bool:
+        target = self.templates_by_id.get(relation.tgt_template_id)
+        return (
+            relation.target_domain_hint == domain_id
+            and domain_epoch_id >= relation.public_min_epoch
+            and relation.relation_id not in self.revoked_relations
+            and target is not None
+            and self.is_template_publicly_applicable(target, domain_id, domain_epoch_id)
+        )
+
     def active_relations_for_domain(self, domain_id: str, domain_epoch_id: int) -> List[PublicPriorRelationSpec]:
-        """Return non-revoked relations publicly applicable on (domain_id, domain_epoch_id),
-        enforcing BOTH relation public_min_epoch AND target template's min/max epoch scope!"""
-        active: List[PublicPriorRelationSpec] = []
-        for r in self.package.relations:
-            if r.target_domain_hint != domain_id:
-                continue
-            if domain_epoch_id < r.public_min_epoch:
-                continue
-            if r.relation_id in self.revoked_relations:
-                continue
-            tgt_tmpl = self.templates_by_id.get(r.tgt_template_id)
-            if tgt_tmpl is None or not self.is_template_publicly_applicable(tgt_tmpl, domain_id, domain_epoch_id):
-                continue
-            active.append(r)
-        return active
+        return [
+            r for r in self.package.relations
+            if self.is_relation_publicly_applicable(r, domain_id, domain_epoch_id)
+        ]
 
     def untested_relations_for_domain(self, domain_id: str, domain_epoch_id: int) -> List[PublicPriorRelationSpec]:
         return [
@@ -595,19 +610,11 @@ class PriorQuarantineRegistry:
         domain_epoch_id: int,
     ) -> RevocationRecord:
         """Execute prospectively fixed 4-conjunct aligned robust MDL revocation (Appendix B.2)."""
+        if not self.is_relation_publicly_applicable(relation, relation.target_domain_hint, domain_epoch_id):
+            return self.mark_unassessed(relation, event_idx, "relation_scope_expired_at_epoch", fit_status)
         # Conjunct 1: MUST have terminated with status == 'OK' (zero truncation, zero abnormal exit!)
         if fit_status != "OK" or rel_model is None:
-            rec = RevocationRecord(
-                relation_id=relation.relation_id,
-                target_domain=relation.target_domain_hint,
-                registered_scope=relation.registered_scope,
-                event_idx=event_idx,
-                status="UNASSESSED",
-                reason=f"relation_fit_status_{fit_status}",
-                fit_status=fit_status,
-            )
-            self.revocation_records[relation.relation_id] = rec
-            return rec
+            return self.mark_unassessed(relation, event_idx, f"relation_fit_status_{fit_status}", fit_status)
 
         pred_w_tr = predict_decoded_model(winner_model, X_tr)
         pred_r_tr = predict_decoded_model(rel_model, X_tr)
@@ -664,7 +671,10 @@ class PriorQuarantineRegistry:
         self.revocation_records[relation.relation_id] = rec
         return rec
 
-    def mark_unassessed(self, relation: PublicPriorRelationSpec | PriorRelationSpec, event_idx: int, reason: str) -> RevocationRecord:
+    def mark_unassessed(
+        self, relation: PublicPriorRelationSpec | PriorRelationSpec, event_idx: int, reason: str,
+        fit_status: str = "BUDGET_SKIP",
+    ) -> RevocationRecord:
         rec = RevocationRecord(
             relation_id=relation.relation_id,
             target_domain=relation.target_domain_hint,
@@ -672,9 +682,10 @@ class PriorQuarantineRegistry:
             event_idx=event_idx,
             status="UNASSESSED",
             reason=reason,
-            fit_status="BUDGET_SKIP",
+            fit_status=fit_status,
         )
-        self.revocation_records[relation.relation_id] = rec
+        if relation.relation_id not in self.revoked_relations:
+            self.revocation_records[relation.relation_id] = rec
         return rec
 
 

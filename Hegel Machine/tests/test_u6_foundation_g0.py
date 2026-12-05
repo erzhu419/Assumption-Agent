@@ -35,6 +35,7 @@ from hegel_machine.u6.u6_coding_and_eb import (
     wire_roundtrip,
 )
 from hegel_machine.u6.u6_gate_evaluator import (
+    TRACK_A_REQUIRED_CONTRASTS,
     apply_holm_bonferroni,
     compute_cell_certification_metrics,
     evaluate_track_a_gates,
@@ -273,3 +274,54 @@ def test_gate_evaluator_total_verdicts_and_track_b() -> None:
     tb_res = evaluate_track_b_secondary(tb_payload)
     assert len(tb_res["holm_significant_positive"]) == 3
     assert tb_res["TrackB_P3_noninf_pass"] is True
+    assert tb_res["valid"] and tb_res["verdict"] == "PASS"
+
+    contrasts = tb_payload["contrasts"]
+    tb_17 = evaluate_track_b_secondary({"contrasts": {k: v + v[:1] for k, v in contrasts.items()}, "expected_n": 17})
+    assert not tb_17["valid"] and tb_17["verdict"] == "FAIL"
+    tb_bad = evaluate_track_b_secondary({"contrasts": {**contrasts, "TrackB_P1_delta_prior": ["bad"] * 16}})
+    assert not tb_bad["valid"] and tb_bad["verdict"] == "FAIL"
+    assert evaluate_track_b_secondary({"contrasts": contrasts, "expected_n": "bad"})["verdict"] == "FAIL"
+    for malformed in ([True] * 16, [True] + [0.04] * 15, [0.5 + 1j] * 16, [1e308] * 16):
+        result = evaluate_track_b_secondary({"contrasts": {**contrasts, "TrackB_P1_delta_prior": malformed}})
+        assert not result["valid"] and result["verdict"] == "FAIL"
+
+    tb_unresolved = evaluate_track_b_secondary({"contrasts": {**contrasts, "TrackB_P1_delta_prior": [-0.04, 0.04] * 8}})
+    assert tb_unresolved["valid"] and tb_unresolved["verdict"] == "INCONCLUSIVE / NO_ESCALATION"
+    tb_negative = evaluate_track_b_secondary({"contrasts": {**contrasts, "TrackB_P1_delta_prior": [-0.04] * 16}})
+    assert tb_negative["valid"] and tb_negative["verdict"] == "FAIL"
+    tb_inferior = evaluate_track_b_secondary({"contrasts": {**contrasts, "TrackB_P3_noninf": [-0.02] * 16}})
+    assert tb_inferior["valid"] and tb_inferior["verdict"] == "FAIL"
+
+
+def test_track_a_rejects_nonfrozen_sizes_and_impossible_counts() -> None:
+    names = [name for name, _ in TRACK_A_REQUIRED_CONTRASTS]
+    names.extend(f"Gamma_{reg}" for reg in U6_TRACK_A_REGIMES)
+    names.extend(("P1_delta_arch_scarce_all", "P3_delta_cum_vs_tree_noprior", "Hier_P1", "Hier_P2", "Hier_P2_E05"))
+    payload = {
+        "contrasts": {name: [0.04] * 32 for name in names},
+        "cell_cert_metrics": {
+            f"{reg}__{arm}": {"certificate_coverage": 1.0, "operational_cert_error_rate": 0.0, "affected_runs": 0}
+            for reg in U6_TRACK_A_REGIMES for arm in U6_PRIMARY_ARMS
+        },
+        "g0_all_14_passed": True, "primary_contract_errors": 0, "p2_sibling_b_violations": 0,
+        "p2_false_rel_revoked": 16, "p2_false_rel_total": 16, "p2_valid_prior_destroyed": 0, "p2_valid_prior_total": 16,
+        "p4_false_rel_revoked": 16, "p4_false_rel_total": 16, "p4_valid_prior_destroyed": 0, "p4_valid_prior_total": 16,
+        "p3_solves_ratio": 1.0, "p3_evals_ratio": 1.0,
+    }
+    assert evaluate_track_a_gates(payload)["verdict"] == "PASS"
+    p_33 = {**payload, "expected_n": 33, "contrasts": {name: [0.04] * 33 for name in names}}
+    assert evaluate_track_a_gates(p_33)["verdict"] == "FAIL"
+    dev = {**payload, "allow_dev_n": True, "expected_n": 16, "contrasts": {name: [0.04] * 16 for name in names}}
+    assert evaluate_track_a_gates(dev)["verdict"] == "PASS"
+    assert evaluate_track_a_gates({**payload, "allow_dev_n": True, "expected_n": 32})["verdict"] == "FAIL"
+    assert evaluate_track_a_gates({**dev, "allow_dev_n": "False"})["verdict"] == "FAIL"
+
+    for reg in ("p2", "p4"):
+        for field in ("false_rel_revoked", "valid_prior_destroyed"):
+            for count in (17, -1, 0.5, "bad"):
+                result = evaluate_track_a_gates({**payload, f"{reg}_{field}": count})
+                assert result["verdict"] == "FAIL"
+                assert any(reason.startswith("INVALID_COUNT_PAIR:") for reason in result["hard_fail_reasons"])
+    for field in ("expected_n", "max_affected_runs_allowed", "primary_contract_errors", "p3_solves_ratio"):
+        assert evaluate_track_a_gates({**payload, field: "bad"})["verdict"] == "FAIL"

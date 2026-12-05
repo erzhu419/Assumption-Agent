@@ -502,7 +502,21 @@ class U6TreeEngine:
             or ast_structure_digest(prev_dep.model) != ast_structure_digest(win_model)
             or decoded_params_digest(prev_dep.model) != decoded_params_digest(win_model)
         )
-        if predictor_changed and prev_dep is not None and not support_shifted:
+        # Bind the deployment planned from TRAIN before any revocation or certification.
+        authority_eligible = is_abundant and not win_model.has_unresolved_orbit
+        planned_cid = f"tree_c_{self._concept_mint_counter + 1:04d}" if authority_eligible else winner.concept_id
+        sublated_anc = None
+        if authority_eligible:
+            if prev_cid in self.nodes and (support_shifted or predictor_changed):
+                sublated_anc = prev_cid
+            planned_sub = (sublated_anc,) if sublated_anc is not None else ()
+            r_digest = self._routing_digest_with_sublates(domain_id, planned_cid, planned_sub)
+        else:
+            r_digest = self._routing_digest(domain_id, planned_cid)
+        dep_digests = (planned_cid,) if planned_cid else ()
+        if prev_dep is not None and not support_shifted and (
+            predictor_changed or r_digest != prev_dep.routing_digest or dep_digests != prev_dep.dependency_digests
+        ):
             store.increment_epoch(reset_train_window=False)
 
         if not is_abundant:
@@ -517,8 +531,6 @@ class U6TreeEngine:
             minted_cid = winner.concept_id
             if minted_cid is not None:
                 self.concept_blanket_domains.setdefault(minted_cid, set()).add(domain_id)
-            r_digest = self._routing_digest(domain_id, minted_cid)
-            dep_digests = (minted_cid,) if minted_cid else ()
         else:
             # (iv) Assign monotone attempt_m STRICTLY BEFORE inspecting ANY FRESH_ASSESS outcome!
             store.reserve_next_attempt_m()
@@ -527,7 +539,11 @@ class U6TreeEngine:
             if self.use_prior and not self.prior_registry.package.is_empty:
                 for rel_id, rel_prop in outcome.tested_relations.items():
                     rel_spec = self.prior_registry.relations_by_id[rel_id]
-                    if not budget.charge_aux_eval(1):
+                    if not self.prior_registry.is_relation_publicly_applicable(rel_spec, domain_id, store.domain_epoch_id):
+                        rec = self.prior_registry.mark_unassessed(
+                            rel_spec, event_idx, "relation_scope_expired_at_epoch", rel_prop.fit_result.status
+                        )
+                    elif not budget.charge_aux_eval(1):
                         rec = self.prior_registry.mark_unassessed(rel_spec, event_idx, "aux_eval_cap_reached")
                     else:
                         rec = self.prior_registry.evaluate_relation_revocation(
@@ -550,16 +566,6 @@ class U6TreeEngine:
                     rev_events.append(rec.__dict__.copy())
 
             budget.charge_aux_eval(1)
-            authority_eligible = not win_model.has_unresolved_orbit
-            planned_cid = f"tree_c_{self._concept_mint_counter + 1:04d}" if authority_eligible else winner.concept_id
-            sublated_anc = (
-                prev_cid
-                if (authority_eligible and prev_cid is not None and prev_cid in self.nodes and (support_shifted or predictor_changed))
-                else None
-            )
-            planned_sub = (sublated_anc,) if sublated_anc is not None else ()
-            r_digest = self._routing_digest_with_sublates(domain_id, planned_cid, planned_sub)
-            dep_digests = (planned_cid,) if planned_cid else ()
             receipt, _ = store.attempt_certification(
                 model=win_model,
                 X_val=X_val,
@@ -679,6 +685,9 @@ class U6TreeEngine:
         is_cert = bool(
             dep.certified_closure
             and dep.active_receipt is not None
+            and live_cid is not None and live_cid in self.nodes
+            and self.nodes[live_cid].origin_receipt is dep.active_receipt
+            and all(cid in self.nodes for cid in self.sublates_edges.get(live_cid, ()))
             and store.active_receipt is dep.active_receipt
             and dep.active_receipt.matches_deployment(
                 dep.model, live_r_digest, live_dep_digests, store.domain_epoch_id

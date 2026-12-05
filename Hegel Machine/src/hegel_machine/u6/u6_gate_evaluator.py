@@ -186,6 +186,58 @@ FROZEN_TRACK_B_N = 16
 FROZEN_TRACK_A_MAX_AFFECTED_RUNS = 2
 
 
+def _count(value: object, key: str, errors: List[str]) -> int:
+    try:
+        if isinstance(value, (int, np.integer)) and not isinstance(value, bool) and value >= 0:
+            return int(value)
+    except (TypeError, ValueError, OverflowError):
+        pass
+    errors.append(f"INVALID_COUNT:{key}")
+    return -1
+
+
+def _gate_measure(value: object, key: str, errors: List[str], upper: float = math.inf) -> float:
+    try:
+        if isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(value, bool):
+            measured = float(value)
+            if math.isfinite(measured) and 0.0 <= measured <= upper:
+                return measured
+    except (OverflowError, TypeError, ValueError):
+        pass
+    errors.append(f"INVALID_METRIC:{key}")
+    return math.nan
+
+
+def _checked_contrast(
+    contrasts: dict, key: str, n: int, errors: List[str], floor: Optional[float] = None,
+) -> Optional[PairedContrastResult]:
+    if key not in contrasts:
+        errors.append(f"MISSING_CONTRAST:{key}")
+        return None
+    try:
+        # Preserve element types until validation; JSON lists can mix bools with numbers.
+        values = np.asarray(contrasts[key], dtype=object)
+        if values.ndim != 1 or values.size != n:
+            errors.append(f"INCOMPLETE_CONTRAST:{key}(len={values.size},expected={n})")
+            return None
+        if any(isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, float, np.integer, np.floating)) for v in values):
+            errors.append(f"INVALID_CONTRAST:{key}")
+            return None
+        with np.errstate(over="raise", invalid="raise"):
+            arr = np.asarray(values, dtype=np.float64)
+            if not np.all(np.isfinite(arr)):
+                errors.append(f"NONFINITE_CONTRAST:{key}")
+                return None
+            summary = paired_t_summary(arr, key, floor=floor)
+        if not all(math.isfinite(v) for v in (summary.mean, summary.se, summary.ci_low, summary.ci_high, summary.p_value)):
+            errors.append(f"NONFINITE_SUMMARY:{key}")
+            return None
+        return summary
+    except (TypeError, ValueError, OverflowError, FloatingPointError):
+        errors.append(f"INVALID_CONTRAST:{key}")
+        return None
+
+
 def evaluate_track_a_gates(payload: Dict[str, object]) -> Dict[str, object]:
     """Total Deterministic Fail-Closed Boolean Gate Evaluator for Track A (`U6_FROZEN_SPEC_v5`,
     Appendix D.2).
@@ -196,12 +248,13 @@ def evaluate_track_a_gates(payload: Dict[str, object]) -> Dict[str, object]:
     Fail-closed completeness invariants:
     - Requires ALL 8 Family-1 contrasts, BOTH non-contrast inferential diffs, ALL 4 Family-2
       Gamma regimes, ALL 3 Family-3 H_claim contrasts, and ALL 16 primary (regime, arm) cert cells.
-    - Enforces frozen sample size `expected_n` (default 32; never relaxable below 16 even in
-      explicit dev diagnostics, and default confirmation requires exact n == 32).
+    - Enforces exactly 32 confirmation lineages or exactly 16 in explicit dev diagnostics.
     - Hard-locks `max_affected_runs_allowed <= 2` (any attempt to relax > 2 fails closed!).
     - Missing required keys or cells ALWAYS return `verdict = 'FAIL'` (never KeyError!).
     """
     hard_fail_reasons: List[str] = []
+    if not isinstance(payload, dict):
+        payload = {}
     contrasts_raw = payload.get("contrasts")
     cell_metrics = payload.get("cell_cert_metrics")
     if not isinstance(contrasts_raw, dict):
@@ -212,34 +265,27 @@ def evaluate_track_a_gates(payload: Dict[str, object]) -> Dict[str, object]:
         hard_fail_reasons.append("MISSING_CELL_CERT_METRICS_DICT")
 
     # Enforce frozen affected-run ceiling <= 2 (NEVER allow relaxing above 2!)
-    req_max_aff = int(payload.get("max_affected_runs_allowed", FROZEN_TRACK_A_MAX_AFFECTED_RUNS))
+    req_max_aff = _count(
+        payload.get("max_affected_runs_allowed", FROZEN_TRACK_A_MAX_AFFECTED_RUNS),
+        "max_affected_runs_allowed", hard_fail_reasons,
+    )
     if req_max_aff > FROZEN_TRACK_A_MAX_AFFECTED_RUNS:
         hard_fail_reasons.append(
             f"ILLEGAL_AFFECTED_RUN_RELAXATION(requested={req_max_aff}>frozen={FROZEN_TRACK_A_MAX_AFFECTED_RUNS})"
         )
     max_aff = min(req_max_aff, FROZEN_TRACK_A_MAX_AFFECTED_RUNS)
 
-    allow_dev_n = bool(payload.get("allow_dev_n", False))
-    expected_n = int(payload.get("expected_n", 16 if allow_dev_n else FROZEN_TRACK_A_N))
-    min_allowed_n = 16 if allow_dev_n else FROZEN_TRACK_A_N
-    if expected_n < min_allowed_n:
-        hard_fail_reasons.append(f"ILLEGAL_EXPECTED_N({expected_n}<{min_allowed_n})")
-        expected_n = min_allowed_n
+    allow_dev_n = payload.get("allow_dev_n", False)
+    if not isinstance(allow_dev_n, (bool, np.bool_)):
+        hard_fail_reasons.append("INVALID_FLAG:allow_dev_n")
+        allow_dev_n = False
+    expected_n = 16 if allow_dev_n else FROZEN_TRACK_A_N
+    requested_n = _count(payload.get("expected_n", expected_n), "expected_n", hard_fail_reasons)
+    if requested_n != expected_n:
+        hard_fail_reasons.append(f"ILLEGAL_EXPECTED_N({requested_n}!={expected_n})")
 
     def _safe_paired(name: str, floor: Optional[float] = None) -> Optional[PairedContrastResult]:
-        vals = contrasts_raw.get(name)
-        if vals is None:
-            hard_fail_reasons.append(f"MISSING_CONTRAST:{name}")
-            return None
-        try:
-            arr = np.asarray(vals, dtype=np.float64)
-        except Exception:
-            hard_fail_reasons.append(f"INVALID_CONTRAST:{name}")
-            return None
-        if arr.ndim != 1 or arr.size != expected_n or not np.all(np.isfinite(arr)):
-            hard_fail_reasons.append(f"INCOMPLETE_OR_NONFINITE_CONTRAST:{name}(len={arr.size},expected={expected_n})")
-            return None
-        return paired_t_summary(arr, name, floor=floor)
+        return _checked_contrast(contrasts_raw, name, expected_n, hard_fail_reasons, floor)
 
     # Family 1: ALL 8 required contrasts (Holm + IUT joint PASS predicates)
     f1_raw_opt = [_safe_paired(name, floor=fl) for name, fl in TRACK_A_REQUIRED_CONTRASTS]
@@ -275,72 +321,64 @@ def evaluate_track_a_gates(payload: Dict[str, object]) -> Dict[str, object]:
     )
 
     # Fail-closed helper to read Tree_WP cert metrics per regime (NEVER KeyError!)
-    def _twp_cell(reg: str) -> Optional[Dict[str, object]]:
+    def _twp_cell(reg: str) -> Tuple[float, float]:
         ck = f"{reg}__U6_Tree_WithPrior"
         c = cell_metrics.get(ck)
         if not isinstance(c, dict):
             hard_fail_reasons.append(f"MISSING_REQUIRED_CELL:{ck}")
-            return None
-        if "certificate_coverage" not in c or "operational_cert_error_rate" not in c:
-            hard_fail_reasons.append(f"MALFORMED_REQUIRED_CELL:{ck}")
-            return None
-        return c
+            return math.nan, math.nan
+        return (
+            _gate_measure(c.get("certificate_coverage"), f"{ck}.certificate_coverage", hard_fail_reasons, 1.0),
+            _gate_measure(c.get("operational_cert_error_rate"), f"{ck}.operational_cert_error_rate", hard_fail_reasons, 1.0),
+        )
+
+    def _prior_rate(count_key: str, total_key: str) -> float:
+        count = _count(payload.get(count_key), count_key, hard_fail_reasons)
+        total = _count(payload.get(total_key), total_key, hard_fail_reasons)
+        if total <= 0 or count < 0 or count > total:
+            hard_fail_reasons.append(f"INVALID_COUNT_PAIR:{count_key}/{total_key}")
+            return math.nan
+        return count / total
 
     # Non-contrast hard gates
-    g0_ok = bool(payload.get("g0_all_14_passed", False)) and int(payload.get("primary_contract_errors", 1)) == 0
+    g0_flag = payload.get("g0_all_14_passed")
+    contract_errors = _count(payload.get("primary_contract_errors"), "primary_contract_errors", hard_fail_reasons)
+    g0_ok = isinstance(g0_flag, (bool, np.bool_)) and bool(g0_flag) and contract_errors == 0
 
-    c_p1 = _twp_cell("P1")
-    p1_cov = float(c_p1["certificate_coverage"]) if c_p1 is not None else -1.0
-    p1_err = float(c_p1["operational_cert_error_rate"]) if c_p1 is not None else 1.0
+    p1_cov, p1_err = _twp_cell("P1")
     g1_noncontrast_ok = bool(
-        scarce_arch is not None and scarce_arch.ci_low > -0.015 and c_p1 is not None and p1_cov >= 0.65 and p1_err <= 0.03
+        scarce_arch is not None and scarce_arch.ci_low > -0.015 and p1_cov >= 0.65 and p1_err <= 0.03
     )
 
-    p2_rev_tot = int(payload.get("p2_false_rel_total", 0))
-    p2_rev_rate = float(int(payload.get("p2_false_rel_revoked", 0)) / p2_rev_tot) if p2_rev_tot > 0 else 0.0
-    p2_val_tot = int(payload.get("p2_valid_prior_total", 0))
-    p2_destr_rate = float(int(payload.get("p2_valid_prior_destroyed", 0)) / p2_val_tot) if p2_val_tot > 0 else 1.0
-    c_p2 = _twp_cell("P2")
-    p2_cov = float(c_p2["certificate_coverage"]) if c_p2 is not None else -1.0
-    p2_err = float(c_p2["operational_cert_error_rate"]) if c_p2 is not None else 1.0
+    p2_rev_rate = _prior_rate("p2_false_rel_revoked", "p2_false_rel_total")
+    p2_destr_rate = _prior_rate("p2_valid_prior_destroyed", "p2_valid_prior_total")
+    p2_cov, p2_err = _twp_cell("P2")
     g2_noncontrast_ok = bool(
-        int(payload.get("p2_sibling_b_violations", 1)) == 0
-        and p2_rev_tot > 0
-        and p2_val_tot > 0
+        _count(payload.get("p2_sibling_b_violations"), "p2_sibling_b_violations", hard_fail_reasons) == 0
         and p2_rev_rate >= 0.90
         and p2_destr_rate <= 0.05
-        and c_p2 is not None
         and p2_cov >= 0.65
         and p2_err <= 0.03
     )
 
     # G3 explicitly includes P3 Tree_WP operational_cert_error_rate <= 0.03 (U6-R2-P1-08)
-    c_p3 = _twp_cell("P3")
-    p3_err = float(c_p3["operational_cert_error_rate"]) if c_p3 is not None else 1.0
-    p3_solves_r = float(payload.get("p3_solves_ratio", math.inf))
-    p3_evals_r = float(payload.get("p3_evals_ratio", math.inf))
+    _, p3_err = _twp_cell("P3")
+    p3_solves_r = _gate_measure(payload.get("p3_solves_ratio"), "p3_solves_ratio", hard_fail_reasons)
+    p3_evals_r = _gate_measure(payload.get("p3_evals_ratio"), "p3_evals_ratio", hard_fail_reasons)
     g3_ok = bool(
         p3_noninf is not None
         and p3_noninf.ci_low > -0.01
         and p3_solves_r <= 1.15
         and p3_evals_r <= 1.15
-        and c_p3 is not None
         and p3_err <= 0.03
     )
 
-    p4_rev_tot = int(payload.get("p4_false_rel_total", 0))
-    p4_rev_rate = float(int(payload.get("p4_false_rel_revoked", 0)) / p4_rev_tot) if p4_rev_tot > 0 else 0.0
-    p4_val_tot = int(payload.get("p4_valid_prior_total", 0))
-    p4_destr_rate = float(int(payload.get("p4_valid_prior_destroyed", 0)) / p4_val_tot) if p4_val_tot > 0 else 1.0
-    c_p4 = _twp_cell("P4")
-    p4_cov = float(c_p4["certificate_coverage"]) if c_p4 is not None else -1.0
-    p4_err = float(c_p4["operational_cert_error_rate"]) if c_p4 is not None else 1.0
+    p4_rev_rate = _prior_rate("p4_false_rel_revoked", "p4_false_rel_total")
+    p4_destr_rate = _prior_rate("p4_valid_prior_destroyed", "p4_valid_prior_total")
+    p4_cov, p4_err = _twp_cell("P4")
     g4_noncontrast_ok = bool(
-        p4_rev_tot > 0
-        and p4_val_tot > 0
-        and p4_rev_rate >= 0.85
+        p4_rev_rate >= 0.85
         and p4_destr_rate <= 0.05
-        and c_p4 is not None
         and p4_cov >= 0.45
         and p4_err <= 0.03
     )
@@ -352,8 +390,10 @@ def evaluate_track_a_gates(payload: Dict[str, object]) -> Dict[str, object]:
             ck = f"{reg}__{arm}"
             if ck not in cell_metrics or not isinstance(cell_metrics[ck], dict) or "affected_runs" not in cell_metrics[ck]:
                 failing_cert_cells.append(f"{ck}:MISSING")
-            elif int(cell_metrics[ck]["affected_runs"]) > max_aff:
-                failing_cert_cells.append(f"{ck}:affected={cell_metrics[ck]['affected_runs']}>{max_aff}")
+            else:
+                affected = _count(cell_metrics[ck]["affected_runs"], f"{ck}.affected_runs", hard_fail_reasons)
+                if not 0 <= affected <= max_aff:
+                    failing_cert_cells.append(f"{ck}:affected={affected} outside [0,{max_aff}]")
     cert_safe_all_cells = len(failing_cert_cells) == 0
 
     if not g0_ok:
@@ -433,10 +473,10 @@ def evaluate_track_a_gates(payload: Dict[str, object]) -> Dict[str, object]:
         "non_contrast_diagnostics": {
             "P1_delta_arch_scarce_all": scarce_arch.__dict__ if scarce_arch is not None else None,
             "P3_delta_cum_vs_tree_noprior": p3_noninf.__dict__ if p3_noninf is not None else None,
-            "p2_revocation_rate": p2_rev_rate,
-            "p2_valid_prior_destruction_rate": p2_destr_rate,
-            "p4_revocation_rate": p4_rev_rate,
-            "p4_valid_prior_destruction_rate": p4_destr_rate,
+            "p2_revocation_rate": p2_rev_rate if math.isfinite(p2_rev_rate) else None,
+            "p2_valid_prior_destruction_rate": p2_destr_rate if math.isfinite(p2_destr_rate) else None,
+            "p4_revocation_rate": p4_rev_rate if math.isfinite(p4_rev_rate) else None,
+            "p4_valid_prior_destruction_rate": p4_destr_rate if math.isfinite(p4_destr_rate) else None,
             "failing_cert_cells": failing_cert_cells,
         },
     }
@@ -444,24 +484,19 @@ def evaluate_track_a_gates(payload: Dict[str, object]) -> Dict[str, object]:
 
 def evaluate_track_b_secondary(payload: Dict[str, object]) -> Dict[str, object]:
     """Secondary Generalization Evaluator for Track B (`u6real_physics_suite`, Appendix C.3)."""
+    errors: List[str] = []
+    if not isinstance(payload, dict):
+        payload = {}
     contrasts_raw = payload.get("contrasts")
     if not isinstance(contrasts_raw, dict):
-        return {"suite": "TrackB_u6real_physics_suite", "valid": False, "errors": ["MISSING_CONTRASTS_DICT"]}
-    expected_n = int(payload.get("expected_n", FROZEN_TRACK_B_N))
-    errors: List[str] = []
-    if expected_n < FROZEN_TRACK_B_N:
-        errors.append(f"ILLEGAL_EXPECTED_N({expected_n}<{FROZEN_TRACK_B_N})")
+        contrasts_raw = {}
+        errors.append("MISSING_CONTRASTS_DICT")
+    requested_n = _count(payload.get("expected_n", FROZEN_TRACK_B_N), "expected_n", errors)
+    if requested_n != FROZEN_TRACK_B_N:
+        errors.append(f"ILLEGAL_EXPECTED_N({requested_n}!={FROZEN_TRACK_B_N})")
 
     def _get(k: str) -> Optional[PairedContrastResult]:
-        vals = contrasts_raw.get(k)
-        if vals is None:
-            errors.append(f"MISSING_CONTRAST:{k}")
-            return None
-        arr = np.asarray(vals, dtype=np.float64)
-        if arr.ndim != 1 or arr.size != expected_n or not np.all(np.isfinite(arr)):
-            errors.append(f"INCOMPLETE_CONTRAST:{k}(len={arr.size},expected={expected_n})")
-            return None
-        return paired_t_summary(arr, k)
+        return _checked_contrast(contrasts_raw, k, FROZEN_TRACK_B_N, errors)
 
     f_raw = [r for r in (_get(k) for k in ("TrackB_P1_delta_prior", "TrackB_P1_delta_arch", "TrackB_P2_sib_arch")) if r is not None]
     f_holm = apply_holm_bonferroni(f_raw)
@@ -472,15 +507,25 @@ def evaluate_track_b_secondary(payload: Dict[str, object]) -> Dict[str, object]:
             r = _get(k)
             if r is not None:
                 hier_desc[k] = r.__dict__
+    valid = not errors
+    noninf_pass = valid and p3_noninf is not None and p3_noninf.ci_low > -0.01
+    positive = [
+        r.name for r in f_holm if r.holm_adj_p is not None and r.holm_adj_p < 0.05 and r.mean > 0.0
+    ] if valid else []
+    if not valid or not noninf_pass or any(r.status == "HARD_FAIL_CONTRAST" for r in f_holm):
+        verdict = "FAIL"
+    elif len(positive) == len(f_holm):
+        verdict = "PASS"
+    else:
+        verdict = "INCONCLUSIVE / NO_ESCALATION"
     return {
         "suite": "TrackB_u6real_physics_suite",
-        "valid": len(errors) == 0,
+        "valid": valid,
+        "verdict": verdict,
         "errors": errors,
         "holm_3_family": [r.__dict__ for r in f_holm],
-        "holm_significant_positive": [
-            r.name for r in f_holm if (r.holm_adj_p is not None and r.holm_adj_p < 0.05 and r.mean > 0.0)
-        ] if len(errors) == 0 else [],
+        "holm_significant_positive": positive,
         "TrackB_P3_noninf": p3_noninf.__dict__ if p3_noninf is not None else None,
-        "TrackB_P3_noninf_pass": bool(len(errors) == 0 and p3_noninf is not None and p3_noninf.ci_low > -0.01),
+        "TrackB_P3_noninf_pass": noninf_pass,
         "descriptive_matched_revision": hier_desc,
     }

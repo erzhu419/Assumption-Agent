@@ -432,7 +432,15 @@ class AdaptiveFlatEngine:
             or ast_structure_digest(prev_dep.model) != ast_structure_digest(win_model)
             or decoded_params_digest(prev_dep.model) != decoded_params_digest(win_model)
         )
-        if predictor_changed and prev_dep is not None and not support_shifted:
+        # Bind the deployment planned from TRAIN before any revocation or certification.
+        authority_eligible = is_abundant and not win_model.has_unresolved_orbit
+        planned_cid = f"flat_c_{self._concept_mint_counter + 1:04d}" if authority_eligible else winner.concept_id
+        route_cid = planned_cid if is_abundant else self.domain_latest_concept_id.get(domain_id)
+        r_digest = self._routing_digest(domain_id, route_cid)
+        dep_digests = (planned_cid,) if planned_cid else ()
+        if prev_dep is not None and not support_shifted and (
+            predictor_changed or r_digest != prev_dep.routing_digest or dep_digests != prev_dep.dependency_digests
+        ):
             store.increment_epoch(reset_train_window=False)
 
         # Permission & authority assignment BEFORE FRESH_ASSESS
@@ -449,8 +457,6 @@ class AdaptiveFlatEngine:
             active_receipt = None
             rev_events: List[Dict[str, object]] = []
             minted_cid = winner.concept_id
-            r_digest = self._routing_digest(domain_id, self.domain_latest_concept_id.get(domain_id))
-            dep_digests = (minted_cid,) if minted_cid else ()
         else:
             # (iv) Assign monotone attempt_m STRICTLY BEFORE inspecting ANY FRESH_ASSESS outcome!
             store.reserve_next_attempt_m()
@@ -461,7 +467,11 @@ class AdaptiveFlatEngine:
             if self.use_prior and not self.prior_registry.package.is_empty:
                 for rel_id, rel_prop in outcome.tested_relations.items():
                     rel_spec = self.prior_registry.relations_by_id[rel_id]
-                    if not budget.charge_aux_eval(1):
+                    if not self.prior_registry.is_relation_publicly_applicable(rel_spec, domain_id, store.domain_epoch_id):
+                        rec = self.prior_registry.mark_unassessed(
+                            rel_spec, event_idx, "relation_scope_expired_at_epoch", rel_prop.fit_result.status
+                        )
+                    elif not budget.charge_aux_eval(1):
                         rec = self.prior_registry.mark_unassessed(rel_spec, event_idx, "aux_eval_cap_reached")
                     else:
                         rec = self.prior_registry.evaluate_relation_revocation(
@@ -485,10 +495,6 @@ class AdaptiveFlatEngine:
 
             # Certification attempt on fixed winner W with exact planned post-mint routing digest
             budget.charge_aux_eval(1)
-            authority_eligible = not win_model.has_unresolved_orbit
-            planned_cid = f"flat_c_{self._concept_mint_counter + 1:04d}" if authority_eligible else winner.concept_id
-            r_digest = self._routing_digest(domain_id, planned_cid)
-            dep_digests = (planned_cid,) if planned_cid else ()
             receipt, _ = store.attempt_certification(
                 model=win_model,
                 X_val=X_val,
@@ -596,6 +602,7 @@ class AdaptiveFlatEngine:
         is_cert = bool(
             dep.certified_closure
             and dep.active_receipt is not None
+            and live_cid is not None and live_cid in self.concepts
             and store.active_receipt is dep.active_receipt
             and dep.active_receipt.matches_deployment(
                 dep.model, live_r_digest, live_dep_digests, store.domain_epoch_id

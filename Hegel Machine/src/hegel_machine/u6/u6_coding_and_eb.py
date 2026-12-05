@@ -715,6 +715,7 @@ class FitResult:
     train_rob_err: float
     surrogate_fg_evals: int
     candidate_evals_charged: int
+    last_optimizer_message: str = ""
 
 
 def _ridge_screening_init(type_id: int, semantic_roles: Sequence[int], X: np.ndarray, y: np.ndarray) -> np.ndarray:
@@ -766,6 +767,7 @@ def fit_template_surrogate_and_decode(
     y_tr: np.ndarray,
     max_fg_evals_override: Optional[int] = None,
     max_iter_override: Optional[int] = None,
+    max_ls_override: Optional[int] = None,
 ) -> FitResult:
     """Execute deterministic continuous surrogate L-BFGS-B + wire-decoded finalization.
 
@@ -788,6 +790,7 @@ def fit_template_surrogate_and_decode(
     decoded_eval_cache: Dict[str, Tuple[ModelState, str, int, str, float, float]] = {}
     cand_evals_charged = 0
     total_fg_used = 0
+    last_optimizer_message = ""
 
     def eval_quantized_candidate(theta_cont: np.ndarray) -> Tuple[ModelState, str, int, str, float, float]:
         nonlocal cand_evals_charged
@@ -840,14 +843,18 @@ def fit_template_surrogate_and_decode(
 
         try:
             max_it = per_restart_cap if max_iter_override is None else int(max_iter_override)
+            options = {"maxfun": per_restart_cap + 10, "maxiter": max_it, "ftol": 1e-10, "gtol": 1e-7}
+            if max_ls_override is not None:
+                options["maxls"] = int(max_ls_override)
             res = minimize(
                 budget.wrap(obj_fg),
                 theta_init,
                 method="L-BFGS-B",
                 jac=True,
                 bounds=bounds,
-                options={"maxfun": per_restart_cap + 10, "maxiter": max_it, "ftol": 1e-10, "gtol": 1e-7},
+                options=options,
             )
+            last_optimizer_message = str(res.message)
             if bool(res.success) and not budget.budget_hit:
                 converged_ok = True
             if res.x is not None and np.all(np.isfinite(res.x)):
@@ -898,6 +905,7 @@ def fit_template_surrogate_and_decode(
             train_rob_err=chosen[5],
             surrogate_fg_evals=total_fg_used,
             candidate_evals_charged=cand_evals_charged,
+            last_optimizer_message=last_optimizer_message,
         )
 
     if trunc_candidates:
@@ -913,6 +921,7 @@ def fit_template_surrogate_and_decode(
             train_rob_err=chosen[5],
             surrogate_fg_evals=total_fg_used,
             candidate_evals_charged=cand_evals_charged,
+            last_optimizer_message=last_optimizer_message,
         )
 
     return FitResult(
@@ -925,6 +934,7 @@ def fit_template_surrogate_and_decode(
         train_rob_err=math.inf,
         surrogate_fg_evals=total_fg_used,
         candidate_evals_charged=cand_evals_charged,
+        last_optimizer_message=last_optimizer_message,
     )
 
 
