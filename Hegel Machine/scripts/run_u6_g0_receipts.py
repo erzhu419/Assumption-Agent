@@ -823,6 +823,23 @@ def _check_6_quarantine_epoch_and_anti_reuse() -> Dict[str, Any]:
     reg_sc.retire_template_scoped("T_sc", "D_sc", "low")
     assert evaluate_prior_ledger(reg_sc, truth_sc)["valid_limiting_destroyed"] == 1
 
+    # Multi-version same template_id ('low' vs 'high') MUST stay order-independent for relations & ledger!
+    t_mv_low = PublicPriorTemplateSpec("T_mv", "v1", 8, (0, 1), "D_mv", "low", 0, None)
+    t_mv_high = PublicPriorTemplateSpec("T_mv", "v2", 9, (0, 1), "D_mv", "high", 0, None)
+    r_mv_low = PublicPriorRelationSpec("r_mv_low", "T_mv", "T_mv", "D_mv", "low", 0)
+    r_mv_high = PublicPriorRelationSpec("r_mv_high", "T_mv", "T_mv", "D_mv", "high", 0)
+    X_mv = np.random.default_rng(U6_UNIT_G0_SEEDS[10]).uniform(-1.5, 1.5, size=(18, 4))
+    y_mv = 1.5 * X_mv[:, 0] * X_mv[:, 1] + 0.2
+    for order_mv in ((t_mv_low, t_mv_high), (t_mv_high, t_mv_low)):
+        reg_mv = PriorQuarantineRegistry(PublicPriorPackage("mv_pkg", order_mv, (r_mv_low, r_mv_high)))
+        reg_mv.revoked_relations.add("r_mv_high")
+        reg_mv.retire_template_scoped("T_mv", "D_mv", "high")
+        assert not reg_mv.is_relation_publicly_applicable(r_mv_high, "D_mv", 1)
+        assert reg_mv.is_relation_publicly_applicable(r_mv_low, "D_mv", 1)
+        dic_mv = CodingDictionary.build(prior_templates=reg_mv.prior_snapshot_entries)
+        out_mv = propose_for_domain("D_mv", 1, X_mv, y_mv, dic_mv, reg_mv, EventBudgetTracker(36, 144))
+        assert "r_mv_low" in out_mv.tested_relations and "r_mv_high" not in out_mv.tested_relations
+
     # Public smoke world 30450000 P3: G_0 retired on E05 (A1, 'high') stays retired at E06 (epoch 2),
     # and G_1 retired on E04 (B1, 'high') stays retired at E14 (epoch >= 1), across all 3 WithPrior arms!
     w_p3_smoke = build_track_a_lineage(U6_SMOKE_TRACK_A_SEED, "P3")
@@ -1733,6 +1750,50 @@ def _check_13_single_lineage_5arm_fair_budget_smoke() -> Dict[str, Any]:
     bud_p2b_neg = EventBudgetTracker(U6_MAX_SOLVES_PER_EVENT, U6_MAX_CANDIDATE_EVALS_PER_EVENT)
     propose_for_domain("D_p2b", 0, X_p2b, y_p2b_lin, dic_p2b, reg_p2b, bud_p2b_neg)
     assert bud_p2b_neg.prior_solves_used == 0, f"Worse-screened non-relation prior was fitted! prior_solves={bud_p2b_neg.prior_solves_used}"
+
+    # Screen-omitted untested target relation MUST prevent premature Phase-2 early-exit!
+    t22_pkg = PublicPriorPackage(
+        "screen_omit_t22",
+        templates=(
+            PublicPriorTemplateSpec("P_t22", "v1", 22, (0, 1, 2), "D_p2b", "high", 0, None),
+            PublicPriorTemplateSpec("P_bil", "v1", 8, (0, 1), "D_p2b", "high", 0, None),
+        ),
+        relations=(PublicPriorRelationSpec("r_t22", "P_bil", "P_t22", "D_p2b", "high", 0),),
+    )
+    reg_t22 = PriorQuarantineRegistry(t22_pkg)
+    dic_t22 = CodingDictionary.build(prior_templates=reg_t22.prior_snapshot_entries)
+    bud_t22 = EventBudgetTracker(U6_MAX_SOLVES_PER_EVENT, U6_MAX_CANDIDATE_EVALS_PER_EVENT)
+    bud_t22.screen_evals_used = 179
+    out_t22 = propose_for_domain("D_p2b", 0, X_p2b, y_p2b_lin, dic_t22, reg_t22, bud_t22)
+    assert any(r.relation_id == "r_t22" for r in out_t22.untested_relations)
+    assert bud_t22.prior_solves_used == 1
+
+    # Also verify exact phase-sum accounting & zero Tier-1 bypass when all non-const fits OPT_FAILED on continuation
+    from hegel_machine.u6 import u6_shared_proposer as _sp
+    from hegel_machine.u6.u6_coding_and_eb import FitResult as _FitResult
+    _orig_fit = _sp.fit_template_surrogate_and_decode
+    for eng_optf in (
+        U6TreeEngine("U6_Tree_WithPrior", use_prior=True, prior_package=aq_pkg),
+        AdaptiveFlatEngine("AdaptiveFlat_WithPrior", use_prior=True, prior_package=aq_pkg, matched_revision=False),
+        AdaptiveFlatEngine("AdaptiveFlat_WithPrior_MatchedRevision", use_prior=True, prior_package=aq_pkg, matched_revision=True),
+    ):
+        t1_actual = 0
+
+        def _fail_nc(*args, **kwargs):
+            nonlocal t1_actual
+            tid = kwargs["type_id"] if "type_id" in kwargs else args[0]
+            x_arg = kwargs["X_tr"] if "X_tr" in kwargs else args[7]
+            if CATALOG_BY_ID[tid].tier == 1:
+                t1_actual += 1
+            if x_arg.shape[0] <= 6 or tid == 0:
+                return _orig_fit(*args, **kwargs)
+            return _FitResult("OPT_FAILED", None, "", 0, "", math.inf, math.inf, 1, 1)
+
+        with patch.object(_sp, "fit_template_surrogate_and_decode", side_effect=_fail_nc):
+            tel_optf = eng_optf.observe_event(0, "opt_fail_cont", "D_aq", rows_aq6, allow_active_queries=True, query_callback=_aq_cb)
+        assert tel_optf.active_queries_made == 1 and t1_actual == 10 and tel_optf.tier1_solves_used == 10
+        assert tel_optf.phase1_solves_used + tel_optf.prior_solves_used + tel_optf.phase3_solves_used == tel_optf.solves_used
+        assert eng_optf.contract_errors == []
 
     return {
         "passed": True,

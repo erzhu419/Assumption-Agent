@@ -16,6 +16,7 @@ from hegel_machine.u6.u6_coding_and_eb import (
     BranchState,
     CodingDictionary,
     ConceptSnapshotEntry,
+    FitResult,
     GuardClause,
     ModelState,
     OrbitMember,
@@ -363,6 +364,35 @@ def test_scoped_retirement_persists_across_epochs_and_preserves_scope_isolation(
     reg.retire_template_scoped("T", "D", "low")
     assert evaluate_prior_ledger(reg, truth)["valid_limiting_destroyed"] == 1
 
+    # Multi-version same template_id ('low' vs 'high') MUST stay order-independent after high revocation!
+    t_v1_low = PublicPriorTemplateSpec("T_mv", "v1", 8, (0, 1), "D_mv", "low", 0, None)
+    t_v2_high = PublicPriorTemplateSpec("T_mv", "v2", 9, (0, 1), "D_mv", "high", 0, None)
+    r_mv_low = PublicPriorRelationSpec("r_mv_low", "T_mv", "T_mv", "D_mv", "low", 0)
+    r_mv_high = PublicPriorRelationSpec("r_mv_high", "T_mv", "T_mv", "D_mv", "high", 0)
+    truth_mv = PriorPackage(
+        "truth_mv",
+        templates=(
+            PriorTemplateSpec("T_mv", "v1", 8, (0, 1), "D_mv", "low", 0, None, True, "limiting_scope"),
+            PriorTemplateSpec("T_mv", "v2", 9, (0, 1), "D_mv", "high", 0, None, False, "false"),
+        ),
+        relations=(
+            PriorRelationSpec("r_mv_low", "T_mv", "T_mv", "D_mv", "low", 0, True),
+            PriorRelationSpec("r_mv_high", "T_mv", "T_mv", "D_mv", "high", 0, False),
+        ),
+    )
+    X_mv = np.random.default_rng(30450110).uniform(-1.5, 1.5, size=(18, 4))
+    y_mv = 1.5 * X_mv[:, 0] * X_mv[:, 1] + 0.2
+    for tmpl_order in ((t_v1_low, t_v2_high), (t_v2_high, t_v1_low)):
+        reg_mv = PriorQuarantineRegistry(PublicPriorPackage("mv_pkg", tmpl_order, (r_mv_low, r_mv_high)))
+        reg_mv.revoked_relations.add("r_mv_high")
+        reg_mv.retire_template_scoped("T_mv", "D_mv", "high")
+        assert not reg_mv.is_relation_publicly_applicable(r_mv_high, "D_mv", 1)
+        assert reg_mv.is_relation_publicly_applicable(r_mv_low, "D_mv", 1)
+        dic_mv = CodingDictionary.build(prior_templates=reg_mv.prior_snapshot_entries)
+        out_mv = propose_for_domain("D_mv", 1, X_mv, y_mv, dic_mv, reg_mv, EventBudgetTracker(36, 144))
+        assert "r_mv_low" in out_mv.tested_relations and "r_mv_high" not in out_mv.tested_relations
+        assert evaluate_prior_ledger(reg_mv, truth_mv)["valid_prior_destroyed"] == 0
+
 
 def test_scheduler_phase_quotas_and_phase2_screening_stop() -> None:
     # 1. Exact 6 Pro better-screened bilinear prior fixture: MUST fit in Phase 2
@@ -442,3 +472,54 @@ def test_scheduler_phase_quotas_and_phase2_screening_stop() -> None:
     assert bud_pri.phase1_solves_used == 10
     assert bud_pri.phase1_solves_used + bud_pri.prior_solves_used + bud_pri.phase3_solves_used == bud_pri.solves_used
     assert bud_pri.solves_used <= 36
+
+    # 4. Constant fallback on OPT_FAILED continuation MUST NOT exceed Tier-1 quota or bypass phase accounting!
+    from unittest.mock import patch
+    from hegel_machine.u6 import u6_shared_proposer as sp
+    from hegel_machine.u6.u6_adaptive_flat import AdaptiveFlatEngine
+    from hegel_machine.u6.u6_tree_engine import U6TreeEngine
+
+    orig_fit = sp.fit_template_surrogate_and_decode
+    rows6_f = [(f"f6_{i:02d}", tuple(float(v) for v in X6[i]), float(y6[i])) for i in range(6)]
+    y4_f = rng.normal(0.0, 0.5, size=4)
+    cb_f = lambda d, Xq, qi: [(f"fq{qi}_{i:02d}", tuple(float(v) for v in Xq[i]), float(y4_f[i])) for i in range(len(Xq))]
+    for eng_f in (
+        U6TreeEngine("U6_Tree_WithPrior", use_prior=True, prior_package=reg_many.package),
+        AdaptiveFlatEngine("AdaptiveFlat_WithPrior", use_prior=True, prior_package=reg_many.package, matched_revision=False),
+        AdaptiveFlatEngine("AdaptiveFlat_WithPrior_MatchedRevision", use_prior=True, prior_package=reg_many.package, matched_revision=True),
+    ):
+        tier1_calls = 0
+
+        def _fail_nonconst(*args, **kwargs):
+            nonlocal tier1_calls
+            tid = kwargs["type_id"] if "type_id" in kwargs else args[0]
+            x_arg = kwargs["X_tr"] if "X_tr" in kwargs else args[7]
+            if CATALOG_BY_ID[tid].tier == 1:
+                tier1_calls += 1
+            if x_arg.shape[0] <= 6 or tid == 0:
+                return orig_fit(*args, **kwargs)
+            return FitResult("OPT_FAILED", None, "", 0, "", math.inf, math.inf, 1, 1)
+
+        with patch.object(sp, "fit_template_surrogate_and_decode", side_effect=_fail_nonconst):
+            tel_f = eng_f.observe_event(0, "opt_fail_cont", "D", rows6_f, allow_active_queries=True, query_callback=cb_f)
+        assert tel_f.active_queries_made == 1
+        assert tier1_calls == 10 and tel_f.tier1_solves_used == 10
+        assert tel_f.phase1_solves_used + tel_f.prior_solves_used + tel_f.phase3_solves_used == tel_f.solves_used
+        assert eng_f.contract_errors == []
+
+    # 5. Phase-2 stop MUST NOT early-exit when an active guard-eligible target relation is omitted by 256-screen cap!
+    t22_pkg = PublicPriorPackage(
+        "screen_omit_t22",
+        templates=(
+            PublicPriorTemplateSpec("P_t22", "v1", 22, (0, 1, 2), "D", "high", 0, None),
+            PublicPriorTemplateSpec("P_bil", "v1", 8, (0, 1), "D", "high", 0, None),
+        ),
+        relations=(PublicPriorRelationSpec("r_t22", "P_bil", "P_t22", "D", "high", 0),),
+    )
+    reg_t22 = PriorQuarantineRegistry(t22_pkg)
+    dic_t22 = CodingDictionary.build(prior_templates=reg_t22.prior_snapshot_entries)
+    bud_t22 = EventBudgetTracker(36, 144)
+    bud_t22.screen_evals_used = 179  # Leaves 77 screen evals -> reaches type 8, omits guard-eligible type 22!
+    out_t22 = propose_for_domain("D", 0, X, y_lin, dic_t22, reg_t22, bud_t22)
+    assert any(r.relation_id == "r_t22" for r in out_t22.untested_relations)
+    assert bud_t22.prior_solves_used == 1, "Phase 2 early-exited despite untested target relation r_t22!"

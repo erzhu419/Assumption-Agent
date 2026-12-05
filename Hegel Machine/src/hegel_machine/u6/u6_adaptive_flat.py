@@ -631,6 +631,20 @@ class AdaptiveFlatEngine:
             self.contract_errors.append(
                 f"E{event_idx}: prior_solves={budget.prior_solves_used} > 0 on NoPrior arm"
             )
+        if budget.active_refit_solves_used + budget.tier1_solves_used != budget.phase1_solves_used:
+            self.contract_errors.append(
+                f"E{event_idx}: active_refit+tier1={budget.active_refit_solves_used + budget.tier1_solves_used} != phase1={budget.phase1_solves_used}"
+            )
+        accounted_solves = (
+            budget.phase1_solves_used
+            + budget.prior_solves_used
+            + budget.phase3_solves_used
+            + budget.retro_solves_used
+        )
+        if accounted_solves != budget.solves_used:
+            self.contract_errors.append(
+                f"E{event_idx}: accounted_solves={accounted_solves} != solves_used={budget.solves_used}"
+            )
 
         tel = EventStepTelemetry(
             event_idx=event_idx,

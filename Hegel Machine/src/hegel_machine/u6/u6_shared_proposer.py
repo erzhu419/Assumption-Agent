@@ -143,6 +143,8 @@ class EventBudgetTracker:
         is_retro: bool = False,
         phase_kind: str = "other",
     ) -> None:
+        if not is_retro and phase_kind not in ("active_refit", "tier1", "prior", "phase3"):
+            raise ValueError(f"Unattributed main solve phase_kind={phase_kind!r}")
         self.solves_used += 1
         self.surrogate_fg_evals_used += fg_evals
         self.cand_evals_used += cand_evals
@@ -557,13 +559,14 @@ def propose_for_domain(
     candidates: List[CandidateProposal] = []
     fitted_orbit_keys: Set[Tuple[int, Tuple[OrbitMember, ...]]] = set()
 
-    # Identify active untested relations targeting (domain_id, domain_epoch_id)
+    # Identify active untested relations targeting (domain_id, domain_epoch_id),
+    # keyed strictly by (tgt_template_id, registered_scope) so multi-version scopes stay isolated!
     target_relations: List[PublicPriorRelationSpec] = []
     if prior_registry is not None and not prior_registry.package.is_empty:
         target_relations = prior_registry.untested_relations_for_domain(domain_id, domain_epoch_id)
-    rel_by_tgt_tmpl: Dict[str, List[PublicPriorRelationSpec]] = {}
+    rel_by_tgt_scope: Dict[Tuple[str, str], List[PublicPriorRelationSpec]] = {}
     for rel in target_relations:
-        rel_by_tgt_tmpl.setdefault(rel.tgt_template_id, []).append(rel)
+        rel_by_tgt_scope.setdefault((rel.tgt_template_id, rel.registered_scope), []).append(rel)
 
     tested_relations: Dict[str, CandidateProposal] = {}
 
@@ -697,17 +700,17 @@ def propose_for_domain(
 
     # === PHASE 2: Public-Screened Interleaved Prior Probes (WithPrior ONLY, capped at B_prior <= 6 per event) ===
     if prior_registry is not None and not prior_registry.package.is_empty:
-        prior_tasks: List[Tuple[Tuple[int, float, int, Tuple[str, ...], str], PublicPriorTemplateSpec, OrbitSpec, List[PublicPriorRelationSpec]]] = []
+        prior_tasks: List[Tuple[Tuple[int, float, int, Tuple[str, ...], str, str], PublicPriorTemplateSpec, OrbitSpec, List[PublicPriorRelationSpec]]] = []
         for tmpl in prior_registry.package.templates:
             if not prior_registry.is_template_publicly_applicable(tmpl, domain_id, domain_epoch_id):
                 continue
-            rels_here = rel_by_tgt_tmpl.get(tmpl.template_id, [])
+            rels_here = rel_by_tgt_scope.get((tmpl.template_id, tmpl.registered_scope), [])
             # Resolve orbit strictly for tmpl's registered role_hint!
             asc_r = canonical_asc_roles(tmpl.type_id, tmpl.role_hint)
             orb = prim_to_orbit.get((tmpl.type_id, asc_r))
             if orb is None:
                 if rels_here:
-                    # Registered relation binding failed public domain guard:
+                    # Registered relation binding failed public domain guard or screen cap:
                     # NEVER substitute a different role binding; leave relation UNASSESSED!
                     continue
                 same_type = [o for o in orbits if o.type_id == tmpl.type_id]
@@ -715,23 +718,27 @@ def propose_for_domain(
                     continue
                 orb = same_type[0]
             is_rel_target = 0 if rels_here else 1
-            rank_key = (is_rel_target, -round(orb.screen_score, 12), orb.type_id, orb.canonical_sig_tuple, tmpl.template_id)
+            rank_key = (
+                is_rel_target,
+                -round(orb.screen_score, 12),
+                orb.type_id,
+                orb.canonical_sig_tuple,
+                tmpl.template_id,
+                tmpl.template_version,
+            )
             prior_tasks.append((rank_key, tmpl, orb, rels_here))
 
         prior_tasks.sort(key=lambda item: item[0])
-        testable_rel_ids = {r.relation_id for _, _, _, rh in prior_tasks for r in rh}
-
-        def _has_untested_testable_rel() -> bool:
-            return any(rid not in tested_relations for rid in testable_rel_ids)
 
         for _, tmpl, orb, rels_here in prior_tasks:
             if budget.prior_solves_used >= budget.phase2_prior_solve_cap:
                 break
-            # Frozen Phase-2 early-exit (Appendix B.4): exit once all testable target relations
-            # for domain d are tested and remaining priors score below the best baseline s_screen!
+            # Frozen Phase-2 early-exit (Appendix B.4): exit ONLY once ALL active target relations
+            # for domain d are tested (consistent with outcome.untested_relations) and remaining
+            # priors score below the best baseline s_screen!
             if (
                 not rels_here
-                and not _has_untested_testable_rel()
+                and not _has_untested_rel()
                 and round(orb.screen_score, 12) < round(best_baseline_screen_score, 12)
             ):
                 break
@@ -806,17 +813,53 @@ def propose_for_domain(
             )
         )
 
-    # Guarantee at least `const` fallback exists if every screened fit failed (should never happen)
+    # Guarantee a wire-decoded `const` fallback exists if every screened fit failed,
+    # STRICTLY honoring Tier-1/Phase-1 quotas and full phase-solve accounting!
     if not any(c.fit_result.status in ("OK", "OPT_TRUNCATED") for c in candidates):
         const_orb = next((o for o in orbits if o.type_id == 0), None)
-        if const_orb is not None and budget.can_run_main_solve(1):
+        if (
+            const_orb is not None
+            and budget.tier1_solves_used < budget.phase1_tier1_cap
+            and budget.phase1_solves_used < budget.phase1_solve_cap
+            and budget.can_run_main_solve(1)
+        ):
             fit = fit_template_surrogate_and_decode(
                 type_id=0, semantic_roles=(), orbit_members=(OrbitMember((), 0),),
                 is_semantic_reversed_singleton=False, source_tag="00", ref_index=None,
                 dictionary=dictionary, X_tr=X_tr, y_tr=y_tr,
             )
-            budget.charge_solve(fit.surrogate_fg_evals, fit.candidate_evals_charged)
+            budget.charge_solve(fit.surrogate_fg_evals, fit.candidate_evals_charged, phase_kind="tier1")
             candidates.append(CandidateProposal(fit, "fresh", 0, ()))
+        else:
+            # 0-solve wire-decoded constant fallback (never exceeds Tier-1 quota or executes an unattributed solve!)
+            finite_y = y_tr[np.isfinite(y_tr)]
+            c_raw = float(np.median(finite_y)) if finite_y.size > 0 else 0.0
+            c_q = CATALOG_BY_ID[0].params[0].quantize_value(c_raw)
+            br_c = BranchState("00", 0, (OrbitMember((), 0),), (c_q,), (), None, True)
+            m_c, bits_c, l_pf_c, sha_c = wire_roundtrip(ModelState(branches=(br_c,)), dictionary)
+            cand_charged = 0
+            if (
+                budget.cand_evals_used + 1 <= budget.main_cand_eval_cap
+                and budget.cand_evals_used + 1 <= budget.total_cand_eval_cap
+            ):
+                budget.charge_cand_eval(1, is_retro=False)
+                cand_charged = 1
+            pred_c = predict_decoded_model(m_c, X_tr)
+            res_c = y_tr - pred_c
+            rob_c = robust_residual_scale(res_c) if np.all(np.isfinite(res_c)) else math.inf
+            j_c = huber_loss_bits(res_c, scale=U6_TOL) if np.all(np.isfinite(res_c)) else math.inf
+            fit_c = FitResult(
+                status="OPT_TRUNCATED",
+                model=m_c,
+                wire_bits=bits_c,
+                l_pf_bits=l_pf_c,
+                wire_sha256=sha_c,
+                decoded_j_fit=j_c,
+                train_rob_err=rob_c,
+                surrogate_fg_evals=0,
+                candidate_evals_charged=cand_charged,
+            )
+            candidates.append(CandidateProposal(fit_c, "fresh", 0, ()))
 
     winner, winner_mdl, sigma_ref = _select_mdl_winner(candidates, X_tr, y_tr)
     untested = [r for r in target_relations if r.relation_id not in tested_relations]

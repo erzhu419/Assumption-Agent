@@ -553,6 +553,12 @@ class PriorQuarantineRegistry:
         pub = package.to_public() if isinstance(package, PriorPackage) else package
         self.package: PublicPriorPackage = pub
         self.templates_by_id: Dict[str, PublicPriorTemplateSpec] = {t.template_id: t for t in pub.templates}
+        by_id_all: Dict[str, List[PublicPriorTemplateSpec]] = {}
+        for t in pub.templates:
+            by_id_all.setdefault(t.template_id, []).append(t)
+        self.templates_by_id_all: Dict[str, Tuple[PublicPriorTemplateSpec, ...]] = {
+            tid: tuple(items) for tid, items in by_id_all.items()
+        }
         self.relations_by_id: Dict[str, PublicPriorRelationSpec] = {r.relation_id: r for r in pub.relations}
         # Scoped retirement keys: (template_id, domain_id, scope_guard_digest)
         self.retired_template_scopes: Set[Tuple[str, str, str]] = set()
@@ -587,17 +593,24 @@ class PriorQuarantineRegistry:
                 return False
         return True
 
+    def matching_templates_for_relation(
+        self, relation: PublicPriorRelationSpec | PriorRelationSpec
+    ) -> Tuple[PublicPriorTemplateSpec, ...]:
+        """Resolve all wire-addressable templates matching (tgt_template_id, registered_scope)
+        independently of package template ordering."""
+        candidates = self.templates_by_id_all.get(relation.tgt_template_id, ())
+        return tuple(t for t in candidates if t.registered_scope == relation.registered_scope)
+
     def is_relation_publicly_applicable(
         self, relation: PublicPriorRelationSpec | PriorRelationSpec, domain_id: str, domain_epoch_id: int
     ) -> bool:
-        target = self.templates_by_id.get(relation.tgt_template_id)
+        targets = self.matching_templates_for_relation(relation)
         return (
             relation.target_domain_hint == domain_id
             and domain_epoch_id >= relation.public_min_epoch
             and relation.relation_id not in self.revoked_relations
             and not self.is_template_retired(relation.tgt_template_id, domain_id, relation.registered_scope)
-            and target is not None
-            and self.is_template_publicly_applicable(target, domain_id, domain_epoch_id)
+            and any(self.is_template_publicly_applicable(t, domain_id, domain_epoch_id) for t in targets)
         )
 
     def active_relations_for_domain(self, domain_id: str, domain_epoch_id: int) -> List[PublicPriorRelationSpec]:
