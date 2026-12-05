@@ -397,6 +397,30 @@ class WorldObservation:
     def observation_digest(self) -> str:
         return canonical_json_hash(self.to_dict(), length=64)
 
+    def measurement_content_digest(self) -> str:
+        """Hash the measured batch independently of its observation identity."""
+        return canonical_json_hash(
+            [
+                self.domain,
+                list(self.feature_names),
+                [list(row) for row in self.x_rows],
+                list(self.y_values),
+                self.tolerance,
+                self.is_interventional,
+                self.intervened_var,
+            ],
+            length=64,
+        )
+
+    def measurement_provenance_key(self) -> str | None:
+        """Identify a declared acquisition or replay of this exact batch."""
+        context = self.observable_context
+        for key in ("replay_of_evidence_id", "acquisition_id"):
+            prov_id = context.get(key)
+            if isinstance(prov_id, str) and prov_id:
+                return canonical_json_hash([prov_id, self.measurement_content_digest()], length=64)
+        return None
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "evidence_id": self.evidence_id,

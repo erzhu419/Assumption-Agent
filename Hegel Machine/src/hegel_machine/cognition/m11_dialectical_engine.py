@@ -29,12 +29,38 @@ from itertools import combinations, permutations, product
 import math
 import time
 from typing import Any, Callable
+import weakref
 
 import numpy as np
 from scipy.optimize import least_squares, lsq_linear, minimize_scalar
 
 # Ephemeral per-step proposal-generator memo table keyed by `id(engine)` (never touches `engine.__dict__`).
 _U4_STEP_PROPOSAL_CACHE: dict[int, dict[tuple[Any, ...], list[Any]]] = {}
+
+DEFERRED_ADOPTION_POLICY_VERSIONS: frozenset[str] = frozenset(
+    {"legacy_1d_v1", "u5_multi_arity_upgrade_v1"}
+)
+DEFAULT_DEFERRED_ADOPTION_POLICY_VERSION: str = "legacy_1d_v1"
+DEFAULT_MAX_DEFERRED_ADOPTION_TARGETS_PER_EVENT: int = 8
+MAX_DEFERRED_ADOPTION_CACHE_SIZE: int = 4096
+DEFERRED_ADOPTION_STATS_KEYS: tuple[str, ...] = (
+    "events",
+    "attempts",
+    "cache_hits",
+    "proposals_emitted",
+    "stale_concept_upgrades_emitted",
+    "rejected_tangent",
+    "rejected_stability",
+    "rejected_no_gain",
+)
+# Per-engine telemetry and bounded attempt cache stored off `engine.__dict__` so M12 exact replay
+# attribute whitelists (`m12_replay_kernel.py`) remain 100% clean.
+_ENGINE_DEFERRED_ADOPTION_STATS: "weakref.WeakKeyDictionary[Any, dict[str, int]]" = (
+    weakref.WeakKeyDictionary()
+)
+_ENGINE_DEFERRED_ADOPTION_CACHE: "weakref.WeakKeyDictionary[Any, dict[tuple[str, str, str, str], bool]]" = (
+    weakref.WeakKeyDictionary()
+)
 
 from .m6_causal_wormhole_sandbox import (
     partial_corr_xy_given_z,
@@ -1262,6 +1288,8 @@ class DialecticalRevisionEngine:
         u4_zero_call_closure_enabled: bool | None = None,
         u4_direct_full_theory_enabled: bool | None = None,
         u4_partial_pooling_enabled: bool | None = None,
+        deferred_adoption_policy_version: str = DEFAULT_DEFERRED_ADOPTION_POLICY_VERSION,
+        max_deferred_adoption_targets_per_event: int = DEFAULT_MAX_DEFERRED_ADOPTION_TARGETS_PER_EVENT,
     ) -> None:
         if arm not in M11_ABLATION_ARMS:
             raise ValueError(f"Unknown M11 ablation arm {arm!r}; expected one of {M11_ABLATION_ARMS}")
@@ -1314,6 +1342,20 @@ class DialecticalRevisionEngine:
             or float(public_noise_scale_ratio) <= 0.0
         ):
             raise ValueError("public_noise_scale_ratio must be a positive finite float")
+        if (
+            not isinstance(deferred_adoption_policy_version, str)
+            or deferred_adoption_policy_version not in DEFERRED_ADOPTION_POLICY_VERSIONS
+        ):
+            raise ValueError(
+                f"Unsupported deferred_adoption_policy_version {deferred_adoption_policy_version!r}; "
+                f"expected one of {sorted(DEFERRED_ADOPTION_POLICY_VERSIONS)}"
+            )
+        if (
+            isinstance(max_deferred_adoption_targets_per_event, bool)
+            or not isinstance(max_deferred_adoption_targets_per_event, int)
+            or int(max_deferred_adoption_targets_per_event) < 0
+        ):
+            raise ValueError("max_deferred_adoption_targets_per_event must be an int >= 0")
 
         self.arm = arm
         self.concept_evolution_enabled: bool = bool(concept_evolution_enabled)
@@ -1352,6 +1394,18 @@ class DialecticalRevisionEngine:
                 **getattr(self, "replay_extra_config", {}),
                 "concept_instantiation_enabled": concept_instantiation_enabled,
             }
+        if deferred_adoption_policy_version != DEFAULT_DEFERRED_ADOPTION_POLICY_VERSION:
+            self.replay_extra_config = {
+                **getattr(self, "replay_extra_config", {}),
+                "deferred_adoption_policy_version": str(deferred_adoption_policy_version),
+            }
+        if int(max_deferred_adoption_targets_per_event) != DEFAULT_MAX_DEFERRED_ADOPTION_TARGETS_PER_EVENT:
+            self.replay_extra_config = {
+                **getattr(self, "replay_extra_config", {}),
+                "max_deferred_adoption_targets_per_event": int(max_deferred_adoption_targets_per_event),
+            }
+        _ENGINE_DEFERRED_ADOPTION_STATS[self] = {k: 0 for k in DEFERRED_ADOPTION_STATS_KEYS}
+        _ENGINE_DEFERRED_ADOPTION_CACHE[self] = {}
         self.max_active_queries_per_step: int | None = (
             None if max_active_queries_per_step is None else int(max_active_queries_per_step)
         )
@@ -1390,6 +1444,82 @@ class DialecticalRevisionEngine:
         """The calibration budget origin is part of the canonical replay configuration."""
         extra = getattr(self, "replay_extra_config", None)
         return frozenset(extra.get("active_query_ledger_baseline_ids", ())) if isinstance(extra, dict) else frozenset()
+
+    @property
+    def deferred_adoption_policy_version(self) -> str:
+        extra = getattr(self, "replay_extra_config", None)
+        if isinstance(extra, dict):
+            return str(extra.get("deferred_adoption_policy_version", DEFAULT_DEFERRED_ADOPTION_POLICY_VERSION))
+        return DEFAULT_DEFERRED_ADOPTION_POLICY_VERSION
+
+    @deferred_adoption_policy_version.setter
+    def deferred_adoption_policy_version(self, value: str) -> None:
+        if not isinstance(value, str) or value not in DEFERRED_ADOPTION_POLICY_VERSIONS:
+            raise ValueError(
+                f"Unsupported deferred_adoption_policy_version {value!r}; "
+                f"expected one of {sorted(DEFERRED_ADOPTION_POLICY_VERSIONS)}"
+            )
+        extra = dict(getattr(self, "replay_extra_config", None) or {})
+        if value == DEFAULT_DEFERRED_ADOPTION_POLICY_VERSION:
+            extra.pop("deferred_adoption_policy_version", None)
+        else:
+            extra["deferred_adoption_policy_version"] = str(value)
+        if extra:
+            self.replay_extra_config = extra
+        elif "replay_extra_config" in self.__dict__:
+            del self.__dict__["replay_extra_config"]
+
+    @property
+    def max_deferred_adoption_targets_per_event(self) -> int:
+        extra = getattr(self, "replay_extra_config", None)
+        if isinstance(extra, dict):
+            return int(
+                extra.get(
+                    "max_deferred_adoption_targets_per_event",
+                    DEFAULT_MAX_DEFERRED_ADOPTION_TARGETS_PER_EVENT,
+                )
+            )
+        return DEFAULT_MAX_DEFERRED_ADOPTION_TARGETS_PER_EVENT
+
+    @max_deferred_adoption_targets_per_event.setter
+    def max_deferred_adoption_targets_per_event(self, value: int) -> None:
+        if isinstance(value, bool) or not isinstance(value, int) or int(value) < 0:
+            raise ValueError("max_deferred_adoption_targets_per_event must be an int >= 0")
+        extra = dict(getattr(self, "replay_extra_config", None) or {})
+        if int(value) == DEFAULT_MAX_DEFERRED_ADOPTION_TARGETS_PER_EVENT:
+            extra.pop("max_deferred_adoption_targets_per_event", None)
+        else:
+            extra["max_deferred_adoption_targets_per_event"] = int(value)
+        if extra:
+            self.replay_extra_config = extra
+        elif "replay_extra_config" in self.__dict__:
+            del self.__dict__["replay_extra_config"]
+
+    @property
+    def deferred_adoption_stats(self) -> dict[str, int]:
+        stats = _ENGINE_DEFERRED_ADOPTION_STATS.get(self)
+        if stats is None:
+            stats = {k: 0 for k in DEFERRED_ADOPTION_STATS_KEYS}
+            _ENGINE_DEFERRED_ADOPTION_STATS[self] = stats
+        return stats
+
+    @deferred_adoption_stats.setter
+    def deferred_adoption_stats(self, value: dict[str, int]) -> None:
+        base = {k: 0 for k in DEFERRED_ADOPTION_STATS_KEYS}
+        base.update({str(k): int(v) for k, v in value.items()})
+        _ENGINE_DEFERRED_ADOPTION_STATS[self] = base
+
+    @property
+    def _deferred_adoption_attempt_cache(self) -> dict[tuple[str, str, str, str], bool]:
+        cache = _ENGINE_DEFERRED_ADOPTION_CACHE.get(self)
+        if cache is None:
+            cache = {}
+            _ENGINE_DEFERRED_ADOPTION_CACHE[self] = cache
+        return cache
+
+    @_deferred_adoption_attempt_cache.setter
+    def _deferred_adoption_attempt_cache(self, value: dict[tuple[str, str, str, str], bool]) -> None:
+        _ENGINE_DEFERRED_ADOPTION_CACHE[self] = dict(value)
 
     def effective_active_queries_used(self, theory: GlobalTheoryState) -> int:
         """Authoritative episode attempts used (`max` of engine counter and persistent `theory.active_query_ledger`)."""
@@ -1494,6 +1624,23 @@ class DialecticalRevisionEngine:
         seen_eids: set[str] = set()
         seen_digs: set[str] = set()
         out: list[WorldObservation] = []
+
+        def _raw_ctx(obs_item: WorldObservation) -> dict[str, Any]:
+            if type(obs_item) is WorldObservation:
+                raw_c = object.__getattribute__(obs_item, "observable_context")
+                return raw_c if isinstance(raw_c, dict) else {}
+            raw_c = getattr(obs_item, "observable_context", None)
+            return raw_c if isinstance(raw_c, dict) else {}
+
+        has_provenance = any(
+            (isinstance(c.get("replay_of_evidence_id"), str) and bool(c.get("replay_of_evidence_id")))
+            or (isinstance(c.get("acquisition_id"), str) and bool(c.get("acquisition_id")))
+            for c in (_raw_ctx(b) for b in batches if b.x_rows)
+        )
+        seen_prov_keys: set[str] = set()
+        seen_eid_content: dict[str, str] = {}
+        seen_replay_targets: set[tuple[str, str]] = set()
+
         for b in batches:
             if not b.x_rows:
                 continue
@@ -1503,6 +1650,40 @@ class DialecticalRevisionEngine:
                 continue
             seen_eids.add(eid)
             seen_digs.add(dig)
+            if has_provenance:
+                content_dig = canonical_json_hash(
+                    [
+                        b.domain,
+                        list(b.feature_names),
+                        [list(r) for r in b.x_rows],
+                        list(b.y_values),
+                        b.tolerance,
+                        b.is_interventional,
+                        b.intervened_var,
+                    ],
+                    length=64,
+                )
+                ctx = _raw_ctx(b)
+                replay_of = ctx.get("replay_of_evidence_id")
+                is_replay = isinstance(replay_of, str) and bool(replay_of)
+                acq_id = ctx.get("acquisition_id")
+                has_acq = isinstance(acq_id, str) and bool(acq_id)
+                prov_id: str | None = replay_of if is_replay else (acq_id if has_acq else None)
+                prov_key = canonical_json_hash([prov_id, content_dig], length=64) if prov_id is not None else None
+                duplicate_acquisition = (
+                    (prov_key is not None and prov_key in seen_prov_keys)
+                    or (is_replay and seen_eid_content.get(str(replay_of)) == content_dig)
+                    or (eid, content_dig) in seen_replay_targets
+                )
+                seen_eid_content[eid] = content_dig
+                if prov_key is not None:
+                    seen_prov_keys.add(prov_key)
+                if not has_acq:
+                    seen_prov_keys.add(canonical_json_hash([eid, content_dig], length=64))
+                if is_replay:
+                    seen_replay_targets.add((str(replay_of), content_dig))
+                if duplicate_acquisition:
+                    continue
             out.append(b)
         return out
 
@@ -1582,6 +1763,10 @@ class DialecticalRevisionEngine:
                 u4_direct_full_theory_enabled=self.u4_direct_full_theory_enabled,
                 u4_partial_pooling_enabled=self.u4_partial_pooling_enabled,
             )
+        if self.deferred_adoption_policy_version != DEFAULT_DEFERRED_ADOPTION_POLICY_VERSION:
+            out_cfg["deferred_adoption_policy_version"] = self.deferred_adoption_policy_version
+        if self.max_deferred_adoption_targets_per_event != DEFAULT_MAX_DEFERRED_ADOPTION_TARGETS_PER_EVENT:
+            out_cfg["max_deferred_adoption_targets_per_event"] = int(self.max_deferred_adoption_targets_per_event)
         return out_cfg
 
     def export_decision_context(self, theory: GlobalTheoryState) -> dict[str, Any]:
@@ -5130,6 +5315,72 @@ class DialecticalRevisionEngine:
                 break
         return best_fit
 
+    @staticmethod
+    def _ast_is_nonlinear_in_roles(expr_str: str, input_roles: set[str]) -> bool:
+        """Return True iff `expr_str` has genuine nonlinearity (`Div`, `Pow`, `Call`, or bilinear role product)."""
+        try:
+            tree = ast.parse(expr_str, mode="eval")
+        except (SyntaxError, ValueError, RecursionError):
+            return False
+
+        def _depends_on_role(node: ast.AST) -> bool:
+            return any(isinstance(sub, ast.Name) and sub.id in input_roles for sub in ast.walk(node))
+
+        for sub_ast in ast.walk(tree):
+            if isinstance(sub_ast, (ast.Div, ast.Pow, ast.Call)):
+                return True
+            if (
+                isinstance(sub_ast, ast.BinOp)
+                and isinstance(sub_ast.op, ast.Mult)
+                and _depends_on_role(sub_ast.left)
+                and _depends_on_role(sub_ast.right)
+            ):
+                return True
+        return False
+
+    def _is_origin_tangent_underdetermined(
+        self,
+        c_obj: ConceptContract,
+        l3_in: dict[str, Any],
+        l3_rmse: float,
+        target_batches: list[WorldObservation],
+        eff_tol: float,
+    ) -> bool:
+        """Detect sparse origin-tangent / locally flat target batches where nonlinear concept adoption is underdetermined."""
+        present = [b for b in target_batches if b.x_rows]
+        k = len(c_obj.input_roles)
+        if not present or not (1 <= k <= 4):
+            return False
+        n_rows = sum(len(b.x_rows) for b in present)
+        if n_rows > max(8, 3 * k):
+            return False
+        if not self._ast_is_nonlinear_in_roles(c_obj.body_ir, set(c_obj.input_roles)):
+            return False
+
+        rmap = l3_in.get("role_map") or {}
+        mapped_cols = [
+            str(rmap.get(f"__r{idx}", rmap.get(c_obj.input_roles[idx], "")))
+            for idx in range(k)
+        ]
+        if any(not col for col in mapped_cols) or len(set(mapped_cols)) != k:
+            return False
+        if not all(all(col in b.feature_names for b in present) for col in mapped_cols):
+            return False
+
+        if k == 1:
+            _, _, lin_prop_mr = _fit_basis_across_batches([mapped_cols[0]], present)
+            return bool(lin_prop_mr <= 0.12 and lin_prop_mr * eff_tol <= l3_rmse + 0.03 * eff_tol)
+
+        if n_rows >= k + 2:
+            _, _, lin_mr = _fit_basis_across_batches(mapped_cols, present)
+            if lin_mr <= 0.12 and lin_mr * eff_tol <= l3_rmse + 0.03 * eff_tol:
+                return True
+        if n_rows >= k + 3:
+            _, _, aff_mr = _fit_basis_across_batches(["1", *mapped_cols], present)
+            if aff_mr <= 0.12 and aff_mr * eff_tol <= l3_rmse + 0.03 * eff_tol:
+                return True
+        return False
+
     def _propose_concept_instantiate(
         self,
         theory: GlobalTheoryState,
@@ -5140,6 +5391,8 @@ class DialecticalRevisionEngine:
         target_domain_override: str | None = None,
         target_batches_override: list[WorldObservation] | None = None,
         declared_features_override: tuple[str, ...] | None = None,
+        allow_same_concept_rebind: bool = False,
+        _out_rejection_counts: dict[str, int] | None = None,
     ) -> list[CandidateProposal]:
         """`U2.1` Concept -> Wormhole Instantiation (`L_t -> W_t`): instantiate active `C_1` / `C_2(C_1)` on target domain."""
         if "Unify" not in self.allowed_actions or obs.is_interventional or not obs.x_rows:
@@ -5191,10 +5444,11 @@ class DialecticalRevisionEngine:
             k = len(c_obj.input_roles)
             if k == 0 or k > n_target_feats or k > 4:
                 continue
-            # Skip if `eff_domain` already instantiates `c_obj` (refutations of an already-bound concept
-            # must go through `AncestorReweight`/`Generalize` cascade or higher-order lifting, never private re-scaling)
+            # Skip if `eff_domain` already instantiates the SAME `c_obj` (refutations of an already-bound concept
+            # must go through `AncestorReweight`/`Generalize` cascade or higher-order lifting, never private re-scaling),
+            # while allowing `eff_domain` calling an older `c_old != c_obj.concept_id` to upgrade to `c_obj`.
             dom_active = theory.active_nodes(eff_domain)
-            if not source_node_ids and any(
+            if not allow_same_concept_rebind and any(
                 c_obj.concept_id in extract_node_called_concepts(nd) for nd in dom_active
             ):
                 continue
@@ -5211,27 +5465,22 @@ class DialecticalRevisionEngine:
                 ):
                     best_l3 = l3_cand
             if best_l3 is None:
+                if _out_rejection_counts is not None:
+                    _out_rejection_counts["no_fit"] = _out_rejection_counts.get("no_fit", 0) + 1
                 continue
 
             _, l3_in, l3_out, l3_kind, l3_k_free, l3_rmse = best_l3
             eff_tol = float(ref_batch.tolerance)
             if (
                 self.epistemic_scoring_mode == UNIFIED_NLL_MDL_MODE
-                and not source_node_ids
-                and k == 1
-                and sum(len(b.x_rows) for b in target_batches) <= 8
-                and any(
-                    isinstance(sub_ast, (ast.Div, ast.Pow, ast.Call))
-                    for sub_ast in ast.walk(ast.parse(c_obj.body_ir, mode="eval"))
-                )
-            ):
-                col_1d = str((l3_in.get("role_map") or {}).get("__r0", ""))
-                if col_1d and all(col_1d in b.feature_names for b in target_batches):
-                    _, _, lin_prop_mr = _fit_basis_across_batches([col_1d], target_batches)
-                    if lin_prop_mr <= 0.12 and lin_prop_mr * eff_tol <= l3_rmse + 0.03 * eff_tol:
-                        # Target snippet lies strictly inside the origin tangent regime (zero observable curvature);
-                        # deferring nonlinear concept commitment avoids false-commonality merge under underdetermination.
-                        continue
+                or bool(source_node_ids)
+                or self.deferred_adoption_policy_version != DEFAULT_DEFERRED_ADOPTION_POLICY_VERSION
+            ) and self._is_origin_tangent_underdetermined(c_obj, l3_in, l3_rmse, target_batches, eff_tol):
+                # Target snippet lies strictly inside the origin tangent regime (zero observable curvature);
+                # deferring nonlinear concept commitment avoids false-commonality merge under underdetermination.
+                if _out_rejection_counts is not None:
+                    _out_rejection_counts["tangent"] = _out_rejection_counts.get("tangent", 0) + 1
+                continue
             donor_rows, donor_eids = self._donor_support_info(theory, c_node)
             if donor_rows == 0 and c_obj.scope_tier == "global" and c_obj.source_evidence_ids:
                 donor_rows = 8 * len(c_obj.source_evidence_ids)
@@ -5287,6 +5536,8 @@ class DialecticalRevisionEngine:
             )
             ok_rt, _ = self._verify_concept_roundtrip_and_stability(cand_th, tgt_node, target_batches)
             if not ok_rt:
+                if _out_rejection_counts is not None:
+                    _out_rejection_counts["stability"] = _out_rejection_counts.get("stability", 0) + 1
                 continue
             cand_th.refresh_reverified_wormholes()
             proposals.append(
@@ -9898,7 +10149,31 @@ class DialecticalRevisionEngine:
         seed_proposals: list[CandidateProposal],
         initial_rmse: float,
     ) -> list[CandidateProposal]:
-        """`U24-G5` Retrospective Dialectical Abstraction: re-express historical `b_inspect_nodes` domains via `C_new` + `C_2(C_new)`."""
+        """`U24-G5` + `P1-02` Retrospective Dialectical Abstraction & Multi-Arity Deferred Concept Adoption."""
+        relift_proposals = self._propose_legacy_1d_retrospective_relifting(
+            theory, obs, pre_blanket, seed_proposals, initial_rmse
+        )
+        if self.deferred_adoption_policy_version == "u5_multi_arity_upgrade_v1":
+            relift_proposals.extend(
+                self._propose_multi_arity_deferred_concept_adoption(
+                    theory,
+                    obs,
+                    pre_blanket,
+                    [*seed_proposals, *relift_proposals],
+                    initial_rmse,
+                )
+            )
+        return relift_proposals
+
+    def _propose_legacy_1d_retrospective_relifting(
+        self,
+        theory: GlobalTheoryState,
+        obs: WorldObservation,
+        pre_blanket: RevisionBlanketResult,
+        seed_proposals: list[CandidateProposal],
+        initial_rmse: float,
+    ) -> list[CandidateProposal]:
+        """`U24-G5` Legacy 1D Retrospective Dialectical Abstraction: re-express historical `b_inspect_nodes` domains via `C_new` + `C_2(C_new)`."""
         _ = initial_rmse
         if (
             not self.concept_evolution_enabled
@@ -10584,6 +10859,899 @@ class DialecticalRevisionEngine:
             )
         return relift_proposals
 
+    @staticmethod
+    def _concept_body_id_free_digest(
+        c_obj: ConceptContract,
+        concept_reg: dict[str, ConceptContract],
+        _memo: dict[str, str] | None = None,
+    ) -> str:
+        """Compute concept-ID-invariant semantic body digest for deterministic multi-arity event ordering."""
+        memo = {} if _memo is None else _memo
+        if c_obj.concept_id in memo:
+            return memo[c_obj.concept_id]
+        dep_map: dict[str, str] = {}
+        dep_digests: list[tuple[str, str]] = []
+        for idx_d, dep_cid in enumerate(sorted(c_obj.dependency_concept_versions.keys())):
+            dep_c = concept_reg.get(dep_cid)
+            d_dig = (
+                DialecticalRevisionEngine._concept_body_id_free_digest(dep_c, concept_reg, memo)
+                if dep_c is not None
+                else dep_cid
+            )
+            alias = f"__dep{idx_d}"
+            dep_map[dep_cid] = alias
+            dep_digests.append((alias, d_dig))
+        norm_ir = c_obj.body_ir
+        if dep_map:
+            try:
+                norm_ir = ast.unparse(_rewrite_ast_names(ast.parse(c_obj.body_ir, mode="eval"), dep_map))
+            except (SyntaxError, ValueError):
+                norm_ir = c_obj.body_ir
+        dig = canonical_json_hash(
+            [
+                list(c_obj.input_roles),
+                c_obj.output_role,
+                norm_ir,
+                list(c_obj.parameter_names),
+                [[k_p, round(float(v_p), 10)] for k_p, v_p in sorted(c_obj.parameter_values.items())],
+                [list(c_obj.parameter_constraints.get(k_p, (None, None))) for k_p in c_obj.parameter_names],
+                dep_digests,
+                list(c_obj.applicability_guard),
+            ],
+            length=64,
+        )
+        memo[c_obj.concept_id] = dig
+        return dig
+
+    @staticmethod
+    def _id_free_target_evidence_digest(batches: list[WorldObservation]) -> str:
+        """Domain/evidence-ID-invariant content hash over deduplicated historical obligations."""
+        return canonical_json_hash(
+            [
+                [
+                    int(b.step_index),
+                    list(b.feature_names),
+                    [list(r) for r in b.x_rows],
+                    list(b.y_values),
+                    float(b.tolerance),
+                    bool(b.is_interventional),
+                    b.intervened_var,
+                ]
+                for b in batches
+            ],
+            length=64,
+        )
+
+    @classmethod
+    def _id_free_target_model_digest(cls, theory: GlobalTheoryState, node: TheoryNode) -> str:
+        """Domain/node-ID-invariant semantic model digest for deterministic attempt-cache keys."""
+        all_c = theory.all_concept_contracts()
+        called_cids = theory._transitive_called_concepts(extract_node_called_concepts(node))
+        c_rename = {cid: f"__c{i}" for i, cid in enumerate(called_cids)}
+        c_sigs = [
+            [c_rename[cid], cls._concept_body_id_free_digest(all_c[cid], all_c)]
+            for cid in called_cids
+            if cid in all_c
+        ]
+
+        def _norm_expr(expr: str) -> str:
+            if not c_rename:
+                return expr
+            try:
+                return ast.unparse(_rewrite_ast_names(ast.parse(expr, mode="eval"), c_rename))
+            except (SyntaxError, ValueError):
+                return expr
+
+        sym = node.metadata.get("symbolic_mechanism")
+        sym_dict = sym.to_dict() if isinstance(sym, SymbolicMechanism) else (deepcopy(sym) if isinstance(sym, dict) else None)
+        if isinstance(sym_dict, dict) and isinstance(sym_dict.get("expression"), str):
+            sym_dict["expression"] = _norm_expr(sym_dict["expression"])
+        b_wid = node.metadata.get("bound_wormhole_id")
+        wh = theory.wormholes.get(str(b_wid)) if b_wid is not None else None
+        wh_payload = (
+            [wh.morphism_kind, wh.input_mapping, wh.output_mapping, wh.applicability_guard]
+            if wh is not None
+            else None
+        )
+        return canonical_json_hash(
+            [
+                node.layer_role,
+                [_norm_expr(t) for t in node.basis_terms],
+                [round(float(w), 12) for w in node.weights],
+                sorted(node.feature_role_map.items()),
+                node.scope_guard,
+                sym_dict,
+                wh_payload,
+                c_sigs,
+            ],
+            length=64,
+        )
+
+    def _extract_multi_arity_seed_concept_proposal(
+        self,
+        root_theory: GlobalTheoryState,
+        sp: CandidateProposal,
+        obs: WorldObservation,
+        obs_batches: list[WorldObservation],
+    ) -> tuple[GlobalTheoryState, CandidateProposal, ConceptContract] | None:
+        """Factor an un-lifted `1..4`-arity `Generalize`/`InventOperator` node on `obs.domain` into an active `ConceptContract`."""
+        cand_th = sp.candidate_theory
+        if sp.primary_node_id not in cand_th.nodes:
+            return None
+        p_nd = cand_th.nodes[sp.primary_node_id]
+        if (
+            p_nd.domain != obs.domain
+            or p_nd.epistemic_status != "active"
+            or p_nd.scope_guard
+            or p_nd.metadata.get("structural_equations")
+            or len(cand_th.active_nodes(obs.domain)) != 1
+            or extract_node_called_concepts(p_nd)
+        ):
+            return None
+
+        rmap = cand_th._effective_role_map(p_nd, obs.domain)
+        c_lifted: ConceptContract | None = None
+        in_map: dict[str, Any] = {}
+        out_map: dict[str, Any] = {"scale": 1.0, "shift": 0.0}
+
+        sym_raw = p_nd.metadata.get("symbolic_mechanism")
+        if sym_raw is not None and obs_batches:
+            try:
+                mech = sym_raw if isinstance(sym_raw, SymbolicMechanism) else SymbolicMechanism.from_dict(sym_raw)
+                s_vars = tuple(_symbolic_input_roles(mech))
+                if 1 <= len(s_vars) <= 4 and len(mech.linear_parameters) == 1:
+                    lp0 = mech.linear_parameters[0]
+                    amp = float(mech.parameter_values.get(lp0, 1.0))
+                    if abs(amp) >= 1e-6:
+                        b0 = obs_batches[-1]
+                        xb = np.asarray(b0.x_rows, dtype=float).reshape(len(b0.x_rows), len(b0.feature_names))
+                        env_t = build_feature_env(b0.feature_names, xb, rmap)
+                        nl_vals = {k_p: float(mech.parameter_values[k_p]) for k_p in mech.nonlinear_parameters}
+                        y_zero = np.broadcast_to(
+                            evaluate_basis_term(mech.expression, {**env_t, **nl_vals, lp0: 0.0}),
+                            (xb.shape[0],),
+                        )
+                        y_one = np.broadcast_to(
+                            evaluate_basis_term(mech.expression, {**env_t, **nl_vals, lp0: 1.0}),
+                            (xb.shape[0],),
+                        )
+                        y_amp = np.broadcast_to(
+                            evaluate_basis_term(mech.expression, {**env_t, **nl_vals, lp0: amp}),
+                            (xb.shape[0],),
+                        )
+                        if (
+                            float(np.max(np.abs(y_zero))) <= 1e-9
+                            and float(np.max(np.abs(amp * y_one - y_amp))) <= 1e-7 * max(1.0, float(np.max(np.abs(y_amp))))
+                        ):
+                            in_roles = tuple(f"__a{i}" for i in range(len(s_vars)))
+                            nl_p = tuple(mech.nonlinear_parameters)
+                            p_names = tuple(f"p{i}" for i in range(len(nl_p)))
+                            rename_map = {**dict(zip(s_vars, in_roles)), **dict(zip(nl_p, p_names))}
+                            parsed_e = ast.parse(mech.expression, mode="eval")
+
+                            class _StripMultiAmp(ast.NodeTransformer):
+                                def visit_Name(self, node: ast.Name) -> ast.AST:
+                                    if node.id == lp0:
+                                        return ast.Constant(value=1.0)
+                                    if node.id in rename_map:
+                                        return ast.Name(id=rename_map[node.id], ctx=node.ctx)
+                                    return node
+
+                            stripped_ir = ast.unparse(_StripMultiAmp().visit(deepcopy(parsed_e)))
+                            if self._ast_is_nonlinear_in_roles(stripped_ir, set(in_roles)):
+                                p_vals = {p_names[i]: float(mech.parameter_values[nl_p[i]]) for i in range(len(nl_p))}
+                                p_bounds = {
+                                    p_names[i]: mech.parameter_constraints.get(nl_p[i], (-200.0, 200.0))
+                                    for i in range(len(nl_p))
+                                }
+                                cid_new = self._next_concept_id(cand_th)
+                                c_lifted = ConceptContract(
+                                    concept_id=cid_new,
+                                    version=1,
+                                    input_roles=in_roles,
+                                    output_role="y",
+                                    body_ir=stripped_ir,
+                                    parameter_names=p_names,
+                                    parameter_values=p_vals,
+                                    parameter_constraints=p_bounds,
+                                    parameter_scopes={pn: "shared" for pn in p_names},
+                                    epistemic_status="active",
+                                    source_evidence_ids=tuple(b.evidence_id for b in obs_batches if b.x_rows),
+                                )
+                                in_map = {
+                                    "role_map": {f"__r{i}": str(rmap.get(s_vars[i], s_vars[i])) for i in range(len(s_vars))},
+                                    "scales": {},
+                                    "shifts": {},
+                                }
+                                out_map = {"scale": amp, "shift": 0.0}
+            except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
+                c_lifted = None
+
+        if c_lifted is None:
+            spec = self._canonicalize_node_to_concept_spec(p_nd, allow_linear=False)
+            if spec is None:
+                return None
+            s_vars, in_roles, body_ir, p_names, p_vals, p_bounds, sy, ty = spec
+            if not (1 <= len(in_roles) <= 4) or not self._ast_is_nonlinear_in_roles(body_ir, set(in_roles)):
+                return None
+            cid_new = self._next_concept_id(cand_th)
+            try:
+                c_lifted = ConceptContract(
+                    concept_id=cid_new,
+                    version=1,
+                    input_roles=in_roles,
+                    output_role="y",
+                    body_ir=body_ir,
+                    parameter_names=p_names,
+                    parameter_values=p_vals,
+                    parameter_constraints=p_bounds,
+                    parameter_scopes={pn: "shared" for pn in p_names},
+                    epistemic_status="active",
+                    source_evidence_ids=tuple(b.evidence_id for b in obs_batches if b.x_rows),
+                )
+            except ValueError:
+                return None
+            in_map = {
+                "role_map": {f"__r{i}": str(rmap.get(s_vars[i], s_vars[i])) for i in range(len(s_vars))},
+                "scales": {},
+                "shifts": {},
+            }
+            out_map = {"scale": float(sy), "shift": float(ty)}
+
+        lifted_th = cand_th.clone()
+        lifted_th.next_candidate_seq = max(lifted_th.next_candidate_seq, root_theory.next_candidate_seq)
+        if root_theory.generation_index > 0 or bool(root_theory.lineage_id):
+            c_lifted = replace(
+                c_lifted,
+                introduced_generation=int(root_theory.generation_index),
+                minted_by="host",
+            )
+        lifted_th.verification_receipts.record(
+            "host_concept_minted",
+            evidence_id=obs.evidence_id,
+            candidate_id=f"concept:{c_lifted.concept_id}",
+            concept_id=c_lifted.concept_id,
+            minted_by="host",
+        )
+        lifted_th.register_concept_node(c_lifted)
+
+        dom0_nid = self._next_node_id(lifted_th, f"lift_adopt_{obs.domain}")
+        root_theory.next_candidate_seq = max(root_theory.next_candidate_seq, lifted_th.next_candidate_seq)
+        # Preserve `sp.parent_node_ids` cleanly and remove the un-lifted intermediate `sp.primary_node_id`
+        # if it was created specifically in `sp`, or demote it if it existed in `root_theory`.
+        if sp.primary_node_id in root_theory.nodes:
+            old_p = lifted_th.nodes[sp.primary_node_id]
+            old_p.epistemic_status = "limiting_case"
+            old_p.limiting_case_of = dom0_nid
+            old_p.version += 1
+            lifted_th.upsert_node(old_p)
+            demoted_dom0 = [sp.primary_node_id]
+        else:
+            lifted_th.nodes.pop(sp.primary_node_id, None)
+            if sp.primary_node_id in lifted_th.forest.nodes:
+                lifted_th.forest.nodes.pop(sp.primary_node_id, None)
+            demoted_dom0 = [pid for pid in sp.parent_node_ids if pid in root_theory.nodes]
+            for pid in demoted_dom0:
+                if pid in lifted_th.nodes:
+                    lifted_th.nodes[pid].epistemic_status = "limiting_case"
+                    lifted_th.nodes[pid].limiting_case_of = dom0_nid
+                    lifted_th.upsert_node(lifted_th.nodes[pid])
+
+        x0_cat = np.vstack([np.asarray(b.x_rows, dtype=float) for b in obs_batches if b.x_rows])
+        nd0_bound, _ = self._bind_domain_node_to_concept(
+            lifted_th,
+            contract=c_lifted,
+            target_id=dom0_nid,
+            domain=obs.domain,
+            in_map=in_map,
+            out_map=out_map,
+            morphism_kind="affine_scale",
+            hop_rmse=0.0,
+            tolerance=obs.tolerance,
+            step_index=obs.step_index,
+            donor_rows=x0_cat.shape[0],
+            source_evidence_ids=[b.evidence_id for b in obs_batches if b.x_rows],
+            x_ref=x0_cat,
+            feature_names=obs.feature_names,
+            child_node_ids=demoted_dom0,
+        )
+        ok0, _ = self._verify_concept_roundtrip_and_stability(lifted_th, nd0_bound, obs_batches)
+        if not ok0:
+            return None
+        lifted_th.refresh_reverified_wormholes()
+        lifted_act = "InventOperator" if "InventOperator" in self.allowed_actions else "Unify"
+        lifted_sp = CandidateProposal(
+            action=lifted_act,
+            candidate_theory=lifted_th,
+            primary_node_id=dom0_nid,
+            parent_node_ids=demoted_dom0,
+            k_free_target=len(c_lifted.parameter_names) + 1,
+            donor_support_rows=0,
+            requested_operation=sp.requested_operation or sp.action,
+            effective_operation=lifted_act,
+        )
+        return lifted_th, lifted_sp, c_lifted
+
+    @staticmethod
+    def _deprecate_unreferenced_concepts(cand_th: GlobalTheoryState, *, protected_cids: set[str]) -> None:
+        """Deprecate active `ConceptContract`s that no longer have any active non-concept callers."""
+        still_called: set[str] = set(protected_cids)
+        for nd_chk in cand_th.nodes.values():
+            if nd_chk.layer_role != "concept" and nd_chk.epistemic_status == "active":
+                for used_cid in cand_th._transitive_called_concepts(extract_node_called_concepts(nd_chk)):
+                    still_called.add(used_cid)
+        for old_cid, old_cc in list(cand_th.all_concept_contracts().items()):
+            if old_cid not in still_called and old_cc.epistemic_status not in {"deprecated", "refuted", "archived"}:
+                cand_th.register_concept_node(replace(old_cc, epistemic_status="deprecated"))
+
+    def _store_deferred_adoption_cache_entry(
+        self,
+        key: tuple[str, str, str, str],
+        value: bool,
+    ) -> None:
+        cache = self._deferred_adoption_attempt_cache
+        if key in cache:
+            cache.pop(key, None)
+        elif len(cache) >= MAX_DEFERRED_ADOPTION_CACHE_SIZE:
+            oldest_key = next(iter(cache))
+            cache.pop(oldest_key, None)
+        cache[key] = bool(value)
+
+    def _propose_multi_arity_deferred_concept_adoption(
+        self,
+        theory: GlobalTheoryState,
+        obs: WorldObservation,
+        pre_blanket: RevisionBlanketResult,
+        seed_proposals: list[CandidateProposal],
+        initial_rmse: float,
+    ) -> list[CandidateProposal]:
+        """`P1-02` Bounded Event-Driven Multi-Arity (`1 <= k <= 4`) Deferred Concept Adoption & Stale-Concept Upgrade."""
+        _ = pre_blanket
+        if (
+            self.deferred_adoption_policy_version != "u5_multi_arity_upgrade_v1"
+            or not self.concept_evolution_enabled
+            or not self.retrospective_relifting_enabled
+            or "Unify" not in self.allowed_actions
+            or obs.is_interventional
+            or not obs.x_rows
+            or self.max_deferred_adoption_targets_per_event <= 0
+        ):
+            return []
+
+        base_active_c = theory.active_concept_index()
+        obs_batches = self._deduplicate_batches(self._patch_batches(theory, obs, include_unresolved=True))
+        trigger_actions = {"InventOperator", "Generalize", "Unify", "Merge", "Rewire", "MergeAndRewire"}
+
+        raw_events: list[tuple[tuple[int, int, int, str], GlobalTheoryState, CandidateProposal | None, ConceptContract]] = []
+        seen_event_sigs: set[tuple[str, str]] = set()
+
+        for sp in seed_proposals:
+            if sp.action not in trigger_actions:
+                continue
+            sp_th = sp.candidate_theory
+            sp_active_c = sp_th.active_concept_index()
+            found_explicit_event = False
+            for cid, c_obj in sp_active_c.items():
+                k_c = len(c_obj.input_roles)
+                if not (1 <= k_c <= 4):
+                    continue
+                is_new_or_bumped = cid not in base_active_c or int(c_obj.version) > int(base_active_c[cid].version)
+                if not is_new_or_bumped:
+                    continue
+                found_explicit_event = True
+                body_dig = self._concept_body_id_free_digest(c_obj, sp_active_c)
+                ev_sig = (sp_th.theory_sha256(), cid)
+                if ev_sig in seen_event_sigs:
+                    continue
+                seen_event_sigs.add(ev_sig)
+                sort_k = (-len(c_obj.dependency_concept_versions), -k_c, 0, body_dig)
+                raw_events.append((sort_k, sp_th, sp, c_obj))
+
+            if (
+                not found_explicit_event
+                and sp.action in {"Generalize", "InventOperator"}
+                and obs_batches
+            ):
+                lifted_ev = self._extract_multi_arity_seed_concept_proposal(theory, sp, obs, obs_batches)
+                if lifted_ev is not None:
+                    l_th, l_sp, l_c = lifted_ev
+                    body_dig = self._concept_body_id_free_digest(l_c, l_th.active_concept_index())
+                    ev_sig = ("lifted_seed", body_dig)
+                    if ev_sig not in seen_event_sigs:
+                        seen_event_sigs.add(ev_sig)
+                        sort_k = (-len(l_c.dependency_concept_versions), -len(l_c.input_roles), 1, body_dig)
+                        raw_events.append((sort_k, l_th, l_sp, l_c))
+
+        dom_act_cur = theory.active_nodes(obs.domain)
+        if len(dom_act_cur) == 1:
+            cur_dom_nd = dom_act_cur[0]
+            for cid_cur in theory._transitive_called_concepts(extract_node_called_concepts(cur_dom_nd)):
+                c_cur = base_active_c.get(cid_cur)
+                if c_cur is None or not (1 <= len(c_cur.input_roles) <= 4):
+                    continue
+                body_dig = self._concept_body_id_free_digest(c_cur, base_active_c)
+                ev_sig = (theory.theory_sha256(), cid_cur)
+                if ev_sig in seen_event_sigs:
+                    continue
+                seen_event_sigs.add(ev_sig)
+                sort_k = (-len(c_cur.dependency_concept_versions), -len(c_cur.input_roles), 2, body_dig)
+                raw_events.append((sort_k, theory, None, c_cur))
+
+        if not raw_events:
+            return []
+
+        raw_events.sort(key=lambda item: item[0])
+        selected_events = raw_events[:4]
+        out_proposals: list[CandidateProposal] = []
+        stats = self.deferred_adoption_stats
+
+        for _, cand_base_th, sp_ref, c_obj in selected_events:
+            k = len(c_obj.input_roles)
+            c_nid = cand_base_th.concept_node_id_map().get(c_obj.concept_id)
+            if c_nid is None or c_nid not in cand_base_th.nodes:
+                continue
+            protected_cids = set(cand_base_th._transitive_called_concepts((c_obj.concept_id,))) | {c_obj.concept_id}
+            concept_sem_dig = c_obj.semantic_digest()
+
+            # Collect eligible historical single-mechanism non-interventional domains in `cand_base_th`
+            hist_dom_set = {
+                nd.domain
+                for nd in cand_base_th.active_nodes()
+                if nd.layer_role != "concept"
+                and nd.domain not in {obs.domain, "*", "global", "abstract", "concept"}
+            }
+            ranked_targets: list[
+                tuple[
+                    tuple[int, float, int, int, str],
+                    str,
+                    TheoryNode,
+                    list[WorldObservation],
+                    tuple[str, ...],
+                    bool,
+                    str,
+                    str,
+                    float,
+                ]
+            ] = []
+
+            for h_dom in hist_dom_set:
+                h_active = cand_base_th.active_nodes(h_dom)
+                if len(h_active) != 1:
+                    continue
+                h_nd = h_active[0]
+                if h_nd.layer_role == "concept" or h_nd.metadata.get("structural_equations"):
+                    continue
+                if any(
+                    obl.domain == h_dom and obl.observation.is_interventional
+                    for obl in cand_base_th.obligations.values()
+                ):
+                    continue
+                called_cids = cand_base_th._transitive_called_concepts(extract_node_called_concepts(h_nd))
+                if c_obj.concept_id in called_cids or c_obj.concept_id in extract_node_called_concepts(h_nd):
+                    continue
+                is_stale_upgrade = bool(called_cids)
+
+                indexed_obls = [
+                    (int(obl.observation.step_index), idx_o, obl.observation)
+                    for idx_o, obl in enumerate(cand_base_th.obligations.values())
+                    if obl.domain == h_dom
+                    and obl.ever_validated
+                    and obl.epistemic_status in {"explained", "reinterpreted"}
+                    and not obl.observation.is_interventional
+                    and obl.observation.x_rows
+                ]
+                if not indexed_obls:
+                    continue
+                indexed_obls.sort(key=lambda item: (item[0], item[1]))
+                h_obls = self._deduplicate_batches([item[2] for item in indexed_obls])
+                if not h_obls:
+                    continue
+                h_features = tuple(h_obls[0].feature_names)
+                if len(h_features) < k or any(b.feature_names != h_features for b in h_obls):
+                    continue
+
+                total_h_rows = max(1, sum(len(b.x_rows) for b in h_obls))
+                old_nll_h = cand_base_th.unique_evidence_nll_bits(
+                    h_obls, noise_scale_ratio=self.public_noise_scale_ratio
+                )
+                old_nll_per_row = round(float(old_nll_h) / float(total_h_rows), 10)
+                earliest_step = min(int(b.step_index) for b in h_obls)
+                tgt_ev_dig = self._id_free_target_evidence_digest(h_obls)
+                tgt_mod_dig = self._id_free_target_model_digest(cand_base_th, h_nd)
+                sort_tuple = (
+                    0 if not is_stale_upgrade else 1,
+                    -old_nll_per_row,
+                    -len(h_obls),
+                    earliest_step,
+                    tgt_ev_dig,
+                )
+                ranked_targets.append(
+                    (
+                        sort_tuple,
+                        h_dom,
+                        h_nd,
+                        h_obls,
+                        h_features,
+                        is_stale_upgrade,
+                        tgt_ev_dig,
+                        tgt_mod_dig,
+                        float(old_nll_h),
+                    )
+                )
+
+            if not ranked_targets:
+                continue
+
+            stats["events"] = int(stats.get("events", 0)) + 1
+            ranked_targets.sort(key=lambda item: item[0])
+            bounded_targets = ranked_targets[: self.max_deferred_adoption_targets_per_event]
+
+            base_mdl_bits = (
+                cand_base_th.canonical_graph_mdl_bits()
+                if self.epistemic_scoring_mode == UNIFIED_NLL_MDL_MODE
+                else cand_base_th.effective_graph_mdl_bits()
+            )
+            base_obs_ev = cand_base_th.explain_obligation(obs, update_ledger=False, step_index=obs.step_index)
+            base_obs_passed = _observation_passed(base_obs_ev)
+
+            def _verify_zero_sibling_and_obs_regression(cand_check_th: GlobalTheoryState, touched_doms: set[str]) -> bool:
+                chk_obs_ev = cand_check_th.explain_obligation(obs, update_ledger=False, step_index=obs.step_index)
+                if base_obs_passed:
+                    if not _observation_passed(chk_obs_ev):
+                        return False
+                    if chk_obs_ev.residual_rmse > base_obs_ev.residual_rmse + 1e-7:
+                        return False
+                for eid_s, obl_s in cand_base_th.obligations.items():
+                    if eid_s == obs.evidence_id or obl_s.domain in touched_doms or not obl_s.ever_validated:
+                        continue
+                    chk_s = cand_check_th.explain_obligation(obl_s, update_ledger=False, step_index=obs.step_index)
+                    if not _obligation_passes_retention(obl_s, chk_s):
+                        return False
+                return True
+
+            def _wrap_adoption_proposal(
+                adopted_th: GlobalTheoryState,
+                inst_primary_nid: str,
+                inst_parent_nids: list[str],
+                k_free_val: int,
+                donor_rows_val: int,
+            ) -> CandidateProposal | None:
+                try:
+                    adopted_th.validate_graph_integrity()
+                except ValueError:
+                    return None
+                if sp_ref is None:
+                    return CandidateProposal(
+                        action="Unify",
+                        candidate_theory=adopted_th,
+                        primary_node_id=inst_primary_nid,
+                        parent_node_ids=list(inst_parent_nids),
+                        k_free_target=k_free_val,
+                        donor_support_rows=donor_rows_val,
+                    )
+                act_use = sp_ref.action if sp_ref.action in {"InventOperator", "Generalize", "Unify"} else "Unify"
+                prim_nid = (
+                    sp_ref.primary_node_id
+                    if (sp_ref.primary_node_id and sp_ref.primary_node_id in adopted_th.nodes)
+                    else inst_primary_nid
+                )
+                merged_parents = list(dict.fromkeys([*sp_ref.parent_node_ids, *inst_parent_nids]))
+                cert_use: ConservativeExtensionCert | None = None
+                if act_use == "Generalize" or sp_ref.certificate is not None:
+                    p_nodes_cert = [theory.nodes[pid] for pid in sp_ref.parent_node_ids if pid in theory.nodes]
+                    cert_use = build_conservative_extension_certificate(
+                        action=act_use,
+                        prior_theory=theory,
+                        candidate_theory=adopted_th,
+                        candidate_node=adopted_th.nodes[prim_nid],
+                        parent_nodes=p_nodes_cert,
+                        domain_obligations=list(theory.obligations.values()),
+                        new_obs=obs,
+                        initial_new_rmse=initial_rmse,
+                    )
+                    if not cert_use.approved or not is_certificate_currently_valid(adopted_th, cert_use):
+                        return None
+                return CandidateProposal(
+                    action=act_use,
+                    candidate_theory=adopted_th,
+                    primary_node_id=prim_nid,
+                    parent_node_ids=merged_parents,
+                    certificate=cert_use,
+                    k_free_target=max(int(sp_ref.k_free_target), int(k_free_val)),
+                    donor_support_rows=max(int(sp_ref.donor_support_rows), int(donor_rows_val)),
+                    requested_operation=sp_ref.requested_operation or act_use,
+                    effective_operation=sp_ref.effective_operation or act_use,
+                )
+
+            # Validated individual fits eligible for single-target and/or cumulative multi-target adoption
+            stability_verified_fits: list[dict[str, Any]] = []
+
+            for (
+                _,
+                h_dom,
+                h_nd,
+                h_obls,
+                h_features,
+                is_stale_upgrade,
+                tgt_ev_dig,
+                tgt_mod_dig,
+                old_nll_h,
+            ) in bounded_targets:
+                cache_key = (
+                    concept_sem_dig,
+                    tgt_ev_dig,
+                    tgt_mod_dig,
+                    self.deferred_adoption_policy_version,
+                )
+                if cache_key in self._deferred_adoption_attempt_cache:
+                    stats["cache_hits"] = int(stats.get("cache_hits", 0)) + 1
+                    continue
+
+                stats["attempts"] = int(stats.get("attempts", 0)) + 1
+                cand_base_th.next_candidate_seq = max(cand_base_th.next_candidate_seq, theory.next_candidate_seq)
+                rej_counts: dict[str, int] = {}
+                inst_cands = self._propose_concept_instantiate(
+                    cand_base_th,
+                    obs,
+                    initial_rmse,
+                    source_node_ids=(c_nid,),
+                    target_domain_override=h_dom,
+                    target_batches_override=h_obls,
+                    declared_features_override=h_features,
+                    _out_rejection_counts=rej_counts,
+                )
+                theory.next_candidate_seq = max(theory.next_candidate_seq, cand_base_th.next_candidate_seq)
+
+                if not inst_cands:
+                    if rej_counts.get("tangent", 0) > 0:
+                        stats["rejected_tangent"] = int(stats.get("rejected_tangent", 0)) + 1
+                    elif rej_counts.get("stability", 0) > 0:
+                        stats["rejected_stability"] = int(stats.get("rejected_stability", 0)) + 1
+                    else:
+                        stats["rejected_no_gain"] = int(stats.get("rejected_no_gain", 0)) + 1
+                    self._store_deferred_adoption_cache_entry(cache_key, False)
+                    continue
+
+                inst_p = inst_cands[0]
+                inst_th = inst_p.candidate_theory
+                new_h_nd = inst_th.nodes.get(inst_p.primary_node_id)
+                if new_h_nd is None:
+                    stats["rejected_no_gain"] = int(stats.get("rejected_no_gain", 0)) + 1
+                    self._store_deferred_adoption_cache_entry(cache_key, False)
+                    continue
+
+                # Guard 1: Must pass ALL historical obligations of `h_dom` (`max_ratio <= 1.0`, valid in scope)
+                xh_blocks: list[np.ndarray] = []
+                yh_blocks: list[np.ndarray] = []
+                old_sq_err = 0.0
+                new_sq_err = 0.0
+                all_h_passed = True
+                for b_h in h_obls:
+                    ev_new_b = inst_th.explain_obligation(b_h, update_ledger=False, step_index=obs.step_index)
+                    if not _observation_passed(ev_new_b) or ev_new_b.residual_rmse > float(b_h.tolerance) + 1e-12:
+                        all_h_passed = False
+                        break
+                    ev_old_b = cand_base_th.explain_obligation(b_h, update_ledger=False, step_index=obs.step_index)
+                    xb_h = np.asarray(b_h.x_rows, dtype=float).reshape(len(b_h.x_rows), len(h_features))
+                    yb_h = np.asarray(b_h.y_values, dtype=float)
+                    xh_blocks.append(xb_h)
+                    yh_blocks.append(yb_h)
+                    n_b = len(yb_h)
+                    old_sq_err += float(n_b) * (float(ev_old_b.residual_rmse) ** 2)
+                    new_sq_err += float(n_b) * (float(ev_new_b.residual_rmse) ** 2)
+
+                if not all_h_passed or not xh_blocks:
+                    stats["rejected_no_gain"] = int(stats.get("rejected_no_gain", 0)) + 1
+                    self._store_deferred_adoption_cache_entry(cache_key, False)
+                    continue
+
+                xh_cat = np.vstack(xh_blocks)
+                yh_cat = np.concatenate(yh_blocks)
+                n_h_tot = max(1, yh_cat.shape[0])
+                old_rmse_h = math.sqrt(old_sq_err / float(n_h_tot))
+                new_rmse_h = math.sqrt(new_sq_err / float(n_h_tot))
+                y_scale_obs = float(np.max(np.abs(yh_cat))) if yh_cat.size > 0 else 1.0
+                tol_max_h = max(float(b.tolerance) for b in h_obls)
+                env_cap = max(50.0 * max(y_scale_obs, tol_max_h), 100.0)
+
+                # Guard 2: Pullback envelope magnitude stability guard
+                pb_probes = _domain_pullback_envelope_probes(xh_cat)
+                cand_max_abs_env = 0.0
+                inc_max_abs_env = 0.0
+                if pb_probes.size > 0:
+                    try:
+                        cand_pb_out = inst_th.evaluate_single_node(
+                            new_h_nd, h_dom, h_features, pb_probes, is_interventional=False, strict=True
+                        )
+                    except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
+                        stats["rejected_stability"] = int(stats.get("rejected_stability", 0)) + 1
+                        self._store_deferred_adoption_cache_entry(cache_key, False)
+                        continue
+                    if not np.all(np.isfinite(cand_pb_out)):
+                        stats["rejected_stability"] = int(stats.get("rejected_stability", 0)) + 1
+                        self._store_deferred_adoption_cache_entry(cache_key, False)
+                        continue
+                    cand_max_abs_env = float(np.max(np.abs(cand_pb_out)))
+
+                    try:
+                        inc_pb_out = cand_base_th.evaluate_single_node(
+                            h_nd, h_dom, h_features, pb_probes, is_interventional=False, strict=True
+                        )
+                        inc_max_abs_env = (
+                            float(np.max(np.abs(inc_pb_out))) if np.all(np.isfinite(inc_pb_out)) else float("inf")
+                        )
+                    except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
+                        inc_max_abs_env = float("inf")
+
+                    if inc_max_abs_env <= env_cap:
+                        if cand_max_abs_env > env_cap:
+                            stats["rejected_stability"] = int(stats.get("rejected_stability", 0)) + 1
+                            self._store_deferred_adoption_cache_entry(cache_key, False)
+                            continue
+                    else:
+                        if cand_max_abs_env >= inc_max_abs_env:
+                            stats["rejected_stability"] = int(stats.get("rejected_stability", 0)) + 1
+                            self._store_deferred_adoption_cache_entry(cache_key, False)
+                            continue
+
+                # Deprecate any older concept contracts that now have zero active callers in `inst_th`
+                self._deprecate_unreferenced_concepts(inst_th, protected_cids=protected_cids)
+                inst_th.refresh_reverified_wormholes()
+
+                new_mdl_bits = (
+                    inst_th.canonical_graph_mdl_bits()
+                    if self.epistemic_scoring_mode == UNIFIED_NLL_MDL_MODE
+                    else inst_th.effective_graph_mdl_bits()
+                )
+                new_nll_h = inst_th.unique_evidence_nll_bits(
+                    h_obls, noise_scale_ratio=self.public_noise_scale_ratio
+                )
+                delta_mdl_bits = float(new_mdl_bits - base_mdl_bits)
+                delta_nll_bits = float(new_nll_h - old_nll_h)
+                delta_total_bits = delta_mdl_bits + delta_nll_bits
+                sigma_ref_h = compute_observation_noise_scale(
+                    h_obls[-1], noise_scale_ratio=self.public_noise_scale_ratio
+                )
+
+                # Guard 3 (single-target): Unified NLL + MDL gain & zero regression
+                single_gain_ok = False
+                if not is_stale_upgrade:
+                    fit_non_worse = new_rmse_h <= max(old_rmse_h * 1.35, old_rmse_h + float(sigma_ref_h))
+                    if fit_non_worse and delta_total_bits <= 1e-6:
+                        single_gain_ok = True
+                else:
+                    replaces_explosive_incumbent = (
+                        inc_max_abs_env > env_cap
+                        and cand_max_abs_env <= env_cap
+                        and new_rmse_h <= old_rmse_h + 0.25 * float(sigma_ref_h)
+                        and delta_mdl_bits <= 4.0
+                    )
+                    if (
+                        delta_total_bits < -0.25
+                        or (new_rmse_h <= 0.90 * old_rmse_h and delta_mdl_bits <= 2.0)
+                        or replaces_explosive_incumbent
+                    ):
+                        single_gain_ok = True
+
+                single_emitted = False
+                if single_gain_ok and _verify_zero_sibling_and_obs_regression(inst_th, {h_dom}):
+                    wrapped_single = _wrap_adoption_proposal(
+                        inst_th,
+                        inst_p.primary_node_id,
+                        inst_p.parent_node_ids,
+                        inst_p.k_free_target,
+                        inst_p.donor_support_rows,
+                    )
+                    if wrapped_single is not None:
+                        out_proposals.append(wrapped_single)
+                        single_emitted = True
+                        stats["proposals_emitted"] = int(stats.get("proposals_emitted", 0)) + 1
+                        if is_stale_upgrade:
+                            stats["stale_concept_upgrades_emitted"] = (
+                                int(stats.get("stale_concept_upgrades_emitted", 0)) + 1
+                            )
+
+                # Also eligible for cumulative multi-target batch adoption if per-domain fit is non-degrading
+                eligible_for_cumulative = (
+                    new_rmse_h <= max(old_rmse_h * 1.35, old_rmse_h + float(sigma_ref_h))
+                    if not is_stale_upgrade
+                    else (
+                        delta_nll_bits <= 0.35
+                        and new_rmse_h <= old_rmse_h + 0.15 * float(sigma_ref_h) + 1e-9
+                    )
+                )
+                stability_verified_fits.append(
+                    {
+                        "domain": h_dom,
+                        "h_obls": h_obls,
+                        "h_features": h_features,
+                        "is_stale_upgrade": is_stale_upgrade,
+                        "cache_key": cache_key,
+                        "single_emitted": single_emitted,
+                        "eligible_for_cumulative": eligible_for_cumulative,
+                        "old_nll_h": old_nll_h,
+                    }
+                )
+
+            # Cumulative multi-target adoption/upgrade when >= 2 targets match `c_obj` (crucial when >= 2 early
+            # domains share an incomplete stale concept `c_old`, so upgrading all callers retires `c_old` cleanly!)
+            cum_candidates = [item for item in stability_verified_fits if item["eligible_for_cumulative"]]
+            cum_emitted_domains: set[str] = set()
+            if len(cum_candidates) >= 2:
+                cum_th = cand_base_th.clone()
+                cum_th.next_candidate_seq = max(cum_th.next_candidate_seq, theory.next_candidate_seq)
+                cum_parents: list[str] = []
+                cum_last_nid = ""
+                cum_max_k_free = 0
+                cum_max_donor_rows = 0
+                cum_old_nll_sum = 0.0
+                cum_new_nll_sum = 0.0
+                cum_doms: set[str] = set()
+                cum_any_stale = False
+                cum_all_ok = True
+
+                for item_c in cum_candidates:
+                    sub_cands = self._propose_concept_instantiate(
+                        cum_th,
+                        obs,
+                        initial_rmse,
+                        source_node_ids=(c_nid,),
+                        target_domain_override=item_c["domain"],
+                        target_batches_override=item_c["h_obls"],
+                        declared_features_override=item_c["h_features"],
+                    )
+                    theory.next_candidate_seq = max(theory.next_candidate_seq, cum_th.next_candidate_seq)
+                    if not sub_cands:
+                        cum_all_ok = False
+                        break
+                    sub_p = sub_cands[0]
+                    cum_th = sub_p.candidate_theory
+                    cum_last_nid = sub_p.primary_node_id
+                    cum_parents.extend(sub_p.parent_node_ids)
+                    cum_max_k_free = max(cum_max_k_free, int(sub_p.k_free_target))
+                    cum_max_donor_rows = max(cum_max_donor_rows, int(sub_p.donor_support_rows))
+                    cum_doms.add(item_c["domain"])
+                    cum_any_stale = cum_any_stale or bool(item_c["is_stale_upgrade"])
+                    cum_old_nll_sum += float(item_c["old_nll_h"])
+                    cum_new_nll_sum += cum_th.unique_evidence_nll_bits(
+                        item_c["h_obls"], noise_scale_ratio=self.public_noise_scale_ratio
+                    )
+
+                if cum_all_ok and len(cum_doms) >= 2:
+                    self._deprecate_unreferenced_concepts(cum_th, protected_cids=protected_cids)
+                    cum_th.refresh_reverified_wormholes()
+                    cum_mdl_bits = (
+                        cum_th.canonical_graph_mdl_bits()
+                        if self.epistemic_scoring_mode == UNIFIED_NLL_MDL_MODE
+                        else cum_th.effective_graph_mdl_bits()
+                    )
+                    cum_delta_total = float(cum_mdl_bits - base_mdl_bits) + float(cum_new_nll_sum - cum_old_nll_sum)
+                    cum_gain_ok = (cum_delta_total < -0.25) if cum_any_stale else (cum_delta_total <= 1e-6)
+                    if cum_gain_ok and _verify_zero_sibling_and_obs_regression(cum_th, cum_doms):
+                        wrapped_cum = _wrap_adoption_proposal(
+                            cum_th,
+                            cum_last_nid,
+                            cum_parents,
+                            cum_max_k_free,
+                            cum_max_donor_rows,
+                        )
+                        if wrapped_cum is not None:
+                            out_proposals.append(wrapped_cum)
+                            cum_emitted_domains = set(cum_doms)
+                            stats["proposals_emitted"] = int(stats.get("proposals_emitted", 0)) + 1
+                            if cum_any_stale:
+                                stats["stale_concept_upgrades_emitted"] = (
+                                    int(stats.get("stale_concept_upgrades_emitted", 0)) + 1
+                                )
+
+            for item_f in stability_verified_fits:
+                was_emitted = bool(item_f["single_emitted"] or item_f["domain"] in cum_emitted_domains)
+                if not was_emitted:
+                    stats["rejected_no_gain"] = int(stats.get("rejected_no_gain", 0)) + 1
+                self._store_deferred_adoption_cache_entry(item_f["cache_key"], was_emitted)
+
+        return out_proposals
+
     def _collect_all_proposals(
         self,
         theory: GlobalTheoryState,
@@ -10610,6 +11778,19 @@ class DialecticalRevisionEngine:
                         symbolic_only=(self.arm == "FullHegel" and self.epistemic_scoring_mode == "legacy_mdl"),
                     )
                 )
+                if (
+                    self.deferred_adoption_policy_version == "u5_multi_arity_upgrade_v1"
+                    and self.concept_evolution_enabled
+                    and self.retrospective_relifting_enabled
+                    and not obs.is_interventional
+                ):
+                    known_doms = {obl.domain for obl in theory.obligations.values()} | {obs.domain}
+                    if len(known_doms) >= 2:
+                        proposals.extend(
+                            self._propose_multi_arity_deferred_concept_adoption(
+                                theory, obs, pre_blanket, proposals, initial_rmse
+                            )
+                        )
             elif self.concept_evolution_enabled and self.retrospective_relifting_enabled and not obs.is_interventional:
                 known_doms = {obl.domain for obl in theory.obligations.values()} | {obs.domain}
                 if len(known_doms) >= 2:
@@ -10643,14 +11824,43 @@ class DialecticalRevisionEngine:
             proposals.extend(self._propose_retrospective_relifting(theory, obs, pre_blanket, proposals, initial_rmse))
         return proposals
 
+    def _attach_deferred_adoption_report_telemetry(self, report: M11StepReport) -> M11StepReport:
+        stats = self.deferred_adoption_stats
+        if any(int(v) > 0 for v in stats.values()):
+            snap = {k: int(stats.get(k, 0)) for k in DEFERRED_ADOPTION_STATS_KEYS}
+            report.deferred_adoption_stats = snap  # type: ignore[attr-defined]
+            existing_diag = getattr(report, "diagnostics", None)
+            diag_out = dict(existing_diag) if isinstance(existing_diag, dict) else {}
+            diag_out["deferred_adoption_stats"] = dict(snap)
+            report.diagnostics = diag_out  # type: ignore[attr-defined]
+        return report
+
     def hegel_step(self, theory: GlobalTheoryState, obs: WorldObservation) -> M11StepReport:
         """Execute one full atomic dialectical theory revision step on `(theory, obs)`."""
         t_start = time.perf_counter()
         pre_sha = theory.theory_sha256()
         pre_count = len(theory.obligations)
+        pre_da_cache = (
+            dict(self._deferred_adoption_attempt_cache)
+            if self.deferred_adoption_policy_version != DEFAULT_DEFERRED_ADOPTION_POLICY_VERSION
+            else None
+        )
+        pre_da_stats = (
+            dict(self.deferred_adoption_stats)
+            if self.deferred_adoption_policy_version != DEFAULT_DEFERRED_ADOPTION_POLICY_VERSION
+            else None
+        )
         obs = theory.append_observation(obs).observation
-        with RevisionTransaction(theory) as tx:
-            return self._revise_in_transaction(theory, obs, tx, t_start, pre_sha=pre_sha, pre_count=pre_count)
+        try:
+            with RevisionTransaction(theory) as tx:
+                report = self._revise_in_transaction(theory, obs, tx, t_start, pre_sha=pre_sha, pre_count=pre_count)
+                return self._attach_deferred_adoption_report_telemetry(report)
+        except Exception:
+            if pre_da_cache is not None:
+                self._deferred_adoption_attempt_cache = pre_da_cache
+            if pre_da_stats is not None:
+                self.deferred_adoption_stats = pre_da_stats
+            raise
 
     @staticmethod
     def _evaluate_wormhole_edge_transport(

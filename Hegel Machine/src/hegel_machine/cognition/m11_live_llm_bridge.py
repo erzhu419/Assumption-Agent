@@ -24,10 +24,12 @@ Architectural & Anti-Leakage Guarantees (`G01–G08`):
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Callable, Sequence
 from copy import copy, deepcopy
 from dataclasses import asdict, dataclass, field, fields
 import datetime as dt
+import functools
 import hashlib
 import json
 import math
@@ -113,6 +115,47 @@ _DISABLED_CODEX_FEATURES: tuple[str, ...] = (
 
 _EXPECTED_SANDBOX_FILES: frozenset[str] = frozenset(
     {"public_context.json", "patch_schema.json", "instructions.txt"}
+)
+
+LEGACY_CONTEXT_POLICY_VERSION: str = "legacy_full_v1"
+U5_BOUNDED_PREFIX_POLICY_VERSION: str = "u5_bounded_prefix_v1"
+DEFAULT_PROPOSAL_CONTEXT_TOKEN_BUDGET: int = 15000
+_SUPPORTED_CONTEXT_POLICY_VERSIONS: frozenset[str] = frozenset(
+    {LEGACY_CONTEXT_POLICY_VERSION, U5_BOUNDED_PREFIX_POLICY_VERSION}
+)
+
+_U5_PUBLIC_CONTEXT_FRONT_KEYS: tuple[str, ...] = (
+    "schema_version",
+    "allowed_operations",
+    "allowed_expression_grammar",
+    "max_patches",
+    "u4_direct_full_theory_allowed",
+    "generation_index",
+    "active_concepts",
+    "concept_lineage",
+    "historical_prefix_summary",
+    "historical_domain_summary",
+    "revisable_historical_domains",
+    "u4_archived_living_tree_nodes",
+)
+_U5_PUBLIC_CONTEXT_MIDDLE_KEYS: tuple[str, ...] = (
+    "active_theory_nodes",
+    "active_wormholes",
+    "wormhole_status_summary",
+    "persistent_epistemic_debt",
+    "epistemic_debt",
+    "inspection_scope",
+)
+_U5_PUBLIC_CONTEXT_BACK_KEYS: tuple[str, ...] = (
+    "routing_hints",
+    "base_theory_sha256",
+    "current_observation",
+    "conflict_diagnosis",
+    "revision_blanket",
+    "context_selection_manifest",
+)
+_U5_KNOWN_CONTEXT_KEYS: frozenset[str] = frozenset(
+    (*_U5_PUBLIC_CONTEXT_FRONT_KEYS, *_U5_PUBLIC_CONTEXT_MIDDLE_KEYS, *_U5_PUBLIC_CONTEXT_BACK_KEYS)
 )
 
 
@@ -210,13 +253,17 @@ class ProposerCallReceipt:
     attempt_receipts: list[dict[str, Any]] = field(default_factory=list)
     observation_digest: str = ""
     mode: str = ""
+    context_policy_version: str = LEGACY_CONTEXT_POLICY_VERSION
 
     @property
     def request_cache_key(self) -> tuple[str, ...]:
-        return (self.request_sha256, self.model, self.reasoning_effort, self.arm, self.mode, self.run_id)
+        base = (self.request_sha256, self.model, self.reasoning_effort, self.arm, self.mode, self.run_id)
+        if self.context_policy_version != LEGACY_CONTEXT_POLICY_VERSION:
+            return (*base, self.context_policy_version)
+        return base
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "cost_policy_version": COST_POLICY_VERSION,
             "call_count": 1,
             "call_seq": self.call_seq,
@@ -257,6 +304,9 @@ class ProposerCallReceipt:
             "started_at_utc": self.started_at_utc,
             "ended_at_utc": self.ended_at_utc,
         }
+        if self.context_policy_version != LEGACY_CONTEXT_POLICY_VERSION:
+            out["context_policy_version"] = self.context_policy_version
+        return out
 
 
 class InfraExecutionPausedError(RuntimeError):
@@ -580,6 +630,951 @@ def prefix_filtered_theory_sha256(theory: GlobalTheoryState, step_index: int) ->
     return _prefix_filtered_theory(theory, step_index).theory_sha256()
 
 
+def _sort_nested_json_dicts(value: Any) -> Any:
+    """Recursively sort nested dictionary keys while preserving primitive values and list order."""
+    if isinstance(value, dict):
+        return {str(k): _sort_nested_json_dicts(value[k]) for k in sorted(value.keys(), key=str)}
+    if isinstance(value, (list, tuple)):
+        return [_sort_nested_json_dicts(item) for item in value]
+    return value
+
+
+def order_u5_public_context_keys(public_context: dict[str, Any]) -> dict[str, Any]:
+    """Order `public_context` with static/append-only keys first, semi-dynamic middle, and volatile back."""
+    extra_keys = sorted(
+        (str(k) for k in public_context.keys() if str(k) not in _U5_KNOWN_CONTEXT_KEYS),
+        key=str,
+    )
+    ordered_keys = [
+        *(k for k in _U5_PUBLIC_CONTEXT_FRONT_KEYS if k in public_context),
+        *(k for k in _U5_PUBLIC_CONTEXT_MIDDLE_KEYS if k in public_context),
+        *extra_keys,
+        *(k for k in _U5_PUBLIC_CONTEXT_BACK_KEYS if k in public_context),
+    ]
+    return {k: _sort_nested_json_dicts(public_context[k]) for k in ordered_keys}
+
+
+def serialize_public_proposer_context(
+    public_context: dict[str, Any],
+    *,
+    context_policy_version: str = LEGACY_CONTEXT_POLICY_VERSION,
+    u4_empowered_context: bool = False,
+) -> str:
+    """Serialize `public_context` deterministically according to `context_policy_version`."""
+    if context_policy_version == U5_BOUNDED_PREFIX_POLICY_VERSION:
+        ordered = order_u5_public_context_keys(public_context)
+        return json.dumps(ordered, separators=(",", ":"), sort_keys=False, ensure_ascii=False)
+    if u4_empowered_context:
+        return json.dumps(public_context, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
+    return json.dumps(public_context, indent=2, sort_keys=True, ensure_ascii=False)
+
+
+def _ast_structural_skeleton(expr_text: str, concept_sem_map: dict[str, str] | None = None) -> str:
+    """Identifier-invariant AST skeleton (normalizes variable/parameter names sequentially)."""
+    txt = str(expr_text or "").strip()
+    if not txt:
+        return ""
+    try:
+        tree = ast.parse(txt, mode="eval")
+    except SyntaxError:
+        return "raw_expr"
+    c_map = concept_sem_map or {}
+    var_slots: dict[str, str] = {}
+    call_func_ids = {id(nd.func) for nd in ast.walk(tree) if isinstance(nd, ast.Call) and isinstance(nd.func, ast.Name)}
+
+    def _fmt(nd: ast.AST) -> str:
+        if isinstance(nd, ast.Expression):
+            return _fmt(nd.body)
+        if isinstance(nd, ast.Constant):
+            if isinstance(nd.value, (int, float)) and not isinstance(nd.value, bool):
+                val = float(nd.value)
+                return "0" if val == 0.0 else ("1" if val == 1.0 else "C")
+            return "K"
+        if isinstance(nd, ast.Name):
+            if id(nd) in call_func_ids:
+                return f"fn:{c_map.get(nd.id, nd.id)}"
+            return var_slots.setdefault(nd.id, f"v{len(var_slots)}")
+        if isinstance(nd, ast.UnaryOp):
+            return f"{type(nd.op).__name__}({_fmt(nd.operand)})"
+        if isinstance(nd, ast.BinOp):
+            return f"{type(nd.op).__name__}({_fmt(nd.left)},{_fmt(nd.right)})"
+        if isinstance(nd, ast.Call):
+            fn_str = _fmt(nd.func) if isinstance(nd.func, ast.Name) else "call"
+            return f"{fn_str}({','.join(_fmt(a) for a in nd.args)})"
+        return type(nd).__name__
+
+    return _fmt(tree)
+
+
+def _infer_node_source_arity(nd: Any, dom_feat_counts: dict[str, int]) -> int:
+    """Infer input feature arity of `nd` without relying on domain or node identifiers."""
+    sym = (getattr(nd, "metadata", None) or {}).get("symbolic_mechanism")
+    declared_params: set[str] = {"pi", "e"}
+    texts: list[str] = []
+    if isinstance(sym, dict) and sym.get("expression"):
+        texts.append(str(sym["expression"]))
+        declared_params.update(str(p) for p in (sym.get("linear_parameters") or ()))
+        declared_params.update(str(p) for p in (sym.get("nonlinear_parameters") or ()))
+        declared_params.update(str(p) for p in (sym.get("parameter_values") or {}).keys())
+    else:
+        texts.extend(str(t) for t in (getattr(nd, "basis_terms", None) or ()))
+    used_vars: set[str] = set()
+    for txt in texts:
+        try:
+            tree = ast.parse(txt.strip(), mode="eval")
+        except SyntaxError:
+            continue
+        call_ids = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Name) and id(n) not in call_ids and n.id not in declared_params:
+                used_vars.add(n.id)
+    if used_vars:
+        return len(used_vars)
+    rmap = getattr(nd, "feature_role_map", None) or {}
+    if rmap:
+        return len(rmap)
+    return int(dom_feat_counts.get(str(getattr(nd, "domain", "")), 0))
+
+
+def _compact_symbolic_mechanism(sym_raw: Any, *, include_values: bool = True) -> dict[str, Any] | None:
+    if not isinstance(sym_raw, dict):
+        return None
+    out: dict[str, Any] = {
+        "expression": str(sym_raw.get("expression", "")),
+        "linear_parameters": [str(p) for p in (sym_raw.get("linear_parameters") or ())],
+        "nonlinear_parameters": [str(p) for p in (sym_raw.get("nonlinear_parameters") or ())],
+    }
+    raw_cons = sym_raw.get("parameter_constraints")
+    if isinstance(raw_cons, dict) and raw_cons:
+        out["parameter_constraints"] = {
+            str(k): [None if v[0] is None else round(float(v[0]), 6), None if v[1] is None else round(float(v[1]), 6)]
+            if isinstance(v, (list, tuple)) and len(v) == 2
+            else deepcopy(v)
+            for k, v in sorted(raw_cons.items(), key=lambda kv: str(kv[0]))
+        }
+    else:
+        out["parameter_constraints"] = {}
+    if include_values and isinstance(sym_raw.get("parameter_values"), dict):
+        out["parameter_values"] = {
+            str(k): round(float(v), 6) if isinstance(v, (int, float)) and math.isfinite(float(v)) else None
+            for k, v in sorted(sym_raw["parameter_values"].items(), key=lambda kv: str(kv[0]))
+        }
+    return out
+
+
+def _summarize_theory_node_bounded(nd: Any, *, pinned: bool, ultra_compact: bool = False) -> dict[str, Any]:
+    """Build node summary without duplicating `ConceptContract` bodies; trim verbose fields when requested."""
+    dmaps = (getattr(nd, "metadata", None) or {}).get("domain_role_maps") or {}
+    sym_raw = (getattr(nd, "metadata", None) or {}).get("symbolic_mechanism")
+    sym_clean = _compact_symbolic_mechanism(sym_raw, include_values=not ultra_compact or pinned)
+    if pinned or not ultra_compact:
+        claim_txt = str(getattr(nd, "claim", "") or "")
+        if not pinned and len(claim_txt) > 96:
+            claim_txt = claim_txt[:96]
+        weights_out = [round(float(w), 6) for w in (getattr(nd, "weights", None) or ())]
+        if not pinned and sym_clean is not None:
+            weights_out = []
+        return {
+            "node_id": str(nd.node_id),
+            "domain": str(nd.domain),
+            "layer_role": str(nd.layer_role),
+            "claim": claim_txt,
+            "basis_terms": list(getattr(nd, "basis_terms", None) or ()),
+            "weights": weights_out,
+            "scope_guard": deepcopy(list(getattr(nd, "scope_guard", None) or ())),
+            "causal_parents": list(getattr(nd, "causal_parents", None) or ()),
+            "feature_role_map": dict(getattr(nd, "feature_role_map", None) or {}),
+            "domain_role_maps": deepcopy(dict(dmaps)),
+            "symbolic_mechanism": sym_clean,
+            "version": int(getattr(nd, "version", 1)),
+            "mdl_bits": round(float(nd.mdl_bits()), 4) if hasattr(nd, "mdl_bits") else 0.0,
+        }
+    return {
+        "node_id": str(nd.node_id),
+        "domain": str(nd.domain),
+        "layer_role": str(nd.layer_role),
+        "basis_terms": list(getattr(nd, "basis_terms", None) or ()),
+        "scope_guard": deepcopy(list(getattr(nd, "scope_guard", None) or ())),
+        "feature_role_map": dict(getattr(nd, "feature_role_map", None) or {}),
+        "domain_role_maps": deepcopy(dict(dmaps)),
+        "symbolic_mechanism": sym_clean,
+        "version": int(getattr(nd, "version", 1)),
+    }
+
+
+def _build_u5_bounded_proposer_context(
+    *,
+    public_state: Any,
+    obs: WorldObservation,
+    diagnosis: ConflictDiagnosis,
+    blanket: RevisionBlanketResult | None,
+    allowed_operations: tuple[str, ...],
+    max_patches: int,
+    allow_concept_invention: bool,
+    dialectical_context: bool,
+    generation_context: bool,
+    u4_empowered_context: bool,
+    u4_direct_full_theory_allowed: bool | None,
+    proposal_context_token_budget: int,
+) -> dict[str, Any]:
+    """Build token-budgeted, ID-invariant, static-prefix-ordered proposal context (`u5_bounded_prefix_v1`)."""
+    if u4_empowered_context or isinstance(public_state, GlobalTheoryState):
+        public_state = _prefix_filtered_theory(public_state, obs.step_index)
+
+    base_sha = public_state.theory_sha256()
+    raw_obligations = sorted(
+        (public_state.obligations or {}).values(),
+        key=lambda item: (int(item.observation.step_index), str(item.evidence_id)),
+    )
+    prefix_obligations = []
+    for obl in raw_obligations:
+        if int(obl.observation.step_index) > int(obs.step_index):
+            if u4_empowered_context:
+                continue
+            raise ValueError(
+                f"Future leakage blocked: obligation {obl.observation.evidence_id} at step "
+                f"{obl.observation.step_index} > {obs.step_index}"
+            )
+        prefix_obligations.append(obl)
+    hist_obls = [obl for obl in prefix_obligations if obl.observation.evidence_id != obs.evidence_id]
+
+    # Deduplicated active Concept Contracts (never duplicated inside node summaries).
+    concept_map = public_state.active_concept_index() if hasattr(public_state, "active_concept_index") else {}
+    dedup_concepts: dict[tuple[str, int], dict[str, Any]] = {}
+    for cid, c_obj in sorted((concept_map or {}).items(), key=lambda kv: str(kv[0])):
+        c_dict = c_obj.to_dict() if hasattr(c_obj, "to_dict") else dict(c_obj)
+        ver = int(c_dict.get("version", 1))
+        dedup_concepts[(str(cid), ver)] = {
+            "concept_id": str(cid),
+            "version": ver,
+            "input_roles": list(c_dict.get("input_roles", ())),
+            "output_role": str(c_dict.get("output_role", "y")),
+            "body_ir": str(c_dict.get("body_ir", "")),
+            "parameter_names": list(c_dict.get("parameter_names", ())),
+            "parameter_values": {
+                str(k): round(float(v), 6)
+                for k, v in sorted((c_dict.get("parameter_values") or {}).items())
+            },
+            "dependency_concept_versions": {
+                str(k): int(v)
+                for k, v in sorted((c_dict.get("dependency_concept_versions") or {}).items())
+            },
+            "applicability_guard": list(c_dict.get("applicability_guard") or ()),
+            "epistemic_status": str(c_dict.get("epistemic_status", "active")),
+        }
+    active_concepts_list = list(dedup_concepts.values())
+    concept_ids = {c["concept_id"] for c in active_concepts_list}
+
+    # Concept dependency depth & identifier-free semantic hashes for ID-invariant ranking.
+    concept_deps = {c["concept_id"]: tuple(c["dependency_concept_versions"].keys()) for c in active_concepts_list}
+    concept_depth: dict[str, int] = {}
+
+    def _get_c_depth(cid: str, visiting: frozenset[str] = frozenset()) -> int:
+        if cid in concept_depth:
+            return concept_depth[cid]
+        if cid in visiting or cid not in concept_deps:
+            return 1
+        d_val = 1 + max((_get_c_depth(dep, visiting | {cid}) for dep in concept_deps[cid]), default=0)
+        concept_depth[cid] = d_val
+        return d_val
+
+    for cid in concept_deps:
+        _get_c_depth(cid)
+    concept_sem_map: dict[str, str] = {}
+    for c_item in sorted(active_concepts_list, key=lambda c: concept_depth.get(c["concept_id"], 1)):
+        c_skel = _ast_structural_skeleton(c_item["body_ir"], concept_sem_map)
+        concept_sem_map[c_item["concept_id"]] = hashlib.sha256(
+            f"{len(c_item['input_roles'])}:{c_skel}".encode("utf-8")
+        ).hexdigest()[:16]
+
+    # Per-domain strictly public prefix statistics (zero domain-name or hidden-data semantics).
+    dom_support_rows: dict[str, int] = {}
+    dom_explained_rows: dict[str, int] = {}
+    dom_max_step: dict[str, int] = {}
+    dom_min_step: dict[str, int] = {}
+    dom_has_debt: dict[str, bool] = {}
+    dom_feat_counts: dict[str, int] = {str(obs.domain): len(obs.feature_names)}
+    dom_obs_tuples: dict[str, list[Any]] = {}
+    for obl in prefix_obligations:
+        h_obs = obl.observation
+        d_key = str(h_obs.domain)
+        n_r = len(h_obs.x_rows)
+        st_i = int(h_obs.step_index)
+        dom_feat_counts.setdefault(d_key, len(h_obs.feature_names))
+        dom_support_rows[d_key] = dom_support_rows.get(d_key, 0) + n_r
+        if str(obl.epistemic_status) == "explained":
+            dom_explained_rows[d_key] = dom_explained_rows.get(d_key, 0) + n_r
+        if str(obl.epistemic_status) in {"unresolved", "refuted"} and h_obs.evidence_id != obs.evidence_id:
+            dom_has_debt[d_key] = True
+        dom_max_step[d_key] = max(dom_max_step.get(d_key, st_i), st_i)
+        dom_min_step[d_key] = min(dom_min_step.get(d_key, st_i), st_i)
+        dom_obs_tuples.setdefault(d_key, []).append(
+            [
+                st_i,
+                len(h_obs.feature_names),
+                [[round(float(v), 8) for v in row] for row in h_obs.x_rows],
+                [round(float(v), 8) for v in h_obs.y_values],
+                round(float(h_obs.tolerance), 8),
+            ]
+        )
+    dom_min_step.setdefault(str(obs.domain), int(obs.step_index))
+    dom_max_step.setdefault(str(obs.domain), int(obs.step_index))
+    dom_values_digest: dict[str, str] = {
+        d_key: hashlib.sha256(
+            json.dumps(sorted(rows_list, key=lambda r: r[0]), separators=(",", ":")).encode("utf-8")
+        ).hexdigest()[:24]
+        for d_key, rows_list in dom_obs_tuples.items()
+    }
+
+    # Partition eligible active non-concept nodes into pinned current-domain vs cross-domain donors.
+    skip_concept_nodes = allow_concept_invention or bool(active_concepts_list)
+    all_eligible_active_nodes = [
+        nd for nd in public_state.active_nodes()
+        if not (skip_concept_nodes and getattr(nd, "layer_role", "") == "concept")
+    ]
+    pinned_current_nodes: list[Any] = []
+    candidate_donor_nodes: list[Any] = []
+    for nd in all_eligible_active_nodes:
+        dmaps = (getattr(nd, "metadata", None) or {}).get("domain_role_maps") or {}
+        if nd.domain == obs.domain or (nd.domain in {"*", "global", "abstract"} and obs.domain in dmaps):
+            pinned_current_nodes.append(nd)
+        else:
+            candidate_donor_nodes.append(nd)
+    pinned_current_ids = [str(nd.node_id) for nd in pinned_current_nodes]
+    pinned_current_id_set = set(pinned_current_ids)
+
+    concept_caller_counts: dict[str, int] = {cid: 0 for cid in concept_ids}
+    node_called_concepts: dict[str, list[str]] = {}
+    for nd in all_eligible_active_nodes:
+        c_called = _node_called_concept_ids(nd, concept_ids)
+        node_called_concepts[str(nd.node_id)] = c_called
+        for cid in c_called:
+            concept_caller_counts[cid] = concept_caller_counts.get(cid, 0) + 1
+
+    # Inspect non-revoked wormholes and compute validated wormhole incidence.
+    raw_wormholes = getattr(public_state, "wormholes", None) or {}
+    all_non_revoked_wh: list[tuple[str, Any, dict[str, Any], str, str]] = []
+    validated_wh_degree: dict[str, int] = {}
+    for wid, wh_obj in sorted(raw_wormholes.items(), key=lambda kv: str(kv[0])):
+        eff_status = (
+            _effective_public_wormhole_status(public_state, wh_obj)
+            if (dialectical_context or generation_context or u4_empowered_context)
+            else str((wh_obj.to_dict() if hasattr(wh_obj, "to_dict") else dict(wh_obj)).get("epistemic_status", ""))
+        )
+        if eff_status == "revoked":
+            continue
+        wh_dict = wh_obj.to_dict() if hasattr(wh_obj, "to_dict") else dict(wh_obj)
+        v_state = "validated" if eff_status == "validated" else "candidate"
+        src_id = str(wh_dict.get("source_node_id", ""))
+        tgt_id = str(wh_dict.get("target_node_id", ""))
+        if v_state == "validated":
+            validated_wh_degree[src_id] = validated_wh_degree.get(src_id, 0) + 1
+            validated_wh_degree[tgt_id] = validated_wh_degree.get(tgt_id, 0) + 1
+        all_non_revoked_wh.append((str(wid), wh_obj, wh_dict, eff_status, v_state))
+
+    # Retrieve ranked executable hypotheses across all 5 priority tiers (`retrieve_executable_hypotheses`).
+    nodes_map = getattr(public_state, "nodes", None) or {}
+    retrieve_cap = max(64, len(nodes_map))
+    retrieved_list: list[dict[str, Any]] = []
+    if hasattr(public_state, "retrieve_executable_hypotheses") and callable(public_state.retrieve_executable_hypotheses):
+        retrieved_list = list(
+            public_state.retrieve_executable_hypotheses(obs, include_archived=True, max_candidates=retrieve_cap)
+        )
+    retrieved_by_nid: dict[str, dict[str, Any]] = {}
+    for item in retrieved_list:
+        nid_s = str(item.get("node_id", ""))
+        if nid_s and nid_s not in retrieved_by_nid:
+            retrieved_by_nid[nid_s] = item
+
+    n_obs_feats = len(obs.feature_names)
+    donor_meta_by_id: dict[str, dict[str, Any]] = {}
+
+    def _donor_rank_key(nd: Any) -> tuple[Any, ...]:
+        nid_s = str(nd.node_id)
+        dom_s = str(nd.domain)
+        ret_item = retrieved_by_nid.get(nid_s)
+        if ret_item is not None and int(ret_item.get("priority_tier", 4)) in {1, 2, 3, 4}:
+            p_tier = int(ret_item["priority_tier"])
+            s_arity = len(ret_item.get("source_roles") or ())
+            arity_ok = bool(ret_item.get("arity_compatible", True))
+        else:
+            p_tier = 2 if validated_wh_degree.get(nid_s, 0) > 0 else 4
+            s_arity = _infer_node_source_arity(nd, dom_feat_counts)
+            arity_ok = (s_arity <= n_obs_feats) if n_obs_feats > 0 else (s_arity == 0)
+
+        called = node_called_concepts.get(nid_s, [])
+        max_c_depth = max((concept_depth.get(c, 1) for c in called), default=0)
+        tot_callers = sum(concept_caller_counts.get(c, 0) for c in called)
+
+        sym_raw = (getattr(nd, "metadata", None) or {}).get("symbolic_mechanism")
+        expr_txt = str(sym_raw.get("expression", "")) if isinstance(sym_raw, dict) else ""
+        expr_skel = _ast_structural_skeleton(expr_txt, concept_sem_map) if expr_txt else "|".join(
+            _ast_structural_skeleton(str(t), concept_sem_map) for t in (getattr(nd, "basis_terms", None) or ())
+        )
+        p_vals_sorted = (
+            [round(float(v), 6) for _, v in sorted((sym_raw.get("parameter_values") or {}).items(), key=lambda kv: str(kv[0]))]
+            if isinstance(sym_raw, dict)
+            else []
+        )
+        guard_sig = [
+            (str(g.get("op", "")), round(float(g["value"]), 6) if isinstance(g.get("value"), (int, float)) else str(g.get("value")))
+            for g in (getattr(nd, "scope_guard", None) or ())
+            if isinstance(g, dict)
+        ]
+        struct_fp = hashlib.sha256(
+            json.dumps(
+                {
+                    "role": str(getattr(nd, "layer_role", "")),
+                    "ver": int(getattr(nd, "version", 1)),
+                    "skel": expr_skel,
+                    "arity": s_arity,
+                    "params": p_vals_sorted,
+                    "weights": [round(float(w), 6) for w in (getattr(nd, "weights", None) or ())],
+                    "guards": guard_sig,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()[:24]
+        family_sig = (
+            ("concept", tuple(concept_sem_map.get(c, c) for c in called))
+            if called
+            else ("skel", expr_skel or struct_fp)
+        )
+        rank_tuple = (
+            p_tier,
+            not arity_ok,
+            abs(n_obs_feats - s_arity),
+            -max_c_depth,
+            -tot_callers,
+            -validated_wh_degree.get(nid_s, 0),
+            -dom_explained_rows.get(dom_s, 0),
+            -dom_support_rows.get(dom_s, 0),
+            -dom_max_step.get(dom_s, -1),
+            struct_fp,
+            dom_values_digest.get(dom_s, ""),
+            nid_s,
+        )
+        donor_meta_by_id[nid_s] = {
+            "rank_key": rank_tuple,
+            "arity_ok": arity_ok,
+            "source_arity": s_arity,
+            "struct_fp": struct_fp,
+            "family_sig": family_sig,
+        }
+        return rank_tuple
+
+    ranked_all_donors = sorted(candidate_donor_nodes, key=_donor_rank_key)
+    # Deduplicate structurally identical cross-domain templates while keeping top structural representatives.
+    dedup_ranked_donors: list[Any] = []
+    seen_struct_fps: set[str] = set()
+    for nd in ranked_all_donors:
+        fp = donor_meta_by_id[str(nd.node_id)]["struct_fp"]
+        if fp not in seen_struct_fps:
+            seen_struct_fps.add(fp)
+            dedup_ranked_donors.append(nd)
+        if len(dedup_ranked_donors) >= 64:
+            break
+
+    max_initial_donors = 14
+    selected_donors: list[Any] = []
+    selected_donor_id_set: set[str] = set()
+    fam_counts: dict[Any, int] = {}
+    for nd in dedup_ranked_donors:
+        if len(selected_donors) >= max_initial_donors:
+            break
+        meta = donor_meta_by_id[str(nd.node_id)]
+        if not meta["arity_ok"]:
+            continue
+        f_sig = meta["family_sig"]
+        if fam_counts.get(f_sig, 0) < 2:
+            fam_counts[f_sig] = fam_counts.get(f_sig, 0) + 1
+            selected_donors.append(nd)
+            selected_donor_id_set.add(str(nd.node_id))
+    if len(selected_donors) < max_initial_donors:
+        for nd in dedup_ranked_donors:
+            if len(selected_donors) >= max_initial_donors:
+                break
+            if str(nd.node_id) not in selected_donor_id_set:
+                selected_donors.append(nd)
+                selected_donor_id_set.add(str(nd.node_id))
+
+    donor_rank_index = {str(nd.node_id): idx for idx, nd in enumerate(selected_donors)}
+    dom_best_donor_rank: dict[str, int] = {}
+    for idx, nd in enumerate(selected_donors):
+        dom_best_donor_rank.setdefault(str(nd.domain), idx)
+
+    # Select bounded wormholes (all current-domain wormholes + top donor/validated wormholes).
+    use_v4_wh = dialectical_context or generation_context or u4_empowered_context
+
+    def _format_wh(wid: str, _wh_obj: Any, wh_dict: dict[str, Any], eff_status: str, v_state: str) -> dict[str, Any]:
+        entry = {
+            "wormhole_id": wid,
+            "source_node_id": str(wh_dict.get("source_node_id", "")),
+            "target_node_id": str(wh_dict.get("target_node_id", "")),
+            "morphism_kind": str(wh_dict.get("morphism_kind", "")),
+            "input_mapping": deepcopy(wh_dict.get("input_mapping") or {}),
+            "output_mapping": deepcopy(wh_dict.get("output_mapping") or {}),
+            "epistemic_status": eff_status,
+        }
+        if use_v4_wh:
+            entry["verification_state"] = v_state
+        return entry
+
+    def _wh_rank_key(wh_tuple: tuple[str, Any, dict[str, Any], str, str]) -> tuple[Any, ...]:
+        wid, _, wh_dict, _, v_state = wh_tuple
+        src_id = str(wh_dict.get("source_node_id", ""))
+        tgt_id = str(wh_dict.get("target_node_id", ""))
+        touches_cur = (src_id in pinned_current_id_set) or (tgt_id in pinned_current_id_set)
+        touches_sel = (src_id in selected_donor_id_set) or (tgt_id in selected_donor_id_set)
+        best_d_idx = min(donor_rank_index.get(src_id, 9999), donor_rank_index.get(tgt_id, 9999))
+        src_dom = str(nodes_map[src_id].domain) if src_id in nodes_map else ""
+        tgt_dom = str(nodes_map[tgt_id].domain) if tgt_id in nodes_map else ""
+        support_sum = dom_support_rows.get(src_dom, 0) + dom_support_rows.get(tgt_dom, 0)
+        tier_w = 0 if touches_cur else (1 if (touches_sel and v_state == "validated") else (2 if touches_sel else 3))
+        return (
+            tier_w,
+            0 if v_state == "validated" else 1,
+            best_d_idx,
+            -support_sum,
+            str(wh_dict.get("morphism_kind", "")),
+            dom_values_digest.get(src_dom, ""),
+            dom_values_digest.get(tgt_dom, ""),
+            wid,
+        )
+
+    ranked_wh = sorted(all_non_revoked_wh, key=_wh_rank_key)
+    max_initial_wh = 20
+    selected_wh_tuples = [
+        wt for idx, wt in enumerate(ranked_wh)
+        if idx < max_initial_wh
+        or str(wt[2].get("source_node_id", "")) in pinned_current_id_set
+        or str(wt[2].get("target_node_id", "")) in pinned_current_id_set
+    ]
+
+    # Chronological `historical_prefix_summary` (uniform 4-row preview before overflow -> append-only prefix!).
+    max_initial_prefix_entries = 48
+    if len(hist_obls) <= max_initial_prefix_entries:
+        chosen_hist_obls = list(hist_obls)
+    else:
+        must_keep_eids = {
+            obl.observation.evidence_id
+            for obl in hist_obls
+            if obl.observation.domain == obs.domain
+        }
+        other_ranked = sorted(
+            [obl for obl in hist_obls if obl.observation.evidence_id not in must_keep_eids],
+            key=lambda obl: (
+                0 if str(obl.domain) in dom_best_donor_rank else 1,
+                dom_best_donor_rank.get(str(obl.domain), 9999),
+                -int(obl.observation.step_index),
+                dom_values_digest.get(str(obl.domain), ""),
+                str(obl.evidence_id),
+            ),
+        )
+        keep_set = must_keep_eids | {
+            obl.observation.evidence_id
+            for obl in other_ranked[: max(0, max_initial_prefix_entries - len(must_keep_eids))]
+        }
+        chosen_hist_obls = [obl for obl in hist_obls if obl.observation.evidence_id in keep_set]
+
+    def _build_prefix_entry(obl: Any, preview_cap: int) -> dict[str, Any]:
+        h_obs = obl.observation
+        k_prev = min(len(h_obs.x_rows), max(0, int(preview_cap)))
+        return {
+            "evidence_id": h_obs.evidence_id,
+            "step_index": int(h_obs.step_index),
+            "domain": h_obs.domain,
+            "feature_names": list(h_obs.feature_names),
+            "n_rows": len(h_obs.x_rows),
+            "x_preview_rows": [list(r) for r in h_obs.x_rows[:k_prev]],
+            "y_preview_values": list(h_obs.y_values[:k_prev]),
+            "tolerance": float(h_obs.tolerance),
+            "is_interventional": bool(h_obs.is_interventional),
+            "intervened_var": h_obs.intervened_var,
+            "epistemic_status": str(obl.epistemic_status),
+            "ever_validated": bool(obl.ever_validated),
+            "residual_rmse": round(float(obl.residual_rmse), 6) if math.isfinite(obl.residual_rmse) else None,
+        }
+
+    prefix_history = [_build_prefix_entry(obl, preview_cap=4) for obl in chosen_hist_obls]
+
+    payload: dict[str, Any] = {
+        "schema_version": "u2_3_public_context_v3" if allow_concept_invention else "m11_3_public_context_v2",
+        "base_theory_sha256": str(base_sha),
+        "max_patches": int(max_patches),
+        "allowed_operations": list(dict.fromkeys(
+            op for op in allowed_operations if op != "AcquireObservation" and (allow_concept_invention or op != "InventOperator")
+        )),
+        "allowed_expression_grammar": {
+            "operators": ["+", "-", "*", "/", "**"],
+            "functions": (
+                ["sin", "cos", "tanh", "exp", "log1p", "sqrt", "abs", "maximum", "minimum"]
+                if u4_empowered_context
+                else ["sin", "cos", "tanh", "exp", "log1p", "sqrt", "abs"]
+            ),
+            "note": (
+                "Provide symbolic structure ONLY (`proposed_expression` with named `linear_parameters` "
+                "and `nonlinear_parameters`, OR `basis_terms`, never both). Do NOT hardcode fitted "
+                "floating-point weights; the host fits parameters deterministically via bounded least-squares."
+            ),
+        },
+        "current_observation": {
+            "evidence_id": obs.evidence_id,
+            "step_index": int(obs.step_index),
+            "domain": obs.domain,
+            "feature_names": list(obs.feature_names),
+            "x_rows": [list(r) for r in obs.x_rows],
+            "y_values": list(obs.y_values),
+            "tolerance": float(obs.tolerance),
+            "is_interventional": bool(obs.is_interventional),
+            "intervened_var": obs.intervened_var,
+        },
+        "routing_hints": {
+            "current_domain_active_node_ids": list(pinned_current_ids),
+            "cross_domain_donor_node_ids": [str(nd.node_id) for nd in selected_donors],
+        },
+        "historical_prefix_summary": prefix_history,
+        "active_theory_nodes": [
+            *(_summarize_theory_node_bounded(nd, pinned=True) for nd in pinned_current_nodes),
+            *(_summarize_theory_node_bounded(nd, pinned=False) for nd in selected_donors),
+        ],
+        "conflict_diagnosis": diagnosis.to_dict() if hasattr(diagnosis, "to_dict") else asdict(diagnosis),
+        "revision_blanket": (
+            (blanket.to_dict() if hasattr(blanket, "to_dict") else asdict(blanket))
+            if blanket is not None
+            else None
+        ),
+        "active_concepts": active_concepts_list if (allow_concept_invention or active_concepts_list) else [],
+    }
+    if allow_concept_invention:
+        payload["allowed_expression_grammar"]["active_callable_concepts"] = [
+            f"{c['concept_id']}({', '.join(c['input_roles'])})" for c in active_concepts_list
+        ]
+    if allow_concept_invention or use_v4_wh:
+        payload["active_wormholes"] = [_format_wh(*wt) for wt in selected_wh_tuples]
+
+    all_history_domains_set: set[str]
+    ranked_cross_history_domains: list[str] = []
+    if use_v4_wh:
+        all_doms_union = {str(obs.domain), *(str(obl.domain) for obl in hist_obls)}
+        all_history_domains_set = set(all_doms_union)
+        cross_doms = [d for d in all_doms_union if d != obs.domain]
+        ranked_cross_history_domains = sorted(
+            cross_doms,
+            key=lambda d: (
+                0 if d in dom_best_donor_rank else 1,
+                dom_best_donor_rank.get(d, 9999),
+                0 if dom_has_debt.get(d, False) else 1,
+                -dom_max_step.get(d, -1),
+                -dom_support_rows.get(d, 0),
+                dom_values_digest.get(d, ""),
+                d,
+            ),
+        )
+        selected_hist_dom_set = {str(obs.domain), *ranked_cross_history_domains[:15]}
+        u24_sections = _build_u2_4_dialectical_sections(
+            public_state=public_state,
+            obs=obs,
+            diagnosis=diagnosis,
+            blanket=blanket,
+            allow_concept_invention=allow_concept_invention,
+            preview_domains=selected_hist_dom_set,
+        )
+        # Order `historical_domain_summary` chronologically by `(first_seen_step, values_digest, domain)`
+        # so domain selection and ordering stay invariant under domain/node ID renaming.
+        u24_sections["historical_domain_summary"] = sorted(
+            u24_sections["historical_domain_summary"],
+            key=lambda item: (
+                dom_min_step.get(str(item["domain"]), int(obs.step_index)),
+                dom_values_digest.get(str(item["domain"]), ""),
+                str(item["domain"]),
+            ),
+        )
+        u24_sections["active_wormholes"] = [_format_wh(*wt) for wt in selected_wh_tuples]
+        u24_sections["wormhole_status_summary"] = {
+            "validated": [wt[0] for wt in selected_wh_tuples if wt[4] == "validated"],
+            "candidate": [wt[0] for wt in selected_wh_tuples if wt[4] != "validated"],
+        }
+        if active_concepts_list:
+            u24_sections["active_concepts"] = active_concepts_list
+        payload.update(u24_sections)
+        payload["conflict_diagnosis"] = _scrub_oracle_keys(payload["conflict_diagnosis"])
+        payload["revision_blanket"] = _scrub_oracle_keys(payload["revision_blanket"])
+        payload["schema_version"] = "u2_4_public_context_v4"
+    else:
+        all_history_domains_set = {str(obl.domain) for obl in hist_obls}
+
+    if generation_context or u4_empowered_context:
+        payload.update(_build_u3_generation_sections(public_state=public_state, obs=obs))
+        payload["schema_version"] = "u3_public_context_v5"
+
+    if u4_empowered_context:
+        archived_candidates: list[Any] = []
+        seen_arch_ids: set[str] = set()
+        for r_item in retrieved_list:
+            if int(r_item.get("priority_tier", 0)) == 5:
+                nid_a = str(r_item.get("node_id", ""))
+                nd_a = nodes_map.get(nid_a)
+                if nd_a is not None and getattr(nd_a, "epistemic_status", "active") in {"limiting_case", "deprecated", "archived"} and nid_a not in seen_arch_ids:
+                    seen_arch_ids.add(nid_a)
+                    archived_candidates.append(nd_a)
+        for nd_a in nodes_map.values():
+            nid_a = str(nd_a.node_id)
+            if getattr(nd_a, "epistemic_status", "active") in {"limiting_case", "deprecated", "archived"} and nid_a not in seen_arch_ids:
+                seen_arch_ids.add(nid_a)
+                archived_candidates.append(nd_a)
+        archived_candidates.sort(
+            key=lambda nd_a: (
+                0 if nd_a.domain == obs.domain else 1,
+                0 if nd_a.epistemic_status == "limiting_case" else 1,
+                -int(getattr(nd_a, "version", 1)),
+                dom_values_digest.get(str(nd_a.domain), ""),
+                str(nd_a.node_id),
+            )
+        )
+        payload["u4_archived_living_tree_nodes"] = [
+            {
+                "node_id": str(nd_a.node_id),
+                "domain": str(nd_a.domain),
+                "layer_role": str(nd_a.layer_role),
+                "epistemic_status": str(nd_a.epistemic_status),
+                "epistemic_tier": str((getattr(nd_a, "metadata", None) or {}).get("epistemic_tier", "local_verified")),
+                "basis_terms": list(getattr(nd_a, "basis_terms", None) or ()),
+                "scope_guard": deepcopy(list(getattr(nd_a, "scope_guard", None) or ())),
+                "symbolic_mechanism": _compact_symbolic_mechanism((getattr(nd_a, "metadata", None) or {}).get("symbolic_mechanism")),
+                "version": int(getattr(nd_a, "version", 1)),
+            }
+            for nd_a in archived_candidates[:12]
+        ]
+        payload["u4_direct_full_theory_allowed"] = u4_direct_full_theory_allowed is None or bool(u4_direct_full_theory_allowed)
+        payload["schema_version"] = "u4_empowered_context_v6"
+
+    overflow_actions: list[str] = []
+    total_eligible_nodes_count = len(all_eligible_active_nodes)
+    total_non_revoked_wh_count = len(all_non_revoked_wh)
+
+    def _sync_and_estimate() -> int:
+        cur_nodes = payload["active_theory_nodes"]
+        sel_nids = [str(n["node_id"]) for n in cur_nodes]
+        payload["routing_hints"] = {
+            "current_domain_active_node_ids": list(pinned_current_ids),
+            "cross_domain_donor_node_ids": [nid for nid in sel_nids if nid not in pinned_current_id_set],
+        }
+        cur_whs = payload.get("active_wormholes") or []
+        sel_wids = [str(w["wormhole_id"]) for w in cur_whs]
+        if "wormhole_status_summary" in payload:
+            payload["wormhole_status_summary"] = {
+                "validated": [str(w["wormhole_id"]) for w in cur_whs if w.get("verification_state") == "validated" or w.get("epistemic_status") == "validated"],
+                "candidate": [str(w["wormhole_id"]) for w in cur_whs if not (w.get("verification_state") == "validated" or w.get("epistemic_status") == "validated")],
+            }
+        if "historical_domain_summary" in payload:
+            sel_h_doms = [str(d["domain"]) for d in payload["historical_domain_summary"]]
+        else:
+            sel_h_doms = sorted({str(item["domain"]) for item in payload["historical_prefix_summary"]})
+        excl_h_count = len(all_history_domains_set - set(sel_h_doms))
+        manifest = {
+            "context_policy_version": U5_BOUNDED_PREFIX_POLICY_VERSION,
+            "token_budget": int(proposal_context_token_budget),
+            "estimated_tokens": int(proposal_context_token_budget),
+            "overflow_applied": bool(overflow_actions),
+            "overflow_actions": list(overflow_actions),
+            "selected_node_ids": sel_nids,
+            "excluded_node_ids_count": max(0, total_eligible_nodes_count - len(sel_nids)),
+            "selected_wormhole_ids": sel_wids,
+            "excluded_wormhole_ids_count": max(0, total_non_revoked_wh_count - len(sel_wids)),
+            "selected_history_domains": sel_h_doms,
+            "excluded_history_domains_count": max(0, excl_h_count),
+            "authoritative_store_full": True,
+            "verification_scope_full": True,
+        }
+        payload["context_selection_manifest"] = manifest
+        est_tokens = 0
+        for _ in range(3):
+            serialized = serialize_public_proposer_context(
+                payload,
+                context_policy_version=U5_BOUNDED_PREFIX_POLICY_VERSION,
+                u4_empowered_context=u4_empowered_context,
+            )
+            est_tokens = math.ceil(len(serialized.encode("utf-8")) / 4)
+            if manifest["estimated_tokens"] == est_tokens:
+                break
+            manifest["estimated_tokens"] = est_tokens
+        return est_tokens
+
+    est = _sync_and_estimate()
+
+    # Step 1: Drop `u4_archived_living_tree_nodes` first.
+    if est > proposal_context_token_budget and payload.get("u4_archived_living_tree_nodes"):
+        payload["u4_archived_living_tree_nodes"] = []
+        overflow_actions.append("drop_u4_archived_living_tree_nodes")
+        est = _sync_and_estimate()
+
+    # Step 2: Trim cross-domain `historical_prefix_summary` preview rows / oldest unrelated entries.
+    if est > proposal_context_token_budget and payload["historical_prefix_summary"]:
+        trimmed_prev = False
+        for prev_cap in (1, 0):
+            if est <= proposal_context_token_budget:
+                break
+            changed_rows = False
+            for p_item in payload["historical_prefix_summary"]:
+                if p_item["domain"] != obs.domain and len(p_item["x_preview_rows"]) > prev_cap:
+                    p_item["x_preview_rows"] = p_item["x_preview_rows"][:prev_cap]
+                    p_item["y_preview_values"] = p_item["y_preview_values"][:prev_cap]
+                    changed_rows = True
+            if changed_rows:
+                if not trimmed_prev:
+                    overflow_actions.append("trim_cross_domain_prefix_preview_rows")
+                    trimmed_prev = True
+                est = _sync_and_estimate()
+
+        if est > proposal_context_token_budget:
+            # Drop oldest unrelated cross-domain prefix entries first, then oldest donor entries, preserving `obs.domain`.
+            drop_order = sorted(
+                [idx for idx, p_item in enumerate(payload["historical_prefix_summary"]) if p_item["domain"] != obs.domain],
+                key=lambda idx: (
+                    0 if str(payload["historical_prefix_summary"][idx]["domain"]) not in dom_best_donor_rank else 1,
+                    -dom_best_donor_rank.get(str(payload["historical_prefix_summary"][idx]["domain"]), 9999),
+                    int(payload["historical_prefix_summary"][idx]["step_index"]),
+                    idx,
+                ),
+            )
+            if drop_order:
+                overflow_actions.append("trim_cross_domain_historical_prefix_entries")
+                removed_indices: set[int] = set()
+                for rm_idx in drop_order:
+                    removed_indices.add(rm_idx)
+                    payload["historical_prefix_summary"] = [
+                        _build_prefix_entry(obl_k, preview_cap=(4 if obl_k.domain == obs.domain else 0))
+                        for i, obl_k in enumerate(chosen_hist_obls)
+                        if i not in removed_indices
+                    ]
+                    est = _sync_and_estimate()
+                    if est <= proposal_context_token_budget:
+                        break
+
+    # Step 3: Trim lower-priority cross-domain `historical_domain_summary` & non-matching-arity / lower-rank donor nodes.
+    active_donors_working = list(selected_donors)
+    donor_ultra_compact = False
+    if est > proposal_context_token_budget and active_donors_working:
+        exact_arity_donors = [
+            nd for nd in active_donors_working
+            if donor_meta_by_id[str(nd.node_id)]["arity_ok"]
+            and donor_meta_by_id[str(nd.node_id)]["source_arity"] == n_obs_feats
+        ]
+        if len(exact_arity_donors) < len(active_donors_working):
+            active_donors_working = exact_arity_donors
+            payload["active_theory_nodes"] = [
+                *(_summarize_theory_node_bounded(nd, pinned=True) for nd in pinned_current_nodes),
+                *(_summarize_theory_node_bounded(nd, pinned=False, ultra_compact=donor_ultra_compact) for nd in active_donors_working),
+            ]
+            overflow_actions.append("drop_non_matching_arity_donor_nodes")
+            est = _sync_and_estimate()
+
+    if est > proposal_context_token_budget and "historical_domain_summary" in payload:
+        h_dom_map = {str(d["domain"]): d for d in payload["historical_domain_summary"]}
+        drop_doms = [d for d in reversed(ranked_cross_history_domains) if d in h_dom_map]
+        if drop_doms:
+            overflow_actions.append("trim_cross_domain_historical_domain_summary")
+            for rm_dom in drop_doms:
+                h_dom_map.pop(rm_dom, None)
+                payload["historical_domain_summary"] = sorted(
+                    h_dom_map.values(),
+                    key=lambda item: (
+                        dom_min_step.get(str(item["domain"]), int(obs.step_index)),
+                        dom_values_digest.get(str(item["domain"]), ""),
+                        str(item["domain"]),
+                    ),
+                )
+                est = _sync_and_estimate()
+                if est <= proposal_context_token_budget:
+                    break
+
+    if est > proposal_context_token_budget and active_donors_working:
+        donor_ultra_compact = True
+        payload["active_theory_nodes"] = [
+            *(_summarize_theory_node_bounded(nd, pinned=True) for nd in pinned_current_nodes),
+            *(_summarize_theory_node_bounded(nd, pinned=False, ultra_compact=True) for nd in active_donors_working),
+        ]
+        overflow_actions.append("compact_donor_node_summaries")
+        est = _sync_and_estimate()
+
+    if est > proposal_context_token_budget and active_donors_working:
+        overflow_actions.append("trim_lower_priority_donor_nodes")
+        while active_donors_working and est > proposal_context_token_budget:
+            active_donors_working.pop()
+            payload["active_theory_nodes"] = [
+                *(_summarize_theory_node_bounded(nd, pinned=True) for nd in pinned_current_nodes),
+                *(_summarize_theory_node_bounded(nd, pinned=False, ultra_compact=True) for nd in active_donors_working),
+            ]
+            est = _sync_and_estimate()
+
+    # Step 4: Trim distant non-current-domain wormholes (and compact non-pinned auxiliary lists if needed).
+    if est > proposal_context_token_budget and payload.get("active_wormholes"):
+        cur_wh_working = list(selected_wh_tuples)
+        distant_indices = [
+            i for i in range(len(cur_wh_working) - 1, -1, -1)
+            if str(cur_wh_working[i][2].get("source_node_id", "")) not in pinned_current_id_set
+            and str(cur_wh_working[i][2].get("target_node_id", "")) not in pinned_current_id_set
+        ]
+        if distant_indices:
+            overflow_actions.append("trim_distant_non_current_domain_wormholes")
+            for rm_i in distant_indices:
+                cur_wh_working.pop(rm_i)
+                payload["active_wormholes"] = [_format_wh(*wt) for wt in cur_wh_working]
+                est = _sync_and_estimate()
+                if est <= proposal_context_token_budget:
+                    break
+
+    if est > proposal_context_token_budget:
+        compacted_aux = False
+        if payload.get("epistemic_debt"):
+            cur_debt = [d for d in payload["epistemic_debt"] if d.get("domain") == obs.domain]
+            if len(cur_debt) < len(payload["epistemic_debt"]):
+                payload["epistemic_debt"] = cur_debt
+                compacted_aux = True
+        if payload.get("persistent_epistemic_debt"):
+            cur_pdebt = [d for d in payload["persistent_epistemic_debt"] if d.get("domain") == obs.domain]
+            if len(cur_pdebt) < len(payload["persistent_epistemic_debt"]):
+                payload["persistent_epistemic_debt"] = cur_pdebt
+                compacted_aux = True
+        if payload.get("revisable_historical_domains"):
+            sel_dom_now = set(payload["context_selection_manifest"]["selected_history_domains"])
+            kept_rev = [d for d in payload["revisable_historical_domains"] if d in sel_dom_now]
+            if len(kept_rev) < len(payload["revisable_historical_domains"]):
+                payload["revisable_historical_domains"] = kept_rev
+                compacted_aux = True
+        rb = payload.get("revision_blanket")
+        if isinstance(rb, dict):
+            rb_copy = deepcopy(rb)
+            if rb_copy.get("boundary_certificates") or rb_copy.get("obligations_certificate_reused") or rb_copy.get("d_separated_stopped_nodes"):
+                rb_copy["boundary_certificates"] = {}
+                rb_copy["obligations_certificate_reused"] = []
+                rb_copy["d_separated_stopped_nodes"] = []
+                compacted_aux = True
+            keep_inspect = sorted(set(rb_copy.get("b_verify_nodes") or ()) | set(payload["context_selection_manifest"]["selected_node_ids"]))
+            if len(keep_inspect) < len(rb_copy.get("b_inspect_nodes") or ()):
+                rb_copy["b_inspect_nodes"] = keep_inspect
+                if isinstance(payload.get("inspection_scope"), dict):
+                    payload["inspection_scope"] = {
+                        "b_inspect_nodes": keep_inspect,
+                        "b_verify_nodes": list(payload["inspection_scope"]["b_verify_nodes"]),
+                    }
+                compacted_aux = True
+            payload["revision_blanket"] = rb_copy
+        if compacted_aux:
+            overflow_actions.append("compact_auxiliary_non_pinned_metadata")
+            est = _sync_and_estimate()
+
+    # Step 5: Pinned core floor — NEVER drop pinned core (`current_observation`, current-domain active nodes,
+    # `active_concepts`, `conflict_diagnosis`, `revision_blanket` with full `b_verify_nodes`).
+    if est > proposal_context_token_budget:
+        overflow_actions.append("pinned_core_floor_reached")
+        _sync_and_estimate()
+
+    return order_u5_public_context_keys(payload)
+
+
 def build_public_proposer_context(
     *,
     public_state: Any,
@@ -593,6 +1588,8 @@ def build_public_proposer_context(
     generation_context: bool = False,
     u4_empowered_context: bool = False,
     u4_direct_full_theory_allowed: bool | None = None,
+    context_policy_version: str = LEGACY_CONTEXT_POLICY_VERSION,
+    proposal_context_token_budget: int = DEFAULT_PROPOSAL_CONTEXT_TOKEN_BUDGET,
 ) -> dict[str, Any]:
     """Serialize strictly prefix-causal, zero-leakage public scientific context for the sandbox.
 
@@ -601,10 +1598,34 @@ def build_public_proposer_context(
     `validated` vs `candidate` wormhole status. `generation_context=True` (Stage U3, opt-in, implies the U2.4
     sections) emits `u3_public_context_v5`, adding `generation_index`, `concept_lineage` (parameter scopes,
     reference gauge, introducing generation), `persistent_epistemic_debt`, and `revisable_historical_domains`.
-    Defaults keep the legacy schemas byte-identical.
+    `context_policy_version="u5_bounded_prefix_v1"` (Stage U5, opt-in) enforces token-budgeted donor/history
+    selection via `retrieve_executable_hypotheses` and static-prefix ordering while keeping `legacy_full_v1`
+    defaults 100% byte-identical.
     """
+    if context_policy_version not in _SUPPORTED_CONTEXT_POLICY_VERSIONS:
+        raise ValueError(
+            f"Unsupported context_policy_version={context_policy_version!r} "
+            f"(expected one of {sorted(_SUPPORTED_CONTEXT_POLICY_VERSIONS)})"
+        )
+    if isinstance(proposal_context_token_budget, bool) or not isinstance(proposal_context_token_budget, int) or proposal_context_token_budget <= 0:
+        raise ValueError("proposal_context_token_budget must be a positive integer")
     if obs.noise_std_hint is not None:
         raise ValueError(f"Zero-leakage violation: obs.noise_std_hint is not None ({obs.evidence_id})")
+    if context_policy_version == U5_BOUNDED_PREFIX_POLICY_VERSION:
+        return _build_u5_bounded_proposer_context(
+            public_state=public_state,
+            obs=obs,
+            diagnosis=diagnosis,
+            blanket=blanket,
+            allowed_operations=allowed_operations,
+            max_patches=max_patches,
+            allow_concept_invention=allow_concept_invention,
+            dialectical_context=dialectical_context,
+            generation_context=generation_context,
+            u4_empowered_context=u4_empowered_context,
+            u4_direct_full_theory_allowed=u4_direct_full_theory_allowed,
+            proposal_context_token_budget=proposal_context_token_budget,
+        )
 
     if u4_empowered_context:
         public_state = _prefix_filtered_theory(public_state, obs.step_index)
@@ -1065,6 +2086,16 @@ def _build_u2_4_dialectical_sections(
     return sections
 
 
+@functools.lru_cache(maxsize=64)
+def _compile_forbidden_token_patterns(tokens: tuple[str, ...]) -> tuple[tuple[str, re.Pattern[str]], ...]:
+    """Compile exact case-insensitive alphanumeric-boundary regexes once per immutable token tuple (`P2-02`)."""
+    return tuple(
+        (tok, re.compile(r"(?<![a-z0-9])" + re.escape(tok) + r"(?![a-z0-9])", re.IGNORECASE))
+        for tok in dict.fromkeys(tokens)
+        if tok
+    )
+
+
 def verify_sandbox_isolation(
     sandbox_dir: Path,
     *,
@@ -1118,17 +2149,16 @@ def verify_sandbox_isolation(
         if tok and tok in str(resolved):
             raise AssertionError(f"Zero-leakage canary triggered: token {tok!r} found in sandbox path {resolved}")
 
+    always_patterns = _compile_forbidden_token_patterns(tuple(always_forbidden_tokens))
+    all_file_patterns = _compile_forbidden_token_patterns((*always_forbidden_tokens, *host_input_only_forbidden_tokens))
+
     for entry in entries:
         if entry.is_symlink() or entry.is_dir():
             raise AssertionError(f"Forbidden symlink or subdirectory in sandbox: {entry}")
         content = entry.read_text(encoding="utf-8")
-        tokens_for_file = (
-            always_forbidden_tokens
-            if entry.name == "public_context.json"
-            else (*always_forbidden_tokens, *host_input_only_forbidden_tokens)
-        )
-        for tok in tokens_for_file:
-            if tok and re.search(r"(?<![a-z0-9])" + re.escape(tok) + r"(?![a-z0-9])", content, re.IGNORECASE):
+        patterns_for_file = always_patterns if entry.name == "public_context.json" else all_file_patterns
+        for tok, pat in patterns_for_file:
+            if pat.search(content):
                 raise AssertionError(f"Zero-leakage canary triggered: token {tok!r} found in {entry.name}")
 
     pub = json.loads((sandbox_dir / "public_context.json").read_text(encoding="utf-8"))
@@ -1153,6 +2183,8 @@ def verify_sandbox_isolation(
         "revisable_historical_domains",
         # U4 (`u4_empowered_context=True`) archived living-tree nodes echo proposer-authored expressions/IDs.
         "u4_archived_living_tree_nodes",
+        # U5 (`u5_bounded_prefix_v1`) selection manifest echoes proposer-authored node / wormhole IDs.
+        "context_selection_manifest",
     }
     host_pub_slice: dict[str, Any] = {}
     for k, v in pub.items():
@@ -1424,8 +2456,12 @@ def compute_prompt_schema_digest(
     generation_context: bool = False,
     u4_empowered_context: bool = False,
     max_patches: int = 4,
+    context_policy_version: str = LEGACY_CONTEXT_POLICY_VERSION,
+    proposal_context_token_budget: int = DEFAULT_PROPOSAL_CONTEXT_TOKEN_BUDGET,
 ) -> str:
     """64-hex SHA-256 binding the exact proposer instructions + output schema + public-context schema version (`G5`)."""
+    if context_policy_version not in _SUPPORTED_CONTEXT_POLICY_VERSIONS:
+        raise ValueError(f"Unsupported context_policy_version={context_policy_version!r}")
     ops = (
         tuple(allowed_operations)
         if allowed_operations is not None
@@ -1439,7 +2475,7 @@ def compute_prompt_schema_digest(
         if dialectical_context
         else ("u2_3_public_context_v3" if allow_concept_invention else "m11_3_public_context_v2")
     )
-    payload = {
+    payload: dict[str, Any] = {
         "instructions": _build_proposer_system_instructions(
             max_patches,
             allow_concept_invention=allow_concept_invention,
@@ -1453,6 +2489,9 @@ def compute_prompt_schema_digest(
         "public_context_schema_version": ctx_version,
         "max_patches": int(max_patches),
     }
+    if context_policy_version != LEGACY_CONTEXT_POLICY_VERSION:
+        payload["context_policy_version"] = str(context_policy_version)
+        payload["proposal_context_token_budget"] = int(proposal_context_token_budget)
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
@@ -1713,9 +2752,20 @@ class IsolatedGPTTheoryProposer:
         generation_context: bool = False,
         u4_empowered_context: bool = False,
         u4_direct_full_theory_allowed: bool | None = None,
+        context_policy_version: str = LEGACY_CONTEXT_POLICY_VERSION,
+        proposal_context_token_budget: int = DEFAULT_PROPOSAL_CONTEXT_TOKEN_BUDGET,
         attempt_intent_callback: Callable[[dict[str, Any]], None] | None = None,
         allow_unisolated_live_for_test: bool = False,
     ) -> None:
+        if context_policy_version not in _SUPPORTED_CONTEXT_POLICY_VERSIONS:
+            raise ValueError(
+                f"Unsupported context_policy_version={context_policy_version!r} "
+                f"(expected one of {sorted(_SUPPORTED_CONTEXT_POLICY_VERSIONS)})"
+            )
+        if isinstance(proposal_context_token_budget, bool) or not isinstance(proposal_context_token_budget, int) or proposal_context_token_budget <= 0:
+            raise ValueError("proposal_context_token_budget must be a positive integer")
+        self.context_policy_version = str(context_policy_version)
+        self.proposal_context_token_budget = int(proposal_context_token_budget)
         self.mode = "mock" if mode is _DEFAULT_MODE and mock_response_fn is not None else str(mode)
         if self.mode not in {"live", "mock"} or (self.mode == "mock") != (mock_response_fn is not None):
             raise ValueError("Select live mode without a mock or mock mode with mock_response_fn")
@@ -1799,6 +2849,8 @@ class IsolatedGPTTheoryProposer:
             self.replay_callback_id += ":u4_empowered_context=1"
             if not self.u4_direct_full_theory_allowed:
                 self.replay_callback_id += ":u4_direct_full_theory_allowed=0"
+        if self.context_policy_version != LEGACY_CONTEXT_POLICY_VERSION:
+            self.replay_callback_id += f":ctx_policy={self.context_policy_version}:budget={self.proposal_context_token_budget}"
         self.replay_identity = self.replay_callback_id
 
     @staticmethod
@@ -1861,6 +2913,8 @@ class IsolatedGPTTheoryProposer:
             dialectical_context=self.dialectical_context, generation_context=self.generation_context,
             u4_empowered_context=self.u4_empowered_context,
             u4_direct_full_theory_allowed=effective_direct,
+            context_policy_version=self.context_policy_version,
+            proposal_context_token_budget=self.proposal_context_token_budget,
         )
         output_schema = build_patch_output_json_schema(
             self.allowed_operations, allow_concept_invention=self.allow_concept_invention,
@@ -1871,7 +2925,14 @@ class IsolatedGPTTheoryProposer:
             dialectical_context=self.dialectical_context, generation_context=self.generation_context,
             u4_empowered_context=self.u4_empowered_context,
         )
-        if self.u4_empowered_context:
+        if self.context_policy_version == U5_BOUNDED_PREFIX_POLICY_VERSION:
+            ctx_json = serialize_public_proposer_context(
+                public_context,
+                context_policy_version=self.context_policy_version,
+                u4_empowered_context=self.u4_empowered_context,
+            )
+            schema_json = json.dumps(output_schema, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
+        elif self.u4_empowered_context:
             ctx_json = json.dumps(public_context, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
             schema_json = json.dumps(output_schema, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
         else:
@@ -1884,7 +2945,10 @@ class IsolatedGPTTheoryProposer:
         }
 
     def _request_cache_key(self, req_sha: str) -> tuple[str, ...]:
-        return (str(req_sha), self.model, self.reasoning_effort, self.arm, self.mode, self.run_id)
+        base = (str(req_sha), self.model, self.reasoning_effort, self.arm, self.mode, self.run_id)
+        if self.context_policy_version != LEGACY_CONTEXT_POLICY_VERSION:
+            return (*base, self.context_policy_version)
+        return base
 
     def _has_other_completed_request(self, pair: tuple[str, str], req_sha: str) -> bool:
         return any(
@@ -2224,6 +3288,7 @@ class IsolatedGPTTheoryProposer:
                 request_sha256=req_sha,
                 started_at_utc=started_utc,
                 ended_at_utc=ended_utc,
+                context_policy_version=self.context_policy_version,
             )
             self.call_receipts.append(receipt)
             _record_receipt(

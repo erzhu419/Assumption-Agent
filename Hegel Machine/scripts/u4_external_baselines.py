@@ -22,8 +22,8 @@ from hegel_machine.cognition.m11_theory_state import (  # noqa: E402
 )
 import run_u3_bare_gpt_baseline as u3_bare  # noqa: E402
 from u4_transport import (  # noqa: E402
-    U4_CODEX_EXTRA_ARGS, U4_DEFAULT_TIMEOUT_SECONDS, build_u4_external_instructions, build_u4_external_json_schema,
-    expand_u4_external_context_refs, project_u4_external_context_for_transport, serialize_u4_external_payload, strict_expression_valid_on_box,
+    _COMPACT_CONTEXT_VERSION, U4_CODEX_EXTRA_ARGS, U4_DEFAULT_TIMEOUT_SECONDS, build_u4_external_instructions, build_u4_external_json_schema,
+    expand_u4_external_context_refs, project_u4_external_context_for_transport, serialize_u4_external_payload, serialize_u4_external_wire_payload, strict_expression_valid_on_box,
 )
 from u4_benchmark_worlds import episode_prediction_digests, prediction_digest, U4_CANARY_FORBIDDEN_STRINGS, U4_NESTED_CAL_SIZES, U4ActiveQueryOracle, U4LineageSpec, assert_u4_zero_leakage, estimate_serialized_prefix_tokens  # noqa: E402
 U4_EXTERNAL_ARMS: tuple[str, ...] = ("Strong_Online_MemoryArchive", "Online_PrefixFullHistory", "Online_SelfRefine", "Offline_FullHistoryBatch")
@@ -348,11 +348,14 @@ class U4CallJournal(u3_bare.BareCallJournal):
 class IsolatedU4ExternalGPTClient(u3_bare.IsolatedBareGPTClient):
     _build_output_schema = staticmethod(build_u4_external_json_schema)
     _build_instructions = staticmethod(build_u4_external_instructions)
-    _serialize_request_payload = staticmethod(serialize_u4_external_payload)
     _request_file_ending = ""
-
+    def _serialize_request_payload(self, obj: Any) -> str:
+        return serialize_u4_external_wire_payload(obj, wire_format_version=self.wire_format_version)
     def __init__(self, *, mode: str, timeout_seconds: float = U4_DEFAULT_TIMEOUT_SECONDS,
-                 mock_response_fn: Callable[[Path, dict[str, Any]], dict[str, Any]] | None = None, **kwargs: Any) -> None:
+                 mock_response_fn: Callable[[Path, dict[str, Any]], dict[str, Any]] | None = None,
+                 wire_format_version: str = _COMPACT_CONTEXT_VERSION, **kwargs: Any) -> None:
+        self.wire_format_version = str(wire_format_version)
+        serialize_u4_external_wire_payload({}, wire_format_version=self.wire_format_version)
         mock = mock_response_fn or make_u4_external_mock_response_fn()
         def checked_mock(sandbox, context):
             response = mock(sandbox, context)
@@ -372,7 +375,7 @@ class IsolatedU4ExternalGPTClient(u3_bare.IsolatedBareGPTClient):
     def invoke_u4_call(self, *, call_tag: str, step_index: int, domain_tag: str, public_context: dict[str, Any],
                        extra_forbidden_strings: tuple[str, ...] = (), replay_receipt: bridge.ProposerCallReceipt | None = None) -> dict[str, Any]:
         return self.invoke_bare_call(call_tag=call_tag, step_index=step_index, domain_tag=domain_tag,
-                                     public_context=project_u4_external_context_for_transport(public_context),
+                                     public_context=project_u4_external_context_for_transport(public_context, wire_format_version=self.wire_format_version),
                                      extra_forbidden_strings=extra_forbidden_strings, replay_receipt=replay_receipt)
 def _synthesize_public_u4_proposal(public_context: Mapping[str, Any]) -> dict[str, Any]:
     public_context = expand_u4_external_context_refs(public_context)
@@ -784,7 +787,7 @@ def run_u4_external_stream(spec: U4LineageSpec, arm: str, *, protocol: dict[str,
     if paused := _disk_pause(work_dir, spec, arm, account_name, eff_transport, eff_max_calls, eff_retries): return paused
     run_id = hashlib.sha256(f"{proto.get('run_nonce', 'u4_default')}:{stream_key}:{eff_transport}".encode("utf-8")).hexdigest()[:16]
     oracle = spec.oracle.clone_budget_clean(causal_reveal=is_online)
-    client = IsolatedU4ExternalGPTClient(arm=arm, model=eff_model, reasoning_effort=eff_effort, mode=eff_transport, run_id=run_id, journal=journal, forbidden_strings=u4_lineage_forbidden_strings(spec), timeout_seconds=eff_timeout, max_retries=eff_retries, mock_response_fn=mock_response_fn, use_bwrap_isolation=use_bwrap_isolation) if eff_transport in {"mock", "live"} else None
+    client = IsolatedU4ExternalGPTClient(arm=arm, model=eff_model, reasoning_effort=eff_effort, mode=eff_transport, run_id=run_id, journal=journal, forbidden_strings=u4_lineage_forbidden_strings(spec), timeout_seconds=eff_timeout, max_retries=eff_retries, mock_response_fn=mock_response_fn, use_bwrap_isolation=use_bwrap_isolation, wire_format_version=str(proto.get("wire_format_version", _COMPACT_CONTEXT_VERSION))) if eff_transport in {"mock", "live"} else None
     state, prefix_by_dom, aq_stats = U4MemoryArchiveState(), {}, {"attempts": 0, "succeeded": 0, "failed": 0, "rows_requested": 0}
     episode_timeline, ep_probe_records, best_regime_u = [], [], {}
     max_forgetting_drop, total_eng_errors, total_abstentions, status = 0.0, 0, 0, "completed"

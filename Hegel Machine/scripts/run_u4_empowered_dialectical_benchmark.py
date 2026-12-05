@@ -99,7 +99,8 @@ def build_u4_calibrated_initial_policy() -> LearnedRevisionPolicy:
             lifted.empirical_pass_prior[fam], lifted.empirical_utility_over_cost_prior[fam] = p_val, roi_val
     return lifted
 def make_u4_hegel_engine(arm: str, policy: LearnedRevisionPolicy, *, oracle: Any = None, external_proposer: Any = None, transport: str = "mock",
-                         budget: Mapping[str, Any] | None = None, active_query_ledger_baseline_ids: tuple[str, ...] | frozenset[str] = ()) -> PolicyGuidedRevisionEngine:
+                         budget: Mapping[str, Any] | None = None, active_query_ledger_baseline_ids: tuple[str, ...] | frozenset[str] = (),
+                         deferred_adoption_policy_version: str = "legacy_1d_v1", max_deferred_adoption_targets_per_event: int = 8) -> PolicyGuidedRevisionEngine:
     if arm not in U4_HEGEL_ARMS: raise ValueError(f"Unknown Hegel U4 arm {arm!r}")
     struct_on, b = bool(U4_HEGEL_ARM_FLAGS[arm]["structure_growth"]), {**U4_BUDGET_DEFAULTS, **(dict(budget) if budget else {})}
     lin_q = max(0, int(b["max_active_queries_per_lineage"]))
@@ -111,6 +112,7 @@ def make_u4_hegel_engine(arm: str, policy: LearnedRevisionPolicy, *, oracle: Any
         active_query_oracle=(oracle if lin_q > 0 else None), external_proposer=external_proposer,
         concept_proposal_mode="deterministic_grammar" if transport == "zero_token" else "open_dialectical",
         concept_evolution_enabled=struct_on, concept_instantiation_enabled=struct_on, concept_refutation_cascade_enabled=True, retrospective_relifting_enabled=struct_on,
+        deferred_adoption_policy_version=deferred_adoption_policy_version, max_deferred_adoption_targets_per_event=max_deferred_adoption_targets_per_event,
         u4_empowered_mode=True, u4_zero_call_closure_enabled=True, u4_direct_full_theory_enabled=True, u4_partial_pooling_enabled=True), mode="learned", learned_policy=policy)
 def _patch_item(*, op: str, dom: str, tgt: list[str], expr: str | None, lin: list[str], nlin: list[str], bnds: list[tuple[str, float, float]],
                 claim: str, allow_c: bool, guard: list[dict[str, Any]] | None = None, cspec: dict[str, Any] | None = None, gid: str | None = None) -> dict[str, Any]:
@@ -219,7 +221,8 @@ class U4JournaledProposer(IsolatedGPTTheoryProposer):
     def __init__(self, *, stream_key: str, allow_concept_invention: bool, transport: str, model: str = "gpt-6.2-astra", reasoning_effort: str = "high",
                  timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS, max_calls_per_lineage: int = DEFAULT_MAX_CALLS_PER_LINEAGE, max_retries: int = 1, max_patches: int = 4,
                  use_bwrap_isolation: bool = True, out_dir: Path | None = None, run_nonce: str = "u4_default",
-                 mock_response_fn: Callable[[Path, dict[str, Any]], Any] | None = None, extra_forbidden_strings: Sequence[str] = ()) -> None:
+                 mock_response_fn: Callable[[Path, dict[str, Any]], Any] | None = None, extra_forbidden_strings: Sequence[str] = (),
+                 context_policy_version: str = "legacy_full_v1", proposal_context_token_budget: int = 15000) -> None:
         self.stream_key, self.max_calls_per_lineage, self.budget_exhaustion, self._mock_unk = str(stream_key), max(0, int(max_calls_per_lineage)), None, False
         self.calls_dir = (Path(out_dir) / "checkpoints" / "calls" / self.stream_key) if out_dir is not None else None
         self.retry_limit = max_retries
@@ -246,7 +249,8 @@ class U4JournaledProposer(IsolatedGPTTheoryProposer):
             use_bwrap_isolation=use_bwrap_isolation, canary_forbidden_strings=forb, mock_response_fn=(_wrapped_mock if raw_fn is not None else None),
             mode="mock" if transport == "mock" else "live", pause_on_infra_failure=True,
             raw_events_dir=(Path(out_dir) / "raw_events" / self.stream_key) if out_dir is not None else None,
-            prior_call_receipts=prior, dialectical_context=True, generation_context=True, u4_empowered_context=True)
+            prior_call_receipts=prior, dialectical_context=True, generation_context=True, u4_empowered_context=True,
+            context_policy_version=context_policy_version, proposal_context_token_budget=proposal_context_token_budget)
     def _save_intent(self, intent):
         if self.calls_dir:
             path = self.calls_dir / "intents" / f"i{intent['call_seq']:04d}_{intent.get('attempt_index', 0)}.json"

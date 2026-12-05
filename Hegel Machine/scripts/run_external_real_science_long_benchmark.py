@@ -53,6 +53,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--timeout-seconds", type=float, default=u4r.DEFAULT_TIMEOUT_SECONDS)
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--run-nonce", default="real_rlong_v1")
+    ap.add_argument("--context-policy", default=rbench.DEFAULT_CONTEXT_POLICY_VERSION)
+    ap.add_argument("--context-token-budget", type=int, default=rbench.DEFAULT_CONTEXT_TOKEN_BUDGET)
+    ap.add_argument("--wire-format", default=rbench.DEFAULT_WIRE_FORMAT_VERSION)
+    ap.add_argument("--adoption-policy", default=rbench.DEFAULT_ADOPTION_POLICY_VERSION)
+    ap.add_argument("--max-adoption-targets", type=int, default=rbench.DEFAULT_MAX_ADOPTION_TARGETS)
     ap.add_argument("--no-bwrap", action="store_true")
     args = ap.parse_args(argv)
 
@@ -74,6 +79,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         "max_retries": 1,
         "use_bwrap_isolation": not bool(args.no_bwrap),
         "run_nonce": args.run_nonce,
+        "context_policy_version": str(args.context_policy),
+        "proposal_context_token_budget": int(args.context_token_budget),
+        "wire_format_version": str(args.wire_format),
+        "deferred_adoption_policy_version": str(args.adoption_policy),
+        "max_deferred_adoption_targets_per_event": int(args.max_adoption_targets),
+        "allowed_bounds_mode": rbench.ALLOWED_BOUNDS_PARITY_MODE,
+        "source_code_digest": rbench.real_science_source_code_digest(),
     }
     jobs = [(sp, arm, cfg) for sp in specs for arm in arms]
     if args.workers <= 1 or len(jobs) == 1:

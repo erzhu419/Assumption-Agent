@@ -169,10 +169,27 @@ def verify_provenance_files(required_files: tuple[str, ...]) -> dict[str, str]:
     return out
 
 
-def _make_obs(eid: str, step: int, dom: str, fnames: tuple[str, ...], x: np.ndarray, y: np.ndarray, tol: float) -> WorldObservation:
+def _make_obs(
+    eid: str, step: int, dom: str, fnames: tuple[str, ...], x: np.ndarray, y: np.ndarray, tol: float,
+    observable_context: dict[str, Any] | None = None,
+) -> WorldObservation:
     xr = tuple(tuple(round(float(v), 6) for v in row) for row in np.asarray(x, dtype=float).reshape(-1, len(fnames)))
     yv = tuple(round(float(v), 6) for v in np.asarray(y, dtype=float).ravel())
-    return WorldObservation(eid, int(step), dom, tuple(fnames), xr, yv, round(float(tol), 6), noise_std_hint=None, observable_context={})
+    return WorldObservation(
+        eid, int(step), dom, tuple(fnames), xr, yv, round(float(tol), 6),
+        noise_std_hint=None, observable_context=observable_context or {},
+    )
+
+
+def _revisit_context(
+    original_ids: dict[tuple[str, str], str], domain: str, mode: str, eid: str,
+) -> dict[str, str]:
+    """Resolve an explicitly scheduled revisit to an earlier public evidence ID."""
+    if mode.startswith("revisit_"):
+        original = original_ids[domain, mode.removeprefix("revisit_")]
+        return {"acquisition_id": original, "replay_of_evidence_id": original}
+    original_ids.setdefault((domain, mode), eid)
+    return {}
 
 
 def _make_probe(pid: str, kind: str, dom: str, fnames: tuple[str, ...], x: np.ndarray, y: np.ndarray, tol: float, after: int) -> EvaluationProbe:
@@ -304,6 +321,7 @@ def build_r1_yacht_lineage(variant: int = 0) -> RealScienceLineageSpec:
     sentinel_dom = dom_ids[1]
 
     episodes: list[U4EpisodeSpec] = []
+    original_ids: dict[tuple[str, str], str] = {}
     seen_low_only_indices = {0, 2, 3, 4, 5}
     for ep_i, (h_i, gen_i, mode) in enumerate(plan):
         d_id = dom_ids[h_i]
@@ -342,7 +360,8 @@ def build_r1_yacht_lineage(variant: int = 0) -> RealScienceLineageSpec:
 
         train_ids.update(r_tr)
         eval_ids.update(r_ev)
-        obs = _make_obs(f"{lid}_ep{ep_i:02d}_o0", ep_i, d_id, fnames, x_tr, y_tr, tol)
+        eid = f"{lid}_ep{ep_i:02d}_o0"
+        obs = _make_obs(eid, ep_i, d_id, fnames, x_tr, y_tr, tol, _revisit_context(original_ids, d_id, mode, eid))
         eval_pr = _make_probe(f"{lid}_ep{ep_i:02d}_ev", p_kind, d_id, fnames, x_ev, y_ev, tol, ep_i)
 
         ret_probes: list[EvaluationProbe] = []
@@ -486,6 +505,7 @@ def build_r2_airfoil_lineage(variant: int = 0) -> RealScienceLineageSpec:
     sentinel_dom = dom_ids[1]
     low_only_indices = {0, 3, 4, 5}
     episodes: list[U4EpisodeSpec] = []
+    original_ids: dict[tuple[str, str], str] = {}
 
     for ep_i, (c_i, gen_i, mode) in enumerate(plan):
         d_id = dom_ids[c_i]
@@ -514,7 +534,8 @@ def build_r2_airfoil_lineage(variant: int = 0) -> RealScienceLineageSpec:
             domain_roles.setdefault(d_id, "full_aoa_config")
 
         train_ids.update(r_tr); eval_ids.update(r_ev)
-        obs = _make_obs(f"{lid}_ep{ep_i:02d}_o0", ep_i, d_id, fnames, x_tr, y_tr, tol)
+        eid = f"{lid}_ep{ep_i:02d}_o0"
+        obs = _make_obs(eid, ep_i, d_id, fnames, x_tr, y_tr, tol, _revisit_context(original_ids, d_id, mode, eid))
         eval_pr = _make_probe(f"{lid}_ep{ep_i:02d}_ev", p_kind, d_id, fnames, x_ev, y_ev, tol, ep_i)
         ret_probes: list[EvaluationProbe] = []
         if ep_i >= 4:
@@ -676,6 +697,7 @@ def build_r3_noaa_co2_lineage(variant: int = 0) -> RealScienceLineageSpec:
     sentinel_dom = dom_ids[sent_idx]
     early_only_e3_unseen = {i for i in (0, 1, 3) if i != sent_idx}
     episodes: list[U4EpisodeSpec] = []
+    original_ids: dict[tuple[str, str], str] = {}
 
     for ep_i, (s_i, gen_i, mode) in enumerate(plan):
         d_id = dom_ids[s_i]
@@ -709,7 +731,8 @@ def build_r3_noaa_co2_lineage(variant: int = 0) -> RealScienceLineageSpec:
             domain_roles.setdefault(d_id, "full_era_station")
 
         train_ids.update(r_tr); eval_ids.update(r_ev)
-        obs = _make_obs(f"{lid}_ep{ep_i:02d}_o0", ep_i, d_id, fnames, x_tr, y_tr, tol)
+        eid = f"{lid}_ep{ep_i:02d}_o0"
+        obs = _make_obs(eid, ep_i, d_id, fnames, x_tr, y_tr, tol, _revisit_context(original_ids, d_id, mode, eid))
         eval_pr = _make_probe(f"{lid}_ep{ep_i:02d}_ev", p_kind, d_id, fnames, x_ev, y_ev, tol, ep_i)
         ret_probes: list[EvaluationProbe] = []
         if ep_i >= 4:
@@ -871,6 +894,7 @@ def build_r4_nist_lab_lineage(variant: int = 0) -> RealScienceLineageSpec:
     sentinel_ep = 8
     sentinel_dom = dom_ids[0]
     episodes: list[U4EpisodeSpec] = []
+    original_ids: dict[tuple[str, str], str] = {}
 
     for ep_i, (inst_i, gen_i, mode) in enumerate(plan):
         sp = inst_splits[inst_i]
@@ -890,7 +914,9 @@ def build_r4_nist_lab_lineage(variant: int = 0) -> RealScienceLineageSpec:
             p_kind = "revisit_retention" if mode == "revisit" else "distinct_mechanism"
 
         train_ids.update(r_tr); eval_ids.update(r_ev)
-        obs = _make_obs(f"{lid}_ep{ep_i:02d}_o0", ep_i, d_id, fnames, x_tr, y_tr, tol_d)
+        eid = f"{lid}_ep{ep_i:02d}_o0"
+        context = _revisit_context(original_ids, d_id, "revisit_full" if mode == "revisit" else mode, eid)
+        obs = _make_obs(eid, ep_i, d_id, fnames, x_tr, y_tr, tol_d, context)
         eval_pr = _make_probe(f"{lid}_ep{ep_i:02d}_ev", p_kind, d_id, fnames, x_ev, y_ev, tol_d, ep_i)
         ret_probes: list[EvaluationProbe] = []
         if ep_i >= 4:

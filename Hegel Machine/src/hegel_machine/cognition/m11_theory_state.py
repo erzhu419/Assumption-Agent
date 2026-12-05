@@ -4081,14 +4081,19 @@ class GlobalTheoryState:
                         best_raw = raw_snap
         return ConceptContract.from_dict(best_raw) if best_raw is not None else None
 
-    def execution_context(
+    def _resolve_parameter_bindings(
         self,
         domain: str | None = None,
         node_id: str | None = None,
         *,
         pinned_concept_versions: dict[str, int] | None = None,
-    ) -> dict[str, Any]:
-        """Authoritative candidate-bound execution context for fitting, validation, and prediction (`G1`/`G3`)."""
+    ) -> tuple[
+        dict[str, ConceptContract],
+        dict[str, dict[str, float]],
+        dict[str, dict[str, float]],
+        dict[str, dict[str, float]],
+    ]:
+        """Resolve and validate candidate bindings without hashing the theory."""
         reg: dict[str, ConceptContract] = dict(self.active_concept_index())
         if pinned_concept_versions:
             pending_pins: list[tuple[str, int]] = [(str(k), int(v)) for k, v in pinned_concept_versions.items()]
@@ -4321,6 +4326,19 @@ class GlobalTheoryState:
                                 instance_bindings.setdefault(str(b_cid), {})[str(p_k)] = f_val
                             tgt_map[str(p_k)] = f_val
 
+        return reg, param_bindings, domain_bindings, instance_bindings
+
+    def execution_context(
+        self,
+        domain: str | None = None,
+        node_id: str | None = None,
+        *,
+        pinned_concept_versions: dict[str, int] | None = None,
+    ) -> dict[str, Any]:
+        """Authoritative candidate-bound execution context for fitting, validation, and prediction (`G1`/`G3`)."""
+        reg, param_bindings, domain_bindings, instance_bindings = self._resolve_parameter_bindings(
+            domain, node_id, pinned_concept_versions=pinned_concept_versions
+        )
         return {
             "theory_digest": self.theory_sha256(),
             "domain": domain,
@@ -5620,6 +5638,9 @@ class GlobalTheoryState:
 
         seen_eids: set[str] = set()
         seen_obs_digests: set[str] = set()
+        seen_prov_keys: set[str] = set()
+        seen_eid_content: dict[str, str] = {}
+        seen_replay_targets: set[tuple[str, str]] = set()
         seen_rows: set[tuple[str, int]] = set()
         inv_two_ln2 = 0.5 / math.log(2.0)
         total_sq_std = 0.0
@@ -5642,6 +5663,29 @@ class GlobalTheoryState:
                 continue
             seen_eids.add(eid)
             seen_obs_digests.add(obs_dig)
+
+            content_dig = obs.measurement_content_digest()
+            prov_key = obs.measurement_provenance_key()
+            context = obs.observable_context
+            replay_of = context.get("replay_of_evidence_id")
+            is_replay = isinstance(replay_of, str) and bool(replay_of)
+            duplicate_acquisition = (
+                (prov_key is not None and prov_key in seen_prov_keys)
+                or (is_replay and seen_eid_content.get(replay_of) == content_dig)
+                or (eid, content_dig) in seen_replay_targets
+            )
+            # Keep aliases even for duplicate acquisitions, so a later revisit
+            # can point to any earlier public observation of the same batch.
+            seen_eid_content[eid] = content_dig
+            if prov_key is not None:
+                seen_prov_keys.add(prov_key)
+            acquisition_id = context.get("acquisition_id")
+            if not isinstance(acquisition_id, str) or not acquisition_id:
+                seen_prov_keys.add(canonical_json_hash([eid, content_dig], length=64))
+            if is_replay:
+                seen_replay_targets.add((replay_of, content_dig))
+            if duplicate_acquisition:
+                continue
 
             sigma_o = compute_observation_noise_scale(obs, noise_scale_ratio=noise_scale_ratio)
             y_true = np.asarray(obs.y_values, dtype=float)
@@ -6029,8 +6073,7 @@ class GlobalTheoryState:
             return np.zeros(0, dtype=float)
 
         concept_reg = self.all_concept_contracts()
-        exec_ctx = self.execution_context(domain=domain, node_id=node.node_id)
-        node_param_bindings = exec_ctx["parameter_bindings"]
+        _, node_param_bindings, _, _ = self._resolve_parameter_bindings(domain=domain, node_id=node.node_id)
         if strict:
             bcv = node.metadata.get("bound_concept_versions")
             if isinstance(bcv, dict):

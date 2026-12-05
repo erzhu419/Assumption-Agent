@@ -75,6 +75,30 @@ U4_CODEX_EXTRA_ARGS: tuple[str, ...] = (
     "-c", "suppress_unstable_features_warning=true", "--disable", "multi_agent_v2",
 )
 _COMPACT_CONTEXT_VERSION = "u4_compact_refs_v1"
+_COMPACT_PREFIX_CONTEXT_VERSION = "u5_compact_prefix_v2"
+_SUPPORTED_WIRE_FORMAT_VERSIONS: frozenset[str] = frozenset(
+    {_COMPACT_CONTEXT_VERSION, _COMPACT_PREFIX_CONTEXT_VERSION}
+)
+_U5_EXTERNAL_FRONT_AND_MIDDLE_KEYS: tuple[str, ...] = (
+    "schema_version",
+    "context_format_version",
+    "arm",
+    "lineage_id",
+    "full_prefix_resynthesis",
+    "public_observations",
+    "observed_domains",
+    "archive_state",
+    "residual_diagnostics",
+)
+_U5_EXTERNAL_BACK_KEYS: tuple[str, ...] = (
+    "focus_domain",
+    "step_index",
+    "refine_round",
+    "remaining_calls",
+)
+_U5_EXTERNAL_KNOWN_KEYS: frozenset[str] = frozenset(
+    (*_U5_EXTERNAL_FRONT_AND_MIDDLE_KEYS, *_U5_EXTERNAL_BACK_KEYS)
+)
 
 
 def build_u4_external_json_schema() -> dict[str, Any]:
@@ -121,6 +145,46 @@ def serialize_u4_external_payload(obj: Any) -> str:
     return json.dumps(obj, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
 
 
+def _validate_wire_format_version(wire_format_version: str) -> str:
+    ver = str(wire_format_version)
+    if ver not in _SUPPORTED_WIRE_FORMAT_VERSIONS:
+        raise ValueError(
+            f"Unsupported wire_format_version={wire_format_version!r} "
+            f"(expected one of {sorted(_SUPPORTED_WIRE_FORMAT_VERSIONS)})"
+        )
+    return ver
+
+
+def _sort_nested_external_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {str(k): _sort_nested_external_value(value[k]) for k in sorted(value.keys(), key=str)}
+    if isinstance(value, (list, tuple)):
+        return [_sort_nested_external_value(item) for item in value]
+    return value
+
+
+def _order_u5_external_top_keys(obj: Mapping[str, Any]) -> dict[str, Any]:
+    extra = sorted((str(k) for k in obj.keys() if str(k) not in _U5_EXTERNAL_KNOWN_KEYS), key=str)
+    ordered_keys = [
+        *(k for k in _U5_EXTERNAL_FRONT_AND_MIDDLE_KEYS if k in obj),
+        *extra,
+        *(k for k in _U5_EXTERNAL_BACK_KEYS if k in obj),
+    ]
+    return {k: _sort_nested_external_value(obj[k]) for k in ordered_keys}
+
+
+def serialize_u4_external_wire_payload(
+    obj: Any,
+    *,
+    wire_format_version: str = _COMPACT_CONTEXT_VERSION,
+) -> str:
+    ver = _validate_wire_format_version(wire_format_version)
+    if ver == _COMPACT_CONTEXT_VERSION or not isinstance(obj, Mapping):
+        return serialize_u4_external_payload(obj)
+    ordered = _order_u5_external_top_keys(obj)
+    return json.dumps(ordered, separators=(",", ":"), sort_keys=False, ensure_ascii=False)
+
+
 def _same_observation(first, second):
     # The live builder shares the same dict. A deserialized full context has two
     # copies; compare their JSON values exactly, including the sign of zero.
@@ -137,11 +201,18 @@ def _public_observations_by_id(ctx):
     return by_id
 
 
-def project_u4_external_context_for_transport(public_context: Mapping[str, Any]) -> dict[str, Any]:
+def project_u4_external_context_for_transport(
+    public_context: Mapping[str, Any],
+    *,
+    wire_format_version: str = _COMPACT_CONTEXT_VERSION,
+) -> dict[str, Any]:
     """Keep the chronological public data intact and encode the grouped view by ID."""
+    ver = _validate_wire_format_version(wire_format_version)
     ctx = dict(public_context)
-    if ctx.get("context_format_version") == _COMPACT_CONTEXT_VERSION:
-        return ctx
+    existing_ver = ctx.get("context_format_version")
+    if existing_ver in _SUPPORTED_WIRE_FORMAT_VERSIONS:
+        ctx["context_format_version"] = ver
+        return _order_u5_external_top_keys(ctx) if ver == _COMPACT_PREFIX_CONTEXT_VERSION else ctx
     by_id = _public_observations_by_id(ctx)
     if "observed_domains" in ctx:
         groups = []
@@ -156,13 +227,13 @@ def project_u4_external_context_for_transport(public_context: Mapping[str, Any])
             group["batch_evidence_ids"] = ids
             groups.append(group)
         ctx["observed_domains"] = groups
-    ctx["context_format_version"] = _COMPACT_CONTEXT_VERSION
-    return ctx
+    ctx["context_format_version"] = ver
+    return _order_u5_external_top_keys(ctx) if ver == _COMPACT_PREFIX_CONTEXT_VERSION else ctx
 
 
 def expand_u4_external_context_refs(ctx: Mapping[str, Any]) -> dict[str, Any]:
     full = dict(ctx)
-    if full.get("context_format_version") != _COMPACT_CONTEXT_VERSION:
+    if full.get("context_format_version") not in _SUPPORTED_WIRE_FORMAT_VERSIONS:
         return full
     del full["context_format_version"]
     by_id = _public_observations_by_id(full)

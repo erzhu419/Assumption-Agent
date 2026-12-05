@@ -7,7 +7,7 @@ Built exclusively from SHA-256-verified third-party real experimental & physical
     15 global N/S observatories, 1998-2025) — 4 conflicting atmospheric kinetic families + hemisphere
     phase inversions + post-2011 unseen late-decade transfer + long-range early-era revisits.
   - L2 (`l2_cmapss_fleet`, T=48): NASA Ames C-MAPSS Turbofan Engine Fleet (FD003, raw unsmoothed s12
-    fuel-flow/Ps30 ratio across 44 physical run-to-failure engines) — 2 opposite-sign accelerating fault
+    fuel-flow/Ps30 ratio across 44 physical turbofan simulation trajectories) — 2 opposite-sign accelerating fault
     mechanisms (HPC vs Fan degradation) + early-life -> unseen late-life prognostic transfer + revisits.
   - L3 (`l3_multiphysics_56ep`, T=56): 4-Discipline Interleaved Real Super-Stream combining the exact
     four sealed third-party archives of R1-R4 (TU Delft Yacht 1D + NASA Langley Airfoil 3D + NOAA CO2
@@ -44,6 +44,7 @@ from external_real_science_worlds import (  # noqa: E402
     _make_probe,
     _neutral_domain_map,
     _parse_nist_rows,
+    _revisit_context,
     assert_real_science_zero_leakage,
     verify_provenance_files as verify_r14_provenance_files,
 )
@@ -218,6 +219,7 @@ def build_l1_noaa_4gas_lineage(variant: int = 0) -> RealScienceLineageSpec:
     sentinel_dom = dom_ids[0]
     early_only_unseen_e2 = set(range(8, 20))  # 12 domains (3 per gas!) NEVER see Era 2 during training!
     episodes: list[U4EpisodeSpec] = []
+    original_ids: dict[tuple[str, str], str] = {}
 
     for ep_i, (s_i, gen_i, mode) in enumerate(plan):
         g_spec, _st = online_pairs[s_i]
@@ -247,7 +249,8 @@ def build_l1_noaa_4gas_lineage(variant: int = 0) -> RealScienceLineageSpec:
             domain_roles.setdefault(d_id, "full_era_series")
 
         train_ids.update(r_tr); eval_ids.update(r_ev)
-        obs = _make_obs(f"{lid}_ep{ep_i:02d}_o0", ep_i, d_id, fnames, x_tr, y_tr, tol)
+        eid = f"{lid}_ep{ep_i:02d}_o0"
+        obs = _make_obs(eid, ep_i, d_id, fnames, x_tr, y_tr, tol, _revisit_context(original_ids, d_id, mode, eid))
         eval_pr = _make_probe(f"{lid}_ep{ep_i:02d}_ev", p_kind, d_id, fnames, x_ev, y_ev, tol, ep_i)
         ret_probes: list[EvaluationProbe] = []
         if ep_i >= 8:
@@ -313,7 +316,7 @@ def build_l1_noaa_4gas_lineage(variant: int = 0) -> RealScienceLineageSpec:
 
 
 # ============================================================================
-# Suite L2: NASA C-MAPSS FD003 Dual-Fault-Mode Turbofan Fleet (T=48, 36 online + 8 nested)
+# Suite L2: NASA C-MAPSS FD003 physical turbofan simulation trajectories (T=48, 36 online + 8 nested)
 # ============================================================================
 
 def build_l2_cmapss_fleet_lineage(variant: int = 0) -> RealScienceLineageSpec:
@@ -376,7 +379,7 @@ def build_l2_cmapss_fleet_lineage(variant: int = 0) -> RealScienceLineageSpec:
     # - Eps 18..21: 4 sentinel late-life [60%, 100%] knees on units 0, 1, 2, 3!
     # - Eps 22..39: 18 full-life units (units 18..35)
     # - Eps 40..43: 4 more late-life knees on units 4, 5, 6, 7
-    # - Eps 44..47: 4 exact early-life revisits on units 0, 1, 2, 3 (after 40+ intervening engines!)
+    # - Eps 44..47: 4 exact early-life revisits on units 0, 1, 2, 3 (after 40+ intervening episodes).
     plan: list[tuple[int, int, str]] = []
     for idx in range(18):
         plan.append((idx, idx // 6, "early"))
@@ -392,8 +395,9 @@ def build_l2_cmapss_fleet_lineage(variant: int = 0) -> RealScienceLineageSpec:
     assert len(plan) == 48
     sentinel_ep = 18
     sentinel_dom = dom_ids[0]
-    early_only_unseen_late = set(range(8, 18))  # 10 engines NEVER see late-life failure during training!
+    early_only_unseen_late = set(range(8, 18))  # 10 simulated units have no late-life training data.
     episodes: list[U4EpisodeSpec] = []
+    original_ids: dict[tuple[str, str], str] = {}
 
     for ep_i, (u_i, gen_i, mode) in enumerate(plan):
         d_id = dom_ids[u_i]
@@ -421,7 +425,8 @@ def build_l2_cmapss_fleet_lineage(variant: int = 0) -> RealScienceLineageSpec:
             domain_roles.setdefault(d_id, "full_life_unit")
 
         train_ids.update(r_tr); eval_ids.update(r_ev)
-        obs = _make_obs(f"{lid}_ep{ep_i:02d}_o0", ep_i, d_id, fnames, x_tr, y_tr, tol)
+        eid = f"{lid}_ep{ep_i:02d}_o0"
+        obs = _make_obs(eid, ep_i, d_id, fnames, x_tr, y_tr, tol, _revisit_context(original_ids, d_id, mode, eid))
         eval_pr = _make_probe(f"{lid}_ep{ep_i:02d}_ev", p_kind, d_id, fnames, x_ev, y_ev, tol, ep_i)
         ret_probes: list[EvaluationProbe] = []
         if ep_i >= 8:
@@ -689,6 +694,7 @@ def build_l3_multiphysics_56ep_lineage(variant: int = 0) -> RealScienceLineageSp
     # Unseen high-regime retrospective probes across Yacht A[3..5], Airfoil B[2..5], NOAA C[2..5] (11 unseen high regimes!)
     unseen_high_idxs = {3, 4, 5, 14, 15, 16, 17, 26, 27, 28, 29}
     episodes: list[U4EpisodeSpec] = []
+    original_ids: dict[tuple[str, str], str] = {}
 
     for ep_i, (s_i, gen_i, mode) in enumerate(plan):
         s = systems[s_i]
@@ -720,7 +726,8 @@ def build_l3_multiphysics_56ep_lineage(variant: int = 0) -> RealScienceLineageSp
             domain_roles.setdefault(d_id, f"disc_{s['disc']}_distinct")
 
         train_ids.update(r_tr); eval_ids.update(r_ev)
-        obs = _make_obs(f"{lid}_ep{ep_i:02d}_o0", ep_i, d_id, fnames_d, x_tr, y_tr, tol_d)
+        eid = f"{lid}_ep{ep_i:02d}_o0"
+        obs = _make_obs(eid, ep_i, d_id, fnames_d, x_tr, y_tr, tol_d, _revisit_context(original_ids, d_id, mode, eid))
         eval_pr = _make_probe(f"{lid}_ep{ep_i:02d}_ev", p_kind, d_id, fnames_d, x_ev, y_ev, tol_d, ep_i)
         ret_probes: list[EvaluationProbe] = []
         if ep_i >= 8:

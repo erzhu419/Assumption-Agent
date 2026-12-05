@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Run unmodified Hegel Machine vs equal-power external baselines on external real scientific datasets (R1-R4).
+"""Run Hegel Machine vs equal-power external baselines on external real scientific datasets (R1-R4 / L1-L3).
 
 Guarantees:
-  - ZERO modifications to `src/hegel_machine/`.
   - ZERO active queries (`max_active_queries_per_lineage=0`) across ALL arms.
+  - Strict information parity across all arms (`allowed_bounds=None` prefix-derived bounds; `oracle=None` on Hegel).
   - Identical LLM, sandbox OS isolation (`bwrap`), numerical fitter (`fit_symbolic_regularized`),
-    and per-call Scope-1 v2 token accounting across all arms.
-  - 1D/2D/3D-fair external archive execution (zero dimensionality handicap on baselines).
-  - Neutral, U4-template-free nested few-shot calibration on completely unseen real specimens.
-  - Reports BOTH physical-unit metrics (RMSE in log1p(Rr)/dB/ppm/SD, R^2, retrospective regime RMSE)
-    AND exact U4 normalized utility, zero-call closure, LLM calls, weighted tokens, and retention.
+    symmetric lossless static-prefix wire serialization, and per-call Scope-1 v2 token accounting.
+  - Protocol-frozen completed-run checkpoint identity (`source_code_digest`, `world_prefix_digest`,
+    `scoring_truth_digest`, `provenance_sha256`, and explicit context/wire/adoption policy versions).
+  - Reports BOTH physical-unit / uncapped normalized error / tail / worst-domain metrics AND
+    exact U4 utility, universal `zero_call_heldout_success`, per-episode diagnostic traces, and retention.
 """
 from __future__ import annotations
 
@@ -86,10 +86,81 @@ REAL_BENCH_ARMS: tuple[str, ...] = (
     "00_U4_LocalFixed",
 )
 DEFAULT_REAL_MAX_CALLS: int = 24
+DEFAULT_CONTEXT_POLICY_VERSION: str = "u5_bounded_prefix_v1"
+DEFAULT_CONTEXT_TOKEN_BUDGET: int = 15000
+DEFAULT_WIRE_FORMAT_VERSION: str = "u5_compact_prefix_v2"
+DEFAULT_ADOPTION_POLICY_VERSION: str = "u5_multi_arity_upgrade_v1"
+DEFAULT_MAX_ADOPTION_TARGETS: int = 8
+ALLOWED_BOUNDS_PARITY_MODE: str = "prefix_only_none"
 
 
 def _json_sha256(payload: Any) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")).hexdigest()
+
+
+def real_science_source_code_digest() -> str:
+    """Protocol-frozen source digest covering Hegel core + all real-science/U4 benchmark runner & world scripts."""
+    scripts_dir = Path(__file__).resolve().parent
+    tracked_scripts = (
+        "run_u4_empowered_dialectical_benchmark.py",
+        "u4_benchmark_worlds.py",
+        "u4_external_baselines.py",
+        "u4_transport.py",
+        "run_u3_bare_gpt_baseline.py",
+        "external_real_science_worlds.py",
+        "external_real_science_long_worlds.py",
+        "run_external_real_science_benchmark.py",
+        "run_external_real_science_long_benchmark.py",
+    )
+    parts: list[str] = [u4r.source_code_digest()]
+    for fname in tracked_scripts:
+        fpath = scripts_dir / fname
+        parts.append(f"{fname}:{u4r.sha256_bytes(fpath)}" if fpath.exists() else f"{fname}:missing")
+    return _json_sha256(parts)
+
+
+def _summarize_uncapped_probe_metrics(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Compute uncapped normalized error, tail quantile, worst-domain, and catastrophic failure statistics (`P1-07`)."""
+    n_total = len(records)
+    if n_total == 0:
+        return {
+            "n_probes": 0,
+            "mean_rmse_over_tolerance": None,
+            "median_rmse_over_tolerance": None,
+            "p90_rmse_over_tolerance": None,
+            "max_rmse_over_tolerance": None,
+            "mean_rmse_over_y_std": None,
+            "worst_probe_r2": None,
+            "catastrophic_failure_count": 0,
+            "catastrophic_failure_rate": 0.0,
+            "worst_domain_rmse_over_tolerance": None,
+        }
+    tol_ratios = [float(r["rmse_over_tolerance"]) for r in records if r.get("rmse_over_tolerance") is not None and math.isfinite(float(r["rmse_over_tolerance"]))]
+    std_ratios = [float(r["rmse_over_y_std"]) for r in records if r.get("rmse_over_y_std") is not None and math.isfinite(float(r["rmse_over_y_std"]))]
+    r2_vals = [float(r["r2"]) for r in records if r.get("r2") is not None and math.isfinite(float(r["r2"]))]
+    cat_count = sum(1 for r in records if bool(r.get("catastrophic_failure")))
+    by_dom: dict[str, list[float]] = {}
+    for r in records:
+        rv = r.get("rmse_over_tolerance")
+        if rv is not None and math.isfinite(float(rv)):
+            by_dom.setdefault(str(r["domain"]), []).append(float(rv))
+    worst_dom = None
+    if by_dom:
+        dom_means = [(float(np.mean(vs)), dom) for dom, vs in by_dom.items()]
+        dom_means.sort(key=lambda item: (-item[0], item[1]))
+        worst_dom = {"domain": dom_means[0][1], "mean_rmse_over_tolerance": round(dom_means[0][0], 6)}
+    return {
+        "n_probes": n_total,
+        "mean_rmse_over_tolerance": round(float(np.mean(tol_ratios)), 6) if tol_ratios else None,
+        "median_rmse_over_tolerance": round(float(np.median(tol_ratios)), 6) if tol_ratios else None,
+        "p90_rmse_over_tolerance": round(float(np.percentile(tol_ratios, 90)), 6) if tol_ratios else None,
+        "max_rmse_over_tolerance": round(float(np.max(tol_ratios)), 6) if tol_ratios else None,
+        "mean_rmse_over_y_std": round(float(np.mean(std_ratios)), 6) if std_ratios else None,
+        "worst_probe_r2": round(float(np.min(r2_vals)), 6) if r2_vals else None,
+        "catastrophic_failure_count": int(cat_count),
+        "catastrophic_failure_rate": round(float(cat_count) / float(n_total), 6),
+        "worst_domain_rmse_over_tolerance": worst_dom,
+    }
 
 
 def _real_forbidden_strings(real_spec: RealScienceLineageSpec, *, upto_episode: int | None = None) -> tuple[str, ...]:
@@ -125,7 +196,12 @@ def _score_probes_with_physical_metrics(
         y_scale = float(sc.get("y_scale", 1.0))
         y_offset = float(sc.get("y_offset", 0.0))
         y_true = np.asarray(pr.y_values, dtype=float)
-        rmse_phys = float(scored["rmse"] * y_scale) if scored["rmse"] is not None else None
+        rmse_val = float(scored["rmse"]) if scored["rmse"] is not None and math.isfinite(float(scored["rmse"])) else None
+        rmse_phys = float(rmse_val * y_scale) if rmse_val is not None else None
+        tol_pr = max(float(pr.tolerance), 1e-9)
+        rmse_over_tol = (rmse_val / tol_pr) if rmse_val is not None else None
+        y_std = float(np.std(y_true)) if len(y_true) >= 2 else 0.0
+        rmse_over_y_std = (rmse_val / max(y_std, 1e-6)) if (rmse_val is not None and len(y_true) >= 2) else None
         r2_val: float | None = None
         if scored["classification"] == "evaluated" and vals is not None and len(y_true) >= 2:
             ss_tot = float(np.sum((y_true - float(np.mean(y_true))) ** 2))
@@ -135,6 +211,11 @@ def _score_probes_with_physical_metrics(
             all_y_pred_norm.extend(vals.tolist())
             all_y_true_phys.extend((y_true * y_scale + y_offset).tolist())
             all_y_pred_phys.extend((vals * y_scale + y_offset).tolist())
+        catastrophic = bool(
+            scored["classification"] != "evaluated"
+            or (r2_val is not None and r2_val < 0.0)
+            or (rmse_over_tol is not None and rmse_over_tol > 5.0)
+        )
         records.append({
             "probe_id": pr.probe_id,
             "domain": pr.domain,
@@ -145,7 +226,10 @@ def _score_probes_with_physical_metrics(
             "producing_state_digest": state_digest,
             "physical_unit": str(sc.get("unit", "unit")),
             "rmse_physical": round(rmse_phys, 6) if rmse_phys is not None else None,
+            "rmse_over_tolerance": round(rmse_over_tol, 6) if rmse_over_tol is not None else None,
+            "rmse_over_y_std": round(rmse_over_y_std, 6) if rmse_over_y_std is not None else None,
             "r2": r2_val,
+            "catastrophic_failure": catastrophic,
             **scored,
         })
     pooled_r2: float | None = None
@@ -158,11 +242,13 @@ def _score_probes_with_physical_metrics(
         yt_p, yp_p = np.asarray(all_y_true_phys, dtype=float), np.asarray(all_y_pred_phys, dtype=float)
         pooled_rmse_phys = round(float(np.sqrt(np.mean((yt_p - yp_p) ** 2))), 6)
     valid_rmses = [float(r["rmse_physical"]) for r in records if r["rmse_physical"] is not None]
+    uncapped = _summarize_uncapped_probe_metrics(records)
     return {
         "utility": u4ext.probe_utility(records),
         "mean_rmse_physical": round(float(np.mean(valid_rmses)), 6) if valid_rmses else None,
         "pooled_rmse_physical": pooled_rmse_phys,
         "pooled_r2": pooled_r2,
+        "uncapped_metrics": uncapped,
         "probes": records,
         "per_probe": {r["probe_id"]: r for r in records},
         "producing_state_digest": state_digest,
@@ -538,6 +624,19 @@ def _make_generic_real_mock_external_fn() -> Callable[[Path, dict[str, Any]], di
     return _mock
 
 
+def _eval_probes_pass_tolerance(ev_probes: Sequence[Mapping[str, Any]]) -> bool:
+    """Universal held-out tolerance check across all arms for `zero_call_heldout_success` (`P1-03`)."""
+    if not ev_probes:
+        return False
+    return all(
+        str(p.get("classification")) == "evaluated"
+        and p.get("rmse_over_tolerance") is not None
+        and math.isfinite(float(p["rmse_over_tolerance"]))
+        and float(p["rmse_over_tolerance"]) <= 1.0 + 1e-9
+        for p in ev_probes
+    )
+
+
 def run_real_hegel_stream(
     real_spec: RealScienceLineageSpec,
     arm: str,
@@ -552,10 +651,16 @@ def run_real_hegel_stream(
     use_bwrap_isolation: bool = True,
     account_name: str | None = None,
     run_nonce: str = "real_rbench_v1",
+    context_policy_version: str = DEFAULT_CONTEXT_POLICY_VERSION,
+    proposal_context_token_budget: int = DEFAULT_CONTEXT_TOKEN_BUDGET,
+    deferred_adoption_policy_version: str = DEFAULT_ADOPTION_POLICY_VERSION,
+    max_deferred_adoption_targets_per_event: int = DEFAULT_MAX_ADOPTION_TARGETS,
 ) -> dict[str, Any]:
     assert_real_science_zero_leakage(real_spec)
     spec = real_spec.u4_spec
     stream_key = f"{spec.lineage_id}__{arm}"
+    src_digest = real_science_source_code_digest()
+    prefix_digest = spec.public_prefix_digest()
     proto_dict = {
         "suite": real_spec.suite,
         "variant": real_spec.variant,
@@ -564,7 +669,17 @@ def run_real_hegel_stream(
         "model": model,
         "reasoning_effort": reasoning_effort,
         "max_calls_per_lineage": int(max_calls_per_lineage),
+        "max_retries": int(max_retries),
+        "timeout_seconds": float(timeout_seconds),
+        "use_bwrap_isolation": bool(use_bwrap_isolation),
         "max_active_queries_per_lineage": 0,
+        "allowed_bounds_mode": ALLOWED_BOUNDS_PARITY_MODE,
+        "context_policy_version": str(context_policy_version),
+        "proposal_context_token_budget": int(proposal_context_token_budget),
+        "deferred_adoption_policy_version": str(deferred_adoption_policy_version),
+        "max_deferred_adoption_targets_per_event": int(max_deferred_adoption_targets_per_event),
+        "source_code_digest": src_digest,
+        "world_prefix_digest": prefix_digest,
         "run_nonce": run_nonce,
     }
     account_name = u4r._stream_account(account_name, transport, use_bwrap_isolation, proto_dict)
@@ -596,6 +711,8 @@ def run_real_hegel_stream(
         run_nonce=run_nonce,
         mock_response_fn=(_make_generic_real_mock_hegel_fn(allow_concept_invention=flags["structure_growth"]) if transport == "mock" else None),
         extra_forbidden_strings=_real_forbidden_strings(real_spec),
+        context_policy_version=context_policy_version,
+        proposal_context_token_budget=int(proposal_context_token_budget),
     )
     if stream_ckpt is not None and stream_ckpt.exists() and not (proposer and proposer.orphan_intent):
         cached = read_json_checkpoint(stream_ckpt)
@@ -604,12 +721,23 @@ def run_real_hegel_stream(
 
     state, policy, current_gen = GlobalTheoryState(), u4r.build_u4_calibrated_initial_policy(), 0
     state.lineage_id, state.generation_index = spec.lineage_id, 0
-    eng = u4r.make_u4_hegel_engine(arm, policy, oracle=None, external_proposer=proposer, transport=transport, budget=budget)
+    eng = u4r.make_u4_hegel_engine(
+        arm,
+        policy,
+        oracle=None,
+        external_proposer=proposer,
+        transport=transport,
+        budget=budget,
+        deferred_adoption_policy_version=deferred_adoption_policy_version,
+        max_deferred_adoption_targets_per_event=int(max_deferred_adoption_targets_per_event),
+    )
     t0_cpu = time.process_time()
     public_trajectory, episode_timeline, blanket_ratios, domain_hist_utils = [], [], [], {}
+    all_online_ev_probes: list[dict[str, Any]] = []
     structural_revisions = total_abstentions = total_errors = blanket_failures = 0
     observed: list[WorldObservation] = []
     status = "completed"
+    cum_adopt_stats: dict[str, int] = {}
 
     for ep in spec.episodes:
         if proposer and proposer.orphan_intent:
@@ -619,9 +747,21 @@ def run_real_hegel_stream(
             if flags["policy_learning"] and public_trajectory:
                 policy = update_policy_from_generation_trajectories(policy, [{"trajectory_id": stream_key, "split": "public", "steps": list(public_trajectory)}], delayed_reuse_weight=0.5)
             current_gen = state.generation_index = int(ep.generation_index)
-            eng = u4r.make_u4_hegel_engine(arm, policy, oracle=None, external_proposer=proposer, transport=transport, budget=budget)
+            eng = u4r.make_u4_hegel_engine(
+                arm,
+                policy,
+                oracle=None,
+                external_proposer=proposer,
+                transport=transport,
+                budget=budget,
+                deferred_adoption_policy_version=deferred_adoption_policy_version,
+                max_deferred_adoption_targets_per_event=int(max_deferred_adoption_targets_per_event),
+            )
         pred_step = 4 * int(ep.episode_index)
         pre_state = state.clone(purpose="revision_candidate")
+        last_obs_pre = ep.observations[-1]
+        incumbent_nids = sorted(nd.node_id for nd in pre_state.active_nodes(last_obs_pre.domain))
+        adopt_before = dict(getattr(eng.engine, "deferred_adoption_stats", {}) or {})
         exp_b, cand_b = u4r._receipt_count(state, "explain_obligation"), u4r._receipt_count(state, "candidate_eval")
         rep = None
         try:
@@ -671,7 +811,41 @@ def run_real_hegel_stream(
             domain_hist_utils.setdefault((pr_m["domain"], pr_m["probe_kind"]), []).append((int(ep.episode_index), float(pr_m["utility"])))
         ev_probes_s = probes[: len(ep.eval_probes)]
         ret_probes_s = probes[len(ep.eval_probes) :]
+        all_online_ev_probes.extend(ev_probes_s)
         ev_rmses = [float(p["rmse_physical"]) for p in ev_probes_s if p["rmse_physical"] is not None]
+        zc_heldout_ok = bool(calls_ep == 0 and step_valid and _eval_probes_pass_tolerance(ev_probes_s))
+        adopt_after = dict(getattr(eng.engine, "deferred_adoption_stats", {}) or {})
+        adopt_delta: dict[str, int] = {}
+        for k_ad, v_ad in adopt_after.items():
+            dv = int(v_ad) - int(adopt_before.get(k_ad, 0))
+            if dv != 0:
+                adopt_delta[str(k_ad)] = dv
+                cum_adopt_stats[str(k_ad)] = cum_adopt_stats.get(str(k_ad), 0) + dv
+        zc_gate_obj = dt0.get("zero_call_gate") if isinstance(dt0.get("zero_call_gate"), dict) else {}
+        zc_gate_reason = str(zc_gate_obj.get("reason") or ("passed" if gate_passed else "gate_failed"))
+        pol_sel = str(dt0.get("policy_selected_action") or dt0.get("selected_meta_action") or "")
+        auth_act = str(dt0.get("authorized_action") or "")
+        exec_act = str(dt0.get("executed_action") or rep.chosen_action)
+        override_reason = str(dt0.get("override_reason") or "")
+        cand_sums = list(getattr(rep, "candidate_summaries", ()) or ())
+        rej_reasons = [str(c.get("rejection_reason") or c.get("reason")) for c in cand_sums if isinstance(c, dict) and not c.get("gate_passed") and (c.get("rejection_reason") or c.get("reason"))]
+        init_rmse_v = float(getattr(rep, "initial_rmse", float("inf")))
+        ep_diag_trace = {
+            "incumbent_node_ids": incumbent_nids,
+            "incumbent_rmse": round(init_rmse_v, 6) if math.isfinite(init_rmse_v) else None,
+            "zero_call_gate_passed": bool(gate_passed),
+            "zero_call_gate_reason": zc_gate_reason,
+            "policy_selected_action": pol_sel,
+            "authorized_action": auth_act,
+            "executed_action": exec_act,
+            "override_reason": override_reason,
+            "candidates_evaluated": int(len(cand_sums) or fits_ep),
+            "candidates_passed": int(sum(1 for c in cand_sums if isinstance(c, dict) and c.get("gate_passed"))),
+            "rejected_reasons_top": rej_reasons[:5],
+            "llm_called": bool(calls_ep > 0),
+            "paid_call_reason": "none" if calls_ep == 0 else (zc_gate_reason if zc_gate_reason != "passed" else (override_reason or auth_act or "policy_explore")),
+            "deferred_adoption_delta": adopt_delta,
+        }
         episode_timeline.append({
             "episode_index": int(ep.episode_index),
             "generation_index": int(ep.generation_index),
@@ -690,7 +864,9 @@ def run_real_hegel_stream(
             "retention_utility": u4ext.probe_utility(ret_probes_s),
             "zero_call_gate_passed": gate_passed,
             "zero_call_closed": bool(calls_ep == 0 and step_valid and gate_passed),
-            "executed_action": str(dt0.get("executed_action") or rep.chosen_action),
+            "zero_call_heldout_success": zc_heldout_ok,
+            "executed_action": exec_act,
+            "episode_diagnostic_trace": ep_diag_trace,
             "llm_calls_in_episode": calls_ep,
             "active_queries_in_episode": 0,
             "fits_in_episode": fits_ep,
@@ -724,6 +900,7 @@ def run_real_hegel_stream(
                 "n_probes": len(r_prs),
                 "utility": u4ext.probe_utility(r_prs),
                 "mean_rmse_physical": round(float(np.mean(r_rmses)), 6) if r_rmses else None,
+                **_summarize_uncapped_probe_metrics(r_prs),
             }
         # Neutral nested calibration (read-only digest verified!)
         def _cal_score(task: RealNestedCalibrationTask, k_n: int) -> dict[str, Any]:
@@ -748,6 +925,8 @@ def run_real_hegel_stream(
             forgetting_drop = max(forgetting_drop, peak - uv)
             peak = max(peak, uv)
     zc_rate = round(sum(1 for e in episode_timeline if e["zero_call_closed"]) / len(episode_timeline), 6) if episode_timeline else 0.0
+    zc_heldout_rate = round(sum(1 for e in episode_timeline if e["zero_call_heldout_success"]) / len(episode_timeline), 6) if episode_timeline else 0.0
+    online_uncapped = _summarize_uncapped_probe_metrics(all_online_ev_probes)
     tok_est = estimate_serialized_prefix_tokens(observed)
     result: dict[str, Any] = {
         "lineage_id": spec.lineage_id,
@@ -758,14 +937,17 @@ def run_real_hegel_stream(
         "is_online": True,
         "status": status,
         "assigned_account": account_name,
+        "protocol_metadata": dict(proto_dict),
         "structural_revision_count": structural_revisions,
         "online_utility_mean_exact": u4ext.exact_mean(ep_utils) if status == "completed" else None,
         "online_utility_mean": round(float(np.mean(ep_utils)), 6) if (status == "completed" and ep_utils) else None,
         "online_rmse_physical_mean": round(float(np.mean(ep_rmses)), 6) if (status == "completed" and ep_rmses) else None,
+        "online_uncapped_metrics": online_uncapped if status == "completed" else {},
         "terminal_utility": term_eval["utility"] if status == "completed" else None,
         "terminal_rmse_physical": term_eval["mean_rmse_physical"] if status == "completed" else None,
         "terminal_pooled_rmse_physical": term_eval["pooled_rmse_physical"] if status == "completed" else None,
         "terminal_pooled_r2": term_eval["pooled_r2"] if status == "completed" else None,
+        "terminal_uncapped_metrics": term_eval.get("uncapped_metrics", {}) if status == "completed" else {},
         "retrospective_regime_metrics": retro_summary,
         "historical_retention_mean": round(float(np.mean(ret_utils)), 6) if ret_utils else None,
         "forgetting_max_drop": round(float(forgetting_drop), 6),
@@ -773,6 +955,8 @@ def run_real_hegel_stream(
         "episode_timeline": episode_timeline,
         "terminal_probe_records": term_eval["probes"],
         "successful_zero_call_closure_rate": zc_rate,
+        "zero_call_heldout_success_rate": zc_heldout_rate,
+        "deferred_adoption_stats": dict(cum_adopt_stats),
         "call_ledger": u4r._format_ledger(raw_receipts),
         "non_llm_work": {
             "fits": sum(e["fits_in_episode"] for e in episode_timeline),
@@ -783,6 +967,7 @@ def run_real_hegel_stream(
             "v_blanket_over_v_full": round(float(np.mean(blanket_ratios)), 6) if blanket_ratios else None,
             "active_query_attempts": 0,
             "successful_zero_call_closure_rate": zc_rate,
+            "zero_call_heldout_success_rate": zc_heldout_rate,
             "budget_exhaustion": getattr(proposer, "budget_exhaustion", None),
         },
         "final_state_digest": u4r._deterministic_hegel_state_digest(state, policy),
@@ -812,12 +997,15 @@ def run_real_external_stream(
     use_bwrap_isolation: bool = True,
     account_name: str | None = None,
     run_nonce: str = "real_rbench_v1",
+    wire_format_version: str = DEFAULT_WIRE_FORMAT_VERSION,
 ) -> dict[str, Any]:
     assert_real_science_zero_leakage(real_spec)
     if arm not in u4ext.U4_ONLINE_EXTERNAL_ARMS:
         raise ValueError(f"Unsupported real external online arm {arm!r}")
     spec = real_spec.u4_spec
     stream_key = f"{spec.lineage_id}__{arm}"
+    src_digest = real_science_source_code_digest()
+    prefix_digest = spec.public_prefix_digest()
     proto_dict = {
         "suite": real_spec.suite,
         "variant": real_spec.variant,
@@ -826,7 +1014,14 @@ def run_real_external_stream(
         "model": model,
         "reasoning_effort": reasoning_effort,
         "max_calls_per_lineage": int(max_calls_per_lineage),
+        "max_retries": int(max_retries),
+        "timeout_seconds": float(timeout_seconds),
+        "use_bwrap_isolation": bool(use_bwrap_isolation),
         "max_active_queries_per_lineage": 0,
+        "allowed_bounds_mode": ALLOWED_BOUNDS_PARITY_MODE,
+        "wire_format_version": str(wire_format_version),
+        "source_code_digest": src_digest,
+        "world_prefix_digest": prefix_digest,
         "run_nonce": run_nonce,
     }
     account_name = u4r._stream_account(account_name, transport, use_bwrap_isolation, proto_dict)
@@ -860,10 +1055,12 @@ def run_real_external_stream(
         max_retries=max_retries,
         mock_response_fn=(_make_generic_real_mock_external_fn() if transport == "mock" else None),
         use_bwrap_isolation=use_bwrap_isolation,
+        wire_format_version=wire_format_version,
     ) if transport in {"mock", "live"} else None
 
     state, prefix_by_dom = u4ext.U4MemoryArchiveState(), {}
     episode_timeline, best_regime_u = [], {}
+    all_online_ev_probes: list[dict[str, Any]] = []
     max_forgetting_drop, total_eng_errors, total_abstentions, status = 0.0, 0, 0, "completed"
     saved = {r.evidence_id: r for r in client.call_receipts} if client else {}
     calls_used = len(client.call_receipts) if client else 0
@@ -894,9 +1091,13 @@ def run_real_external_stream(
             for ep in spec.episodes:
                 fits_b, ver_b = state.fit_count, state.verify_count
                 obs_step, f_obs = int(ep.observations[-1].step_index), ep.observations[-1]
+                pre_inc = state.domain_models.get(f_obs.domain)
+                pre_inc_exists = pre_inc is not None
+                pre_inc_fid = (pre_inc or {}).get("family_id")
                 for o in ep.observations:
                     prefix_by_dom.setdefault(o.domain, []).append(o)
-                ok_z, st_z, _ = u4ext._try_zero_call_archive_reuse(state, f_obs, prefix_by_dom, allowed_bounds=spec.oracle.allowed_bounds(f_obs.domain))
+                # Strict `P1-03` information parity: `allowed_bounds=None` uses only public prefix-derived bounds.
+                ok_z, st_z, z_reason = u4ext._try_zero_call_archive_reuse(state, f_obs, prefix_by_dom, allowed_bounds=None)
                 if ok_z:
                     state = st_z
                 else:
@@ -917,7 +1118,19 @@ def run_real_external_stream(
                     best_regime_u[rk] = max(best_regime_u.get(rk, 0.0), uc)
                 ev_ps = all_ep_pr[: len(ep.eval_probes)]
                 ret_ps = all_ep_pr[len(ep.eval_probes) :]
+                all_online_ev_probes.extend(ev_ps)
                 ev_rmses = [float(p["rmse_physical"]) for p in ev_ps if p["rmse_physical"] is not None]
+                zc_heldout_ok = bool(calls_ep == 0 and step_valid and _eval_probes_pass_tolerance(ev_ps))
+                post_fid = (state.domain_models.get(f_obs.domain) or {}).get("family_id")
+                ep_diag_trace = {
+                    "incumbent_exists": bool(pre_inc_exists),
+                    "incumbent_family_id": pre_inc_fid,
+                    "zero_call_gate_passed": bool(ok_z),
+                    "zero_call_gate_reason": str(z_reason),
+                    "llm_called": bool(calls_ep > 0),
+                    "paid_call_reason": "none" if calls_ep == 0 else str(z_reason),
+                    "post_step_family_id": post_fid,
+                }
                 episode_timeline.append({
                     "episode_index": int(ep.episode_index),
                     "generation_index": int(ep.generation_index),
@@ -937,6 +1150,8 @@ def run_real_external_stream(
                     "step_valid": step_valid,
                     "zero_call_gate_passed": bool(ok_z),
                     "zero_call_closed": bool(calls_ep == 0 and step_valid and ok_z),
+                    "zero_call_heldout_success": zc_heldout_ok,
+                    "episode_diagnostic_trace": ep_diag_trace,
                     "llm_calls_in_episode": int(calls_ep),
                     "active_queries_in_episode": 0,
                     "fits_in_episode": int(state.fit_count - fits_b),
@@ -970,7 +1185,12 @@ def run_real_external_stream(
         if real_spec.retrospective_probe_ids:
             r_prs = [term_eval["per_probe"][pid] for pid in real_spec.retrospective_probe_ids if pid in term_eval["per_probe"]]
             r_rmses = [float(p["rmse_physical"]) for p in r_prs if p["rmse_physical"] is not None]
-            retro_summary = {"n_probes": len(r_prs), "utility": u4ext.probe_utility(r_prs), "mean_rmse_physical": round(float(np.mean(r_rmses)), 6) if r_rmses else None}
+            retro_summary = {
+                "n_probes": len(r_prs),
+                "utility": u4ext.probe_utility(r_prs),
+                "mean_rmse_physical": round(float(np.mean(r_rmses)), 6) if r_rmses else None,
+                **_summarize_uncapped_probe_metrics(r_prs),
+            }
         def _ext_cal(task: RealNestedCalibrationTask, k_n: int) -> dict[str, Any]:
             trial = _neutral_calibrate_external_slice(state, task.calibration_by_n[k_n])
             return _score_probes_with_physical_metrics(task.probes, lambda p: trial.predict_domain_detailed(p.domain, p.feature_names, p.x_rows), {task.domain: {"unit": task.physical_unit, "y_scale": task.y_scale, "y_offset": task.y_offset}}, trial.version, trial.state_digest())
@@ -987,6 +1207,8 @@ def run_real_external_stream(
     ep_rmses = [float(e["episode_rmse_physical"]) for e in episode_timeline if e["episode_rmse_physical"] is not None]
     ret_utils = [float(e["retention_utility"]) for e in episode_timeline if e["retention_utility"] is not None]
     zc_rate = round(sum(1 for e in episode_timeline if e["zero_call_closed"]) / len(episode_timeline), 6) if episode_timeline else 0.0
+    zc_heldout_rate = round(sum(1 for e in episode_timeline if e["zero_call_heldout_success"]) / len(episode_timeline), 6) if episode_timeline else 0.0
+    online_uncapped = _summarize_uncapped_probe_metrics(all_online_ev_probes)
     tok_est = estimate_serialized_prefix_tokens(o for bs in prefix_by_dom.values() for o in bs)
     result: dict[str, Any] = {
         "lineage_id": spec.lineage_id,
@@ -997,13 +1219,16 @@ def run_real_external_stream(
         "is_online": True,
         "status": status,
         "assigned_account": account_name,
+        "protocol_metadata": dict(proto_dict),
         "online_utility_mean_exact": u4ext.exact_mean(ep_utils) if status == "completed" else None,
         "online_utility_mean": round(float(np.mean(ep_utils)), 6) if (status == "completed" and ep_utils) else None,
         "online_rmse_physical_mean": round(float(np.mean(ep_rmses)), 6) if (status == "completed" and ep_rmses) else None,
+        "online_uncapped_metrics": online_uncapped if status == "completed" else {},
         "terminal_utility": term_eval["utility"] if status == "completed" else None,
         "terminal_rmse_physical": term_eval["mean_rmse_physical"] if status == "completed" else None,
         "terminal_pooled_rmse_physical": term_eval["pooled_rmse_physical"] if status == "completed" else None,
         "terminal_pooled_r2": term_eval["pooled_r2"] if status == "completed" else None,
+        "terminal_uncapped_metrics": term_eval.get("uncapped_metrics", {}) if status == "completed" else {},
         "retrospective_regime_metrics": retro_summary,
         "historical_retention_mean": round(float(np.mean(ret_utils)), 6) if ret_utils else None,
         "forgetting_max_drop": round(float(max_forgetting_drop), 6),
@@ -1011,6 +1236,7 @@ def run_real_external_stream(
         "episode_timeline": episode_timeline,
         "terminal_probe_records": term_eval["probes"],
         "successful_zero_call_closure_rate": zc_rate,
+        "zero_call_heldout_success_rate": zc_heldout_rate,
         "call_ledger": u4r._format_ledger(raw_receipts),
         "non_llm_work": {
             "fits": int(state.fit_count),
@@ -1020,6 +1246,7 @@ def run_real_external_stream(
             "serialized_prefix_tokens": int(tok_est["approx_bpe_tokens"]),
             "active_query_attempts": 0,
             "successful_zero_call_closure_rate": zc_rate,
+            "zero_call_heldout_success_rate": zc_heldout_rate,
         },
         "final_state_digest": state.state_digest(),
         "state_snapshot": state.to_dict(),
@@ -1036,10 +1263,7 @@ def run_real_external_stream(
 
 def _real_worker(job: tuple[Any, ...]) -> dict[str, Any]:
     real_spec, arm, cfg, account = job
-    fn = run_real_hegel_stream if arm in u4r.U4_HEGEL_ARMS else run_real_external_stream
-    return fn(
-        real_spec,
-        arm,
+    common = dict(
         out_dir=Path(cfg["out_dir"]),
         transport=str(cfg["transport"]),
         model=str(cfg["model"]),
@@ -1050,6 +1274,22 @@ def _real_worker(job: tuple[Any, ...]) -> dict[str, Any]:
         use_bwrap_isolation=bool(cfg["use_bwrap_isolation"]),
         account_name=account,
         run_nonce=str(cfg["run_nonce"]),
+    )
+    if arm in u4r.U4_HEGEL_ARMS:
+        return run_real_hegel_stream(
+            real_spec,
+            arm,
+            **common,
+            context_policy_version=str(cfg.get("context_policy_version", DEFAULT_CONTEXT_POLICY_VERSION)),
+            proposal_context_token_budget=int(cfg.get("proposal_context_token_budget", DEFAULT_CONTEXT_TOKEN_BUDGET)),
+            deferred_adoption_policy_version=str(cfg.get("deferred_adoption_policy_version", DEFAULT_ADOPTION_POLICY_VERSION)),
+            max_deferred_adoption_targets_per_event=int(cfg.get("max_deferred_adoption_targets_per_event", DEFAULT_MAX_ADOPTION_TARGETS)),
+        )
+    return run_real_external_stream(
+        real_spec,
+        arm,
+        **common,
+        wire_format_version=str(cfg.get("wire_format_version", DEFAULT_WIRE_FORMAT_VERSION)),
     )
 
 
@@ -1077,6 +1317,8 @@ def aggregate_real_benchmark_results(
             sub_mean = lambda key: round(float(np.mean(vs)), 6) if (vs := [float(it[key]) for it in sub if it.get(key) is not None]) else None
             retro_u = [float(it["retrospective_regime_metrics"]["utility"]) for it in sub if (it.get("retrospective_regime_metrics") or {}).get("utility") is not None]
             retro_r = [float(it["retrospective_regime_metrics"]["mean_rmse_physical"]) for it in sub if (it.get("retrospective_regime_metrics") or {}).get("mean_rmse_physical") is not None]
+            sub_term_probes = [p for it in sub for p in (it.get("terminal_probe_records") or ())]
+            sub_uncapped = _summarize_uncapped_probe_metrics(sub_term_probes)
             per_suite[suite_name] = {
                 "n_streams": len(sub),
                 "physical_unit": sub[0]["physical_unit"] if sub else "",
@@ -1086,25 +1328,30 @@ def aggregate_real_benchmark_results(
                 "terminal_rmse_physical": sub_mean("terminal_rmse_physical"),
                 "terminal_pooled_rmse_physical": sub_mean("terminal_pooled_rmse_physical"),
                 "terminal_pooled_r2": sub_mean("terminal_pooled_r2"),
+                "terminal_uncapped_metrics": sub_uncapped,
                 "retrospective_utility": round(float(np.mean(retro_u)), 6) if retro_u else None,
                 "retrospective_rmse_physical": round(float(np.mean(retro_r)), 6) if retro_r else None,
                 "historical_retention_mean": sub_mean("historical_retention_mean"),
                 "forgetting_max_drop": sub_mean("forgetting_max_drop"),
                 "zero_call_closure_rate": sub_mean("successful_zero_call_closure_rate"),
+                "zero_call_heldout_success_rate": sub_mean("zero_call_heldout_success_rate"),
                 "total_llm_calls": int(sub_led["call_count"]),
                 "mean_llm_calls": round(float(sub_led["call_count"]) / max(len(sub), 1), 3),
                 "total_scope1_v2_cost": float(sub_led["scope1_v2_known"]),
                 "mean_scope1_v2_cost": round(float(sub_led["scope1_v2_known"]) / max(len(sub), 1), 2),
             }
+        arm_term_probes = [p for it in done for p in (it.get("terminal_probe_records") or ())]
         arm_summaries[arm] = {
             "n_streams": len(items),
             "completed_streams": len(done),
             "online_utility_mean": mean_k("online_utility_mean"),
             "terminal_utility": mean_k("terminal_utility"),
             "terminal_pooled_r2": mean_k("terminal_pooled_r2"),
+            "terminal_uncapped_metrics": _summarize_uncapped_probe_metrics(arm_term_probes),
             "historical_retention_mean": mean_k("historical_retention_mean"),
             "forgetting_max_drop": mean_k("forgetting_max_drop"),
             "zero_call_closure_rate": mean_k("successful_zero_call_closure_rate"),
+            "zero_call_heldout_success_rate": mean_k("zero_call_heldout_success_rate"),
             "total_llm_calls": int(led["call_count"]),
             "mean_llm_calls": round(float(led["call_count"]) / max(len(done), 1), 3),
             "total_scope1_v2_cost": float(led["scope1_v2_known"]),
@@ -1150,6 +1397,7 @@ def aggregate_real_benchmark_results(
                 "online_utility": u4r.compute_u4_paired_contrast([h_map[l]["online_utility_mean"] for l in common], [b_map[l]["online_utility_mean"] for l in common], estimand=f"OnlineU({key})"),
                 "terminal_utility": u4r.compute_u4_paired_contrast([h_map[l]["terminal_utility"] for l in common], [b_map[l]["terminal_utility"] for l in common], estimand=f"TermU({key})"),
                 "zero_call_closure": u4r.compute_u4_paired_contrast([h_map[l]["successful_zero_call_closure_rate"] for l in common], [b_map[l]["successful_zero_call_closure_rate"] for l in common], estimand=f"ZC({key})"),
+                "zero_call_heldout_success": u4r.compute_u4_paired_contrast([h_map[l].get("zero_call_heldout_success_rate", 0.0) for l in common], [b_map[l].get("zero_call_heldout_success_rate", 0.0) for l in common], estimand=f"ZCHeldout({key})"),
                 "scope1_v2_cost_ratio": round(h_cost / b_cost, 6) if b_cost > 0 else None,
                 "call_count_ratio": round(h_calls / b_calls, 6) if b_calls > 0 else None,
                 "hegel_total_calls": h_calls,
@@ -1196,6 +1444,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--timeout-seconds", type=float, default=u4r.DEFAULT_TIMEOUT_SECONDS)
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--run-nonce", default="real_rbench_v1")
+    ap.add_argument("--context-policy", default=DEFAULT_CONTEXT_POLICY_VERSION)
+    ap.add_argument("--context-token-budget", type=int, default=DEFAULT_CONTEXT_TOKEN_BUDGET)
+    ap.add_argument("--wire-format", default=DEFAULT_WIRE_FORMAT_VERSION)
+    ap.add_argument("--adoption-policy", default=DEFAULT_ADOPTION_POLICY_VERSION)
+    ap.add_argument("--max-adoption-targets", type=int, default=DEFAULT_MAX_ADOPTION_TARGETS)
     ap.add_argument("--no-bwrap", action="store_true")
     args = ap.parse_args(argv)
 
@@ -1217,6 +1470,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         "max_retries": 1,
         "use_bwrap_isolation": not bool(args.no_bwrap),
         "run_nonce": args.run_nonce,
+        "context_policy_version": str(args.context_policy),
+        "proposal_context_token_budget": int(args.context_token_budget),
+        "wire_format_version": str(args.wire_format),
+        "deferred_adoption_policy_version": str(args.adoption_policy),
+        "max_deferred_adoption_targets_per_event": int(args.max_adoption_targets),
+        "allowed_bounds_mode": ALLOWED_BOUNDS_PARITY_MODE,
+        "source_code_digest": real_science_source_code_digest(),
     }
     jobs = [(sp, arm, cfg) for sp in specs for arm in arms]
     if args.workers <= 1 or len(jobs) == 1:
