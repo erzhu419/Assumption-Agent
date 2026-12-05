@@ -1262,22 +1262,264 @@ def test_stale_cleanup_preserves_displaced_concept_with_active_child_concept_dep
 
 
 def test_deferred_rejection_cache_invalidates_when_validated_donor_evidence_is_added() -> None:
-    _, eng, state, current = _deferred_cache_fixture()
-    # Add a fresh donor obligation to a clone; cache key must differ when validated obligations change!
-    extra_obs = replace(current, evidence_id="extra_donor_ev", step_index=current.step_index)
+    """`R2-P2-01`: genuinely seed a real rejection, verify unchanged cache hit, then verify invalidation on added donor evidence."""
+    _, eng, state, current = _deferred_cache_fixture(sparse=True)
+    blanket_1 = DynamicRevisionBlanket.discover_blanket(state, current, explanation_path=["donor"])
+
+    # Step 1: sparse fixture rejects via origin-tangent guard and genuinely populates 1 rejection entry
+    props_1 = eng._propose_multi_arity_deferred_concept_adoption(state, current, blanket_1, [], 0.0)
+    assert props_1 == []
+    assert len(eng._deferred_adoption_attempt_cache) == 1
+    assert eng.deferred_adoption_stats["attempts"] == 1
+    assert eng.deferred_adoption_stats["cache_hits"] == 0
+
+    # Step 2: unchanged-state retry MUST hit the seeded rejection cache (no fresh attempt)
+    props_2 = eng._propose_multi_arity_deferred_concept_adoption(state, current, blanket_1, [], 0.0)
+    assert props_2 == []
+    assert eng.deferred_adoption_stats["attempts"] == 1
+    assert eng.deferred_adoption_stats["cache_hits"] == 1
+
+    # Step 3: add a fresh validated donor obligation while preserving structural `theory_sha256()`
+    extra_obs = replace(current, evidence_id="extra_donor_ev", step_index=current.step_index + 1)
     state_enriched = state.clone()
     state_enriched.append_observation(extra_obs)
     state_enriched.explain_obligation(extra_obs, update_ledger=True)
-    # Structural theory_sha256 is identical, but obligations differ -> fit_context_digest MUST differ.
     assert state_enriched.theory_sha256() == state.theory_sha256()
-    blanket_1 = DynamicRevisionBlanket.discover_blanket(state, current, explanation_path=["donor"])
+
+    # Step 4: retry on enriched state MUST miss the stale rejection cache and run a fresh attempt!
     blanket_2 = DynamicRevisionBlanket.discover_blanket(state_enriched, current, explanation_path=["donor"])
-    seen_keys_1 = set(eng._deferred_adoption_attempt_cache.keys())
-    eng._propose_multi_arity_deferred_concept_adoption(state, current, blanket_1, [], 0.0)
-    # Manually inject a rejection for state's keys and confirm enriched state still runs (cache miss)!
-    attempts_before = int(eng.deferred_adoption_stats.get("attempts", 0))
-    for k in list(eng._deferred_adoption_attempt_cache.keys()):
-        eng._deferred_adoption_attempt_cache[k] = False
     eng._propose_multi_arity_deferred_concept_adoption(state_enriched, current, blanket_2, [], 0.0)
-    assert int(eng.deferred_adoption_stats.get("attempts", 0)) > attempts_before
-    _ = seen_keys_1
+    assert eng.deferred_adoption_stats["attempts"] == 2
+    assert eng.deferred_adoption_stats["cache_hits"] == 1
+
+
+# ---------------------------------------------------------------------------
+# 11. `R2-P1-01` — Provenance-Component Deduplication of Donor Support & Zero-Call Gate
+# ---------------------------------------------------------------------------
+
+
+def test_r2_p1_01_replay_does_not_inflate_donor_support_or_flip_zero_call_gate() -> None:
+    """Directly mirrors `hegel_u5_replay_support_repro.py` through normal `make_u4_hegel_engine` + `hegel_step`."""
+    scripts_dir = str(Path(__file__).resolve().parents[1] / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import run_u4_empowered_dialectical_benchmark as u4r  # noqa: PLC0415
+
+    donor = WorldObservation(
+        evidence_id="donor_acq",
+        step_index=0,
+        domain="donor",
+        feature_names=("x",),
+        x_rows=((1.0,),),
+        y_values=(1.01,),
+        tolerance=0.05,
+    )
+    replay = replace(
+        donor,
+        evidence_id="donor_replay",
+        step_index=1,
+        observable_context={"acquisition_id": "donor_acq", "replay_of_evidence_id": "donor_acq"},
+    )
+    indep = replace(donor, evidence_id="donor_independent_rep", step_index=1, observable_context={})
+    x_tgt = np.linspace(0.5, 2.0, 5)
+    target = WorldObservation(
+        evidence_id="target",
+        step_index=2,
+        domain="new_domain",
+        feature_names=("x",),
+        x_rows=tuple((float(v),) for v in x_tgt),
+        y_values=tuple(float(2.0 * v * v + 1.0) for v in x_tgt),
+        tolerance=0.05,
+    )
+
+    def _run_case(second_obs: WorldObservation | None) -> dict[str, Any]:
+        calls: list[str] = []
+
+        def _proposer(state: GlobalTheoryState, observation: WorldObservation, *unused: Any) -> list[TheoryPatch]:
+            calls.append(observation.evidence_id)
+            if observation.domain != "donor":
+                return []
+            return [
+                TheoryPatch(
+                    base_theory_sha256=state.theory_sha256(),
+                    operation="InventOperator",
+                    domain=observation.domain,
+                    proposed_expression="c_shape(x)",
+                    concept_spec={
+                        "concept_id": "c_shape",
+                        "input_roles": ["u"],
+                        "output_role": "y",
+                        "body_ir": "u*u",
+                    },
+                )
+            ]
+
+        engine = u4r.make_u4_hegel_engine(
+            "11_U4_FullHegel",
+            u4r.build_u4_calibrated_initial_policy(),
+            oracle=None,
+            external_proposer=_proposer,
+            transport="live",
+            budget={
+                "max_active_queries_per_step": 0,
+                "max_active_queries_per_generation": 0,
+                "max_active_queries_per_lineage": 0,
+            },
+            deferred_adoption_policy_version="u5_multi_arity_upgrade_v1",
+        )
+        state = GlobalTheoryState()
+        seed_rep = engine.hegel_step(state, donor)
+        assert seed_rep.chosen_action == "InventOperator" and seed_rep.contradiction_resolved
+        if second_obs is not None:
+            rep2 = engine.hegel_step(state, second_obs)
+            assert rep2.contradiction_resolved
+        c_node = state.nodes[state.concept_node_id_map()["c_shape"]]
+        donor_rows, support_eids = engine.engine._donor_support_info(state, c_node)
+        tgt_rep = engine.hegel_step(state, target)
+        transition = next(
+            item for item in tgt_rep.decision_transitions if isinstance(item.get("zero_call_gate"), dict)
+        )
+        return {
+            "donor_rows": donor_rows,
+            "support_eids": support_eids,
+            "target_called": target.evidence_id in calls,
+            "gate_passed": transition["zero_call_gate"]["passed"],
+            "fast_path": transition["zero_call_gate"]["unambiguous_fast_path"],
+            "authorized_action": transition["authorized_action"],
+            "override_reason": transition["override_reason"],
+        }
+
+    base = _run_case(None)
+    with_replay = _run_case(replay)
+    with_indep = _run_case(indep)
+
+    # Linked exact replay MUST leave donor support, zero-call gate, and target proposer decision IDENTICAL to no-replay!
+    assert base["donor_rows"] == 1
+    assert with_replay["donor_rows"] == 1
+    assert with_replay["support_eids"] == ["donor_acq"]
+    assert base["target_called"] is True
+    assert with_replay["target_called"] is True
+    assert base["gate_passed"] is False
+    assert with_replay["gate_passed"] is False
+    assert with_replay["fast_path"] is False
+    assert with_replay["authorized_action"] == base["authorized_action"] == "ExploreStructure"
+    assert with_replay["override_reason"] == base["override_reason"] == ""
+
+    # Independent repeated acquisition MUST still increment donor support (`1 -> 2`) and corroborate the zero-call gate!
+    assert with_indep["donor_rows"] == 2
+    assert with_indep["support_eids"] == ["donor_acq", "donor_independent_rep"]
+    assert with_indep["gate_passed"] is True
+    assert with_indep["fast_path"] is True
+    assert with_indep["target_called"] is False
+    assert with_indep["authorized_action"] == "Reuse"
+
+
+def test_r2_p1_01_donor_support_transitive_chains_reordering_and_scoped_nonconcept_donors() -> None:
+    """Verify concept & scoped nonconcept donors under transitive replay chains, scrambled obligations, and modified payloads."""
+    # --- Part A: Concept donor with transitive chain (`r2 -> r1 -> orig`, `r1` unvalidated bridge), scrambled order, independent & modified ---
+    th_c = GlobalTheoryState()
+    c_law = ConceptContract(
+        concept_id="c_chain",
+        version=1,
+        input_roles=("u",),
+        output_role="y",
+        body_ir="u * u",
+        epistemic_status="semantically_verified",
+        scope_tier="domain",
+    )
+    c_node = th_c.register_concept_node(c_law)
+    th_c.upsert_node(
+        TheoryNode(
+            node_id="nd_c_caller",
+            domain="dom_c",
+            layer_role="mid_mechanism",
+            claim="concept caller",
+            basis_terms=["c_chain(x)"],
+            weights=[1.0],
+        )
+    )
+    orig = _obs("c_orig", 0, "dom_c", ("x",), np.array([[1.0], [2.0]]), np.array([1.0, 4.0]), tol=0.05)
+    r1_unval = replace(orig, evidence_id="c_r1_bridge", step_index=1, observable_context={"replay_of_evidence_id": "c_orig"})
+    r2_val = replace(orig, evidence_id="c_r2_trans", step_index=2, observable_context={"replay_of_evidence_id": "c_r1_bridge"})
+    indep = replace(orig, evidence_id="c_indep", step_index=3, observable_context={})
+    mod_payload = replace(
+        orig,
+        evidence_id="c_mod_y",
+        step_index=4,
+        y_values=(1.02, 4.02),
+        observable_context={"replay_of_evidence_id": "c_orig"},
+    )
+
+    for order in (
+        [orig, r1_unval, r2_val, indep, mod_payload],
+        [r2_val, mod_payload, indep, r1_unval, orig],
+    ):
+        st = th_c.clone()
+        for ob in order:
+            st.append_observation(ob)
+            if ob.evidence_id != "c_r1_bridge":
+                st.explain_obligation(ob, update_ledger=True)
+        rows, eids = DialecticalRevisionEngine._donor_support_info(st, st.nodes[c_node.node_id])
+        # `orig` + `r2_val` collapse via unvalidated `r1_unval` bridge (2 rows); `indep` adds 2 rows; `mod_payload` adds 2 rows -> total 6!
+        assert rows == 6
+        assert eids == ["c_orig", "c_indep", "c_mod_y"]
+
+    # --- Part B: Scoped nonconcept node donor preserving exact row-wise executed-node filtering ---
+    th_n = GlobalTheoryState()
+    nd_left = TheoryNode(
+        node_id="nd_left",
+        domain="dom_split",
+        layer_role="mid_mechanism",
+        claim="left branch",
+        basis_terms=["x"],
+        weights=[2.0],
+        scope_guard=[{"field": "x", "op": "<", "value": 1.5}],
+    )
+    nd_right = TheoryNode(
+        node_id="nd_right",
+        domain="dom_split",
+        layer_role="mid_mechanism",
+        claim="right branch",
+        basis_terms=["x"],
+        weights=[5.0],
+        scope_guard=[{"field": "x", "op": ">=", "value": 1.5}],
+    )
+    th_n.upsert_node(nd_left)
+    th_n.upsert_node(nd_right)
+
+    # Batch has 4 rows: rows 0,1 hit `nd_left` (`x < 1.5`); rows 2,3 hit `nd_right` (`x >= 1.5`).
+    x_mix = np.array([[0.5], [1.0], [2.0], [3.0]])
+    y_mix = np.array([1.0, 2.0, 10.0, 15.0])
+    n_orig = _obs("n_orig", 0, "dom_split", ("x",), x_mix, y_mix, tol=0.05)
+    n_r1 = replace(n_orig, evidence_id="n_r1", step_index=1, observable_context={"acquisition_id": "acq_mix_0"})
+    n_r2 = replace(n_orig, evidence_id="n_r2", step_index=2, observable_context={"replay_of_evidence_id": "n_r1", "acquisition_id": "acq_mix_0"})
+    n_r0_link = replace(n_orig, evidence_id="n_r0_link", step_index=3, observable_context={"replay_of_evidence_id": "n_orig", "acquisition_id": "acq_mix_0"})
+    n_indep = replace(n_orig, evidence_id="n_indep", step_index=4, observable_context={})
+
+    # Without replay: `nd_left` executes ONLY rows {0, 1} -> 2 rows!
+    st_base = th_n.clone()
+    st_base.append_observation(n_orig)
+    st_base.explain_obligation(n_orig, update_ledger=True)
+    rows_base, eids_base = DialecticalRevisionEngine._donor_support_info(st_base, st_base.nodes["nd_left"])
+    assert rows_base == 2
+    assert eids_base == ["n_orig"]
+
+    # With transitive + shared-acquisition replays in scrambled order: STILL exactly 2 rows for `nd_left`!
+    for order in ([n_orig, n_r1, n_r2, n_r0_link], [n_r2, n_r0_link, n_r1, n_orig]):
+        st_rep = th_n.clone()
+        for ob in order:
+            st_rep.append_observation(ob)
+            st_rep.explain_obligation(ob, update_ledger=True)
+        rows_rep, eids_rep = DialecticalRevisionEngine._donor_support_info(st_rep, st_rep.nodes["nd_left"])
+        assert rows_rep == 2
+        assert eids_rep == ["n_orig"]
+
+    # Adding an independent repeated acquisition increments `nd_left` from 2 -> 4 rows (still excluding rows {2, 3} owned by `nd_right`)!
+    st_ind = st_base.clone()
+    st_ind.append_observation(n_r0_link)
+    st_ind.explain_obligation(n_r0_link, update_ledger=True)
+    st_ind.append_observation(n_indep)
+    st_ind.explain_obligation(n_indep, update_ledger=True)
+    rows_ind, eids_ind = DialecticalRevisionEngine._donor_support_info(st_ind, st_ind.nodes["nd_left"])
+    assert rows_ind == 4
+    assert eids_ind == ["n_orig", "n_indep"]

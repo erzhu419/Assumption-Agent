@@ -178,6 +178,8 @@ def test_u5_cohort_manifest_reconciles_frozen_live_ledgers():
     assert manifest["official_calls"] == 3011
     assert manifest["aborted_calls"] == 22
     assert manifest["grand_total_live_calls"] == 3033
+    assert manifest["global_unique_finalized_call_uuids"] == 3033
+    assert manifest["cross_directory_call_uuid_overlap"] == 0
     assert manifest["commit_snapshots"] == {"091885b31": 32, "dca3c23c1": 112}
     assert len(manifest["official_runs"]) == 6
     for run in manifest["official_runs"]:

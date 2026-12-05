@@ -110,7 +110,7 @@ def _stream_totals(
     }
 
 
-def _official_run(root: Path, summary_name: str, commit: str) -> dict[str, Any]:
+def _official_run(root: Path, summary_name: str, commit: str) -> tuple[dict[str, Any], set[str]]:
     sha = _verify_sha256(root, required=True)
     summary = _read_json(root / summary_name)
     if summary["meta"]["transport"] != "live" or not summary["ledger_conservation"]["conserved"]:
@@ -159,10 +159,10 @@ def _official_run(root: Path, summary_name: str, commit: str) -> dict[str, Any]:
             "clean_7": clean_totals,
             "excluded": {"lineage_id": _EXCLUDED_LINEAGE, **excluded_totals},
         }
-    return run
+    return run, set(calls.keys())
 
 
-def _aborted_run(root: Path) -> dict[str, Any]:
+def _aborted_run(root: Path) -> tuple[dict[str, Any], set[str]]:
     if (root / _LONG_SUMMARY).exists() or any((root / "checkpoints" / "streams").glob("*.json")):
         raise ValueError(f"Unexpected stream result for aborted run: {root}")
     calls = _checkpoint_calls(root)
@@ -184,17 +184,27 @@ def _aborted_run(root: Path) -> dict[str, Any]:
         "engine_error_count": None,
         "call_ledger": _ledger(calls.values()),
         "unreceipted_in_flight_intents": intent_only,
-    }
+    }, set(calls.keys())
 
 
 def reconcile_u5_real_science_manifest(evidence_dir: Path = DEFAULT_EVIDENCE_DIR) -> dict[str, Any]:
     """Return the deterministic cohort manifest without modifying its sources."""
     official_runs = []
+    global_call_uuids: set[str] = set()
     for name, summary, commit, streams, calls in _OFFICIAL_RUNS:
-        run = _official_run(evidence_dir / name, summary, commit)
+        run, run_uuids = _official_run(evidence_dir / name, summary, commit)
         assert (run["streams"], run["call_ledger"]["call_count"]) == (streams, calls), name
+        overlap = global_call_uuids & run_uuids
+        if overlap:
+            raise ValueError(f"Cross-directory duplicate call_uuid(s) in {name}: {sorted(overlap)[:5]}")
+        global_call_uuids.update(run_uuids)
         official_runs.append(run)
-    aborted = _aborted_run(evidence_dir / _ABORTED_DIR)
+    aborted, aborted_uuids = _aborted_run(evidence_dir / _ABORTED_DIR)
+    aborted_overlap = global_call_uuids & aborted_uuids
+    if aborted_overlap:
+        raise ValueError(f"Cross-directory duplicate call_uuid(s) in {_ABORTED_DIR}: {sorted(aborted_overlap)[:5]}")
+    global_call_uuids.update(aborted_uuids)
+
     official_ledger = cost_policy.sum_aggregated_ledgers(r["call_ledger"] for r in official_runs)
     live_ledger = cost_policy.sum_aggregated_ledgers([official_ledger, aborted["call_ledger"]])
     official_streams = sum(r["streams"] for r in official_runs)
@@ -202,6 +212,7 @@ def reconcile_u5_real_science_manifest(evidence_dir: Path = DEFAULT_EVIDENCE_DIR
     aborted_calls = aborted["call_ledger"]["call_count"]
     grand_total_live_calls = live_ledger["call_count"]
     assert (official_streams, official_calls, aborted_calls, grand_total_live_calls) == (144, 3011, 22, 3033)
+    assert len(global_call_uuids) == grand_total_live_calls == 3033
     snapshot_streams = Counter()
     for run in official_runs:
         snapshot_streams[run["commit"]] += run["streams"]
@@ -215,6 +226,8 @@ def reconcile_u5_real_science_manifest(evidence_dir: Path = DEFAULT_EVIDENCE_DIR
         "official_calls": official_calls,
         "aborted_calls": aborted_calls,
         "grand_total_live_calls": grand_total_live_calls,
+        "global_unique_finalized_call_uuids": len(global_call_uuids),
+        "cross_directory_call_uuid_overlap": 0,
         "official_call_ledger": {**official_ledger, "scope1_v2_known": official_ledger["scope1_v2_known_tenths"] / 10},
         "grand_total_live_call_ledger": {**live_ledger, "scope1_v2_known": live_ledger["scope1_v2_known_tenths"] / 10},
         "commit_snapshots": dict(snapshot_streams),

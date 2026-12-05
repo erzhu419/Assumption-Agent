@@ -28,7 +28,7 @@ from graphlib import CycleError, TopologicalSorter
 from itertools import combinations, permutations, product
 import math
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 import weakref
 
 import numpy as np
@@ -105,6 +105,7 @@ from .m11_revision_blanket import (
 from .m11_theory_state import (
     GlobalTheoryState,
     RevisionTransaction,
+    measurement_component_representatives,
     unique_measurement_indices,
     _rewrite_ast_names,
     _unique_input_support,
@@ -2525,6 +2526,39 @@ class DialecticalRevisionEngine:
                     frames_ok = obs_frame is not None
                     if obs_frame is not None:
                         synth_batches.append(obs_frame)
+                    if self.epistemic_scoring_mode == UNIFIED_NLL_MDL_MODE and cluster_obls:
+                        all_obl_list = list(theory.obligations.values())
+                        all_for_cluster = [obs, *(o.observation for o in all_obl_list)]
+                        cl_reps = measurement_component_representatives(all_for_cluster)
+                        obs_comp = cl_reps.get(0)
+                        cl_comp_by_eid = {
+                            str(o.evidence_id): cl_reps[idx + 1]
+                            for idx, o in enumerate(all_obl_list)
+                            if (idx + 1) in cl_reps
+                        }
+                        seen_cl_comps: set[int] = ({obs_comp} if obs_comp is not None else set())
+                        dedup_cluster_obls = []
+                        for c_obl in sorted(
+                            cluster_obls,
+                            key=lambda o: (
+                                int(o.observation.step_index),
+                                bool(
+                                    (
+                                        object.__getattribute__(o.observation, "observable_context")
+                                        if type(o.observation) is WorldObservation
+                                        else o.observation.observable_context
+                                    ).get("replay_of_evidence_id")
+                                ),
+                                str(o.evidence_id),
+                            ),
+                        ):
+                            ck = cl_comp_by_eid.get(str(c_obl.evidence_id))
+                            if ck is not None:
+                                if ck in seen_cl_comps:
+                                    continue
+                                seen_cl_comps.add(ck)
+                            dedup_cluster_obls.append(c_obl)
+                        cluster_obls = dedup_cluster_obls
                     for c_obl in cluster_obls:
                         hit_nid = next((nid for nid in reversed(c_obl.explanation_path) if nid in cluster_node_ids), None)
                         if hit_nid is None:
@@ -3237,8 +3271,59 @@ class DialecticalRevisionEngine:
         return mr_cal, calibrated, False
 
     @staticmethod
+    def _obligation_component_map(
+        theory: GlobalTheoryState,
+    ) -> tuple[dict[str, str], dict[str, tuple[int, bool, str]]]:
+        """Resolve each obligation's `evidence_id` to its canonical acquisition/replay
+        component key over ALL `theory.obligations` (order-independent, transitive).
+        """
+        obl_items = list(theory.obligations.items())
+        all_obs = [obl.observation for _, obl in obl_items]
+        reps = measurement_component_representatives(all_obs)
+        comp_key_by_eid: dict[str, str] = {}
+        acq_order_by_eid: dict[str, tuple[int, bool, str]] = {}
+        for idx, (eid, obl) in enumerate(obl_items):
+            obs = obl.observation
+            ctx = (
+                object.__getattribute__(obs, "observable_context")
+                if type(obs) is WorldObservation
+                else obs.observable_context
+            )
+            replay_flag = bool(isinstance(ctx.get("replay_of_evidence_id"), str) and ctx.get("replay_of_evidence_id"))
+            acq_order_by_eid[eid] = (int(obs.step_index), replay_flag, str(eid))
+            if idx in reps:
+                comp_key_by_eid[eid] = str(all_obs[reps[idx]].evidence_id)
+        return comp_key_by_eid, acq_order_by_eid
+
+    @staticmethod
+    def _dedup_source_evidence_ids(
+        theory: GlobalTheoryState,
+        source_evidence_ids: Sequence[str],
+    ) -> list[str]:
+        if not source_evidence_ids:
+            return []
+        comp_key_by_eid, _ = DialecticalRevisionEngine._obligation_component_map(theory)
+        seen_comps: set[str] = set()
+        out: list[str] = []
+        for raw_eid in source_evidence_ids:
+            eid = str(raw_eid)
+            ck = comp_key_by_eid.get(eid, eid)
+            if ck not in seen_comps:
+                seen_comps.add(ck)
+                out.append(ck if ck in comp_key_by_eid else eid)
+        return out
+
+    @staticmethod
     def _donor_support_info(theory: GlobalTheoryState, src_nd: TheoryNode) -> tuple[int, list[str]]:
-        """Count empirically validated rows whose bound `explanation_path`/`bound_node_versions`/`bound_concept_versions` used `src_nd` (`G5` / `P1-02` / `U2.1`)."""
+        """Count empirically validated rows whose bound `explanation_path`/`bound_node_versions`/`bound_concept_versions` used `src_nd` (`G5` / `P1-02` / `R2-P1-01`).
+
+        Deduplicates exact replays and shared-acquisition components using the same
+        provenance-component semantics as `unique_measurement_indices()` across ALL
+        `theory.obligations`, while preserving independent repeated acquisitions and
+        row-wise executed-node filtering for scoped node donors.
+        """
+        comp_key_by_eid, acq_order_by_eid = DialecticalRevisionEngine._obligation_component_map(theory)
+
         if src_nd.layer_role == "concept":
             raw_c = src_nd.metadata.get("concept_contract") or {}
             c_id = str(raw_c.get("concept_id", ""))
@@ -3251,16 +3336,23 @@ class DialecticalRevisionEngine:
                 if sub_cid in c_contracts:
                     rel_c_vers[sub_cid] = c_contracts[sub_cid].version
             unique_c_rows: set[tuple[str, int]] = set()
-            c_ev_ids: list[str] = []
+            best_c_eid_by_comp: dict[str, str] = {}
             for eid, obl in theory.obligations.items():
                 if not obl.ever_validated or obl.epistemic_status not in {"explained", "reinterpreted"}:
                     continue
                 if not obl.observation.x_rows:
                     continue
                 if any(obl.bound_concept_versions.get(rc) == rv for rc, rv in rel_c_vers.items()):
-                    c_ev_ids.append(eid)
+                    comp_key = comp_key_by_eid.get(eid, eid)
+                    prev_eid = best_c_eid_by_comp.get(comp_key)
+                    if prev_eid is None or acq_order_by_eid.get(eid, (0, False, eid)) < acq_order_by_eid.get(prev_eid, (0, False, prev_eid)):
+                        best_c_eid_by_comp[comp_key] = eid
                     for r_idx in range(len(obl.observation.x_rows)):
-                        unique_c_rows.add((eid, int(r_idx)))
+                        unique_c_rows.add((comp_key, int(r_idx)))
+            c_ev_ids = sorted(
+                best_c_eid_by_comp.values(),
+                key=lambda e: acq_order_by_eid.get(e, (0, False, e)),
+            )
             return len(unique_c_rows), c_ev_ids
 
         valid_node_versions: dict[str, int] = {src_nd.node_id: src_nd.version}
@@ -3295,7 +3387,7 @@ class DialecticalRevisionEngine:
 
         matched_target_set = set(valid_node_versions.keys())
         unique_row_keys: set[tuple[str, int]] = set()
-        ev_ids: list[str] = []
+        best_eid_by_comp: dict[str, str] = {}
         for eid, obl in theory.obligations.items():
             if not obl.ever_validated or obl.epistemic_status not in {"explained", "reinterpreted"}:
                 continue
@@ -3324,9 +3416,16 @@ class DialecticalRevisionEngine:
                 if pred_check.in_scope_mask[r_idx] and bool(_executed_set(w_nid) & matched_target_set)
             ]
             if hit_indices:
-                ev_ids.append(eid)
+                comp_key = comp_key_by_eid.get(eid, eid)
+                prev_eid = best_eid_by_comp.get(comp_key)
+                if prev_eid is None or acq_order_by_eid.get(eid, (0, False, eid)) < acq_order_by_eid.get(prev_eid, (0, False, prev_eid)):
+                    best_eid_by_comp[comp_key] = eid
                 for r_idx in hit_indices:
-                    unique_row_keys.add((eid, int(r_idx)))
+                    unique_row_keys.add((comp_key, int(r_idx)))
+        ev_ids = sorted(
+            best_eid_by_comp.values(),
+            key=lambda e: acq_order_by_eid.get(e, (0, False, e)),
+        )
         return len(unique_row_keys), ev_ids
 
     def _fit_l3_wormhole_morphism(
@@ -5424,8 +5523,9 @@ class DialecticalRevisionEngine:
                 continue
             donor_rows, donor_eids = self._donor_support_info(theory, c_node)
             if donor_rows == 0 and c_obj.scope_tier == "global" and c_obj.source_evidence_ids:
-                donor_rows = 8 * len(c_obj.source_evidence_ids)
-                donor_eids = list(c_obj.source_evidence_ids)
+                dedup_src = self._dedup_source_evidence_ids(theory, c_obj.source_evidence_ids)
+                donor_rows = 8 * len(dedup_src)
+                donor_eids = dedup_src
             cand_th = theory.clone()
 
             # Promote concept status as cross-domain instantiations accumulate (`semantically_verified -> transfer_validated -> active`)
@@ -5871,7 +5971,11 @@ class DialecticalRevisionEngine:
                     eff_donor_rows = (
                         donor_rows
                         if donor_rows > 0
-                        else (8 * len(c1.source_evidence_ids) if c1.scope_tier == "global" else 0)
+                        else (
+                            8 * len(self._dedup_source_evidence_ids(theory, c1.source_evidence_ids))
+                            if c1.scope_tier == "global"
+                            else 0
+                        )
                     )
                     if not demoted_parents:
                         proposals.append(
@@ -6258,7 +6362,16 @@ class DialecticalRevisionEngine:
                 dom_batches = [*dom_batches, obs]
                 primary_caller_nid = nd.node_id
             else:
-                total_hist_rows += sum(len(b.x_rows) for b in dom_batches)
+                if self.u4_empowered_mode or self.epistemic_scoring_mode == UNIFIED_NLL_MDL_MODE:
+                    comp_map_casc, _ = self._obligation_component_map(theory)
+                    seen_casc_comps: set[str] = set()
+                    for b in dom_batches:
+                        ck = comp_map_casc.get(str(b.evidence_id), str(b.evidence_id))
+                        if ck not in seen_casc_comps:
+                            seen_casc_comps.add(ck)
+                            total_hist_rows += len(b.x_rows)
+                else:
+                    total_hist_rows += sum(len(b.x_rows) for b in dom_batches)
             if not dom_batches:
                 continue
 
@@ -7215,8 +7328,9 @@ class DialecticalRevisionEngine:
                 if c1_nid and c1_nid in theory.nodes:
                     donor_rows, donor_eids = self._donor_support_info(theory, theory.nodes[c1_nid])
                     if donor_rows == 0 and active_c[c1_id].scope_tier == "global" and active_c[c1_id].source_evidence_ids:
-                        donor_rows = 8 * len(active_c[c1_id].source_evidence_ids)
-                        donor_eids = list(active_c[c1_id].source_evidence_ids)
+                        dedup_src = self._dedup_source_evidence_ids(theory, active_c[c1_id].source_evidence_ids)
+                        donor_rows = 8 * len(dedup_src)
+                        donor_eids = dedup_src
             c_new = ConceptContract(
                 concept_id=cid,
                 version=1,

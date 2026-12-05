@@ -81,29 +81,48 @@ _STRICT_DENOM_EPS: float = 1e-12
 _VALUE_CLIP: float = 1e12
 
 
-def unique_measurement_indices(observations: list[WorldObservation]) -> list[int]:
-    """Deduplicate observations and equal-content acquisition/replay components.
+def _measurement_provenance_links(obs: WorldObservation) -> tuple[str | None, str | None]:
+    ctx = (
+        object.__getattribute__(obs, "observable_context")
+        if type(obs) is WorldObservation
+        else obs.observable_context
+    )
+    replay, acquisition = ctx.get("replay_of_evidence_id"), ctx.get("acquisition_id")
+    return (
+        replay if isinstance(replay, str) and replay else None,
+        acquisition if isinstance(acquisition, str) and acquisition else None,
+    )
+
+
+def measurement_component_representatives(observations: list[WorldObservation]) -> dict[int, int]:
+    """Map each non-empty observation index to the earliest representative index of its
+    equal-content acquisition/replay component.
 
     Evidence IDs and acquisition IDs are separate namespaces. Virtual evidence
-    vertices also join sibling replays when their common source is not in the
-    input. Keep the earliest representative of each replay component.
+    vertices also join sibling replays when their common source is absent, and
+    transitive replay chains collapse regardless of input order. Independent
+    repeated acquisitions without linking provenance metadata remain distinct.
     """
     present = [i for i, obs in enumerate(observations) if obs.x_rows]
+    if not present:
+        return {}
 
-    def provenance(obs: WorldObservation) -> tuple[str | None, str | None]:
-        ctx = (
-            object.__getattribute__(obs, "observable_context")
-            if type(obs) is WorldObservation
-            else obs.observable_context
-        )
-        replay, acquisition = ctx.get("replay_of_evidence_id"), ctx.get("acquisition_id")
-        return (
-            replay if isinstance(replay, str) and replay else None,
-            acquisition if isinstance(acquisition, str) and acquisition else None,
-        )
+    links = [_measurement_provenance_links(observations[i]) for i in present]
+    has_links = any(replay or acquisition for replay, acquisition in links)
+    if not has_links and all(type(observations[i]) is WorldObservation for i in present):
+        # Fast path: `WorldObservation.observation_digest()` includes `evidence_id`,
+        # so distinct `evidence_id`s with no provenance links are guaranteed distinct.
+        eids = {str(observations[i].evidence_id) for i in present}
+        if len(eids) == len(present):
+            return {i: i for i in present}
 
-    links = [provenance(observations[i]) for i in present]
-    if any(replay or acquisition for replay, acquisition in links):
+    replay_by_index = {i: bool(link[0]) for i, link in zip(present, links)}
+
+    def acquisition_order(i: int) -> tuple[int, bool, str, int]:
+        obs = observations[i]
+        return obs.step_index, replay_by_index[i], str(obs.evidence_id), i
+
+    if has_links:
         parents: dict[tuple[str, str, str], tuple[str, str, str]] = {}
 
         def find(key: tuple[str, str, str]) -> tuple[str, str, str]:
@@ -113,40 +132,61 @@ def unique_measurement_indices(observations: list[WorldObservation]) -> list[int
                 key = parents[key]
             return key
 
-        keys = []
+        node_keys: dict[int, tuple[str, str, str]] = {}
         for i, (replay, acquisition) in zip(present, links):
             obs = observations[i]
             content = obs.measurement_content_digest()
             key = (content, "evidence", str(obs.evidence_id))
-            keys.append(key)
+            node_keys[i] = key
             for kind, alias in (("evidence", replay), ("acquisition", acquisition)):
                 if alias:
                     parents[find((content, kind, alias))] = find(key)
 
-        representatives: dict[tuple[str, str, str], int] = {}
-        # Prefer the non-replay acquisition on same-step ties.
-        replay_by_index = {i: bool(link[0]) for i, link in zip(present, links)}
-
-        def acquisition_order(i: int) -> tuple[int, bool, str]:
-            return observations[i].step_index, replay_by_index[i], str(observations[i].evidence_id)
-
-        for i, key in zip(present, keys):
-            root = find(key)
-            prior = representatives.get(root)
+        root_rep: dict[tuple[str, str, str], int] = {}
+        for i in present:
+            root = find(node_keys[i])
+            prior = root_rep.get(root)
             if prior is None or acquisition_order(i) < acquisition_order(prior):
-                representatives[root] = i
-        present = list(representatives.values())
+                root_rep[root] = i
+        prelim = {i: root_rep[find(node_keys[i])] for i in present}
+    else:
+        prelim = {i: i for i in present}
 
-    seen_eids: set[str] = set()
-    seen_digests: set[str] = set()
-    unique = []
-    for i in present:
-        obs = observations[i]
-        eid, digest = str(obs.evidence_id), obs.observation_digest()
-        if eid not in seen_eids and digest not in seen_digests:
-            unique.append(i)
-            seen_eids.add(eid)
-            seen_digests.add(digest)
+    # Collapse exact duplicate `evidence_id` or `observation_digest()` consistently.
+    rep_by_eid: dict[str, int] = {}
+    rep_by_digest: dict[str, int] = {}
+    out: dict[int, int] = {}
+    for i in sorted(present, key=acquisition_order):
+        r = prelim[i]
+        obs_r = observations[r]
+        eid_r = str(obs_r.evidence_id)
+        dig_r = obs_r.observation_digest()
+        canon = rep_by_eid.get(eid_r)
+        if canon is None:
+            canon = rep_by_digest.get(dig_r)
+        if canon is None:
+            canon = r
+        rep_by_eid.setdefault(eid_r, canon)
+        rep_by_digest.setdefault(dig_r, canon)
+        out[i] = canon
+    return out
+
+
+def unique_measurement_indices(observations: list[WorldObservation]) -> list[int]:
+    """Deduplicate observations and equal-content acquisition/replay components.
+
+    Evidence IDs and acquisition IDs are separate namespaces. Virtual evidence
+    vertices also join sibling replays when their common source is not in the
+    input. Keep the earliest representative of each replay component.
+    """
+    reps = measurement_component_representatives(observations)
+    seen: set[int] = set()
+    unique: list[int] = []
+    for i in range(len(observations)):
+        rep = reps.get(i)
+        if rep is not None and rep not in seen:
+            seen.add(rep)
+            unique.append(rep)
     return unique
 
 

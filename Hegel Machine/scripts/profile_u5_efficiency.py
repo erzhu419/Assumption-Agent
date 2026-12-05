@@ -14,6 +14,7 @@ import cProfile
 import json
 import math
 from pathlib import Path
+import platform
 import pstats
 import re
 import subprocess
@@ -298,8 +299,9 @@ def main() -> int:
                 "reduction_pct": round(100.0 * (1.0 - au["mean_ctx_approx_tokens"] / max(al["mean_ctx_approx_tokens"], 1.0)), 2),
             },
             "equivalence_note": (
-                "final_state_digest differs vs dca3c23c1 solely because P1-04 tags revisit observable_context with replay_of_evidence_id; "
-                "bit-exact unchanged-data equivalence of P2-01/P2-02 is verified separately by test_u4pilot_00_bit_identical_to_682e547e8."
+                "Observed before/after_legacy differences on revisited long suites reflect both P1-04 revisit "
+                "provenance tagging and P1-04 deduplicated scoring/fitting on revisited batches; unchanged-data "
+                "bit-exact equivalence of P2-01/P2-02 is verified separately by test_u4pilot_00_bit_identical_to_682e547e8."
             ),
         }
         if b:
@@ -310,9 +312,25 @@ def main() -> int:
             comp["verify_sandbox_speedup"] = round(b["verify_sandbox_isolation_cum_sec"] / max(al["verify_sandbox_isolation_cum_sec"], 1e-4), 2)
         comparisons[suite] = comp
 
+    def _git_out(cmd: list[str]) -> str:
+        cp = subprocess.run(["git", "-C", str(_REPO_ROOT), *cmd], check=False, capture_output=True, text=True)
+        return cp.stdout.strip() if cp.returncode == 0 else ""
+
+    import numpy as _np
+    import scipy as _sp
+
     report = {
-        "schema_version": "u5_p2_03_efficiency_telemetry_v2",
+        "schema_version": "u5_p2_03_efficiency_telemetry_v3",
         "compare_ref": args.compare_ref,
+        "compare_ref_resolved_sha": _git_out(["rev-parse", args.compare_ref]) if args.compare_ref else "",
+        "after_head_sha": _git_out(["rev-parse", "HEAD"]),
+        "after_git_dirty": bool(_git_out(["status", "--porcelain", "--untracked-files=no"])),
+        "runtime_provenance": {
+            "python_version": sys.version,
+            "platform": platform.platform(),
+            "numpy_version": getattr(_np, "__version__", ""),
+            "scipy_version": getattr(_sp, "__version__", ""),
+        },
         "provider_cache_note": "Offline mock benchmark measures local CPU/hashing/regex/prefix byte-sharing; live provider cached_input_tokens require live Stage F telemetry.",
         "before_ref": before,
         "after_legacy_equiv": after_legacy,
