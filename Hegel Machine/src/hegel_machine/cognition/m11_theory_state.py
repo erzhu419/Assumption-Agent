@@ -109,12 +109,15 @@ def measurement_component_representatives(observations: list[WorldObservation]) 
 
     links = [_measurement_provenance_links(observations[i]) for i in present]
     has_links = any(replay or acquisition for replay, acquisition in links)
-    if not has_links and all(type(observations[i]) is WorldObservation for i in present):
+    all_plain_obs = all(type(observations[i]) is WorldObservation for i in present)
+    eid_counts: dict[str, int] = {}
+    for i in present:
+        eid_i = str(observations[i].evidence_id)
+        eid_counts[eid_i] = eid_counts.get(eid_i, 0) + 1
+    if not has_links and all_plain_obs and len(eid_counts) == len(present):
         # Fast path: `WorldObservation.observation_digest()` includes `evidence_id`,
         # so distinct `evidence_id`s with no provenance links are guaranteed distinct.
-        eids = {str(observations[i].evidence_id) for i in present}
-        if len(eids) == len(present):
-            return {i: i for i in present}
+        return {i: i for i in present}
 
     replay_by_index = {i: bool(link[0]) for i, link in zip(present, links)}
 
@@ -123,6 +126,8 @@ def measurement_component_representatives(observations: list[WorldObservation]) 
         return obs.step_index, replay_by_index[i], str(obs.evidence_id), i
 
     if has_links:
+        referenced_eids = {replay for replay, _ in links if replay}
+        dup_eids = {e for e, c in eid_counts.items() if c > 1}
         parents: dict[tuple[str, str, str], tuple[str, str, str]] = {}
 
         def find(key: tuple[str, str, str]) -> tuple[str, str, str]:
@@ -133,24 +138,36 @@ def measurement_component_representatives(observations: list[WorldObservation]) 
             return key
 
         node_keys: dict[int, tuple[str, str, str]] = {}
+        prelim: dict[int, int] = {}
         for i, (replay, acquisition) in zip(present, links):
             obs = observations[i]
+            eid = str(obs.evidence_id)
+            if replay is None and acquisition is None and eid not in referenced_eids and eid not in dup_eids:
+                # Degree-0 vertex with unique evidence_id: cannot join any other batch.
+                prelim[i] = i
+                continue
             content = obs.measurement_content_digest()
-            key = (content, "evidence", str(obs.evidence_id))
+            key = (content, "evidence", eid)
             node_keys[i] = key
             for kind, alias in (("evidence", replay), ("acquisition", acquisition)):
                 if alias:
                     parents[find((content, kind, alias))] = find(key)
 
         root_rep: dict[tuple[str, str, str], int] = {}
-        for i in present:
-            root = find(node_keys[i])
+        for i, key in node_keys.items():
+            root = find(key)
             prior = root_rep.get(root)
             if prior is None or acquisition_order(i) < acquisition_order(prior):
                 root_rep[root] = i
-        prelim = {i: root_rep[find(node_keys[i])] for i in present}
+        for i, key in node_keys.items():
+            prelim[i] = root_rep[find(key)]
     else:
         prelim = {i: i for i in present}
+
+    if all_plain_obs:
+        unique_reps = set(prelim.values())
+        if len({str(observations[r].evidence_id) for r in unique_reps}) == len(unique_reps):
+            return prelim
 
     # Collapse exact duplicate `evidence_id` or `observation_digest()` consistently.
     rep_by_eid: dict[str, int] = {}

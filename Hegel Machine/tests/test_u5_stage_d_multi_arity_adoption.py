@@ -1523,3 +1523,171 @@ def test_r2_p1_01_donor_support_transitive_chains_reordering_and_scoped_nonconce
     rows_ind, eids_ind = DialecticalRevisionEngine._donor_support_info(st_ind, st_ind.nodes["nd_left"])
     assert rows_ind == 4
     assert eids_ind == ["n_orig", "n_indep"]
+
+
+def test_r2_p1_01_cascade_cross_caller_replay_global_fallback_and_digest_fast_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify cascade cross-caller replay deduplication, global witness preservation, and L3 digest fast path."""
+    # --- Part A: Cross-caller concept-refutation cascade MUST deduplicate replays across ALL callers ---
+    c_shared = ConceptContract(
+        concept_id="c_shared_casc",
+        version=1,
+        input_roles=("u",),
+        output_role="y",
+        body_ir="p0 * (u ** 2)",
+        parameter_names=("p0",),
+        parameter_values={"p0": 1.0},
+        parameter_constraints={"p0": (0.1, 5.0)},
+        epistemic_status="active",
+        scope_tier="domain",
+    )
+    th = GlobalTheoryState()
+    th.register_concept_node(c_shared)
+    th.upsert_node(
+        TheoryNode(
+            node_id="hist_parent",
+            domain="dom_hist",
+            layer_role="mid_mechanism",
+            claim="historical caller 1",
+            basis_terms=["c_shared_casc(x)"],
+            weights=[1.0],
+        )
+    )
+    th.upsert_node(
+        TheoryNode(
+            node_id="tgt_caller",
+            domain="dom_tgt",
+            layer_role="mid_mechanism",
+            claim="target caller",
+            basis_terms=["c_shared_casc(x)"],
+            weights=[1.0],
+        )
+    )
+    # Historical batch has 1 row (`x=1.0, y=1.05`, tol=0.25) explained first by `hist_parent`, then
+    # a scoped child `hist_child` is added before exact replay `replay_h` arrives -> naturally routes
+    # `orig_h` via `["hist_parent"]` and `replay_h` via `["hist_parent", "hist_child"]`!
+    orig_h = _obs("casc_orig", 0, "dom_hist", ("x",), np.array([[1.0]]), np.array([1.05]), tol=0.25)
+    replay_h = replace(
+        orig_h,
+        evidence_id="casc_replay",
+        step_index=1,
+        observable_context={"acquisition_id": "casc_orig", "replay_of_evidence_id": "casc_orig"},
+    )
+    th.append_observation(orig_h)
+    th.explain_obligation(orig_h, update_ledger=True)
+    assert th.obligations["casc_orig"].explanation_path == ["hist_parent"]
+
+    th.upsert_node(
+        TheoryNode(
+            node_id="hist_child",
+            domain="dom_hist",
+            layer_role="scoped_branch",
+            claim="historical caller 2",
+            basis_terms=["c_shared_casc(x)"],
+            weights=[1.0],
+            parent_node_ids=["hist_parent"],
+            scope_guard=[{"field": "x", "op": ">=", "value": 0.0}],
+        )
+    )
+    th.append_observation(replay_h)
+    th.explain_obligation(replay_h, update_ledger=True)
+    assert th.obligations["casc_replay"].explanation_path == ["hist_parent", "hist_child"]
+
+    # Target observation refutes `p0=1.0` (`y = 1.2 * x^2`, 5 rows) so parametric cascade triggers `AncestorReweight`
+    x_t = np.linspace(0.5, 2.0, 5).reshape(-1, 1)
+    obs_t = _obs("casc_tgt", 2, "dom_tgt", ("x",), x_t, 1.2 * (x_t[:, 0] ** 2), tol=0.05)
+
+    eng = DialecticalRevisionEngine(
+        arm="FullHegel",
+        epistemic_scoring_mode=UNIFIED_NLL_MDL_MODE,
+        concept_evolution_enabled=True,
+        u4_empowered_mode=True,
+    )
+    props = eng._propose_concept_refutation_cascade(th, obs_t, ["tgt_caller"], 0.5, mode="parametric")
+    assert props, "Expected parametric AncestorReweight cascade proposal"
+    assert all(p.donor_support_rows == 1 for p in props)
+    eval_props = [eng.evaluate_candidate(th, obs_t, p) for p in props]
+    assert any(p.gate_passed for p in eval_props)
+    gate = eng.evaluate_zero_call_closure_gate(eval_props, th, obs_t)
+    assert gate["passed"] is False
+    assert gate["unambiguous_fast_path"] is False
+    assert gate["reason"] == "support_insufficient"
+
+    # --- Part B: Global fallback `_dedup_source_evidence_ids` NEVER substitutes unlisted unvalidated originals ---
+    th_fb = GlobalTheoryState()
+    unval_orig = _obs("fb_orig_unlisted", 0, "d_fb", ("x",), np.array([[1.0]]), np.array([2.0]), tol=0.05)
+    val_replay = replace(
+        unval_orig,
+        evidence_id="fb_replay_listed",
+        step_index=1,
+        observable_context={"replay_of_evidence_id": "fb_orig_unlisted"},
+    )
+    th_fb.append_observation(unval_orig)  # unresolved / unlisted
+    th_fb.append_observation(val_replay)
+    assert DialecticalRevisionEngine._dedup_source_evidence_ids(th_fb, ("fb_replay_listed",)) == ["fb_replay_listed"]
+    assert DialecticalRevisionEngine._dedup_source_evidence_ids(
+        th_fb, ("fb_replay_listed", "fb_orig_unlisted")
+    ) == ["fb_orig_unlisted"]
+
+    # --- Part C: Digest fast path on 56-batch replay-bearing prefix (0 digests for 0/1 matches; <=8 for multi-match) ---
+    th_56 = GlobalTheoryState()
+    c_unused = ConceptContract(
+        concept_id="c_unused_56", input_roles=("u",), output_role="y", body_ir="u * u", epistemic_status="active"
+    )
+    c_single = ConceptContract(
+        concept_id="c_single_56", input_roles=("u",), output_role="y", body_ir="u * u", epistemic_status="active"
+    )
+    c_multi = ConceptContract(
+        concept_id="c_multi_56", input_roles=("u",), output_role="y", body_ir="u * u", epistemic_status="active"
+    )
+    nd_unused = th_56.register_concept_node(c_unused)
+    nd_single = th_56.register_concept_node(c_single)
+    nd_multi = th_56.register_concept_node(c_multi)
+    th_56.upsert_node(TheoryNode(node_id="call_single", domain="dom_0", layer_role="mid_mechanism", claim="s", basis_terms=["c_single_56(x)"], weights=[1.0]))
+    th_56.upsert_node(TheoryNode(node_id="call_multi", domain="dom_1", layer_role="mid_mechanism", claim="m", basis_terms=["c_multi_56(x)"], weights=[1.0]))
+
+    base_obs: list[WorldObservation] = []
+    for i in range(52):
+        dom = "dom_0" if i == 0 else ("dom_1" if i == 1 else f"dom_{i}")
+        ob = _obs(f"ev_{i}", i, dom, ("x",), np.array([[1.0 + 0.01 * i]]), np.array([(1.0 + 0.01 * i) ** 2]), tol=0.05)
+        th_56.append_observation(ob)
+        if i in (0, 1):
+            th_56.explain_obligation(ob, update_ledger=True)
+        base_obs.append(ob)
+    for k in range(4):
+        src_o = base_obs[1 + k]
+        rep_o = replace(
+            src_o,
+            evidence_id=f"ev_rep_{k}",
+            step_index=52 + k,
+            observable_context={"acquisition_id": src_o.evidence_id, "replay_of_evidence_id": src_o.evidence_id},
+        )
+        th_56.append_observation(rep_o)
+        if k == 0:
+            th_56.explain_obligation(rep_o, update_ledger=True)
+
+    counts = {"content": 0, "obs": 0}
+    orig_mcd = WorldObservation.measurement_content_digest
+    orig_od = WorldObservation.observation_digest
+
+    def _spy_mcd(self_o: WorldObservation) -> str:
+        counts["content"] += 1
+        return orig_mcd(self_o)
+
+    def _spy_od(self_o: WorldObservation) -> str:
+        counts["obs"] += 1
+        return orig_od(self_o)
+
+    monkeypatch.setattr(WorldObservation, "measurement_content_digest", _spy_mcd)
+    monkeypatch.setattr(WorldObservation, "observation_digest", _spy_od)
+
+    assert DialecticalRevisionEngine._donor_support_info(th_56, nd_unused) == (0, [])
+    assert counts == {"content": 0, "obs": 0}
+
+    assert DialecticalRevisionEngine._donor_support_info(th_56, nd_single) == (1, ["ev_0"])
+    assert counts == {"content": 0, "obs": 0}
+
+    assert DialecticalRevisionEngine._donor_support_info(th_56, nd_multi) == (1, ["ev_1"])
+    assert counts["obs"] == 0
+    assert counts["content"] <= 8

@@ -3302,16 +3302,22 @@ class DialecticalRevisionEngine:
     ) -> list[str]:
         if not source_evidence_ids:
             return []
-        comp_key_by_eid, _ = DialecticalRevisionEngine._obligation_component_map(theory)
-        seen_comps: set[str] = set()
-        out: list[str] = []
-        for raw_eid in source_evidence_ids:
-            eid = str(raw_eid)
+        raw_list = [str(raw_eid) for raw_eid in source_evidence_ids]
+        if len(raw_list) == 1:
+            return raw_list
+        comp_key_by_eid, acq_order_by_eid = DialecticalRevisionEngine._obligation_component_map(theory)
+        best_listed_by_comp: dict[str, str] = {}
+        comp_order: list[str] = []
+        for eid in raw_list:
             ck = comp_key_by_eid.get(eid, eid)
-            if ck not in seen_comps:
-                seen_comps.add(ck)
-                out.append(ck if ck in comp_key_by_eid else eid)
-        return out
+            if ck not in best_listed_by_comp:
+                comp_order.append(ck)
+                best_listed_by_comp[ck] = eid
+            else:
+                prev = best_listed_by_comp[ck]
+                if acq_order_by_eid.get(eid, (0, False, eid)) < acq_order_by_eid.get(prev, (0, False, prev)):
+                    best_listed_by_comp[ck] = eid
+        return [best_listed_by_comp[ck] for ck in comp_order]
 
     @staticmethod
     def _donor_support_info(theory: GlobalTheoryState, src_nd: TheoryNode) -> tuple[int, list[str]]:
@@ -3322,8 +3328,6 @@ class DialecticalRevisionEngine:
         `theory.obligations`, while preserving independent repeated acquisitions and
         row-wise executed-node filtering for scoped node donors.
         """
-        comp_key_by_eid, acq_order_by_eid = DialecticalRevisionEngine._obligation_component_map(theory)
-
         if src_nd.layer_role == "concept":
             raw_c = src_nd.metadata.get("concept_contract") or {}
             c_id = str(raw_c.get("concept_id", ""))
@@ -3335,20 +3339,28 @@ class DialecticalRevisionEngine:
             for sub_cid in theory._transitive_called_concepts((c_id,)):
                 if sub_cid in c_contracts:
                     rel_c_vers[sub_cid] = c_contracts[sub_cid].version
-            unique_c_rows: set[tuple[str, int]] = set()
-            best_c_eid_by_comp: dict[str, str] = {}
+            matched_c: list[tuple[str, int]] = []
             for eid, obl in theory.obligations.items():
                 if not obl.ever_validated or obl.epistemic_status not in {"explained", "reinterpreted"}:
                     continue
                 if not obl.observation.x_rows:
                     continue
                 if any(obl.bound_concept_versions.get(rc) == rv for rc, rv in rel_c_vers.items()):
-                    comp_key = comp_key_by_eid.get(eid, eid)
-                    prev_eid = best_c_eid_by_comp.get(comp_key)
-                    if prev_eid is None or acq_order_by_eid.get(eid, (0, False, eid)) < acq_order_by_eid.get(prev_eid, (0, False, prev_eid)):
-                        best_c_eid_by_comp[comp_key] = eid
-                    for r_idx in range(len(obl.observation.x_rows)):
-                        unique_c_rows.add((comp_key, int(r_idx)))
+                    matched_c.append((eid, len(obl.observation.x_rows)))
+            if not matched_c:
+                return 0, []
+            if len(matched_c) == 1:
+                return matched_c[0][1], [matched_c[0][0]]
+            comp_key_by_eid, acq_order_by_eid = DialecticalRevisionEngine._obligation_component_map(theory)
+            unique_c_rows: set[tuple[str, int]] = set()
+            best_c_eid_by_comp: dict[str, str] = {}
+            for eid, n_rows in matched_c:
+                comp_key = comp_key_by_eid.get(eid, eid)
+                prev_eid = best_c_eid_by_comp.get(comp_key)
+                if prev_eid is None or acq_order_by_eid.get(eid, (0, False, eid)) < acq_order_by_eid.get(prev_eid, (0, False, prev_eid)):
+                    best_c_eid_by_comp[comp_key] = eid
+                for r_idx in range(n_rows):
+                    unique_c_rows.add((comp_key, int(r_idx)))
             c_ev_ids = sorted(
                 best_c_eid_by_comp.values(),
                 key=lambda e: acq_order_by_eid.get(e, (0, False, e)),
@@ -3386,8 +3398,7 @@ class DialecticalRevisionEngine:
             return out
 
         matched_target_set = set(valid_node_versions.keys())
-        unique_row_keys: set[tuple[str, int]] = set()
-        best_eid_by_comp: dict[str, str] = {}
+        matched_hits: list[tuple[str, list[int]]] = []
         for eid, obl in theory.obligations.items():
             if not obl.ever_validated or obl.epistemic_status not in {"explained", "reinterpreted"}:
                 continue
@@ -3416,12 +3427,21 @@ class DialecticalRevisionEngine:
                 if pred_check.in_scope_mask[r_idx] and bool(_executed_set(w_nid) & matched_target_set)
             ]
             if hit_indices:
-                comp_key = comp_key_by_eid.get(eid, eid)
-                prev_eid = best_eid_by_comp.get(comp_key)
-                if prev_eid is None or acq_order_by_eid.get(eid, (0, False, eid)) < acq_order_by_eid.get(prev_eid, (0, False, prev_eid)):
-                    best_eid_by_comp[comp_key] = eid
-                for r_idx in hit_indices:
-                    unique_row_keys.add((comp_key, int(r_idx)))
+                matched_hits.append((eid, hit_indices))
+        if not matched_hits:
+            return 0, []
+        if len(matched_hits) == 1:
+            return len(matched_hits[0][1]), [matched_hits[0][0]]
+        comp_key_by_eid, acq_order_by_eid = DialecticalRevisionEngine._obligation_component_map(theory)
+        unique_row_keys: set[tuple[str, int]] = set()
+        best_eid_by_comp: dict[str, str] = {}
+        for eid, hit_indices in matched_hits:
+            comp_key = comp_key_by_eid.get(eid, eid)
+            prev_eid = best_eid_by_comp.get(comp_key)
+            if prev_eid is None or acq_order_by_eid.get(eid, (0, False, eid)) < acq_order_by_eid.get(prev_eid, (0, False, prev_eid)):
+                best_eid_by_comp[comp_key] = eid
+            for r_idx in hit_indices:
+                unique_row_keys.add((comp_key, int(r_idx)))
         ev_ids = sorted(
             best_eid_by_comp.values(),
             key=lambda e: acq_order_by_eid.get(e, (0, False, e)),
@@ -6336,6 +6356,11 @@ class DialecticalRevisionEngine:
         verify_callers = None
         if self.u4_empowered_mode and any(n.metadata.get("shared_dependency_evidence") for n in theory.nodes.values()):
             verify_callers = set(compute_selective_propagation_sets(theory, target_cid)["b_verify_node_ids"])
+        # Track historical donor support components ONCE across all callers in the cascade (preventing
+        # cross-caller double counting of exact replays or multi-node explanation paths).
+        dedup_casc_hist = bool(self.u4_empowered_mode or self.epistemic_scoring_mode == UNIFIED_NLL_MDL_MODE)
+        comp_map_casc: dict[str, int] | None = None
+        seen_casc_comps: set[int | str] = set()
         for nd in theory.active_nodes():
             if nd.layer_role == "concept":
                 continue
@@ -6361,12 +6386,22 @@ class DialecticalRevisionEngine:
             if nd.domain == obs.domain and not (has_patch_caller_expr and eff_target_dom == obs.domain):
                 dom_batches = [*dom_batches, obs]
                 primary_caller_nid = nd.node_id
-            else:
-                if self.u4_empowered_mode or self.epistemic_scoring_mode == UNIFIED_NLL_MDL_MODE:
-                    comp_map_casc, _ = self._obligation_component_map(theory)
-                    seen_casc_comps: set[str] = set()
+            elif dom_batches:
+                if dedup_casc_hist:
+                    if comp_map_casc is None:
+                        all_obl_list = list(theory.obligations.values())
+                        casc_reps = measurement_component_representatives(
+                            [obs, *(o.observation for o in all_obl_list)]
+                        )
+                        if 0 in casc_reps:
+                            seen_casc_comps.add(casc_reps[0])
+                        comp_map_casc = {
+                            str(o.evidence_id): casc_reps[idx + 1]
+                            for idx, o in enumerate(all_obl_list)
+                            if (idx + 1) in casc_reps
+                        }
                     for b in dom_batches:
-                        ck = comp_map_casc.get(str(b.evidence_id), str(b.evidence_id))
+                        ck: int | str = comp_map_casc.get(str(b.evidence_id), str(b.evidence_id))
                         if ck not in seen_casc_comps:
                             seen_casc_comps.add(ck)
                             total_hist_rows += len(b.x_rows)

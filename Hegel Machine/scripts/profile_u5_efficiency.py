@@ -2,8 +2,9 @@
 """Measure real before/after CPU, wall-clock, theory_sha256 count, regex compile count, and context tokens (`P2-03`).
 
 Runs fixed deterministic mock workloads on `l1_noaa_4gas` (v0) and `l3_multiphysics_56ep` (v0):
-  1. Pure equivalence workload (`legacy_full_v1` + `legacy_1d_v1`): verifies bit-exact predictions/digests
-     against `dca3c23c1` (when invoked via `--compare-ref dca3c23c1`) while quantifying `P2-01` & `P2-02` speedups.
+  1. Legacy-policy workload (`legacy_full_v1` + `legacy_1d_v1`): compares CPU, hashing, and regex
+     telemetry against `dca3c23c1` (when invoked via `--compare-ref dca3c23c1`); unchanged-data
+     bit-exact equivalence of `P2-01` & `P2-02` is verified separately by `test_u4pilot_00_bit_identical_to_682e547e8`.
   2. Upgraded U5 workload (`u5_bounded_prefix_v1` + `u5_multi_arity_upgrade_v1` + `u5_compact_prefix_v2`):
      quantifies serialized prompt token reduction, static prefix cacheability, and deferred adoption telemetry.
 """
@@ -298,13 +299,13 @@ def main() -> int:
                 "u5_mean_tokens": au["mean_ctx_approx_tokens"],
                 "reduction_pct": round(100.0 * (1.0 - au["mean_ctx_approx_tokens"] / max(al["mean_ctx_approx_tokens"], 1.0)), 2),
             },
-            "equivalence_note": (
-                "Observed before/after_legacy differences on revisited long suites reflect both P1-04 revisit "
-                "provenance tagging and P1-04 deduplicated scoring/fitting on revisited batches; unchanged-data "
-                "bit-exact equivalence of P2-01/P2-02 is verified separately by test_u4pilot_00_bit_identical_to_682e547e8."
-            ),
         }
         if b:
+            comp["equivalence_note"] = (
+                "Any before/after_legacy differences on revisited long suites reflect both P1-04 revisit "
+                "provenance tagging and P1-04 deduplicated scoring/fitting on revisited batches; unchanged-data "
+                "bit-exact equivalence of P2-01/P2-02 is verified separately by test_u4pilot_00_bit_identical_to_682e547e8."
+            )
             comp["cpu_speedup_before_to_after_legacy"] = round(b["cpu_sec"] / max(al["cpu_sec"], 1e-6), 3)
             comp["wall_speedup_before_to_after_legacy"] = round(b["wall_sec"] / max(al["wall_sec"], 1e-6), 3)
             comp["theory_sha256_call_reduction_pct"] = round(100.0 * (1.0 - al["theory_sha256_calls"] / max(b["theory_sha256_calls"], 1)), 2)
