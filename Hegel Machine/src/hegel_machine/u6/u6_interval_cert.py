@@ -31,9 +31,10 @@ from .u6_manifest import (
     U6_FALSE_CERT_SQ_NUM,
 )
 
-# 40-digit directed-rounding IEEE-754-2008 decimal contexts
+# 40-digit directed-rounding IEEE-754-2008 decimal contexts + 100-digit exact product context
 _CTX_DN = Context(prec=40, rounding=ROUND_FLOOR)
 _CTX_UP = Context(prec=40, rounding=ROUND_CEILING)
+_CTX_EXACT = Context(prec=100, rounding=ROUND_FLOOR)
 
 CERT_SQ_THRESH_FRAC = Fraction(U6_FALSE_CERT_SQ_NUM, U6_FALSE_CERT_SQ_DEN)
 CERT_SQ_THRESH_DEC = Decimal("0.090601")
@@ -82,23 +83,37 @@ def _up_div(a: Decimal, b: Decimal) -> Decimal:
 
 
 def _dn_sqrt(a: Decimal) -> Decimal:
+    """Directed downward square root verified in exact arithmetic: s*s <= a.
+
+    Note: Python decimal.Context.sqrt() always uses ROUND_HALF_EVEN regardless of
+    context rounding mode, so exact squaring + directed ULP adjustment is mandatory.
+    """
     if a <= ZERO_D:
         return ZERO_D
-    return _CTX_DN.sqrt(a)
+    s = _CTX_DN.sqrt(a)
+    while _CTX_EXACT.multiply(s, s) > a:
+        s = _CTX_DN.next_minus(s)
+    assert _CTX_EXACT.multiply(s, s) <= a
+    return s
 
 
 def _up_sqrt(a: Decimal) -> Decimal:
+    """Directed upward square root verified in exact arithmetic: s*s >= a."""
     if a <= ZERO_D:
         return ZERO_D
-    return _CTX_UP.sqrt(a)
+    s = _CTX_UP.sqrt(a)
+    while _CTX_EXACT.multiply(s, s) < a:
+        s = _CTX_UP.next_plus(s)
+    assert _CTX_EXACT.multiply(s, s) >= a
+    return s
 
 
 def dec_to_float_dn(d: Decimal) -> float:
     """Convert Decimal to IEEE-754 float64 guaranteed <= d."""
-    if d <= ZERO_D and d == ZERO_D:
+    if d == ZERO_D:
         return 0.0
     f = float(d)
-    if Decimal.from_float(f) > d:
+    while Decimal.from_float(f) > d:
         f = math.nextafter(f, -math.inf)
     assert Decimal.from_float(f) <= d
     return 0.0 if f == 0.0 else f
@@ -109,17 +124,23 @@ def dec_to_float_up(d: Decimal) -> float:
     if d == ZERO_D:
         return 0.0
     f = float(d)
-    if Decimal.from_float(f) < d:
+    while Decimal.from_float(f) < d:
         f = math.nextafter(f, +math.inf)
     assert Decimal.from_float(f) >= d
     return 0.0 if f == 0.0 else f
 
 
 def downward_sqrt_to_float(val_sq_lo: Decimal) -> float:
-    """Directed downward square root converted downward to float64."""
+    """Directed downward square root converted downward to float64 with exact Fraction proof:
+    Fraction(f)**2 <= Fraction(val_sq_lo)."""
     if val_sq_lo <= ZERO_D:
         return 0.0
-    return dec_to_float_dn(_dn_sqrt(val_sq_lo))
+    f = dec_to_float_dn(_dn_sqrt(val_sq_lo))
+    val_frac = Fraction(val_sq_lo)
+    while f > 0.0 and Fraction(f) * Fraction(f) > val_frac:
+        f = math.nextafter(f, -math.inf)
+    assert Fraction(f) * Fraction(f) <= val_frac
+    return 0.0 if f == 0.0 else f
 
 
 class DIV:
@@ -158,7 +179,7 @@ class DIV:
         return f"DIV({self.lo}, {self.hi})"
 
     def __neg__(self) -> "DIV":
-        return DIV(-self.hi, -self.lo)
+        return DIV(self.hi.copy_negate(), self.lo.copy_negate())
 
     def __add__(self, other: "DIV") -> "DIV":
         return DIV(_dn_add(self.lo, other.lo), _up_add(self.hi, other.hi))
@@ -187,15 +208,15 @@ class DIV:
             return DIV(_dn_mul(self.lo, self.lo), _up_mul(self.hi, self.hi))
         if self.hi <= ZERO_D:
             return DIV(_dn_mul(self.hi, self.hi), _up_mul(self.lo, self.lo))
-        m = max(-self.lo, self.hi)
+        m = max(self.lo.copy_negate(), self.hi)
         return DIV(ZERO_D, _up_mul(m, m))
 
     def abs_div(self) -> "DIV":
         if self.lo >= ZERO_D:
             return self
         if self.hi <= ZERO_D:
-            return DIV(-self.hi, -self.lo)
-        return DIV(ZERO_D, max(-self.lo, self.hi))
+            return DIV(self.hi.copy_negate(), self.lo.copy_negate())
+        return DIV(ZERO_D, max(self.lo.copy_negate(), self.hi))
 
     def pow_pos_int(self, n: int) -> "DIV":
         if n == 1:
@@ -224,13 +245,15 @@ def exp_point_div(x: Decimal) -> DIV:
     Then |exp(y) - sum_{j=0}^{17} y^j/j!| <= exp(1/8) * (1/8)^18 / 18! < 2 * (1/8)^18 / 18! < 1e-31.
     Squaring the resulting positive interval k times strictly preserves containment.
     """
-    if abs(x) > Decimal("50"):
-        raise ValueError(f"exp_point_div domain guard violated: |x|={abs(x)} > 50")
+    x_abs = x.copy_abs()
+    if x_abs > Decimal("50"):
+        raise ValueError(f"exp_point_div domain guard violated: |x|={x_abs} > 50")
     k = 0
-    scale = ONE_D
-    while abs(x) > _dn_mul(Decimal("0.125"), scale):
+    scale_int = 1
+    while x_abs > _dn_mul(Decimal("0.125"), Decimal(scale_int)):
         k += 1
-        scale = scale * TWO_D
+        scale_int <<= 1
+    scale = Decimal(scale_int)
     y_iv = DIV(_dn_div(x, scale), _up_div(x, scale))
     # Accumulate sum_{j=0}^{17} y^j / j! in outward interval arithmetic
     s = DIV(ONE_D, ONE_D)
@@ -267,8 +290,8 @@ def tanh_point_div(x: Decimal) -> DIV:
         lo = _dn_sub(ONE_D, _up_div(TWO_D, denom_lo))
         hi = _up_sub(ONE_D, _dn_div(TWO_D, denom_hi))
         return DIV(max(Decimal("-1"), lo), min(ONE_D, hi))
-    # Odd symmetry: tanh(-|x|) = -tanh(|x|)
-    pos = tanh_point_div(-x)
+    # Odd symmetry: tanh(-|x|) = -tanh(|x|) using exact zero-rounding copy_negate
+    pos = tanh_point_div(x.copy_negate())
     return -pos
 
 
@@ -284,7 +307,7 @@ def sin_point_div(x: Decimal) -> DIV:
 
     Proof: |sin^{(73)}(xi)| <= 1 => |R_71(x)| <= |x|^73 / 73! <= 12^73 / 73! < 1e-26.
     """
-    if abs(x) > Decimal("12"):
+    if x.copy_abs() > Decimal("12"):
         return DIV(Decimal("-1"), ONE_D)
     x_iv = DIV(x, x)
     x2_iv = x_iv.sq()
@@ -306,7 +329,7 @@ def sin_point_div(x: Decimal) -> DIV:
 def sin_div(iv: DIV) -> DIV:
     """Rigorous outward enclosure of sin([a, b]) with proved stationary-point checks."""
     a, b = iv.lo, iv.hi
-    if abs(a) > Decimal("12") or abs(b) > Decimal("12") or _dn_sub(b, a) >= _up_mul(TWO_D, PI_HI):
+    if a.copy_abs() > Decimal("12") or b.copy_abs() > Decimal("12") or _dn_sub(b, a) >= _up_mul(TWO_D, PI_HI):
         return DIV(Decimal("-1"), ONE_D)
     sa = sin_point_div(a)
     sb = sin_point_div(b)
@@ -315,8 +338,8 @@ def sin_div(iv: DIV) -> DIV:
     # Check if any stationary point (2k + 1)*pi/2 overlaps [a, b]
     half_pi_lo = _dn_div(PI_LO, TWO_D)
     half_pi_hi = _up_div(PI_HI, TWO_D)
-    k_min = int(a // Decimal(3)) - 2
-    k_max = int(b // Decimal(3)) + 2
+    k_min = int(_CTX_DN.divide_int(a, Decimal(3))) - 2
+    k_max = int(_CTX_UP.divide_int(b, Decimal(3))) + 2
     for k in range(k_min, k_max + 1):
         mult = Decimal(2 * k + 1)
         if mult >= ZERO_D:
@@ -832,9 +855,9 @@ def verify_all_15_stage2_uniform_bounds() -> Dict[int, CertResult]:
         for i in range(M17):
             t_lo = DIV.from_fraction(Fraction(-3, 10) + Fraction(28, 10) * Fraction(i, M17)).lo
             t_hi = DIV.from_fraction(Fraction(-3, 10) + Fraction(28, 10) * Fraction(i + 1, M17)).hi
-            # A = exp(-p1 / (1 + T)): decreasing in p1, increasing in T
-            arg_lo = -_up_div(p_hi, _dn_add(ONE_D, t_lo))
-            arg_hi = -_dn_div(p_lo, _up_add(ONE_D, t_hi))
+            # A = exp(-p1 / (1 + T)): decreasing in p1, increasing in T (exact copy_negate!)
+            arg_lo = _up_div(p_hi, _dn_add(ONE_D, t_lo)).copy_negate()
+            arg_hi = _dn_div(p_lo, _up_add(ONE_D, t_hi)).copy_negate()
             al = exp_point_div(arg_lo).lo
             ah = exp_point_div(arg_hi).hi
             lo_a.append(al)
@@ -854,7 +877,10 @@ def verify_all_15_stage2_uniform_bounds() -> Dict[int, CertResult]:
     out[17] = _pack(worst17_sq)
 
     # 18: damped_osc -> 1.5^2 * ((1 - exp(-4.32))/4.32) * 0.5 * (1 - 1/(2*pi))
-    # Since u = 2*p2*L1 >= 2*1.0*1.8 = 3.6 > pi, sin(u)/u <= 0 on [3.6, 2*pi] and <= 1/(2*pi) for u >= 2*pi.
+    # Since u = 2*p2*L1 >= 2*0.8*1.8 = 2.88:
+    # - on [2.88, pi]: sin(u)/u <= (pi - 2.88)/2.88 = 0.09083 < 1/(2*pi) = 0.15915;
+    # - on [pi, 2*pi]: sin(u)/u <= 0 < 1/(2*pi);
+    # - for u >= 2*pi: sin(u)/u <= 1/u <= 1/(2*pi).
     e_m432 = exp_point_div(Decimal("-4.32"))
     fac_exp = (DIV(ONE_D, ONE_D) - e_m432) / DIV.from_str("4.32")
     inv_2pi = DIV(ONE_D, ONE_D) / (DIV(TWO_D, TWO_D) * DIV(PI_LO, PI_HI))

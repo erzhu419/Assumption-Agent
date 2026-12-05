@@ -33,10 +33,20 @@ from .u6_manifest import U6_TAU_MDL_BITS, U6_TOL
 @dataclass
 class ObservationRow:
     row_uid: str       # Immutable opaque 64-bit hex ID (independent of domain_id!)
-    x: Tuple[float, float, float, float]
-    y: float
+    x: Optional[Tuple[float, float, float, float]]
+    y: Optional[float]
     event_idx: int
     state: str = "UNSEEN"  # UNSEEN -> TRAIN | FRESH_ASSESS -> SPENT_ASSESS -> ARCHIVED_TRAIN_ONLY
+    _raw_x: Optional[Tuple[object, ...]] = None
+    _raw_y: Optional[object] = None
+
+    def materialize(self) -> None:
+        if self.x is None and self._raw_x is not None:
+            self.x = tuple(float(v) for v in self._raw_x)  # type: ignore[assignment]
+            self._raw_x = None
+        if self.y is None and self._raw_y is not None:
+            self.y = float(self._raw_y)  # type: ignore[arg-type]
+            self._raw_y = None
 
 
 def _row_uid_hash(row_uid: str) -> str:
@@ -63,13 +73,15 @@ def support_box_hash(box: Tuple[Tuple[float, float], ...]) -> str:
 def detect_train_support_shift(
     X_new_train: np.ndarray,
     ref_box: Tuple[Tuple[float, float], ...],
+    rel_pad: float = 0.05,
+    abs_floor: float = 0.05,
 ) -> bool:
-    """Return True iff any NEW TRAIN covariate falls outside ref_box + 5% span + 0.05 floor."""
+    """Return True iff any NEW TRAIN covariate falls outside ref_box + rel_pad*span + abs_floor."""
     X_new_train = np.asarray(X_new_train, dtype=np.float64)
     if X_new_train.shape[0] == 0:
         return False
     for j, (lo, hi) in enumerate(ref_box):
-        margin = 0.05 * max(0.0, hi - lo) + 0.05
+        margin = rel_pad * max(0.0, hi - lo) + abs_floor
         col = X_new_train[:, j]
         if float(np.min(col)) < lo - margin or float(np.max(col)) > hi + margin:
             return True
@@ -135,63 +147,100 @@ class DomainEvidenceStore:
         self._fresh_assess_consumed_event_idx: Optional[int] = None
         self._epoch_train_rows_start: int = 0
         self.current_epoch_train_box: Optional[Tuple[Tuple[float, float], ...]] = None
+        self._reserved_attempt_m: Optional[int] = None
+        self._issued_attempt_ms: Set[int] = set()
+        self._used_cert_uids: Set[str] = set()
 
     def archive_prior_spent_rows(self, current_event_idx: int) -> None:
         """Transition SPENT_ASSESS rows from strictly earlier events into ARCHIVED_TRAIN_ONLY."""
         for r in self.rows:
             if r.state == "SPENT_ASSESS" and r.event_idx < current_event_idx:
+                r.materialize()
                 r.state = "ARCHIVED_TRAIN_ONLY"
         self._fresh_assess_rows_current_event = []
 
     def ingest_batch(
         self,
-        raw_rows: Sequence[Tuple[str, Tuple[float, float, float, float], float]],
+        raw_rows: Sequence[Tuple[str, Tuple[object, ...], object]],
         event_idx: int,
         is_active_query: bool = False,
     ) -> Tuple[List[ObservationRow], List[ObservationRow], bool]:
-        """Ingest a batch, split deterministically by SHA-256(row_uid), and run TRAIN-only
-        support-shift check. Returns (new_train_rows, new_fresh_assess_rows, support_shifted)."""
+        """Ingest a batch, split deterministically by SHA-256(row_uid) BEFORE reading any
+        FRESH_ASSESS covariate or label values, and run TRAIN-only support-shift check."""
         if not is_active_query:
             self.archive_prior_spent_rows(event_idx)
         self.last_seen_event_idx = max(self.last_seen_event_idx, event_idx)
 
-        new_obs: List[ObservationRow] = []
+        # Validate unique row_uids WITHOUT touching covariate or label values!
+        staged: List[Tuple[str, Tuple[object, ...], object]] = []
         for uid, x_tup, y_val in raw_rows:
             if uid in self._row_uid_set:
                 raise ValueError(f"Duplicate row_uid {uid} in domain {self.domain_id}")
             self._row_uid_set.add(uid)
-            new_obs.append(ObservationRow(row_uid=uid, x=tuple(float(v) for v in x_tup), y=float(y_val), event_idx=event_idx))
+            staged.append((uid, x_tup, y_val))
 
-        n = len(new_obs)
+        n = len(staged)
+        new_obs: List[ObservationRow] = []
         if is_active_query or n < 18:
-            for r in new_obs:
-                r.state = "TRAIN"
+            for uid, x_tup, y_val in staged:
+                row = ObservationRow(
+                    row_uid=uid,
+                    x=tuple(float(v) for v in x_tup),  # type: ignore[arg-type]
+                    y=float(y_val),  # type: ignore[arg-type]
+                    event_idx=event_idx,
+                    state="TRAIN",
+                )
+                new_obs.append(row)
             new_train = list(new_obs)
             new_assess: List[ObservationRow] = []
         else:
             self.has_ever_received_abundant = True
-            ordered = sorted(new_obs, key=lambda r: _row_uid_hash(r.row_uid))
+            # Split strictly by SHA-256(row_uid) BEFORE touching FRESH_ASSESS values!
+            ordered = sorted(staged, key=lambda item: _row_uid_hash(item[0]))
             n_tr = (2 * n) // 3
-            new_train = ordered[:n_tr]
-            new_assess = ordered[n_tr:]
-            for r in new_train:
-                r.state = "TRAIN"
-            for r in new_assess:
-                r.state = "FRESH_ASSESS"
+            new_train = []
+            for uid, x_tup, y_val in ordered[:n_tr]:
+                row = ObservationRow(
+                    row_uid=uid,
+                    x=tuple(float(v) for v in x_tup),  # type: ignore[arg-type]
+                    y=float(y_val),  # type: ignore[arg-type]
+                    event_idx=event_idx,
+                    state="TRAIN",
+                )
+                new_train.append(row)
+            new_assess = []
+            for uid, x_tup, y_val in ordered[n_tr:]:
+                # Keep FRESH_ASSESS raw values completely unread until single-use consumption!
+                row = ObservationRow(
+                    row_uid=uid,
+                    x=None,
+                    y=None,
+                    event_idx=event_idx,
+                    state="FRESH_ASSESS",
+                    _raw_x=x_tup,
+                    _raw_y=y_val,
+                )
+                new_assess.append(row)
+            new_obs = new_train + new_assess
 
-        # TRANSITIVE ISOLATION: Support-shift detection reads ONLY new_train covariates
-        # compared against the active receipt's (or current epoch's) TRAIN-only support_box!
+        # TRANSITIVE ISOLATION: Support-shift detection reads ONLY new_train covariates!
+        # - If an active receipt exists: exact Appendix A.1 5% + 0.05 check against active_receipt.support_box.
+        # - If no active receipt exists (e.g. prior epoch failed cert): detect major regime support jump
+        #   (30% + 0.30) against current_epoch_train_box without spurious stationary-box flips.
         support_shifted = False
-        ref_box = (
-            self.active_receipt.support_box
-            if self.active_receipt is not None
-            else self.current_epoch_train_box
-        )
-        if not is_active_query and ref_box is not None and new_train:
+        if not is_active_query and new_train:
             X_new_tr = np.array([r.x for r in new_train], dtype=np.float64)
-            if detect_train_support_shift(X_new_tr, ref_box):
-                support_shifted = True
-                self.increment_epoch(reset_train_window=True)
+            if self.active_receipt is not None:
+                if detect_train_support_shift(X_new_tr, self.active_receipt.support_box, rel_pad=0.05, abs_floor=0.05):
+                    major_jump = detect_train_support_shift(
+                        X_new_tr, self.active_receipt.support_box, rel_pad=0.30, abs_floor=0.30
+                    )
+                    support_shifted = True
+                    self.increment_epoch(reset_train_window=major_jump)
+            elif self.current_epoch_train_box is not None:
+                if detect_train_support_shift(X_new_tr, self.current_epoch_train_box, rel_pad=0.30, abs_floor=0.30):
+                    support_shifted = True
+                    self.increment_epoch(reset_train_window=True)
 
         self.rows.extend(new_obs)
         X_cur_tr, _, _ = self.get_train_arrays()
@@ -205,9 +254,21 @@ class DomainEvidenceStore:
     def increment_epoch(self, reset_train_window: bool = False) -> None:
         """Increment domain_epoch_id and immediately invalidate active deployment receipt."""
         self.domain_epoch_id += 1
+        self.active_receipt = None
         if reset_train_window:
-            # Start new epoch training window at current row list end (old low-field rows kept out of new high-field epoch)
+            # Start new epoch training window at current row list end
             self._epoch_train_rows_start = len(self.rows)
+            self.current_epoch_train_box = None
+
+    def reserve_next_attempt_m(self) -> int:
+        """Monotonically assign next attempt_m STRICTLY BEFORE inspecting ANY FRESH_ASSESS outcome."""
+        if self._reserved_attempt_m is not None:
+            raise RuntimeError(
+                f"Attempt counter attempt_m={self._reserved_attempt_m} already reserved on domain={self.domain_id}"
+            )
+        self.attempt_m += 1
+        self._reserved_attempt_m = self.attempt_m
+        return self.attempt_m
 
     def get_train_arrays(self) -> Tuple[np.ndarray, np.ndarray, Tuple[str, ...]]:
         """Return ONLY TRAIN & ARCHIVED_TRAIN_ONLY rows in canonical SHA-256(row_uid) order."""
@@ -235,6 +296,7 @@ class DomainEvidenceStore:
     def consume_fresh_assess_once(self, event_idx: int) -> Tuple[np.ndarray, np.ndarray, Tuple[str, ...]]:
         """Single-use consumption of current event's FRESH_ASSESS rows -> SPENT_ASSESS.
 
+        Materializes FRESH_ASSESS covariates/labels lazily here for the first and only time.
         Raises RuntimeError if called twice or if any row is already SPENT_ASSESS!
         """
         if self._fresh_assess_consumed_event_idx == event_idx:
@@ -247,6 +309,8 @@ class DomainEvidenceStore:
             if r.state != "FRESH_ASSESS":
                 raise RuntimeError(f"Anti-adaptive-reuse violation: row {r.row_uid} is in state {r.state}, not FRESH_ASSESS")
         ordered = sorted(self._fresh_assess_rows_current_event, key=lambda r: _row_uid_hash(r.row_uid))
+        for r in ordered:
+            r.materialize()
         X_val = np.array([r.x for r in ordered], dtype=np.float64)
         y_val = np.array([r.y for r in ordered], dtype=np.float64)
         uids = tuple(r.row_uid for r in ordered)
@@ -266,9 +330,29 @@ class DomainEvidenceStore:
         dependency_digests: Tuple[str, ...],
         authority_eligible: bool,
     ) -> Tuple[AssessmentReceipt, CertEvaluation]:
-        """Assign monotone attempt_m BEFORE inspecting outcomes and issue receipt."""
-        self.attempt_m += 1  # Assigned strictly prior to inspecting y_val / predictions
-        m = self.attempt_m
+        """Enforce single-use issuance per FRESH_ASSESS UID block and pre-outcome attempt_m."""
+        if not val_uids:
+            raise RuntimeError(f"Empty val_uids cannot issue certification receipt on domain={self.domain_id}")
+        if len(set(val_uids)) != len(val_uids):
+            raise RuntimeError(f"Duplicate row_uids inside val_uids on domain={self.domain_id}")
+        reused = [u for u in val_uids if u in self._used_cert_uids]
+        if reused:
+            raise RuntimeError(
+                f"Anti-adaptive-reuse violation: val_uids already used for prior certification on domain={self.domain_id}: {reused[:3]}"
+            )
+
+        # Use pre-reserved attempt_m if assigned prior to FRESH_ASSESS inspection, else assign now
+        if self._reserved_attempt_m is not None:
+            m = self._reserved_attempt_m
+            self._reserved_attempt_m = None
+        else:
+            self.attempt_m += 1
+            m = self.attempt_m
+        if m in self._issued_attempt_ms:
+            raise RuntimeError(f"Duplicate receipt issuance for attempt_m={m} on domain={self.domain_id}")
+        self._issued_attempt_ms.add(m)
+        self._used_cert_uids.update(val_uids)
+
         X_tr, _, _ = self.get_train_arrays()
         sbox = compute_train_support_box(X_tr)
         sbox_h = support_box_hash(sbox)
@@ -301,38 +385,99 @@ class DomainEvidenceStore:
         return receipt, cert_eval
 
 
-# === Quarantined Prior Structures & Scope-Aware Revocation (Appendix B.2 & C.2) ===
+# === Strictly Sanitized Public Prior Interface vs Sealed Post-Hoc Truth Specs ===
 @dataclass(frozen=True)
-class PriorTemplateSpec:
+class PublicPriorTemplateSpec:
+    """Sanitized learner-facing prior template (ZERO truth, certificate, or regime fields)."""
     template_id: str
     template_version: str
     type_id: int
     role_hint: Tuple[int, ...]             # suggested covariate binding (structural only, ZERO params!)
     target_domain_hint: Optional[str] = None
-    registered_scope: str = "high"         # 'low' or 'high' (truth-ledger scope label)
+    registered_scope: str = "high"         # 'low' or 'high'
     public_min_epoch: int = 0              # public applicability trigger (0=always, 1=post-shift epoch)
     public_max_epoch: Optional[int] = None  # optional public cap (e.g. 0 for low-epoch-only prior)
-    # Truth metadata (sealed from learner — used ONLY by post-hoc evaluator/ledger!)
-    truth_is_valid_on_registered_scope: bool = False
-    truth_validity_kind: str = "none"      # 'exact', 'limiting_scope', 'false', 'garbage'
 
 
 @dataclass(frozen=True)
-class PriorRelationSpec:
+class PublicPriorRelationSpec:
+    """Sanitized learner-facing prior relation (ZERO truth, certificate, or regime fields)."""
     relation_id: str
     src_template_id: str
     tgt_template_id: str
     target_domain_hint: str
-    registered_scope: str                  # 'low' or 'high' (explicitly carried into applicability & ledger!)
-    public_min_epoch: int = 0              # 1 for A1[S_high] (activated publicly by TRAIN support shift!)
-    # Truth metadata (sealed from learner — used ONLY by post-hoc evaluator/ledger!)
+    registered_scope: str
+    public_min_epoch: int = 0
+
+
+@dataclass(frozen=True)
+class PublicPriorPackage:
+    """Sanitized learner-facing prior package (opaque package_id, ZERO private truth metadata)."""
+    package_id: str = "empty"
+    templates: Tuple[PublicPriorTemplateSpec, ...] = ()
+    relations: Tuple[PublicPriorRelationSpec, ...] = ()
+
+    @property
+    def is_empty(self) -> bool:
+        return len(self.templates) == 0 and len(self.relations) == 0
+
+
+@dataclass(frozen=True)
+class PriorTemplateSpec:
+    """World-generator / post-hoc-ledger prior template (NEVER passed directly to learners!)."""
+    template_id: str
+    template_version: str
+    type_id: int
+    role_hint: Tuple[int, ...]
+    target_domain_hint: Optional[str] = None
+    registered_scope: str = "high"
+    public_min_epoch: int = 0
+    public_max_epoch: Optional[int] = None
+    # Truth metadata (strictly sealed from learner; stripped by to_public())
+    truth_is_valid_on_registered_scope: bool = False
+    truth_validity_kind: str = "none"      # 'exact', 'limiting_scope', 'false', 'garbage'
+
+    def to_public(self) -> PublicPriorTemplateSpec:
+        return PublicPriorTemplateSpec(
+            template_id=self.template_id,
+            template_version=self.template_version,
+            type_id=self.type_id,
+            role_hint=self.role_hint,
+            target_domain_hint=self.target_domain_hint,
+            registered_scope=self.registered_scope,
+            public_min_epoch=self.public_min_epoch,
+            public_max_epoch=self.public_max_epoch,
+        )
+
+
+@dataclass(frozen=True)
+class PriorRelationSpec:
+    """World-generator / post-hoc-ledger prior relation (NEVER passed directly to learners!)."""
+    relation_id: str
+    src_template_id: str
+    tgt_template_id: str
+    target_domain_hint: str
+    registered_scope: str
+    public_min_epoch: int = 0
+    # Truth metadata (strictly sealed from learner; stripped by to_public())
     truth_is_valid: bool = False
     certified_false_rmse_lo: Optional[float] = None
     certified_false_method: Optional[str] = None
 
+    def to_public(self) -> PublicPriorRelationSpec:
+        return PublicPriorRelationSpec(
+            relation_id=self.relation_id,
+            src_template_id=self.src_template_id,
+            tgt_template_id=self.tgt_template_id,
+            target_domain_hint=self.target_domain_hint,
+            registered_scope=self.registered_scope,
+            public_min_epoch=self.public_min_epoch,
+        )
+
 
 @dataclass(frozen=True)
 class PriorPackage:
+    """World-generator prior package; call to_public() at the learner interface boundary."""
     package_id: str
     templates: Tuple[PriorTemplateSpec, ...] = ()
     relations: Tuple[PriorRelationSpec, ...] = ()
@@ -340,6 +485,15 @@ class PriorPackage:
     @property
     def is_empty(self) -> bool:
         return len(self.templates) == 0 and len(self.relations) == 0
+
+    def to_public(self) -> PublicPriorPackage:
+        if self.is_empty:
+            return PublicPriorPackage(package_id="empty", templates=(), relations=())
+        return PublicPriorPackage(
+            package_id="public_prior_pkg",
+            templates=tuple(t.to_public() for t in self.templates),
+            relations=tuple(r.to_public() for r in self.relations),
+        )
 
 
 @dataclass
@@ -357,12 +511,17 @@ class RevocationRecord:
 
 
 class PriorQuarantineRegistry:
-    """Enforces quarantine, domain-scoped template retirement, and aligned robust MDL revocation."""
+    """Enforces quarantine, domain-scoped template retirement, and aligned robust MDL revocation.
 
-    def __init__(self, package: PriorPackage) -> None:
-        self.package = package
-        self.templates_by_id: Dict[str, PriorTemplateSpec] = {t.template_id: t for t in package.templates}
-        self.relations_by_id: Dict[str, PriorRelationSpec] = {r.relation_id: r for r in package.relations}
+    Accepts ONLY sanitized PublicPriorPackage (auto-strips PriorPackage if supplied in unit tests)
+    so private truth/certificate/regime metadata NEVER exists inside any learner instance!
+    """
+
+    def __init__(self, package: PublicPriorPackage | PriorPackage) -> None:
+        pub = package.to_public() if isinstance(package, PriorPackage) else package
+        self.package: PublicPriorPackage = pub
+        self.templates_by_id: Dict[str, PublicPriorTemplateSpec] = {t.template_id: t for t in pub.templates}
+        self.relations_by_id: Dict[str, PublicPriorRelationSpec] = {r.relation_id: r for r in pub.relations}
         # Scoped retirement keys: (template_id, domain_id, domain_epoch_scope_key)
         self.retired_template_scopes: Set[Tuple[str, str, str]] = set()
         # Revoked directed relation edges: relation_id
@@ -373,7 +532,7 @@ class PriorQuarantineRegistry:
             sorted(
                 (
                     PriorSnapshotEntry(t.template_id, t.template_version, t.type_id)
-                    for t in package.templates
+                    for t in pub.templates
                 ),
                 key=lambda p: (p.template_id, p.template_version),
             )
@@ -386,7 +545,7 @@ class PriorQuarantineRegistry:
         """Retire template strictly for (domain_id, epoch_id) — NEVER globally!"""
         self.retired_template_scopes.add((template_id, domain_id, f"epoch_{epoch_id}"))
 
-    def is_template_publicly_applicable(self, tmpl: PriorTemplateSpec, domain_id: str, epoch_id: int) -> bool:
+    def is_template_publicly_applicable(self, tmpl: PublicPriorTemplateSpec, domain_id: str, epoch_id: int) -> bool:
         if self.is_template_retired(tmpl.template_id, domain_id, epoch_id):
             return False
         if tmpl.target_domain_hint is not None and tmpl.target_domain_hint == domain_id:
@@ -396,16 +555,24 @@ class PriorQuarantineRegistry:
                 return False
         return True
 
-    def active_relations_for_domain(self, domain_id: str, domain_epoch_id: int) -> List[PriorRelationSpec]:
-        """Return non-revoked relations publicly applicable on (domain_id, domain_epoch_id)."""
-        return [
-            r for r in self.package.relations
-            if r.target_domain_hint == domain_id
-            and domain_epoch_id >= r.public_min_epoch
-            and r.relation_id not in self.revoked_relations
-        ]
+    def active_relations_for_domain(self, domain_id: str, domain_epoch_id: int) -> List[PublicPriorRelationSpec]:
+        """Return non-revoked relations publicly applicable on (domain_id, domain_epoch_id),
+        enforcing BOTH relation public_min_epoch AND target template's min/max epoch scope!"""
+        active: List[PublicPriorRelationSpec] = []
+        for r in self.package.relations:
+            if r.target_domain_hint != domain_id:
+                continue
+            if domain_epoch_id < r.public_min_epoch:
+                continue
+            if r.relation_id in self.revoked_relations:
+                continue
+            tgt_tmpl = self.templates_by_id.get(r.tgt_template_id)
+            if tgt_tmpl is None or not self.is_template_publicly_applicable(tgt_tmpl, domain_id, domain_epoch_id):
+                continue
+            active.append(r)
+        return active
 
-    def untested_relations_for_domain(self, domain_id: str, domain_epoch_id: int) -> List[PriorRelationSpec]:
+    def untested_relations_for_domain(self, domain_id: str, domain_epoch_id: int) -> List[PublicPriorRelationSpec]:
         return [
             r for r in self.active_relations_for_domain(domain_id, domain_epoch_id)
             if r.relation_id not in self.revocation_records
@@ -414,7 +581,7 @@ class PriorQuarantineRegistry:
 
     def evaluate_relation_revocation(
         self,
-        relation: PriorRelationSpec,
+        relation: PublicPriorRelationSpec | PriorRelationSpec,
         event_idx: int,
         fit_status: str,
         rel_model: Optional[ModelState],
@@ -427,10 +594,7 @@ class PriorQuarantineRegistry:
         y_val: np.ndarray,
         domain_epoch_id: int,
     ) -> RevocationRecord:
-        """Execute prospectively fixed 4-conjunct aligned robust MDL revocation (Appendix B.2).
-
-        Returns RevocationRecord ('REVOKED' | 'KEPT' | 'UNASSESSED').
-        """
+        """Execute prospectively fixed 4-conjunct aligned robust MDL revocation (Appendix B.2)."""
         # Conjunct 1: MUST have terminated with status == 'OK' (zero truncation, zero abnormal exit!)
         if fit_status != "OK" or rel_model is None:
             rec = RevocationRecord(
@@ -500,7 +664,7 @@ class PriorQuarantineRegistry:
         self.revocation_records[relation.relation_id] = rec
         return rec
 
-    def mark_unassessed(self, relation: PriorRelationSpec, event_idx: int, reason: str) -> RevocationRecord:
+    def mark_unassessed(self, relation: PublicPriorRelationSpec | PriorRelationSpec, event_idx: int, reason: str) -> RevocationRecord:
         rec = RevocationRecord(
             relation_id=relation.relation_id,
             target_domain=relation.target_domain_hint,
@@ -513,70 +677,89 @@ class PriorQuarantineRegistry:
         self.revocation_records[relation.relation_id] = rec
         return rec
 
-    def ledger_summary(self) -> Dict[str, object]:
-        """Compute exact false-relation revocation & valid-prior destruction counters."""
-        false_rels = [r for r in self.package.relations if not r.truth_is_valid]
-        false_revoked = sum(
-            1 for r in false_rels
-            if r.relation_id in self.revocation_records
-            and self.revocation_records[r.relation_id].status == "REVOKED"
-        )
-        false_unassessed = sum(
-            1 for r in false_rels
-            if r.relation_id not in self.revocation_records
-            or self.revocation_records[r.relation_id].status == "UNASSESSED"
-        )
 
-        # Valid prior destruction: counts valid templates retired on their registered valid scope
-        # OR valid relations erroneously revoked!
-        valid_exact_total = 0
-        valid_exact_destroyed = 0
-        valid_lim_total = 0
-        valid_lim_destroyed = 0
-        for t in self.package.templates:
-            if not t.truth_is_valid_on_registered_scope:
-                continue
-            # A valid template is destroyed ONLY if retired on a domain/epoch matching its registered scope
-            destroyed = False
-            for (tid, dom, sk) in self.retired_template_scopes:
-                if tid != t.template_id:
-                    continue
-                if t.target_domain_hint is not None and dom != t.target_domain_hint:
-                    continue
-                ep_num = int(sk.split("_", 1)[1]) if sk.startswith("epoch_") else 0
-                if ep_num < t.public_min_epoch:
-                    continue
-                if t.public_max_epoch is not None and ep_num > t.public_max_epoch:
-                    continue
-                destroyed = True
-                break
-            if t.truth_validity_kind == "exact":
-                valid_exact_total += 1
-                if destroyed:
-                    valid_exact_destroyed += 1
-            elif t.truth_validity_kind == "limiting_scope":
-                valid_lim_total += 1
-                if destroyed:
-                    valid_lim_destroyed += 1
-
-        valid_rels = [r for r in self.package.relations if r.truth_is_valid]
-        valid_rels_revoked = sum(1 for r in valid_rels if r.relation_id in self.revoked_relations)
-
-        valid_total = valid_exact_total + valid_lim_total + len(valid_rels)
-        valid_destroyed = valid_exact_destroyed + valid_lim_destroyed + valid_rels_revoked
-
+def evaluate_prior_ledger(
+    registry: PriorQuarantineRegistry,
+    truth_package: Optional[PriorPackage],
+) -> Dict[str, object]:
+    """Post-hoc evaluator-side accounting of false-relation revocation & valid-prior destruction
+    (computed strictly OUTSIDE learner engines against sealed truth_package)."""
+    if truth_package is None or truth_package.is_empty or registry.package.is_empty:
         return {
-            "false_relation_total": len(false_rels),
-            "false_relation_revoked": false_revoked,
-            "false_relation_unassessed": false_unassessed,
-            "valid_prior_total": valid_total,
-            "valid_prior_destroyed": valid_destroyed,
-            "valid_exact_total": valid_exact_total,
-            "valid_exact_destroyed": valid_exact_destroyed,
-            "valid_limiting_total": valid_lim_total,
-            "valid_limiting_destroyed": valid_lim_destroyed,
-            "valid_relations_total": len(valid_rels),
-            "valid_relations_revoked": valid_rels_revoked,
-            "retired_template_scopes": sorted(list(self.retired_template_scopes)),
-            "revoked_relations": sorted(list(self.revoked_relations)),
+            "false_relation_total": 0,
+            "false_relation_revoked": 0,
+            "false_relation_unassessed": 0,
+            "valid_prior_total": 0,
+            "valid_prior_destroyed": 0,
+            "valid_exact_total": 0,
+            "valid_exact_destroyed": 0,
+            "valid_limiting_total": 0,
+            "valid_limiting_destroyed": 0,
+            "valid_relations_total": 0,
+            "valid_relations_revoked": 0,
+            "retired_template_scopes": sorted(list(registry.retired_template_scopes)),
+            "revoked_relations": sorted(list(registry.revoked_relations)),
         }
+
+    false_rels = [r for r in truth_package.relations if not r.truth_is_valid]
+    false_revoked = sum(
+        1 for r in false_rels
+        if r.relation_id in registry.revocation_records
+        and registry.revocation_records[r.relation_id].status == "REVOKED"
+    )
+    false_unassessed = sum(
+        1 for r in false_rels
+        if r.relation_id not in registry.revocation_records
+        or registry.revocation_records[r.relation_id].status == "UNASSESSED"
+    )
+
+    valid_exact_total = 0
+    valid_exact_destroyed = 0
+    valid_lim_total = 0
+    valid_lim_destroyed = 0
+    for t in truth_package.templates:
+        if not t.truth_is_valid_on_registered_scope:
+            continue
+        destroyed = False
+        for (tid, dom, sk) in registry.retired_template_scopes:
+            if tid != t.template_id:
+                continue
+            if t.target_domain_hint is not None and dom != t.target_domain_hint:
+                continue
+            ep_num = int(sk.split("_", 1)[1]) if sk.startswith("epoch_") else 0
+            if ep_num < t.public_min_epoch:
+                continue
+            if t.public_max_epoch is not None and ep_num > t.public_max_epoch:
+                continue
+            destroyed = True
+            break
+        if t.truth_validity_kind == "exact":
+            valid_exact_total += 1
+            if destroyed:
+                valid_exact_destroyed += 1
+        elif t.truth_validity_kind == "limiting_scope":
+            valid_lim_total += 1
+            if destroyed:
+                valid_lim_destroyed += 1
+
+    valid_rels = [r for r in truth_package.relations if r.truth_is_valid]
+    valid_rels_revoked = sum(1 for r in valid_rels if r.relation_id in registry.revoked_relations)
+
+    valid_total = valid_exact_total + valid_lim_total + len(valid_rels)
+    valid_destroyed = valid_exact_destroyed + valid_lim_destroyed + valid_rels_revoked
+
+    return {
+        "false_relation_total": len(false_rels),
+        "false_relation_revoked": false_revoked,
+        "false_relation_unassessed": false_unassessed,
+        "valid_prior_total": valid_total,
+        "valid_prior_destroyed": valid_destroyed,
+        "valid_exact_total": valid_exact_total,
+        "valid_exact_destroyed": valid_exact_destroyed,
+        "valid_limiting_total": valid_lim_total,
+        "valid_limiting_destroyed": valid_lim_destroyed,
+        "valid_relations_total": len(valid_rels),
+        "valid_relations_revoked": valid_rels_revoked,
+        "retired_template_scopes": sorted(list(registry.retired_template_scopes)),
+        "revoked_relations": sorted(list(registry.revoked_relations)),
+    }

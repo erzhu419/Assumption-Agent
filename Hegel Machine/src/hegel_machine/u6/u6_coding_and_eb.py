@@ -570,10 +570,10 @@ def predict_decoded_model(model: ModelState, X: np.ndarray) -> np.ndarray:
     n = X.shape[0]
     if n == 0:
         return np.empty(0, dtype=np.float64)
-    if len(model.branches) == 1:
+    if len(model.branches) == 1 and not model.branches[0].guard_clauses:
         return _eval_branch_rows(model.branches[0], X)
 
-    out = np.empty(n, dtype=np.float64)
+    out = np.full(n, np.nan, dtype=np.float64)
     assigned = np.zeros(n, dtype=bool)
     for br in model.branches:
         if not br.guard_clauses:
@@ -765,7 +765,7 @@ def fit_template_surrogate_and_decode(
     X_tr: np.ndarray,
     y_tr: np.ndarray,
     max_fg_evals_override: Optional[int] = None,
-    force_abnormal_exit: bool = False,
+    max_iter_override: Optional[int] = None,
 ) -> FitResult:
     """Execute deterministic continuous surrogate L-BFGS-B + wire-decoded finalization.
 
@@ -839,17 +839,16 @@ def fit_template_surrogate_and_decode(
         best_theta_cont = theta_init.copy()
 
         try:
+            max_it = per_restart_cap if max_iter_override is None else int(max_iter_override)
             res = minimize(
                 budget.wrap(obj_fg),
                 theta_init,
                 method="L-BFGS-B",
                 jac=True,
                 bounds=bounds,
-                options={"maxfun": per_restart_cap + 10, "maxiter": per_restart_cap, "ftol": 1e-10, "gtol": 1e-7},
+                options={"maxfun": per_restart_cap + 10, "maxiter": max_it, "ftol": 1e-10, "gtol": 1e-7},
             )
-            if force_abnormal_exit:
-                converged_ok = False
-            elif bool(res.success) and not budget.budget_hit:
+            if bool(res.success) and not budget.budget_hit:
                 converged_ok = True
             if res.x is not None and np.all(np.isfinite(res.x)):
                 best_theta_cont = np.clip(np.asarray(res.x, dtype=np.float64), [b[0] for b in bounds], [b[1] for b in bounds])

@@ -42,7 +42,11 @@ from .u6_manifest import (
     norm_zero,
     screening_basis_matrix,
 )
-from .u6_prior_quarantine import PriorQuarantineRegistry, PriorRelationSpec, PriorTemplateSpec
+from .u6_prior_quarantine import (
+    PriorQuarantineRegistry,
+    PublicPriorRelationSpec,
+    PublicPriorTemplateSpec,
+)
 
 
 @dataclass
@@ -182,9 +186,7 @@ def _canonical_semantic_roles_and_orbit_key(
         kj = _col_key(j, sigs, raws)
         if ki == kj:
             # Literal byte-identical columns inside symmetric pair:
-            # if S_t is non-identity, include BOTH swap=0 and swap=1 orientations!
-            if spec.swap_kind == "identity":
-                return (i, j), (type_id, (ki, kj)), [((i, j), 0)], False
+            # Appendix B.3 mandates BOTH orientations (swap_bit=0 and swap_bit=1) for ALL 2u types!
             return (i, j), (type_id, (ki, kj)), [((i, j), 0), ((i, j), 1)], False
         if ki < kj:
             return (i, j), (type_id, (ki, kj)), [((i, j), 0)], False
@@ -196,8 +198,7 @@ def _canonical_semantic_roles_and_orbit_key(
         kj = _col_key(j, sigs, raws)
         kk = _col_key(k, sigs, raws)
         if kj == kk:
-            if spec.swap_kind == "identity":
-                return (anchor, j, k), (type_id, ka, (kj, kk)), [((anchor, j, k), 0)], False
+            # Appendix B.3 mandates BOTH orientations (swap_bit=0 and swap_bit=1) for ALL 3a types!
             return (anchor, j, k), (type_id, ka, (kj, kk)), [((anchor, j, k), 0), ((anchor, j, k), 1)], False
         if kj < kk:
             return (anchor, j, k), (type_id, ka, (kj, kk)), [((anchor, j, k), 0)], False
@@ -250,13 +251,14 @@ def build_screened_orbits(
     for type_id, asc_roles in enumerate_all_179_primitives():
         if not check_public_domain_guard(type_id, asc_roles, X_tr):
             continue
+        # Appendix B.3: charge +1 screen_eval per legal primitive!
+        if not budget.charge_screen(1):
+            break
         sem_roles, eq_key, local_members, is_rev = _canonical_semantic_roles_and_orbit_key(
             type_id, asc_roles, sigs, raws
         )
         prim_to_eq[(type_id, asc_roles)] = eq_key
         if eq_key not in grouped:
-            if not budget.charge_screen(1):
-                break
             score = _compute_s_screen(type_id, sem_roles, X_tr, y_tr)
             # Extract hash-only tuple for tie-break
             spec = CATALOG_BY_ID[type_id]
@@ -399,8 +401,24 @@ class ProposalOutcome:
     sigma_ref: float
     all_candidates: List[CandidateProposal]
     tested_relations: Dict[str, CandidateProposal]  # relation_id -> fitted proposal (OK / OPT_TRUNCATED / OPT_FAILED)
-    untested_relations: List[PriorRelationSpec]
+    untested_relations: List[PublicPriorRelationSpec]
     budget: EventBudgetTracker
+
+
+def _is_frozen_transfer_equivariant(
+    concept: ConceptSnapshotEntry,
+    target_asc_roles: Tuple[int, ...],
+    origin_asc_roles: Optional[Tuple[int, ...]],
+) -> bool:
+    """Frozen transfer (refit_flag=0) omits swap_bit on singletons, so for asymmetric 2u/3a
+    parameter vectors (S_t(theta) != theta) it is S_4-equivariant iff applied to the exact
+    same unordered role pair as the minted origin concept."""
+    spec = CATALOG_BY_ID[concept.type_id]
+    if spec.arity not in ("2u", "3a"):
+        return True
+    if spec.apply_swap(concept.quantized_params) == concept.quantized_params:
+        return True
+    return origin_asc_roles is not None and target_asc_roles == origin_asc_roles
 
 
 def _evaluate_frozen_concept_transfer(
@@ -411,12 +429,16 @@ def _evaluate_frozen_concept_transfer(
     X_tr: np.ndarray,
     y_tr: np.ndarray,
     budget: EventBudgetTracker,
+    origin_asc_roles: Optional[Tuple[int, ...]] = None,
     is_retro: bool = False,
 ) -> Optional[CandidateProposal]:
     """Zero-solve evaluation of an active verified concept with frozen parameters (refit_flag=0)."""
     if len(orb.orbit_members) != 1:
         return None  # Active concepts are singletons only
-    if not check_public_domain_guard(concept.type_id, orb.orbit_members[0].roles, X_tr):
+    target_roles = orb.orbit_members[0].roles
+    if not _is_frozen_transfer_equivariant(concept, target_roles, origin_asc_roles):
+        return None
+    if not check_public_domain_guard(concept.type_id, target_roles, X_tr):
         return None
     if budget.cand_evals_used + 1 > (budget.total_cand_eval_cap if is_retro else budget.main_cand_eval_cap):
         return None
@@ -503,10 +525,10 @@ def propose_for_domain(
     fitted_orbit_keys: Set[Tuple[int, Tuple[OrbitMember, ...]]] = set()
 
     # Identify active untested relations targeting (domain_id, domain_epoch_id)
-    target_relations: List[PriorRelationSpec] = []
+    target_relations: List[PublicPriorRelationSpec] = []
     if prior_registry is not None and not prior_registry.package.is_empty:
         target_relations = prior_registry.untested_relations_for_domain(domain_id, domain_epoch_id)
-    rel_by_tgt_tmpl: Dict[str, List[PriorRelationSpec]] = {}
+    rel_by_tgt_tmpl: Dict[str, List[PublicPriorRelationSpec]] = {}
     for rel in target_relations:
         rel_by_tgt_tmpl.setdefault(rel.tgt_template_id, []).append(rel)
 
@@ -543,18 +565,25 @@ def propose_for_domain(
         if not matching_orbs:
             continue
         chosen_orb = matching_orbs[0]
+        origin_asc: Optional[Tuple[int, ...]] = None
+        tried_frozen_orbs: Set[Tuple[int, Tuple[OrbitMember, ...]]] = set()
         if active_concept_role_hints and concept.concept_id in active_concept_role_hints:
-            asc_r = canonical_asc_roles(concept.type_id, active_concept_role_hints[concept.concept_id])
-            hinted_orb = prim_to_orbit.get((concept.type_id, asc_r))
+            origin_asc = canonical_asc_roles(concept.type_id, active_concept_role_hints[concept.concept_id])
+            hinted_orb = prim_to_orbit.get((concept.type_id, origin_asc))
             if hinted_orb is not None:
-                # Try frozen transfer on hinted role first (zero solves!)
-                frozen = _evaluate_frozen_concept_transfer(concept, c_idx, hinted_orb, dictionary, X_tr, y_tr, budget)
+                frozen = _evaluate_frozen_concept_transfer(
+                    concept, c_idx, hinted_orb, dictionary, X_tr, y_tr, budget, origin_asc_roles=origin_asc
+                )
                 if frozen is not None:
                     candidates.append(frozen)
-        # Also try frozen transfer on best-screened matching orbit if different
-        frozen_best = _evaluate_frozen_concept_transfer(concept, c_idx, chosen_orb, dictionary, X_tr, y_tr, budget)
-        if frozen_best is not None:
-            candidates.append(frozen_best)
+                    tried_frozen_orbs.add((hinted_orb.type_id, hinted_orb.orbit_members))
+        # Also try frozen transfer on best-screened matching orbit if distinct and S_4-equivariant
+        if (chosen_orb.type_id, chosen_orb.orbit_members) not in tried_frozen_orbs:
+            frozen_best = _evaluate_frozen_concept_transfer(
+                concept, c_idx, chosen_orb, dictionary, X_tr, y_tr, budget, origin_asc_roles=origin_asc
+            )
+            if frozen_best is not None:
+                candidates.append(frozen_best)
 
         # Optionally refit concept structure (capped at 4 active transfer solves in Phase 1)
         if active_refit_solves < 4 and phase1_solves < U6_PHASE1_SOLVE_CAP:
@@ -629,16 +658,19 @@ def propose_for_domain(
 
     # === PHASE 2: Public-Screened Interleaved Prior Probes (WithPrior ONLY, capped at B_prior <= 6) ===
     if prior_registry is not None and not prior_registry.package.is_empty:
-        prior_tasks: List[Tuple[Tuple[int, float, int, Tuple[str, ...], str], PriorTemplateSpec, OrbitSpec, List[PriorRelationSpec]]] = []
+        prior_tasks: List[Tuple[Tuple[int, float, int, Tuple[str, ...], str], PublicPriorTemplateSpec, OrbitSpec, List[PublicPriorRelationSpec]]] = []
         for tmpl in prior_registry.package.templates:
             if not prior_registry.is_template_publicly_applicable(tmpl, domain_id, domain_epoch_id):
                 continue
             rels_here = rel_by_tgt_tmpl.get(tmpl.template_id, [])
-            # Resolve orbit for tmpl's role_hint (if guard holds) or best matching screened orbit
+            # Resolve orbit strictly for tmpl's registered role_hint!
             asc_r = canonical_asc_roles(tmpl.type_id, tmpl.role_hint)
             orb = prim_to_orbit.get((tmpl.type_id, asc_r))
             if orb is None:
-                # Fallback to best screened orbit of same type if hint violates guard
+                if rels_here:
+                    # Registered relation binding failed public domain guard:
+                    # NEVER substitute a different role binding; leave relation UNASSESSED!
+                    continue
                 same_type = [o for o in orbits if o.type_id == tmpl.type_id]
                 if not same_type:
                     continue

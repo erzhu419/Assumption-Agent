@@ -46,6 +46,7 @@ from .u6_prior_quarantine import (
     DomainEvidenceStore,
     PriorPackage,
     PriorQuarantineRegistry,
+    PublicPriorPackage,
     RevocationRecord,
 )
 from .u6_shared_proposer import (
@@ -88,6 +89,8 @@ class EventStepTelemetry:
     auxiliary_evals_used: int
     surrogate_fg_evals_used: int
     retro_solves_used: int
+    retro_cand_evals_used: int
+    retro_aux_evals_used: int
     retro_targets_checked: int
     retro_targets_updated: int
     active_queries_made: int
@@ -97,6 +100,8 @@ class EventStepTelemetry:
     winner_source_kind: str
     winner_type_id: int
     winner_l_pf_bits: int
+    winner_wire_bits: str
+    winner_wire_sha256: str
     certified_closure: bool
     receipt_issued: bool
     receipt_certified: bool
@@ -129,14 +134,17 @@ class AdaptiveFlatEngine:
         self,
         arm_name: str,
         use_prior: bool,
-        prior_package: Optional[PriorPackage] = None,
+        prior_package: Optional[PublicPriorPackage | PriorPackage] = None,
         matched_revision: bool = False,
     ) -> None:
         self.arm_name = arm_name
         self.use_prior = bool(use_prior)
         self.matched_revision = bool(matched_revision)
-        pkg = prior_package if (self.use_prior and prior_package is not None) else PriorPackage("empty")
-        self.prior_registry = PriorQuarantineRegistry(pkg)
+        if self.use_prior and prior_package is not None:
+            pub_pkg = prior_package.to_public() if isinstance(prior_package, PriorPackage) else prior_package
+        else:
+            pub_pkg = PublicPriorPackage("empty")
+        self.prior_registry = PriorQuarantineRegistry(pub_pkg)
         self.domain_stores: Dict[str, DomainEvidenceStore] = {}
         self.deployed: Dict[str, DeployedDomainModel] = {}
         self._domain_creation_counter: int = 0
@@ -171,7 +179,7 @@ class AdaptiveFlatEngine:
         return hashlib.sha256(f"{arch}|{domain_id}|{concept_id}".encode("utf-8")).hexdigest()
 
     def _eligible_retro_targets(self, exclude_domain_id: str) -> List[str]:
-        """Unstructured flat pool of previously observed uncertified/scarce domains,
+        """Unstructured flat pool of previously observed scarce-only uncertified domains,
         ranked identically by (-round(latest_train_rob_err, 6), -last_seen_event_idx, creation_seq)."""
         if not self.matched_revision:
             return []
@@ -179,9 +187,13 @@ class AdaptiveFlatEngine:
         for dom_id, store in self.domain_stores.items():
             if dom_id == exclude_domain_id:
                 continue
+            # Unconditional noninterference guard: NEVER touch domains that received abundant batches
+            # (e.g. protected B1) or already hold certified closure!
+            if store.has_ever_received_abundant:
+                continue
             dep = self.deployed.get(dom_id)
             if dep is not None and dep.certified_closure:
-                continue  # NEVER interfere with already-certified domains (e.g. protected B1)
+                continue
             err = dep.latest_train_rob_err if dep is not None else math.inf
             key = (-round(float(err), 6), -store.last_seen_event_idx, store.creation_seq)
             ranked.append((key, dom_id))
@@ -228,10 +240,12 @@ class AdaptiveFlatEngine:
         updated = 0
 
         for dom_id in target_domains:
+            store = self.domain_stores[dom_id]
+            if store.has_ever_received_abundant:
+                continue  # Unconditional protected-abundant noninterference guard!
             dep = self.deployed.get(dom_id)
             if dep is not None and dep.certified_closure:
                 continue  # Strict noninterference guard on certified domains
-            store = self.domain_stores[dom_id]
             X_t, y_t, _ = store.get_train_arrays()
             if X_t.shape[0] == 0:
                 continue
@@ -435,8 +449,11 @@ class AdaptiveFlatEngine:
             active_receipt = None
             rev_events: List[Dict[str, object]] = []
             minted_cid = winner.concept_id
+            r_digest = self._routing_digest(domain_id, self.domain_latest_concept_id.get(domain_id))
+            dep_digests = (minted_cid,) if minted_cid else ()
         else:
-            # (iv) Single-use FRESH_ASSESS consumption for revocation + certification
+            # (iv) Assign monotone attempt_m STRICTLY BEFORE inspecting ANY FRESH_ASSESS outcome!
+            store.reserve_next_attempt_m()
             X_val, y_val, val_uids = store.consume_fresh_assess_once(event_idx)
             rev_events = []
 
@@ -463,14 +480,15 @@ class AdaptiveFlatEngine:
                         )
                     rev_events.append(rec.__dict__.copy())
                 for rel_spec in outcome.untested_relations:
-                    rec = self.prior_registry.mark_unassessed(rel_spec, event_idx, "budget_overflow_before_test")
+                    rec = self.prior_registry.mark_unassessed(rel_spec, event_idx, "budget_or_guard_untested")
                     rev_events.append(rec.__dict__.copy())
 
-            # Certification attempt on fixed winner W
+            # Certification attempt on fixed winner W with exact planned post-mint routing digest
             budget.charge_aux_eval(1)
-            r_digest = self._routing_digest(domain_id, winner.concept_id)
-            dep_digests = (winner.concept_id,) if winner.concept_id else ()
             authority_eligible = not win_model.has_unresolved_orbit
+            planned_cid = f"flat_c_{self._concept_mint_counter + 1:04d}" if authority_eligible else winner.concept_id
+            r_digest = self._routing_digest(domain_id, planned_cid)
+            dep_digests = (planned_cid,) if planned_cid else ()
             receipt, _ = store.attempt_certification(
                 model=win_model,
                 X_val=X_val,
@@ -493,10 +511,11 @@ class AdaptiveFlatEngine:
 
             can_donor = bool(cert_closure and not win_model.has_unresolved_orbit)
             can_incumbent = bool(cert_closure and not win_model.has_unresolved_orbit)
-            minted_cid = self._mint_concept(domain_id, win_model) if can_donor else winner.concept_id
-
-            # Re-bind receipt if minting updated concept_id? No — keep receipt's bound routing_digest exact!
-            # (Store the exact r_digest & dep_digests that were sealed inside receipt!)
+            if can_donor:
+                minted_cid = self._mint_concept(domain_id, win_model)
+                assert minted_cid == planned_cid
+            else:
+                minted_cid = winner.concept_id
 
         self.deployed[domain_id] = DeployedDomainModel(
             domain_id=domain_id,
@@ -510,8 +529,8 @@ class AdaptiveFlatEngine:
             can_be_incumbent_fallback=can_incumbent,
             latest_train_rob_err=winner.fit_result.train_rob_err,
             domain_epoch_id=store.domain_epoch_id,
-            routing_digest=self._routing_digest(domain_id, winner.concept_id),
-            dependency_digests=(winner.concept_id,) if winner.concept_id else (),
+            routing_digest=r_digest,
+            dependency_digests=dep_digests,
             concept_id=minted_cid,
             active_receipt=active_receipt,
         )
@@ -542,6 +561,8 @@ class AdaptiveFlatEngine:
             auxiliary_evals_used=budget.aux_evals_used,
             surrogate_fg_evals_used=budget.surrogate_fg_evals_used,
             retro_solves_used=budget.retro_solves_used,
+            retro_cand_evals_used=budget.retro_cand_evals_used,
+            retro_aux_evals_used=budget.retro_aux_evals_used,
             retro_targets_checked=retro_checked,
             retro_targets_updated=retro_updated,
             active_queries_made=queries_made,
@@ -551,6 +572,8 @@ class AdaptiveFlatEngine:
             winner_source_kind=winner.source_kind,
             winner_type_id=winner.type_id,
             winner_l_pf_bits=winner.fit_result.l_pf_bits,
+            winner_wire_bits=winner.fit_result.wire_bits,
+            winner_wire_sha256=winner.fit_result.wire_sha256,
             certified_closure=cert_closure,
             receipt_issued=receipt_issued,
             receipt_certified=receipt_certified,
@@ -561,17 +584,21 @@ class AdaptiveFlatEngine:
         return tel
 
     def predict_domain(self, domain_id: str, X: np.ndarray) -> Tuple[np.ndarray, bool]:
-        """Return (wire-decoded predictions, active_certified_closure) for domain_id."""
+        """Return (wire-decoded predictions, active_certified_closure) for domain_id.
+        Recomputes LIVE routing & dependency digests from current engine state."""
         dep = self.deployed.get(domain_id)
         if dep is None:
             return np.zeros(X.shape[0], dtype=np.float64), False
         store = self.domain_stores[domain_id]
-        # Verify active receipt matches current digests & domain_epoch_id strictly!
+        live_cid = self.domain_latest_concept_id.get(domain_id)
+        live_r_digest = self._routing_digest(domain_id, live_cid)
+        live_dep_digests = (live_cid,) if live_cid else ()
         is_cert = bool(
             dep.certified_closure
             and dep.active_receipt is not None
+            and store.active_receipt is dep.active_receipt
             and dep.active_receipt.matches_deployment(
-                dep.model, dep.routing_digest, dep.dependency_digests, store.domain_epoch_id
+                dep.model, live_r_digest, live_dep_digests, store.domain_epoch_id
             )
         )
         preds = predict_decoded_model(dep.model, X)

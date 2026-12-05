@@ -18,6 +18,7 @@ os.environ["NUMEXPR_NUM_THREADS"] = "1"
 
 import ast
 import hashlib
+import itertools
 import json
 import math
 import subprocess
@@ -62,12 +63,15 @@ from hegel_machine.u6.u6_coding_and_eb import (
     wire_roundtrip,
 )
 from hegel_machine.u6.u6_gate_evaluator import (
-    compute_cell_certification_metrics,
     evaluate_track_a_gates,
     rmse_to_utility,
 )
 from hegel_machine.u6.u6_interval_cert import (
+    DIV,
     certify_stage1,
+    downward_sqrt_to_float,
+    relke_factor_div,
+    tanh_div,
     tanh_point_div,
     verify_all_15_stage2_uniform_bounds,
 )
@@ -89,7 +93,11 @@ from hegel_machine.u6.u6_manifest import (
     U6_MAX_CANDIDATE_EVALS_PER_EVENT,
     U6_MAX_SCREEN_EVALS_PER_EVENT,
     U6_MAX_SOLVES_PER_EVENT,
+    U6_MAX_SURROGATE_FG_PER_SOLVE,
     U6_PRIMARY_ARMS,
+    U6_RETRO_RESERVE_AUX_EVALS,
+    U6_RETRO_RESERVE_CAND_EVALS,
+    U6_RETRO_RESERVE_SOLVES,
     U6_SMOKE_TRACK_A_SEED,
     U6_SMOKE_TRACK_B_SEED,
     U6_SPEC_VERSION,
@@ -100,6 +108,7 @@ from hegel_machine.u6.u6_manifest import (
     coupled_low_params,
     enumerate_all_179_primitives,
     eval_primitive,
+    manifest_dict,
     manifest_sha256,
 )
 from hegel_machine.u6.u6_prior_quarantine import (
@@ -108,8 +117,10 @@ from hegel_machine.u6.u6_prior_quarantine import (
     PriorQuarantineRegistry,
     PriorRelationSpec,
     PriorTemplateSpec,
+    PublicPriorPackage,
+    evaluate_prior_ledger,
 )
-from hegel_machine.u6.u6_runner import run_single_lineage_arm
+from hegel_machine.u6.u6_runner import make_u6_engine, run_single_lineage_arm
 from hegel_machine.u6.u6_shared_proposer import (
     EventBudgetTracker,
     build_screened_orbits,
@@ -118,10 +129,17 @@ from hegel_machine.u6.u6_shared_proposer import (
 from hegel_machine.u6.u6_tree_engine import U6TreeEngine
 
 
+class _ForbiddenFloat(float):
+    """Sentinel float subclass that raises immediately if converted/read before split."""
+
+    def __float__(self) -> float:
+        raise RuntimeError("FRESH_ASSESS value read before single-use assessment!")
+
+
 def _check_1_hidden_truth_invariance() -> Dict[str, Any]:
-    """Mutating unseen private truth with fixed public stream yields bit-identical proposals & states."""
+    """Mutating unseen private truth with fixed public stream yields bit-identical winner
+    wire bitstreams, SHA-256 digests, solves, candidate/screen evals, and closure across all 5 arms."""
     w1 = build_track_a_lineage(U6_UNIT_G0_SEEDS[0], "P2")
-    # Build w2 with identical public rows & priors, but wildly mutated private probes!
     mut_events = []
     for ev in w1.events:
         mut_probes = tuple(
@@ -135,20 +153,25 @@ def _check_1_hidden_truth_invariance() -> Dict[str, Any]:
     for arm in U6_ALL_ARMS:
         r1 = run_single_lineage_arm(w1, arm, audit_formal_p_in=False)
         r2 = run_single_lineage_arm(w2, arm, audit_formal_p_in=False)
-        # Compare every event's winner wire, solves, L_pf, certification bit-for-bit!
         for t1, t2 in zip(r1["event_telemetry"], r2["event_telemetry"]):
+            assert t1["winner_wire_bits"] == t2["winner_wire_bits"]
+            assert t1["winner_wire_sha256"] == t2["winner_wire_sha256"]
             assert t1["winner_type_id"] == t2["winner_type_id"]
             assert t1["winner_l_pf_bits"] == t2["winner_l_pf_bits"]
             assert t1["solves_used"] == t2["solves_used"]
+            assert t1["candidate_evals_used"] == t2["candidate_evals_used"]
+            assert t1["screen_evals_used"] == t2["screen_evals_used"]
             assert t1["certified_closure"] == t2["certified_closure"]
+            assert t1["revocation_events"] == t2["revocation_events"]
         assert r1["compute"]["total_solves"] == r2["compute"]["total_solves"]
         assert r1["compute"]["total_candidate_evals"] == r2["compute"]["total_candidate_evals"]
         checked_arms.append(arm)
-    return {"passed": True, "checked_arms": checked_arms}
+    return {"passed": True, "checked_arms": checked_arms, "exact_wire_bytes_verified": True}
 
 
 def _check_2_domain_and_var_renaming_equivariance() -> Dict[str, Any]:
-    """Full domain renaming + S_4 permutation + 4 adversarial orbit edge cases (R3-P1-03)."""
+    """Full domain renaming + S_4 permutation + frozen-transfer equivariance + identity-swap
+    orbit members + per-legal-primitive screening count + adversarial orbit edge cases."""
     # (a) Full Track-A smoke lineage under domain renaming & S_4 permutation
     w_orig = build_track_a_lineage(U6_SMOKE_TRACK_A_SEED, "P2")
     dom_map = {d: f"RENAMED_{i:02d}_{d[::-1]}" for i, d in enumerate(sorted(w_orig.domains.keys()))}
@@ -160,12 +183,14 @@ def _check_2_domain_and_var_renaming_equivariance() -> Dict[str, Any]:
         r2 = run_single_lineage_arm(w_perm, arm, audit_formal_p_in=False)
         assert abs(r1["overall_utility"] - r2["overall_utility"]) == 0.0, f"{arm} util diff under renaming/perm"
         assert r1["compute"]["total_solves"] == r2["compute"]["total_solves"]
+        assert r1["compute"]["total_candidate_evals"] == r2["compute"]["total_candidate_evals"]
+        assert r1["compute"]["total_screen_evals"] == r2["compute"]["total_screen_evals"]
         for t1, t2 in zip(r1["event_telemetry"], r2["event_telemetry"]):
             assert t1["winner_type_id"] == t2["winner_type_id"]
             assert t1["winner_l_pf_bits"] == t2["winner_l_pf_bits"]
             assert t1["certified_closure"] == t2["certified_closure"]
 
-    # (b) Near-equal columns x1 = (1 + 4e-13)*x0 -> MUST remain distinct orbits (literal byte identity!)
+    # (b) Near-equal columns x1 = (1 + 4e-13)*x0 -> MUST remain distinct orbits
     rng = np.random.default_rng(U6_UNIT_G0_SEEDS[1])
     X_near = rng.uniform(-1.5, 1.5, size=(18, 4))
     X_near[:, 1] = X_near[:, 0] * (1.0 + 4e-13)
@@ -175,9 +200,9 @@ def _check_2_domain_and_var_renaming_equivariance() -> Dict[str, Any]:
     lin_orbs = [o for o in orbs_near if o.type_id == 1]
     assert len(lin_orbs) == 4 and all(len(o.orbit_members) == 1 for o in lin_orbs), "Near-equal columns falsely merged!"
 
-    # (c) x0 == x2 != x1 with unequal coefficients on sum_quad_pair (9) & radiative_convective (11)!
+    # (c) x0 == x2 != x1 with unequal coefficients on sum_quad_pair (9) & radiative_convective (11)
     X_tied = rng.uniform(0.8, 1.8, size=(18, 4))
-    X_tied[:, 2] = X_tied[:, 0]  # Exact tie x0 == x2
+    X_tied[:, 2] = X_tied[:, 0]
     X_query = np.array([[1.1, 1.6, 1.7, 0.9], [1.7, 0.9, 1.1, 1.4]], dtype=np.float64)
     for tid, y_fn in (
         (9, lambda X: 1.0 * X[:, 0] ** 2 + 2.5 * X[:, 1] ** 2 - 0.5),
@@ -195,7 +220,6 @@ def _check_2_domain_and_var_renaming_equivariance() -> Dict[str, Any]:
         assert fit0.model is not None and fit0.model.has_unresolved_orbit
         pred0 = predict_decoded_model(fit0.model, X_query)
 
-        # Permute columns by (1, 2, 0, 3) -> exact bit-for-bit IEEE-754 prediction & L_pf equivariance!
         perm = (1, 2, 0, 3)
         Xp = np.empty_like(X_tied)
         Xqp = np.empty_like(X_query)
@@ -213,58 +237,97 @@ def _check_2_domain_and_var_renaming_equivariance() -> Dict[str, Any]:
         predp = predict_decoded_model(fitp.model, Xqp)
         assert np.array_equal(pred0, predp), f"Bit-exact equivariance failed on tid={tid}: {pred0} vs {predp}"
 
-    # (d) x0 == x1 queried at x0 != x1 + forced certified_closure=False on |O| > 1
+    # (d) Frozen concept transfer permutation equivariance on asymmetric Type-9 (Codex P0-3 regression)
+    rng_f = np.random.default_rng(U6_UNIT_G0_SEEDS[1])
+    X_f = rng_f.uniform(-1.5, 1.5, size=(18, 4))
+    y_f = X_f[:, 2] ** 2 + 2.0 * X_f[:, 3] ** 2 + 0.5
+    X_f_sw = X_f[:, [0, 1, 3, 2]]
+    dic_f = CodingDictionary.build(active_concepts=[ConceptSnapshotEntry("c_t9", 1, 9, (1.0, 2.0, 0.5))])
+    o_f1 = propose_for_domain("D_f", 0, X_f, y_f, dic_f, None, EventBudgetTracker(36, 144), active_concept_role_hints={"c_t9": (0, 1)})
+    o_f2 = propose_for_domain("D_f", 0, X_f_sw, y_f, dic_f, None, EventBudgetTracker(36, 144), active_concept_role_hints={"c_t9": (0, 1)})
+    assert o_f1.winner.fit_result.l_pf_bits == o_f2.winner.fit_result.l_pf_bits, (
+        f"Frozen transfer broke permutation equivariance: {o_f1.winner.fit_result.l_pf_bits} vs {o_f2.winner.fit_result.l_pf_bits}"
+    )
+    assert o_f1.winner.source_kind == o_f2.winner.source_kind
+
+    # (e) Identity-swap families (8, 19, 22) MUST emit both swap_bit=0 and swap_bit=1 on identical pair columns (P0-4)
+    X_id = rng_f.uniform(-1.7, 1.7, size=(27, 4))
+    X_id[:, 1] = X_id[:, 0]
+    X_id[:, 3] = X_id[:, 2]
+    b_id = EventBudgetTracker(36, 144)
+    orbs_id, prim_id = build_screened_orbits(X_id, np.zeros(27), b_id)
+    for tid_id, roles_id in ((8, (0, 1)), (19, (2, 0, 1)), (22, (2, 0, 1))):
+        orb_chk = prim_id[(tid_id, roles_id)]
+        assert len(orb_chk.orbit_members) >= 2, f"Identity-swap type {tid_id} lost orbit member on identical columns!"
+        assert {m.swap_bit for m in orb_chk.orbit_members if m.roles == roles_id} == {0, 1}
+    # And per-legal-primitive screening charge MUST equal exact guard-passing count (P0-5)
+    expected_legal = sum(1 for tid_p, r_p in enumerate_all_179_primitives() if check_public_domain_guard(tid_p, r_p, X_id))
+    assert b_id.screen_evals_used == expected_legal, f"screen_evals={b_id.screen_evals_used} != legal={expected_legal}"
+
+    # (f) x0 == x1 queried at x0 != x1 + forced certified_closure=False on |O| > 1
     X_eq = rng.uniform(-1.5, 1.5, size=(27, 4))
     X_eq[:, 1] = X_eq[:, 0]
     y_eq = 1.8 * X_eq[:, 0] + 0.25
     raw_eq = tuple((f"eqrow_{i:04d}", tuple(float(v) for v in X_eq[i]), float(y_eq[i])) for i in range(27))
     eng_eq = U6TreeEngine("U6_Tree_NoPrior", use_prior=False)
-    tel_eq = eng_eq.observe_event(0, "eq_ev", "D_eq", raw_eq, allow_active_queries=False)
+    eng_eq.observe_event(0, "eq_ev", "D_eq", raw_eq, allow_active_queries=False)
     dep_eq = eng_eq.deployed["D_eq"]
     assert dep_eq.model.has_unresolved_orbit, "x0==x1 should produce unresolved orbit"
-    assert not dep_eq.certified_closure and not dep_eq.can_be_donor, "Unresolved orbit MUST force certified_closure=False"
+    assert not dep_eq.certified_closure and not dep_eq.can_be_donor
     Xq_diff = np.array([[1.0, -0.5, 0.2, 0.3], [-0.5, 1.0, 0.2, 0.3]], dtype=np.float64)
     p_diff, c_diff = eng_eq.predict_domain("D_eq", Xq_diff)
-    assert not c_diff and p_diff[0] == p_diff[1], "Orbit prediction must be symmetric under x0 <-> x1 swap"
+    assert not c_diff and p_diff[0] == p_diff[1]
 
-    # (e) 2e-10 near-agreeing orbit outputs -> sorted math.fsum exact equality regardless of member order
+    # (g) 2e-10 near-agreeing orbit outputs -> sorted math.fsum exact equality
     m_near = ModelState(
-        branches=(
-            BranchState(
-                source_tag="00",
-                type_id=1,
-                orbit=(OrbitMember((0,), 0), OrbitMember((1,), 0)),
-                params=(1.0, 0.0),
-            ),
-        )
+        branches=(BranchState("00", 1, (OrbitMember((0,), 0), OrbitMember((1,), 0)), (1.0, 0.0)),)
     )
     X_2e10 = np.array([[1.0, 1.0 + 2e-10, 0.0, 0.0], [1.0 + 2e-10, 1.0, 0.0, 0.0]], dtype=np.float64)
     p_2e10 = predict_decoded_model(m_near, X_2e10)
-    assert p_2e10[0] == p_2e10[1], f"2e-10 near-equal orbit outputs differed: {p_2e10}"
+    assert p_2e10[0] == p_2e10[1]
 
-    return {"passed": True, "subchecks": ["full_stream_rename_perm", "near_equal_4e-13_distinct", "x0_eq_x2_sum_quad_and_rad_conv", "x0_eq_x1_forced_uncertified", "near_agree_2e-10_bit_exact"]}
+    return {
+        "passed": True,
+        "legal_primitives_screened_tied_case": expected_legal,
+        "subchecks": [
+            "full_stream_rename_perm",
+            "near_equal_4e-13_distinct",
+            "x0_eq_x2_sum_quad_and_rad_conv",
+            "frozen_transfer_t9_equivariant",
+            "identity_swap_8_19_22_orbit_members",
+            "per_legal_primitive_screen_charge",
+            "x0_eq_x1_forced_uncertified",
+            "near_agree_2e-10_bit_exact",
+        ],
+    }
 
 
 def _check_3_future_probe_and_assess_row_isolation() -> Dict[str, Any]:
-    """Mutating future events AND BOTH FRESH_ASSESS covariates AND labels leaves
-    support-shift detection, screening, fitting, sigma_W, and winner bit-identical."""
+    """Mutating future events AND FRESH_ASSESS covariates/labels (plus raising sentinel float)
+    leaves support-shift detection, screening, fitting, sigma_W, and winner bit-identical."""
     w = build_track_a_lineage(U6_UNIT_G0_SEEDS[2], "P1")
-    ev0 = w.events[0]  # 27-row abundant batch on A1
-    # Identify which rows become FRESH_ASSESS via DomainEvidenceStore
+    ev0 = w.events[0]
     probe_store = DomainEvidenceStore("A1", 0)
     tr_rows, val_rows, _ = probe_store.ingest_batch(ev0.rows, event_idx=0)
     val_uids = {r.row_uid for r in val_rows}
     assert len(tr_rows) == 18 and len(val_rows) == 9
 
-    # Mutate BOTH covariates (+50.0) AND labels (+100.0) on ALL FRESH_ASSESS rows!
-    mut_rows = []
-    for uid, x_tup, y_val in ev0.rows:
-        if uid in val_uids:
-            mut_rows.append((uid, tuple(v + 50.0 for v in x_tup), y_val + 100.0))
-        else:
-            mut_rows.append((uid, x_tup, y_val))
+    # (a) Sentinel _ForbiddenFloat on ALL FRESH_ASSESS covariates & labels MUST NOT be read during ingest or training!
+    sentinel_rows = [
+        (uid, tuple(_ForbiddenFloat(v) for v in x_tup), _ForbiddenFloat(y_val))
+        if uid in val_uids else (uid, x_tup, y_val)
+        for uid, x_tup, y_val in ev0.rows
+    ]
+    s_sent = DomainEvidenceStore("A1", 0)
+    _, _, _ = s_sent.ingest_batch(sentinel_rows, event_idx=0)
+    Xs, ys, _ = s_sent.get_train_arrays()
+    assert Xs.shape == (18, 4) and ys.shape == (18,)
 
-    # Run pre-assessment proposal & support-shift detection on BOTH original and mutated batches!
+    # (b) Mutate BOTH covariates (+50.0) AND labels (+100.0) on ALL FRESH_ASSESS rows
+    mut_rows = [
+        (uid, tuple(v + 50.0 for v in x_tup), y_val + 100.0) if uid in val_uids else (uid, x_tup, y_val)
+        for uid, x_tup, y_val in ev0.rows
+    ]
     s1 = DomainEvidenceStore("A1", 0)
     s2 = DomainEvidenceStore("A1", 0)
     _, _, sh1 = s1.ingest_batch(ev0.rows, event_idx=0)
@@ -281,12 +344,11 @@ def _check_3_future_probe_and_assess_row_isolation() -> Dict[str, Any]:
     assert o1.winner_mdl_score == o2.winner_mdl_score
     assert o1.sigma_ref == o2.sigma_ref
 
-    # Also test support-shift detection on a second batch where ONLY FRESH_ASSESS shifts by +50.0
-    # while TRAIN stays inside support_box -> MUST NOT trigger support shift!
+    # (c) Second batch where ONLY FRESH_ASSESS shifts by +50.0 MUST NOT trigger support shift
+    s1.reserve_next_attempt_m()
     X_val1, y_val1, vu1 = s1.consume_fresh_assess_once(0)
     s1.attempt_certification(o1.winner.fit_result.model, X_val1, y_val1, vu1, "rd", (), True)
     assert s1.active_receipt is not None and s1.active_receipt.certified
-    # Create second batch with identical covariates as ev0, new uids, and mutate ONLY its FRESH_ASSESS covariates!
     raw_b2 = [(f"b2_row_{i:04d}", x, y) for i, (_, x, y) in enumerate(ev0.rows)]
     probe_s2 = DomainEvidenceStore("tmp", 0)
     _, b2_val, _ = probe_s2.ingest_batch(raw_b2, event_idx=1)
@@ -297,28 +359,66 @@ def _check_3_future_probe_and_assess_row_isolation() -> Dict[str, Any]:
     ]
     _, _, shifted_mut = s1.ingest_batch(raw_b2_mut, event_idx=1)
     assert not shifted_mut, "FRESH_ASSESS covariate shift leaked into TRAIN-only support-shift detector!"
-    return {"passed": True, "fresh_assess_mutated_cov_and_label_isolated": True}
+
+    # (d) Mutating FUTURE events (E02..E14) leaves E01 output, wire bytes, and receipt bit-identical!
+    fut_events = [w.events[0]]
+    for ev in w.events[1:]:
+        mut_fut_rows = tuple((uid, tuple(v + 33.0 for v in x), y + 77.0) for uid, x, y in ev.rows)
+        fut_events.append(EventInstance(ev.event_idx, ev.spec, mut_fut_rows, ev.probes))
+    w_fut = LineageWorld(w.track, w.seed, w.regime, w.cov_perm, w.domains, tuple(fut_events), w.prior_package, "fut_mut")
+    r_orig = run_single_lineage_arm(w, "U6_Tree_WithPrior", audit_formal_p_in=False)
+    r_fut = run_single_lineage_arm(w_fut, "U6_Tree_WithPrior", audit_formal_p_in=False)
+    assert r_orig["event_telemetry"][0]["winner_wire_bits"] == r_fut["event_telemetry"][0]["winner_wire_bits"]
+    assert r_orig["event_telemetry"][0]["certified_closure"] == r_fut["event_telemetry"][0]["certified_closure"]
+    assert r_orig["event_utilities"]["E01_A1_low_abundant"] == r_fut["event_utilities"]["E01_A1_low_abundant"]
+
+    return {
+        "passed": True,
+        "fresh_assess_sentinel_untouched": True,
+        "fresh_assess_mutated_cov_and_label_isolated": True,
+        "future_event_mutation_isolated": True,
+    }
 
 
 def _check_4_tree_equals_flat_semantic_and_coding() -> Dict[str, Any]:
-    """Exact wire-decoded IR prediction, DOF, guard, initializer charge, and bit-level L_pf
-    equivalence across Tree, Flat, and Flat_MatchedRevision on identical event."""
+    """Exact wire-decoded IR prediction, wire bitstream, initializer+endpoint charge, and bit-level
+    L_pf equivalence across Tree, Flat, and Flat_MatchedRevision on identical event."""
     w = build_track_a_lineage(U6_UNIT_G0_SEEDS[3], "P1")
     ev0 = w.events[0]
+    pub_pkg = w.prior_package.to_public()
     engines = [
-        U6TreeEngine("U6_Tree_WithPrior", use_prior=True, prior_package=w.prior_package),
-        AdaptiveFlatEngine("AdaptiveFlat_WithPrior", use_prior=True, prior_package=w.prior_package, matched_revision=False),
-        AdaptiveFlatEngine("AdaptiveFlat_WithPrior_MatchedRevision", use_prior=True, prior_package=w.prior_package, matched_revision=True),
+        U6TreeEngine("U6_Tree_WithPrior", use_prior=True, prior_package=pub_pkg),
+        AdaptiveFlatEngine("AdaptiveFlat_WithPrior", use_prior=True, prior_package=pub_pkg, matched_revision=False),
+        AdaptiveFlatEngine("AdaptiveFlat_WithPrior_MatchedRevision", use_prior=True, prior_package=pub_pkg, matched_revision=True),
     ]
     tels = [e.observe_event(0, ev0.spec.event_id, ev0.spec.target_domain, ev0.rows, True) for e in engines]
     preds = [e.predict_domain("A1", ev0.probes[0].X_probe)[0] for e in engines]
     for idx in (1, 2):
         assert tels[idx].winner_type_id == tels[0].winner_type_id
         assert tels[idx].winner_l_pf_bits == tels[0].winner_l_pf_bits
+        assert tels[idx].winner_wire_bits == tels[0].winner_wire_bits
         assert tels[idx].candidate_evals_used == tels[0].candidate_evals_used
-        assert tels[idx].candidate_evals_used >= tels[idx].solves_used  # Initializer + endpoint charged
         assert np.array_equal(preds[idx], preds[0])
-    return {"passed": True, "l_pf_bits": tels[0].winner_l_pf_bits, "candidate_evals_used": tels[0].candidate_evals_used}
+
+    # Explicit initializer + endpoint candidate_evals check:
+    # (a) Nonlinear fit where endpoint != init MUST charge >= 2 (up to 4 for 2 restarts);
+    rng = np.random.default_rng(U6_UNIT_G0_SEEDS[3])
+    X_nl = rng.uniform(-1.5, 1.5, size=(18, 4))
+    y_nl = 2.0 * np.tanh(1.1 * X_nl[:, 0]) + 0.4
+    d_empty = CodingDictionary.build()
+    fit_nl = fit_template_surrogate_and_decode(6, (0,), (OrbitMember((0,), 0),), False, "00", None, d_empty, X_nl, y_nl)
+    assert fit_nl.status == "OK" and 2 <= fit_nl.candidate_evals_charged <= 4
+    # (b) Exact constant fit where ridge init == endpoint -> cached at exactly 1 candidate eval!
+    fit_c = fit_template_surrogate_and_decode(0, (), (OrbitMember((), 0),), False, "00", None, d_empty, X_nl, np.full(18, 1.5))
+    assert fit_c.status == "OK" and fit_c.candidate_evals_charged == 1
+
+    return {
+        "passed": True,
+        "l_pf_bits": tels[0].winner_l_pf_bits,
+        "candidate_evals_used": tels[0].candidate_evals_used,
+        "nonlinear_init_plus_end_evals": fit_nl.candidate_evals_charged,
+        "cached_const_evals": fit_c.candidate_evals_charged,
+    }
 
 
 def _check_5_empty_prior_recovers_noprior() -> Dict[str, Any]:
@@ -339,6 +439,7 @@ def _check_5_empty_prior_recovers_noprior() -> Dict[str, Any]:
         assert r_np["compute"]["total_candidate_evals"] == r_wp["compute"]["total_candidate_evals"]
         assert r_np["compute"]["total_screen_evals"] == r_wp["compute"]["total_screen_evals"]
         for t1, t2 in zip(r_np["event_telemetry"], r_wp["event_telemetry"]):
+            assert t1["winner_wire_bits"] == t2["winner_wire_bits"]
             assert t1["winner_type_id"] == t2["winner_type_id"]
             assert t1["winner_l_pf_bits"] == t2["winner_l_pf_bits"]
             assert t1["certified_closure"] == t2["certified_closure"]
@@ -346,47 +447,123 @@ def _check_5_empty_prior_recovers_noprior() -> Dict[str, Any]:
 
 
 def _check_6_quarantine_epoch_and_anti_reuse() -> Dict[str, Any]:
-    """Quarantine cold_trial_prediction ban, SPENT_ASSESS re-query RuntimeError,
-    TRAIN support-shift epoch invalidation, and cache_reuse non-upgrade."""
-    w = build_track_a_lineage(U6_UNIT_G0_SEEDS[5], "P1")
-    eng = U6TreeEngine("U6_Tree_WithPrior", use_prior=True, prior_package=w.prior_package)
-    # E01 abundant on A1 -> certified
+    """Quarantine cold_trial_prediction ban, SPENT_ASSESS & duplicate-certification RuntimeError,
+    live routing digest validation, epoch receipt clearing, registered-role revocation guard,
+    and cache_reuse non-upgrade."""
+    w = build_track_a_lineage(U6_UNIT_G0_SEEDS[5], "P2")
+    eng = U6TreeEngine("U6_Tree_WithPrior", use_prior=True, prior_package=w.prior_package.to_public())
+    # E01 abundant on A1 -> certified, and LIVE routing digest matches receipt!
     eng.observe_event(0, w.events[0].spec.event_id, "A1", w.events[0].rows, True)
-    # E02 cold-start scarce on C1 -> MUST NOT certify, MUST NOT become donor/incumbent!
+    dep_a1 = eng.deployed["A1"]
+    assert dep_a1.certified_closure and dep_a1.active_receipt is not None
+    live_cid = eng.routing_table.get("A1")
+    assert live_cid is not None
+    assert dep_a1.active_receipt.routing_digest == eng._routing_digest("A1", live_cid), "Receipt digest != LIVE routing digest!"
+    # Mutating routing_table MUST immediately invalidate predict_domain certification!
+    saved_route = eng.routing_table["A1"]
+    eng.routing_table["A1"] = "tampered_route"
+    _, cert_tampered = eng.predict_domain("A1", w.events[0].probes[0].X_probe)
+    assert not cert_tampered, "predict_domain failed to reject mutated routing_table!"
+    eng.routing_table["A1"] = saved_route
+
+    # E02 cold-start scarce on C1 -> MUST NOT certify, MUST NOT become donor/incumbent
     eng.observe_event(1, w.events[1].spec.event_id, "C1", w.events[1].rows, False)
     dep_c1 = eng.deployed["C1"]
-    assert not dep_c1.certified_closure
-    assert not dep_c1.can_be_donor
-    assert not dep_c1.can_be_incumbent_fallback
+    assert not dep_c1.certified_closure and not dep_c1.can_be_donor and not dep_c1.can_be_incumbent_fallback
 
-    # Anti-adaptive-reuse: re-calling consume_fresh_assess_once on A1 event 0 MUST raise RuntimeError!
-    raised = False
+    # Anti-adaptive-reuse #1: re-calling consume_fresh_assess_once MUST raise RuntimeError
+    raised_consume = False
     try:
         eng.domain_stores["A1"].consume_fresh_assess_once(0)
     except RuntimeError:
-        raised = True
-    assert raised, "SPENT_ASSESS re-query failed to raise RuntimeError!"
+        raised_consume = True
+    assert raised_consume, "SPENT_ASSESS re-query failed to raise RuntimeError!"
 
-    # TRAIN covariate support shift (E01 S_low -> E05 S_high) increments domain_epoch_id & invalidates E01 receipt
-    ep_before = eng.domain_stores["A1"].domain_epoch_id
-    r_before = eng.domain_stores["A1"].active_receipt
-    assert r_before is not None and r_before.certified
-    eng.observe_event(4, w.events[4].spec.event_id, "A1", w.events[4].rows, True)
-    ep_after = eng.domain_stores["A1"].domain_epoch_id
-    assert ep_after > ep_before, "Support shift failed to increment domain_epoch_id"
-    assert not r_before.matches_deployment(
-        eng.deployed["A1"].model, eng.deployed["A1"].routing_digest, eng.deployed["A1"].dependency_digests, ep_after
+    # Anti-adaptive-reuse #2 (Codex P0-6c): duplicate attempt_certification on same spent UIDs MUST raise RuntimeError!
+    s_dup = DomainEvidenceStore("D_dup", 0)
+    raw_dup = [(f"dup_{i:04d}", (0.1 * i, 0.2 * i, 0.3, 0.4), 0.0) for i in range(27)]
+    s_dup.ingest_batch(raw_dup, 0)
+    s_dup.reserve_next_attempt_m()
+    Xv_d, yv_d, uids_d = s_dup.consume_fresh_assess_once(0)
+    m_c0 = ModelState((BranchState("00", 0, (OrbitMember((), 0),), (0.0,)),))
+    m_c1 = ModelState((BranchState("00", 0, (OrbitMember((), 0),), (0.001,)),))
+    r_d1, _ = s_dup.attempt_certification(m_c0, Xv_d, yv_d, uids_d, "rd", (), True)
+    assert r_d1.certified
+    raised_dup_cert = False
+    try:
+        s_dup.attempt_certification(m_c1, Xv_d, yv_d, uids_d, "rd", (), True)
+    except RuntimeError:
+        raised_dup_cert = True
+    assert raised_dup_cert, "Duplicate attempt_certification on spent UIDs was NOT rejected!"
+
+    # Pre-outcome attempt_m (Codex P0-6b): verify attempt_m >= 1 BEFORE evaluate_relation_revocation runs!
+    observed_attempt_m: List[int] = []
+    orig_eval_rev = eng.prior_registry.evaluate_relation_revocation
+
+    def _spy_eval_rev(*args, **kwargs):
+        dom_arg = kwargs["relation"].target_domain_hint if "relation" in kwargs else args[0].target_domain_hint
+        observed_attempt_m.append(eng.domain_stores[dom_arg].attempt_m)
+        return orig_eval_rev(*args, **kwargs)
+
+    eng.prior_registry.evaluate_relation_revocation = _spy_eval_rev  # type: ignore[method-assign]
+    eng.observe_event(9, w.events[9].spec.event_id, "N1", w.events[9].rows, True)
+    eng.prior_registry.evaluate_relation_revocation = orig_eval_rev  # type: ignore[method-assign]
+    assert observed_attempt_m and all(m >= 1 for m in observed_attempt_m), f"attempt_m not reserved before revocation: {observed_attempt_m}"
+
+    # Epoch clearing & no spurious E06 shift when E05 fails certification (Codex P0-7b)
+    w_s = build_track_a_lineage(U6_SMOKE_TRACK_A_SEED, "P2")
+    eng_s = U6TreeEngine("U6_Tree_WithPrior", use_prior=True, prior_package=w_s.prior_package.to_public())
+    eng_s.observe_event(0, w_s.events[0].spec.event_id, "A1", w_s.events[0].rows, True)
+    assert eng_s.domain_stores["A1"].active_receipt is not None
+    # Corrupt ONLY E05 FRESH_ASSESS labels by +100 so E05 shifts to epoch 1 AND fails certification!
+    ps_e5 = DomainEvidenceStore("tmp5", 0)
+    _, e5_val, _ = ps_e5.ingest_batch(w_s.events[4].rows, 4)
+    e5_val_uids = {r.row_uid for r in e5_val}
+    e5_bad_rows = [(u, x, y + 100.0) if u in e5_val_uids else (u, x, y) for u, x, y in w_s.events[4].rows]
+    tel_e5 = eng_s.observe_event(4, w_s.events[4].spec.event_id, "A1", e5_bad_rows, True)
+    assert tel_e5.support_shifted and not tel_e5.receipt_certified
+    assert eng_s.domain_stores["A1"].active_receipt is None, "Stale epoch-0 receipt survived shift to epoch 1!"
+    tel_e6 = eng_s.observe_event(5, w_s.events[5].spec.event_id, "A1", w_s.events[5].rows, True)
+    assert not tel_e6.support_shifted, "Spurious support shift triggered on E06 against stale epoch-0 receipt!"
+
+    # Registered relation guard & public_max_epoch check (Codex P0-8)
+    rng_r = np.random.default_rng(U6_UNIT_G0_SEEDS[5])
+    X_g = rng_r.uniform(0.1, 0.7, size=(18, 4))
+    X_g[:, 1] = rng_r.uniform(1.1, 1.5, size=18)  # breaks relativistic_ke (type 15) guard on role (0, 1) since |x1| > 0.92!
+    y_g = 2.0 * X_g[:, 0] + 0.5
+    pkg_g = PriorPackage(
+        "guard_test",
+        templates=(PriorTemplateSpec("T_rel15", "v1", 15, (0, 1), "D_g", "low", 0, 0, False, "false"),),
+        relations=(PriorRelationSpec("rel_g", "T_rel15", "T_rel15", "D_g", "low", 0, False),),
+    )
+    reg_g = PriorQuarantineRegistry(pkg_g.to_public())
+    assert len(reg_g.active_relations_for_domain("D_g", domain_epoch_id=0)) == 1
+    assert len(reg_g.active_relations_for_domain("D_g", domain_epoch_id=1)) == 0, "public_max_epoch=0 relation leaked to epoch 1!"
+    dic_g = CodingDictionary.build(prior_templates=reg_g.prior_snapshot_entries)
+    out_g = propose_for_domain("D_g", 0, X_g, y_g, dic_g, reg_g, EventBudgetTracker(36, 144))
+    assert "rel_g" not in out_g.tested_relations and any(r.relation_id == "rel_g" for r in out_g.untested_relations), (
+        "Registered relation silently substituted a different role binding!"
     )
 
-    # Uncertified incumbent on C1 remains uncertified on repeat scarce observation (cache_reuse never upgrades!)
+    # Uncertified incumbent on C1 remains uncertified on repeat scarce observation
     raw_c1_2 = [(f"c1_extra_{i}", x, y) for i, (_, x, y) in enumerate(w.events[1].rows)]
     eng.observe_event(2, "C1_repeat_scarce", "C1", raw_c1_2, False)
     assert not eng.deployed["C1"].certified_closure
-    return {"passed": True, "spent_assess_blocked": True, "epoch_shift_invalidated": True}
+
+    return {
+        "passed": True,
+        "spent_assess_blocked": True,
+        "duplicate_cert_blocked": True,
+        "pre_outcome_attempt_m_verified": True,
+        "live_routing_digest_verified": True,
+        "epoch_shift_invalidated": True,
+        "registered_relation_guard_enforced": True,
+    }
 
 
 def _check_7_bit_level_kraft_codec_and_rejections() -> Dict[str, Any]:
-    """Bit-exact round-trip across all 23 types, guards, orbits, swaps, rejections, & prefix-freeness."""
+    """Bit-exact round-trip across all 23 types, guards, orbits, swaps, guarded singleton NaN,
+    raw malformed bitstream rejections (including raw duplicate orbit & raw missing fallback), & Kraft prefix-freeness."""
     d_full = CodingDictionary.build(
         active_concepts=[
             ConceptSnapshotEntry("c0", 1, 1, (1.5, -0.25)),
@@ -400,7 +577,6 @@ def _check_7_bit_level_kraft_codec_and_rejections() -> Dict[str, Any]:
     d_empty = CodingDictionary.build()
 
     codewords: List[str] = []
-    # 1. Round-trip every single one of all 23 fresh types + check exact fresh_L length!
     for spec in U6_CATALOG_TYPES:
         roles = () if spec.arity == "0" else ((0,) if spec.arity == "1" else ((0, 1) if spec.arity in ("2u", "2o") else (0, 1, 2)))
         theta = tuple(p.quantize_value(p.mid) for p in spec.params)
@@ -410,7 +586,6 @@ def _check_7_bit_level_kraft_codec_and_rejections() -> Dict[str, Any]:
         assert m_dec == m
         codewords.append(bits)
 
-    # 2. Multi-branch with guarded first branch + universal fallback + active frozen/refit + prior + swap_bit orbit
     g_clause = GuardClause.from_float(2, True, -3.45)
     m_multi = ModelState(
         branches=(
@@ -422,26 +597,41 @@ def _check_7_bit_level_kraft_codec_and_rejections() -> Dict[str, Any]:
     assert m_multi_dec == m_multi
     codewords.append(bits_multi)
 
-    # 3. Canonical zero-centered symmetric negation bit-exactness
+    # Guarded singleton MUST NOT predict outside its guard (Codex P1-1 regression)
+    m_gs = ModelState((BranchState("00", 0, (OrbitMember((), 0),), (2.0,), (GuardClause.from_float(0, True, 5.0),)),))
+    m_gs_dec, _, _, _ = wire_roundtrip(m_gs, d_full)
+    p_gs = predict_decoded_model(m_gs_dec, np.array([[0.0, 0.0, 0.0, 0.0], [6.0, 0.0, 0.0, 0.0]]))
+    assert math.isnan(float(p_gs[0])) and float(p_gs[1]) == 2.0, f"Guarded singleton predicted outside guard: {p_gs}"
+
+    # Canonical zero-centered symmetric negation bit-exactness
     spec11 = CATALOG_BY_ID[11]
     for v in (0.35, -0.35, 0.0, 1.999, -1.999):
         q_pos = spec11.params[0].quantize_index(v)
         q_neg = spec11.params[0].quantize_index(-v)
         assert spec11.params[0].decode_index(q_pos) == -spec11.params[0].decode_index(q_neg)
 
-    # 4. Prefix-free non-overlap across all collected codewords!
+    # Prefix-free non-overlap across all collected codewords
     for i, a in enumerate(codewords):
         for j, b in enumerate(codewords):
             if i != j:
                 assert not a.startswith(b), f"Prefix collision between codeword {i} and {j}"
 
-    # 5. Mandatory malformed-wire rejections
+    # Raw malformed-wire rejections directly at decode_bits level (including raw duplicate orbit & raw missing fallback!)
+    # Raw duplicate orbit for type 8 (2u): n_b=1('1') + has_guard=0('0') + tag='00' + type=8('01000') +
+    # is_orbit=1('1') + |O|=2('010') + entry1=(role=0 '000', swap=0 '0') + entry2=(role=0 '000', swap=0 '0') + 2x14b params
+    raw_dup_orbit = "1" + "0" + "00" + "01000" + "1" + "010" + "0000" + "0000" + ("0" * 28)
+    # Raw multi-branch missing universal fallback: n_b=2('010') + 2 guarded const branches
+    guarded_const_body = "1" + "1" + "00" + "1" + format(1500, "011b") + "00" + "00000" + "0" + format(10000, "015b")
+    raw_no_fallback = "010" + guarded_const_body + guarded_const_body
+
     bad_cases = [
         ("reserved_tag_11", "1" + "0" + "11" + "00000"),
         ("illegal_type_25", "1" + "0" + "00" + "11001" + "0"),
         ("empty_I_active_tag_01", encode_bits(ModelState((BranchState("01", 1, (OrbitMember((0,), 0),), (1.5, -0.25), (), 0, False),)), d_full)),
         ("empty_I_prior_tag_10", encode_bits(ModelState((BranchState("10", 9, (OrbitMember((0, 1), 0),), (1.0, 2.0, 0.0), (), 0, True),)), d_full)),
         ("trailing_bit", codewords[0] + "0"),
+        ("raw_duplicate_orbit", raw_dup_orbit),
+        ("raw_missing_fallback", raw_no_fallback),
     ]
     for label, bad_bits in bad_cases:
         dic = d_empty if label.startswith("empty_") else d_full
@@ -450,29 +640,32 @@ def _check_7_bit_level_kraft_codec_and_rejections() -> Dict[str, Any]:
             decode_bits(bad_bits, dic)
         except ValueError:
             rejected = True
-        assert rejected, f"Malformed wire '{label}' was NOT rejected!"
+        assert rejected, f"Malformed wire '{label}' was NOT rejected by decode_bits!"
 
-    # Reject multi-branch without final universal fallback
-    no_fallback_rejected = False
+    # Also verify encode_bits rejects missing fallback
+    no_fallback_enc_rejected = False
     try:
         encode_bits(
-            ModelState(
-                branches=(
-                    BranchState("00", 0, (OrbitMember((), 0),), (1.0,), (g_clause,)),
-                    BranchState("00", 0, (OrbitMember((), 0),), (2.0,), (g_clause,)),
-                )
-            ),
+            ModelState((
+                BranchState("00", 0, (OrbitMember((), 0),), (1.0,), (g_clause,)),
+                BranchState("00", 0, (OrbitMember((), 0),), (2.0,), (g_clause,)),
+            )),
             d_full,
         )
     except ValueError:
-        no_fallback_rejected = True
-    assert no_fallback_rejected
+        no_fallback_enc_rejected = True
+    assert no_fallback_enc_rejected
 
-    return {"passed": True, "n_codewords_prefix_free_checked": len(codewords), "rejections_verified": len(bad_cases) + 1}
+    return {
+        "passed": True,
+        "n_codewords_prefix_free_checked": len(codewords),
+        "rejections_verified": len(bad_cases) + 1,
+        "guarded_singleton_nan_verified": True,
+    }
 
 
 def _check_8_seed_and_digest_disjointness_vs_u4_u5() -> Dict[str, Any]:
-    """Zero overlap of all U6 seeds against U4 reserved ranges and sealed U5 seeds."""
+    """Zero overlap of all U6 seeds and manifest digests against U4 reserved ranges and sealed U5."""
     u6_sets = {
         "smoke": {U6_SMOKE_TRACK_A_SEED, U6_SMOKE_TRACK_B_SEED},
         "calib": set(U6_CALIB_TIER1_SEEDS),
@@ -481,7 +674,6 @@ def _check_8_seed_and_digest_disjointness_vs_u4_u5() -> Dict[str, Any]:
         "conf_a": set(U6_CONF_TRACK_A_SEEDS),
         "conf_b": set(U6_CONF_TRACK_B_SEEDS),
     }
-    # Pairwise disjoint across all U6 partitions
     names = list(u6_sets.keys())
     for i in range(len(names)):
         for j in range(i + 1, len(names)):
@@ -489,33 +681,69 @@ def _check_8_seed_and_digest_disjointness_vs_u4_u5() -> Dict[str, Any]:
             assert not inter, f"U6 internal seed overlap {names[i]} vs {names[j]}: {inter}"
     all_u6 = set().union(*u6_sets.values())
 
-    # Disjoint from U4 reserved ranges
     for s in all_u6:
         for lo, hi in U4_RESERVED_SEED_RANGES:
             assert not (lo <= s <= hi), f"U6 seed {s} overlaps U4 range [{lo}, {hi}]"
 
-    # Disjoint from U5 reserved sample + actual sealed u5_manifest (read-only import!)
+    # Mandatory read-only import of sealed U5 manifest (NO silent fallback!)
+    from hegel_machine.u5 import u5_manifest as u5m
+
     u5_seeds = set(U5_RESERVED_SEEDS_SAMPLE)
-    try:
-        from hegel_machine.u5 import u5_manifest as u5m  # read-only verification import
-        for attr in dir(u5m):
-            val = getattr(u5m, attr)
-            if isinstance(val, (tuple, list)) and val and all(isinstance(x, int) for x in val):
-                u5_seeds.update(val)
-    except Exception:
-        pass
+    for attr in dir(u5m):
+        val = getattr(u5m, attr)
+        if isinstance(val, (tuple, list)) and val and all(isinstance(x, int) for x in val):
+            u5_seeds.update(val)
+    assert len(u5_seeds) >= 32, f"Expected sealed U5 seeds, found only {len(u5_seeds)}"
     assert not (all_u6 & u5_seeds), f"U6 overlaps U5 seeds: {all_u6 & u5_seeds}"
-    return {"passed": True, "u6_total_unique_seeds": len(all_u6), "u5_checked_seeds": len(u5_seeds)}
+
+    # Verify manifest digest disjointness vs U5 AND sensitivity to frozen fields (Codex P1-3)
+    u6_dig = manifest_sha256()
+    u5_src_dig = hashlib.sha256(Path(u5m.__file__).read_bytes()).hexdigest()
+    assert u6_dig != u5_src_dig
+    md = manifest_dict()
+    assert len(md["track_a_events"]) == 14 and md["track_a_events"][0]["batch_size"] == 27
+    assert len(md["track_a_gen_specs"]) == 15 and len(md["track_b_gen_specs"]) == 6
+    assert len(md["seeds"]["unit_g0"]) == 100
+    md_mut = json.loads(json.dumps(md))
+    md_mut["track_a_events"][0]["batch_size"] = 6
+    mut_dig = hashlib.sha256(json.dumps(md_mut, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    assert mut_dig != u6_dig, "manifest_sha256 insensitive to event batch_size!"
+
+    return {
+        "passed": True,
+        "u6_total_unique_seeds": len(all_u6),
+        "u5_checked_seeds": len(u5_seeds),
+        "u5_manifest_imported": True,
+        "manifest_digest_field_sensitive": True,
+    }
 
 
 def _check_9_correspondence_and_certified_false_prior_enclosures() -> Dict[str, Any]:
-    """Verify 23 types / 179 primitives, sup_{S_low} <= 0.042 for all 12 coupled pairs,
-    ALL 15 Stage-2 directed-rounding proofs, tanh(0.074) enclosure, TB5 vs Duffing exact
-    rational fixture, sum_rational_pair vs bilinear Path 1B fixture, and registered scopes."""
+    """Verify 23/179 catalog, exact directed sqrt & 40-digit negation/abs/sq/tanh enclosures,
+    sup_{S_low} <= 0.042 for all 12 coupled pairs, ALL 15 Stage-2 proofs >= 0.3128, TB5 exact
+    rational fixture, sum_rational_pair Path 1B fixture, and registered scopes."""
     assert len(U6_CATALOG_TYPES) == 23
     assert len(enumerate_all_179_primitives()) == 179
 
-    # 1. Host-libm trap check: tanh(0.074) strictly enclosed in directed Decimal backend
+    # 1. Exact directed sqrt, downward float sqrt, relke_factor_div, 40-digit negation/sq, & negative exact-binary tanh (P0-1, P0-2)
+    sq2 = DIV(Decimal(2)).sqrt()
+    assert Fraction(sq2.lo) ** 2 <= Fraction(2) <= Fraction(sq2.hi) ** 2 and sq2.lo < sq2.hi
+    d_nines = Decimal("3." + "9" * 39)
+    f_nines = downward_sqrt_to_float(d_nines)
+    assert Fraction(f_nines) ** 2 <= Fraction(d_nines) and f_nines < 2.0
+    rk088 = relke_factor_div(DIV(Decimal("0.088")))
+    x088 = Fraction(Decimal("0.088"))
+    assert (Fraction(rk088.hi) + 1) ** 2 * (1 - x088 ** 2) >= Fraction(1)
+    assert (Fraction(rk088.lo) + 1) ** 2 * (1 - x088 ** 2) <= Fraction(1)
+
+    d40 = Decimal("0.0741234567890123456789012345678901234567")
+    d40_neg = Decimal("-0.0741234567890123456789012345678901234567")
+    neg_iv = -DIV(d40)
+    assert neg_iv.lo == d40_neg and neg_iv.hi == d40_neg and neg_iv.lo.copy_negate() == d40
+    sq_neg_iv = DIV(Decimal("-0.0741234567890123456789012345648901234567"), Decimal("0.070")).sq()
+    assert Fraction(sq_neg_iv.hi) >= Fraction(Decimal("-0.0741234567890123456789012345648901234567")) ** 2
+
+    # Host-libm trap check: BOTH +0.074 decimal AND exact-binary -0.074 float64 strictly enclosed!
     t074 = tanh_point_div(Decimal("0.074"))
     s, term = Fraction(0), Fraction(1)
     y = Fraction(148, 1000)
@@ -526,6 +754,16 @@ def _check_9_correspondence_and_certified_false_prior_enclosures() -> Dict[str, 
     th_lo, th_hi = (el - 1) / (el + 1), (eh - 1) / (eh + 1)
     assert Fraction(t074.lo) <= th_lo and Fraction(t074.hi) >= th_hi
 
+    t_neg_bin = tanh_div(DIV.from_float_exact(-0.074))
+    y_bin = 2 * Fraction(0.074)
+    sb, tb = Fraction(0), Fraction(1)
+    for k in range(35):
+        sb += tb
+        tb = tb * y_bin / (k + 1)
+    elb, ehb = sb, sb + tb / (1 - y_bin / 36)
+    th_neg_lo, th_neg_hi = -((ehb - 1) / (ehb + 1)), -((elb - 1) / (elb + 1))
+    assert Fraction(t_neg_bin.lo) <= th_neg_lo and Fraction(t_neg_bin.hi) >= th_neg_hi, "Negative binary tanh_div failed enclosure!"
+
     # 2. Check sup_{S_low} <= 0.042 for ALL 6 Track-A + ALL 6 Track-B coupled pairs
     rng = np.random.default_rng(U6_UNIT_G0_SEEDS[9])
     sup_low_report: Dict[str, float] = {}
@@ -534,7 +772,6 @@ def _check_9_correspondence_and_certified_false_prior_enclosures() -> Dict[str, 
     ]
     for cid, spec in all_coupled:
         assert spec.low_box is not None and spec.low_type_id is not None and spec.low_active_role_pos is not None
-        # Corners + 60 random interior draws
         axis_vals = [[-hi, -lo, lo, hi] if i in spec.signed_param_indices else [lo, hi] for i, (lo, hi) in enumerate(spec.param_ranges)]
         p_corners = np.array(np.meshgrid(*axis_vals)).T.reshape(-1, len(spec.param_ranges))
         p_rand = np.column_stack([rng.uniform(lo, hi, 60) for lo, hi in spec.param_ranges])
@@ -555,9 +792,11 @@ def _check_9_correspondence_and_certified_false_prior_enclosures() -> Dict[str, 
         assert max_d <= U6_EPS_VALID, f"{cid} sup_low={max_d} > {U6_EPS_VALID}"
         sup_low_report[str(cid)] = round(max_d, 6)
 
-    # 3. Verify ALL 15 Table C.2b uniform Stage-2 proofs strictly inside directed-rounding backend
+    # 3. Verify ALL 15 Table C.2b uniform Stage-2 proofs >= 0.3128 frozen floor (Codex P1-6)
     s2 = verify_all_15_stage2_uniform_bounds()
-    assert len(s2) == 15 and all(cr.certified_pass for cr in s2.values())
+    assert len(s2) == 15
+    for tid_s2, cr in s2.items():
+        assert cr.certified_pass and cr.rmse_lo_float >= 0.3128, f"Stage-2 type {tid_s2} below 0.3128: {cr.rmse_lo_float}"
 
     # 4. Mandatory Fixture A: TB5(0.21, 0.70) vs Duffing (REJECTED) & Bilinear (ACCEPTED)
     r_duff = certify_stage1(11, [Fraction("0.21"), Fraction("0.70")], [("0.8", "1.8"), ("0.8", "1.8")], 13)
@@ -565,16 +804,14 @@ def _check_9_correspondence_and_certified_false_prior_enclosures() -> Dict[str, 
     assert not r_duff.certified_pass and r_duff.exact_res2_frac == Fraction(233006427225859, 4748703500000000)
     assert r_bil.certified_pass and r_bil.exact_res2_frac == Fraction(299239129, 234375000)
 
-    # 5. Mandatory Fixture B: 6 Pro's sum_rational_pair(1.3, 0.5, 1.3, 0.5) vs bilinear
-    # Verify raw GL16 overestimates (1.157061 > 1.155876), whereas our Path 1B certificate
-    # satisfies 0.301 <= underline_rho_cert <= 1.1558762598074115 and governs acceptance!
+    # 5. Mandatory Fixture B: sum_rational_pair(1.3, 0.5, 1.3, 0.5) vs bilinear
     true_opt_rat = 1.1558762598074115
     gl_x, gl_w = np.polynomial.legendre.leggauss(16)
     g0, g1 = np.meshgrid(2.0 * gl_x, 2.0 * gl_x, indexing="ij")
     wg = np.outer(0.5 * gl_w, 0.5 * gl_w).ravel()
     y_gl = (1.3 * g0.ravel()) / (0.5 + np.abs(g0.ravel())) + (1.3 * g1.ravel()) / (0.5 + np.abs(g1.ravel()))
     raw_gl16 = float(math.sqrt(float(np.sum(wg * y_gl * y_gl))))
-    assert raw_gl16 > true_opt_rat, "Sanity: raw GL16 is an invalid overestimate"
+    assert raw_gl16 > true_opt_rat
 
     r_rat = certify_stage1(12, [1.3, 0.5, 1.3, 0.5], [("-2.0", "2.0"), ("-2.0", "2.0")], 8, n_cells_2d=32)
     assert r_rat.certified_pass
@@ -582,13 +819,14 @@ def _check_9_correspondence_and_certified_false_prior_enclosures() -> Dict[str, 
 
     # 6. Registered high-support scope preservation on P3 A1[S_high]
     w_p3 = build_track_a_lineage(U6_SMOKE_TRACK_A_SEED, "P3")
-    reg_p3 = PriorQuarantineRegistry(w_p3.prior_package)
-    assert len(reg_p3.active_relations_for_domain("A1", domain_epoch_id=0)) == 0, "A1[S_high] relation leaked onto epoch 0 S_low!"
+    reg_p3 = PriorQuarantineRegistry(w_p3.prior_package.to_public())
+    assert len(reg_p3.active_relations_for_domain("A1", domain_epoch_id=0)) == 0
     assert len(reg_p3.active_relations_for_domain("A1", domain_epoch_id=1)) == 1
-    assert reg_p3.ledger_summary()["valid_prior_total"] == 0
+    assert evaluate_prior_ledger(reg_p3, w_p3.prior_package)["valid_prior_total"] == 0
 
     return {
         "passed": True,
+        "directed_sqrt_and_neg_tanh_verified": True,
         "sup_low_all_12": sup_low_report,
         "stage2_min_rmse_lo": min(cr.rmse_lo_float for cr in s2.values()),
         "tb5_duffing_exact_rmse_lo": r_duff.rmse_lo_float,
@@ -599,10 +837,9 @@ def _check_9_correspondence_and_certified_false_prior_enclosures() -> Dict[str, 
 
 
 def _check_10_zero_magic_constants_static_audit() -> Dict[str, Any]:
-    """Static AST/source audit: zero regime-label branching in engines/proposer, zero libm
-    transcendentals in u6_interval_cert.py, zero sealed U4/U5 edits."""
+    """Static AST/source audit + sanitized learner interface + committed git history check
+    against ALL sealed Paper-1 U4 and Paper-2 U5 paths."""
     u6_dir = SRC_DIR / "hegel_machine" / "u6"
-    # 1. Zero regime labels ("P1".."P4") in learner modules
     learner_files = [
         "u6_coding_and_eb.py",
         "u6_prior_quarantine.py",
@@ -617,7 +854,7 @@ def _check_10_zero_magic_constants_static_audit() -> Dict[str, Any]:
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 assert node.value not in ("P1", "P2", "P3", "P4"), f"Regime label {node.value!r} in {fname}"
 
-    # 2. Zero math.exp / math.tanh / math.sin / math.sqrt calls inside u6_interval_cert.py!
+    # Zero C-libm transcendental calls in u6_interval_cert.py
     cert_src = (u6_dir / "u6_interval_cert.py").read_text(encoding="utf-8")
     cert_tree = ast.parse(cert_src, filename="u6_interval_cert.py")
     forbidden_math = {"exp", "tanh", "sin", "cos", "sqrt", "log", "asin", "atanh"}
@@ -625,33 +862,75 @@ def _check_10_zero_magic_constants_static_audit() -> Dict[str, Any]:
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "math":
             assert node.attr not in forbidden_math, f"Forbidden C-libm call math.{node.attr} in u6_interval_cert.py!"
 
-    # 3. Zero git edits against sealed U4/U5 source/tests/scripts
-    res = subprocess.run(
-        ["git", "status", "--porcelain", "src/hegel_machine/u5/", "tests/test_u5_", "scripts/run_u5_"],
-        cwd=str(PROJECT_ROOT),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert res.stdout.strip() == "", f"Sealed U5 files modified: {res.stdout}"
+    # Sanitized learner boundary verification (Codex P0-9 regression): ZERO truth/cert/regime fields in learner!
+    w_p2 = build_track_a_lineage(U6_SMOKE_TRACK_A_SEED, "P2")
+    eng_p2 = make_u6_engine("U6_Tree_WithPrior", w_p2)
+    assert isinstance(eng_p2.prior_registry.package, PublicPriorPackage)
+    assert "P2" not in eng_p2.prior_registry.package.package_id
+    for tmpl in eng_p2.prior_registry.templates_by_id.values():
+        assert not hasattr(tmpl, "truth_is_valid_on_registered_scope")
+        assert not hasattr(tmpl, "truth_validity_kind")
+    for rel in eng_p2.prior_registry.relations_by_id.values():
+        assert not hasattr(rel, "truth_is_valid")
+        assert not hasattr(rel, "certified_false_rmse_lo")
+        assert not hasattr(rel, "certified_false_method")
 
-    return {"passed": True, "audited_learner_files": learner_files, "interval_cert_zero_libm": True}
+    # Committed history + worktree isolation check against ALL sealed U4 & U5 paths (Codex P1-5)
+    sealed_prefixes = (
+        "Hegel Machine/src/hegel_machine/u5/",
+        "Hegel Machine/tests/test_u5_",
+        "Hegel Machine/scripts/run_u5_",
+        "Hegel Machine/src/hegel_machine/u4/",
+        "Hegel Machine/tests/test_u4_",
+        "Hegel Machine/src/hegel_machine/m11_",
+        "Hegel Machine/src/hegel_machine/m12_",
+        "Hegel Machine/workflow/03_diagnosis/batch_001",
+        "Hegel Machine/workflow/03_diagnosis/batch_002",
+        "Hegel Machine/workflow/03_diagnosis/batch_003",
+        "Hegel Machine/workflow/03_diagnosis/batch_004",
+        "Hegel Machine/workflow/03_diagnosis/batch_005",
+        "Hegel Machine/workflow/03_diagnosis/batch_006",
+        "Hegel Machine/workflow/03_diagnosis/batch_007",
+        "Hegel Machine/workflow/03_diagnosis/batch_008",
+    )
+    diff_res = subprocess.run(
+        ["git", "diff", "--name-only", "a65d8c169d54cc5b374e5e4851f09008aae8b133..HEAD"],
+        cwd=str(PROJECT_ROOT), capture_output=True, text=True, check=True,
+    )
+    stat_res = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=str(PROJECT_ROOT), capture_output=True, text=True, check=True,
+    )
+    changed_paths = [p.strip() for p in diff_res.stdout.splitlines() if p.strip()]
+    changed_paths += [line[3:].strip() for line in stat_res.stdout.splitlines() if len(line) > 3]
+    for cp in changed_paths:
+        for pref in sealed_prefixes:
+            assert not cp.startswith(pref), f"Sealed U4/U5 path modified: {cp}"
+
+    return {
+        "passed": True,
+        "audited_learner_files": learner_files,
+        "interval_cert_zero_libm": True,
+        "learner_prior_interface_sanitized": True,
+        "committed_history_u4_u5_clean": True,
+    }
 
 
 def _check_11_revocation_truncation_and_cert_controls() -> Dict[str, Any]:
     """Identical predictor never revokes under 12% outliers; false relation revokes cleanly;
-    OPT_TRUNCATED (budget & abnormal exit) & OPT_FAILED stay UNASSESSED; HardEvalBudget <= cap;
-    point-mass P0-01 counterexample; non-resetting attempt_m impossible at m=5."""
+    genuine _BudgetExceeded OPT_TRUNCATED, genuine L-BFGS-B res.success=False OPT_TRUNCATED,
+    and genuine OPT_FAILED all stay UNASSESSED in evaluate_relation_revocation; CP controls."""
     rng = np.random.default_rng(U6_UNIT_G0_SEEDS[11])
     X_tr = rng.uniform(-1.7, 1.7, size=(18, 4))
     X_val = rng.uniform(-1.7, 1.7, size=(9, 4))
     y_tr_clean = 1.8 * X_tr[:, 0] * X_tr[:, 1] + 0.5
     y_val_clean = 1.8 * X_val[:, 0] * X_val[:, 1] + 0.5
-    # Add 12% i.i.d. Bernoulli outliers
+
     def _corrupt(y):
         noise = rng.normal(0.0, 0.2 * U6_TOL, size=len(y))
         z = rng.random(size=len(y)) < 0.12
         return y + noise + np.where(z, rng.choice([-1.0, 1.0], size=len(y)) * 6.0 * U6_TOL, 0.0)
+
     y_tr = _corrupt(y_tr_clean)
     y_val = _corrupt(y_val_clean)
 
@@ -660,70 +939,93 @@ def _check_11_revocation_truncation_and_cert_controls() -> Dict[str, Any]:
         templates=(
             PriorTemplateSpec("T_same", "v1", 8, (0, 1), "D", "high", 0, None, True, "exact"),
             PriorTemplateSpec("T_wrong", "v1", 9, (0, 1), "D", "high", 0, None, False, "false"),
+            PriorTemplateSpec("T_nl", "v1", 10, (0, 1), "D", "high", 0, None, False, "false"),
         ),
         relations=(
             PriorRelationSpec("r_same", "T_same", "T_same", "D", "high", 0, True),
             PriorRelationSpec("r_wrong", "T_same", "T_wrong", "D", "high", 0, False),
+            PriorRelationSpec("r_nl", "T_same", "T_nl", "D", "high", 0, False),
         ),
     )
-    reg = PriorQuarantineRegistry(pkg)
+    pub_pkg = pkg.to_public()
+    reg = PriorQuarantineRegistry(pub_pkg)
     dic = CodingDictionary.build(prior_templates=reg.prior_snapshot_entries)
 
-    # Fit true bilinear winner
     fit_w = fit_template_surrogate_and_decode(8, (0, 1), (OrbitMember((0, 1), 0),), False, "00", None, dic, X_tr, y_tr)
     assert fit_w.status == "OK" and fit_w.model is not None and fit_w.candidate_evals_charged >= 1
 
     # (a) Identical predictor under 12% outliers NEVER revokes
     rec_same = reg.evaluate_relation_revocation(
-        pkg.relations[0], 0, "OK", fit_w.model, fit_w.l_pf_bits + 20, fit_w.model, fit_w.l_pf_bits, X_tr, y_tr, X_val, y_val, 0
+        pub_pkg.relations[0], 0, "OK", fit_w.model, fit_w.l_pf_bits + 20, fit_w.model, fit_w.l_pf_bits, X_tr, y_tr, X_val, y_val, 0
     )
-    assert rec_same.status == "KEPT", f"Identical predictor falsely revoked: {rec_same}"
+    assert rec_same.status == "KEPT"
 
     # (b) Falsified relation revokes cleanly
-    fit_wrong = fit_template_surrogate_and_decode(9, (0, 1), (OrbitMember((0, 1), 0),), False, "10", 1, dic, X_tr, y_tr)
+    fit_wrong = fit_template_surrogate_and_decode(9, (0, 1), (OrbitMember((0, 1), 0),), False, "10", 2, dic, X_tr, y_tr)
     assert fit_wrong.status == "OK" and fit_wrong.model is not None
     rec_wrong = reg.evaluate_relation_revocation(
-        pkg.relations[1], 0, "OK", fit_wrong.model, fit_wrong.l_pf_bits, fit_w.model, fit_w.l_pf_bits, X_tr, y_tr, X_val, y_val, 0
+        pub_pkg.relations[1], 0, "OK", fit_wrong.model, fit_wrong.l_pf_bits, fit_w.model, fit_w.l_pf_bits, X_tr, y_tr, X_val, y_val, 0
     )
-    assert rec_wrong.status == "REVOKED", f"False relation failed to revoke: {rec_wrong}"
+    assert rec_wrong.status == "REVOKED"
 
-    # (c) OPT_TRUNCATED (budget exhaustion AND abnormal exit) + HardEvalBudget <= cap -> UNASSESSED!
+    # (c1) Genuine _BudgetExceeded OPT_TRUNCATED passed into evaluate_relation_revocation -> UNASSESSED (Codex P1-6)
     fit_trunc_budget = fit_template_surrogate_and_decode(
-        10, (0, 1), (OrbitMember((0, 1), 0),), False, "00", None, dic, X_tr, y_tr, max_fg_evals_override=2
+        10, (0, 1), (OrbitMember((0, 1), 0),), False, "10", 0, dic, X_tr, y_tr, max_fg_evals_override=2
     )
-    assert fit_trunc_budget.surrogate_fg_evals <= 2
-    assert fit_trunc_budget.status in ("OPT_TRUNCATED", "OPT_FAILED")
-
-    fit_trunc_abn = fit_template_surrogate_and_decode(
-        9, (0, 1), (OrbitMember((0, 1), 0),), False, "10", 1, dic, X_tr, y_tr, force_abnormal_exit=True
-    )
-    assert fit_trunc_abn.status == "OPT_TRUNCATED"
-    reg2 = PriorQuarantineRegistry(pkg)
-    rec_abn = reg2.evaluate_relation_revocation(
-        pkg.relations[1], 0, fit_trunc_abn.status, fit_trunc_abn.model, fit_trunc_abn.l_pf_bits,
+    assert fit_trunc_budget.surrogate_fg_evals <= 2 and fit_trunc_budget.status == "OPT_TRUNCATED"
+    reg_b = PriorQuarantineRegistry(pub_pkg)
+    rec_b = reg_b.evaluate_relation_revocation(
+        pub_pkg.relations[2], 0, fit_trunc_budget.status, fit_trunc_budget.model, fit_trunc_budget.l_pf_bits,
         fit_w.model, fit_w.l_pf_bits, X_tr, y_tr, X_val, y_val, 0,
     )
-    assert rec_abn.status == "UNASSESSED", "OPT_TRUNCATED must stay UNASSESSED!"
+    assert rec_b.status == "UNASSESSED"
 
-    # (d) U6-R1-P0-01 point-mass counterexample (8/9 zero residual, 1/9 at 4*tol)
+    # (c2) Genuine SciPy L-BFGS-B non-convergent exit (res.success=False via max_iter_override=1, NO budget hit!) -> UNASSESSED
+    fit_trunc_maxit = fit_template_surrogate_and_decode(
+        10, (0, 1), (OrbitMember((0, 1), 0),), False, "10", 0, dic, X_tr, y_tr, max_iter_override=1
+    )
+    assert fit_trunc_maxit.status == "OPT_TRUNCATED" and fit_trunc_maxit.surrogate_fg_evals < 60
+    reg_m = PriorQuarantineRegistry(pub_pkg)
+    rec_m = reg_m.evaluate_relation_revocation(
+        pub_pkg.relations[2], 0, fit_trunc_maxit.status, fit_trunc_maxit.model, fit_trunc_maxit.l_pf_bits,
+        fit_w.model, fit_w.l_pf_bits, X_tr, y_tr, X_val, y_val, 0,
+    )
+    assert rec_m.status == "UNASSESSED"
+
+    # (c3) Genuine OPT_FAILED (non-finite target) passed into evaluate_relation_revocation -> UNASSESSED
+    fit_failed = fit_template_surrogate_and_decode(
+        10, (0, 1), (OrbitMember((0, 1), 0),), False, "10", 0, dic, X_tr, np.full(18, np.nan)
+    )
+    assert fit_failed.status == "OPT_FAILED" and fit_failed.model is None
+    reg_f = PriorQuarantineRegistry(pub_pkg)
+    rec_f = reg_f.evaluate_relation_revocation(
+        pub_pkg.relations[2], 0, fit_failed.status, fit_failed.model, fit_failed.l_pf_bits,
+        fit_w.model, fit_w.l_pf_bits, X_tr, y_tr, X_val, y_val, 0,
+    )
+    assert rec_f.status == "UNASSESSED"
+
+    # (d) U6-R1-P0-01 point-mass counterexample & monotone attempt_m operating points
     y_pm = np.array([0.0] * 8 + [4.0 * U6_TOL], dtype=np.float64)
     ce_pm = evaluate_holdout_certification(y_pm, np.zeros(9), attempt_m=1)
     assert abs(ce_pm.p_lcb - 0.517503) < 1e-5 and ce_pm.formal_cp_pass
-
-    # (e) Monotone attempt_m operating points & m=5 non-certifiability at n_val=9
     expected_9_9 = {1: 0.663733, 2: 0.587462, 3: 0.543916, 4: 0.513904, 5: 0.491266}
     for m, exp_v in expected_9_9.items():
-        got = clopper_pearson_lcb(9, 9, attempt_m=m)
-        assert abs(got - exp_v) < 1e-5, f"CP(9,9,m={m})={got} != {exp_v}"
+        assert abs(clopper_pearson_lcb(9, 9, attempt_m=m) - exp_v) < 1e-5
     ce_m5 = evaluate_holdout_certification(np.zeros(9), np.zeros(9), attempt_m=5)
     assert not ce_m5.certified and not ce_m5.formal_cp_pass
 
-    return {"passed": True, "cp_m5_lcb": ce_m5.p_lcb, "trunc_fg_used": fit_trunc_budget.surrogate_fg_evals}
+    return {
+        "passed": True,
+        "cp_m5_lcb": ce_m5.p_lcb,
+        "trunc_fg_used": fit_trunc_budget.surrogate_fg_evals,
+        "genuine_maxiter_trunc_fg_used": fit_trunc_maxit.surrogate_fg_evals,
+        "opt_failed_unassessed": True,
+    }
 
 
 def _check_12_synthetic_gate_evaluator_fixtures() -> Dict[str, Any]:
-    """Synthetic PASS, FAIL (wholly negative CI, P3 cert error > 3%, vacuous cov, floor fail,
-    revocation fail, cell > 2/32), INCONCLUSIVE, Holm vs IUT, and H_claim fixtures."""
+    """Synthetic PASS, FAIL, INCONCLUSIVE, Holm vs IUT, H_claim, AND fail-closed negative
+    fixtures (incomplete n=2, missing Gamma, relaxed max_affected_runs=3, missing P3 cell)."""
     n = 32
     base_pos = [0.04 + 0.002 * ((i % 5) - 2) for i in range(n)]
 
@@ -791,25 +1093,21 @@ def _check_12_synthetic_gate_evaluator_fixtures() -> Dict[str, Any]:
     r_cell = evaluate_track_a_gates(p_cell)
     assert r_cell["verdict"] == "FAIL" and not r_cell["gates"]["CERT_SAFE_ALL_CELLS"]
 
-    # 5. FAIL on effect floor miss (< 0.025) & revocation miss (< 0.90)
+    # 5. FAIL on effect floor miss & revocation miss
     p_fl = _make_payload()
     p_fl["contrasts"]["P1_delta_prior_overall"] = [0.015 + 0.001 * ((i % 5) - 2) for i in range(n)]
     assert evaluate_track_a_gates(p_fl)["verdict"] == "FAIL"
+    assert evaluate_track_a_gates(_make_payload(p2_false_rel_revoked=50, p2_false_rel_total=64))["verdict"] == "FAIL"
 
-    p_rev = _make_payload(p2_false_rel_revoked=50, p2_false_rel_total=64)
-    assert evaluate_track_a_gates(p_rev)["verdict"] == "FAIL"
-
-    # 6. INCONCLUSIVE / NO_ESCALATION (zero hard fails, one CI straddling zero) + H_claim=False
+    # 6. INCONCLUSIVE / NO_ESCALATION + H_claim=False
     p_inc = _make_payload()
     p_inc["contrasts"]["P4_delta_arch_overall"] = [0.005 + 0.03 * (1 if i % 2 == 0 else -1) for i in range(n)]
     p_inc["contrasts"]["Hier_P2_E05"] = [0.001 + 0.03 * (1 if i % 2 == 0 else -1) for i in range(n)]
     r_inc = evaluate_track_a_gates(p_inc)
-    assert r_inc["verdict"] == "INCONCLUSIVE / NO_ESCALATION"
-    assert r_inc["family3_hierarchy_claim"]["H_claim"] is False
+    assert r_inc["verdict"] == "INCONCLUSIVE / NO_ESCALATION" and r_inc["family3_hierarchy_claim"]["H_claim"] is False
 
-    # 7. Joint IUT PASS vs Family-1 Holm non-significance (8 contrasts each with p ~ 0.03 -> Holm adj_p ~ 0.24)
+    # 7. Joint IUT PASS vs Family-1 Holm non-significance
     p_iut = _make_payload()
-    # Construct sample with mean=0.030, t ~ 2.25 => p ~ 0.031 (< 0.05 so LCB > 0, but 8*p ~ 0.25 > 0.05!)
     half_alt = [0.030 + 0.0754 * (1 if i % 2 == 0 else -1) for i in range(n)]
     for k in (
         "P1_delta_prior_overall", "P1_delta_arch_overall", "P1_delta_prior_cold_start",
@@ -820,12 +1118,32 @@ def _check_12_synthetic_gate_evaluator_fixtures() -> Dict[str, Any]:
     r_iut = evaluate_track_a_gates(p_iut)
     assert r_iut["verdict"] == "PASS" and len(r_iut["family1_standalone_holm_significant"]) == 0
 
-    return {"passed": True, "fixtures_verified": 9}
+    # 8. Fail-closed negatives (Codex P0-11): n=2, missing Gamma, relaxed max_affected_runs=3, missing P3 cell!
+    p_short = _make_payload()
+    for k in list(p_short["contrasts"].keys()):
+        p_short["contrasts"][k] = p_short["contrasts"][k][:2]
+    assert evaluate_track_a_gates(p_short)["verdict"] == "FAIL"
+
+    p_no_gam = _make_payload()
+    del p_no_gam["contrasts"]["Gamma_P2"]
+    del p_no_gam["contrasts"]["Gamma_P3"]
+    del p_no_gam["contrasts"]["Gamma_P4"]
+    assert evaluate_track_a_gates(p_no_gam)["verdict"] == "FAIL"
+
+    p_relax = _make_payload(max_affected_runs_allowed=3)
+    p_relax["cell_cert_metrics"]["P2__AdaptiveFlat_NoPrior"]["affected_runs"] = 3
+    assert evaluate_track_a_gates(p_relax)["verdict"] == "FAIL"
+
+    p_miss_p3 = _make_payload()
+    del p_miss_p3["cell_cert_metrics"]["P3__U6_Tree_WithPrior"]
+    assert evaluate_track_a_gates(p_miss_p3)["verdict"] == "FAIL"  # MUST NOT raise KeyError!
+
+    return {"passed": True, "fixtures_verified": 13}
 
 
 def _check_13_single_lineage_5arm_fair_budget_smoke() -> Dict[str, Any]:
-    """End-to-end 1-lineage smoke on disjoint public seeds 30450000 (Track A, 5 arms, 14 events)
-    and 30450001 (Track B, 5 arms, 12 events)."""
+    """End-to-end 1-lineage smoke on disjoint public seeds 30450000/30450001 + surrogate_fg cap +
+    retro subcaps + ancestor preservation + ordinary Flat full-36 on BOTH arms + uncertified B1 protection."""
     w_a = build_track_a_lineage(U6_SMOKE_TRACK_A_SEED, "P2")
     w_b = build_track_b_lineage(U6_SMOKE_TRACK_B_SEED, "P2")
 
@@ -836,55 +1154,113 @@ def _check_13_single_lineage_5arm_fair_budget_smoke() -> Dict[str, Any]:
             assert len(res["contract_errors"]) == 0, f"{track_key} {arm} contract errors: {res['contract_errors']}"
             assert res["tree_diagnostics"]["dag_acyclic"] is True
             assert res["sibling_b_noninterference_violations"] == 0
+            n_cert_issued = 0
             for tel in res["event_telemetry"]:
                 assert tel["solves_used"] <= U6_MAX_SOLVES_PER_EVENT
                 assert tel["candidate_evals_used"] <= U6_MAX_CANDIDATE_EVALS_PER_EVENT
                 assert tel["screen_evals_used"] <= U6_MAX_SCREEN_EVALS_PER_EVENT
                 assert tel["auxiliary_evals_used"] <= U6_MAX_AUXILIARY_EVALS_PER_EVENT
+                assert tel["surrogate_fg_evals_used"] <= U6_MAX_SURROGATE_FG_PER_SOLVE * tel["solves_used"]
+                assert tel["retro_solves_used"] <= U6_RETRO_RESERVE_SOLVES
+                assert tel["retro_cand_evals_used"] <= U6_RETRO_RESERVE_CAND_EVALS
+                assert tel["retro_aux_evals_used"] <= U6_RETRO_RESERVE_AUX_EVALS
+                if tel["receipt_certified"]:
+                    n_cert_issued += 1
                 if tel["event_id"] in ("E02_C1_cold_scarce", "E07_C2_cold_scarce", "TB02_C1_cold_scarce", "TB06_C2_cold_scarce"):
                     assert tel["active_queries_made"] == 0
+            # Verify ALL certified receipts (including superseded ones!) were formally audited (P1-2)
+            assert res["formal_p_in_audit"]["certified_receipts_audited"] == n_cert_issued
             summary[track_key][arm] = {
                 "overall_utility": round(res["overall_utility"], 4),
                 "total_solves": res["compute"]["total_solves"],
                 "total_cand_evals": res["compute"]["total_candidate_evals"],
+                "certified_receipts_audited": n_cert_issued,
                 "wall_ms": round(res["compute"]["wall_ms"], 1),
                 "false_rel_revoked": res["prior_ledger"]["false_relation_revoked"],
                 "false_rel_total": res["prior_ledger"]["false_relation_total"],
                 "valid_destroyed": res["prior_ledger"]["valid_prior_destroyed"],
             }
 
-    # Explicit fair-budget test for ordinary Flat: verify AdaptiveFlat_NoPrior CAN use > 32 solves
-    # (up to 36) on a hard abundant event (zero forced idle reserve!)
+    # Explicit ancestor preservation check in U6_Tree_WithPrior after E05/E06 high-field sublation (P1-7)
+    tree_anc = U6TreeEngine("U6_Tree_WithPrior", use_prior=True, prior_package=w_a.prior_package.to_public())
+    tree_anc.observe_event(0, w_a.events[0].spec.event_id, "A1", w_a.events[0].rows, True)
+    c_low_id = tree_anc.routing_table.get("A1")
+    assert c_low_id is not None and c_low_id in tree_anc.nodes
+    tree_anc.observe_event(4, w_a.events[4].spec.event_id, "A1", w_a.events[4].rows, True)
+    c_high_id = tree_anc.routing_table.get("A1")
+    assert c_high_id is not None and c_high_id != c_low_id
+    assert c_low_id in tree_anc.nodes, "Sublated ancestor C_low was deleted from I_active!"
+    assert c_low_id in tree_anc.sublates_edges.get(c_high_id, set()), "sublates pointer C_high -> C_low missing!"
+
+    # Explicit fair-budget test for BOTH ordinary Flat arms (NoPrior & WithPrior reach full 36 solves)
     rng = np.random.default_rng(U6_UNIT_G0_SEEDS[13])
     X_hard = rng.uniform(-1.8, 1.8, size=(27, 4))
-    y_hard = rng.normal(0.0, 2.0, size=27)  # pure unlearnable noise -> forces full main search!
+    y_hard = rng.normal(0.0, 2.0, size=27)
     raw_hard = [(f"hard_{i:04d}", tuple(float(v) for v in X_hard[i]), float(y_hard[i])) for i in range(27)]
-    flat_eng = AdaptiveFlatEngine("AdaptiveFlat_NoPrior", use_prior=False, matched_revision=False)
-    tel_hard = flat_eng.observe_event(0, "hard_abundant", "D_hard", raw_hard, allow_active_queries=False)
-    assert tel_hard.solves_used == U6_MAX_SOLVES_PER_EVENT, f"Ordinary Flat used {tel_hard.solves_used} != 36 on hard event!"
+    for use_p, pkg_p in ((False, None), (True, w_a.prior_package.to_public())):
+        flat_eng = AdaptiveFlatEngine("AdaptiveFlat_Full36", use_prior=use_p, prior_package=pkg_p, matched_revision=False)
+        tel_hard = flat_eng.observe_event(0, "hard_abundant", "D_hard", raw_hard, allow_active_queries=False)
+        assert tel_hard.solves_used == U6_MAX_SOLVES_PER_EVENT, f"Ordinary Flat(prior={use_p}) used {tel_hard.solves_used} != 36!"
 
-    return {"passed": True, "ordinary_flat_full_36_verified": True, "smoke_summary": summary}
+    # Uncertified abundant B1 noninterference test (Codex P0-10 regression) on BOTH MatchedRevision & Tree!
+    rng_b = np.random.default_rng(U6_UNIT_G0_SEEDS[1])
+    X_b1 = rng_b.uniform(-0.9, 0.9, size=(27, 4))
+    y_b1 = 0.04 * (X_b1[:, 0] ** 2)
+    raw_b1_base = [(f"pb1_{i:04d}", tuple(float(v) for v in X_b1[i]), float(y_b1[i])) for i in range(27)]
+    ps_b = DomainEvidenceStore("tmpb", 0)
+    tr_b, val_b, _ = ps_b.ingest_batch(raw_b1_base, 0)
+    tr_first2 = {r.row_uid for r in tr_b[:2]}
+    val_set = {r.row_uid for r in val_b}
+    raw_b1 = [
+        (u, x, y + 1.0) if u in val_set else ((u, x, y + 0.9) if u in tr_first2 else (u, x, y))
+        for u, x, y in raw_b1_base
+    ]
+    X_a1 = rng_b.uniform(-2.4, 2.4, size=(27, 4))
+    y_a1 = 0.04 * (X_a1[:, 0] ** 2)
+    raw_a1 = [(f"pa1_{i:04d}", tuple(float(v) for v in X_a1[i]), float(y_a1[i])) for i in range(27)]
+    for eng_nb in (
+        AdaptiveFlatEngine("AdaptiveFlat_WithPrior_MatchedRevision", use_prior=False, matched_revision=True),
+        U6TreeEngine("U6_Tree_NoPrior", use_prior=False),
+    ):
+        eng_nb.observe_event(3, "E04_B1_protected_abundant", "B1", raw_b1, True)
+        assert not eng_nb.deployed["B1"].certified_closure
+        b1_sha_before = eng_nb.deployed["B1"].wire_sha256
+        b1_ep_before = eng_nb.domain_stores["B1"].domain_epoch_id
+        eng_nb.observe_event(4, "E05_A1_high_aufhebung", "A1", raw_a1, True)
+        assert eng_nb.deployed["B1"].wire_sha256 == b1_sha_before, f"{eng_nb.arm_name} overwrote uncertified abundant B1!"
+        assert eng_nb.domain_stores["B1"].domain_epoch_id == b1_ep_before
+
+    return {
+        "passed": True,
+        "ordinary_flat_full_36_both_arms_verified": True,
+        "ancestor_c_low_preserved": True,
+        "uncertified_abundant_b1_protected": True,
+        "smoke_summary": summary,
+    }
 
 
 def _check_14_closed_179_catalog_and_noprior_strength() -> Dict[str, Any]:
-    """Exact catalog 179 > 36, S_4 permutation symmetry, and NoPrior >= 0.92 on 8 Tier-1 fixtures."""
+    """Exact catalog 179 > 36, ALL 24 S_4 permutations invariance, and NoPrior >= 0.92 on 8 Tier-1 fixtures."""
     prims = enumerate_all_179_primitives()
+    prim_set = set(prims)
     assert len(prims) == 179 and 179 > U6_MAX_SOLVES_PER_EVENT
 
-    # Verify S_4 symmetry: applying a permutation maps the 179-skeleton set onto itself bijectively
-    perm = (3, 1, 0, 2)
-    mapped = set()
-    for tid, roles in prims:
-        spec = CATALOG_BY_ID[tid]
-        r_p = tuple(perm[j] for j in roles)
-        if spec.arity == "2u":
-            r_p = (min(r_p[0], r_p[1]), max(r_p[0], r_p[1]))
-        elif spec.arity == "3a":
-            r_p = (r_p[0], min(r_p[1], r_p[2]), max(r_p[1], r_p[2]))
-        mapped.add((tid, r_p))
-    assert mapped == set(prims), "179-primitive catalog is not S_4-invariant!"
+    # Verify ALL 24 S_4 permutations map the 179-skeleton catalog bijectively onto itself (Codex P1-7)
+    n_perms_checked = 0
+    for perm in itertools.permutations(range(4)):
+        mapped = set()
+        for tid, roles in prims:
+            spec = CATALOG_BY_ID[tid]
+            r_p = tuple(perm[j] for j in roles)
+            if spec.arity == "2u":
+                r_p = (min(r_p[0], r_p[1]), max(r_p[0], r_p[1]))
+            elif spec.arity == "3a":
+                r_p = (r_p[0], min(r_p[1], r_p[2]), max(r_p[1], r_p[2]))
+            mapped.add((tid, r_p))
+        assert mapped == prim_set, f"179-primitive catalog failed S_4 invariance on perm={perm}!"
+        n_perms_checked += 1
+    assert n_perms_checked == 24
 
-    # Run Tree_NoPrior on all 8 disjoint Tier-1 calibration fixtures (30450010..30450017)
     utils: List[float] = []
     per_fixture: Dict[str, float] = {}
     for idx in range(8):
@@ -900,7 +1276,13 @@ def _check_14_closed_179_catalog_and_noprior_strength() -> Dict[str, Any]:
 
     mean_u = float(np.mean(utils))
     assert mean_u >= 0.92, f"NoPrior Tier-1 calibration mean utility {mean_u:.4f} < 0.92 ({per_fixture})"
-    return {"passed": True, "catalog_size": 179, "s4_invariant": True, "noprior_tier1_mean_utility": round(mean_u, 4), "per_fixture": per_fixture}
+    return {
+        "passed": True,
+        "catalog_size": 179,
+        "s4_all_24_perms_verified": True,
+        "noprior_tier1_mean_utility": round(mean_u, 4),
+        "per_fixture": per_fixture,
+    }
 
 
 CHECKS = [

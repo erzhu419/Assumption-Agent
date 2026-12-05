@@ -150,10 +150,23 @@ def test_directed_rounding_interval_backend_and_counterexamples() -> None:
     assert r_rat.certified_pass
     assert 0.301 <= r_rat.rmse_lo_float <= 1.1558762598074115
 
-    # 5. All 15 Stage-2 uniform proofs pass
+    # 5. All 15 Stage-2 uniform proofs pass >= 0.3128 frozen floor
     s2 = verify_all_15_stage2_uniform_bounds()
     assert len(s2) == 15
-    assert all(cr.certified_pass and cr.rmse_lo_float >= 0.312 for cr in s2.values())
+    assert all(cr.certified_pass and cr.rmse_lo_float >= 0.3128 for cr in s2.values())
+
+    # 6. Exact directed sqrt & 40-digit negation/sq/negative-binary-tanh enclosures
+    from hegel_machine.u6.u6_interval_cert import downward_sqrt_to_float, relke_factor_div, tanh_div
+    sq2 = DIV(Decimal(2)).sqrt()
+    assert Fraction(sq2.lo) ** 2 <= Fraction(2) <= Fraction(sq2.hi) ** 2
+    d9 = Decimal("3." + "9" * 39)
+    assert Fraction(downward_sqrt_to_float(d9)) ** 2 <= Fraction(d9)
+    rk = relke_factor_div(DIV(Decimal("0.088")))
+    x88 = Fraction(Decimal("0.088"))
+    assert (Fraction(rk.hi) + 1) ** 2 * (1 - x88 ** 2) >= Fraction(1)
+    assert (-DIV(Decimal("0.0741234567890123456789012345678901234567"))).lo == Decimal("-0.0741234567890123456789012345678901234567")
+    tnb = tanh_div(DIV.from_float_exact(-0.074))
+    assert tnb.lo < tnb.hi < Decimal("0")
 
 
 def test_bit_level_wire_codec_and_framed_bytes() -> None:

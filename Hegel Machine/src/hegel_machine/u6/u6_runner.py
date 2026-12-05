@@ -15,7 +15,7 @@ import numpy as np
 
 from .u6_adaptive_flat import AdaptiveFlatEngine, EventStepTelemetry
 from .u6_benchmark_worlds import LineageWorld, build_track_a_lineage, build_track_b_lineage
-from .u6_coding_and_eb import predict_decoded_model
+from .u6_coding_and_eb import ModelState, predict_decoded_model
 from .u6_gate_evaluator import rmse_to_utility
 from .u6_manifest import (
     U6_ALL_ARMS,
@@ -23,55 +23,59 @@ from .u6_manifest import (
     U6_MAX_ACTIVE_QUERY_ROWS_PER_LINEAGE,
     U6_TOL,
 )
+from .u6_prior_quarantine import AssessmentReceipt, evaluate_prior_ledger
 from .u6_tree_engine import U6TreeEngine
 
 
 def make_u6_engine(arm_name: str, world: LineageWorld) -> Union[U6TreeEngine, AdaptiveFlatEngine]:
-    """Instantiate one of the 5 U6 arms cleanly."""
+    """Instantiate one of the 5 U6 arms cleanly with strictly sanitized PublicPriorPackage."""
+    pub_pkg = world.prior_package.to_public()
     if arm_name == "U6_Tree_NoPrior":
         return U6TreeEngine(arm_name=arm_name, use_prior=False, prior_package=None)
     if arm_name == "U6_Tree_WithPrior":
-        return U6TreeEngine(arm_name=arm_name, use_prior=True, prior_package=world.prior_package)
+        return U6TreeEngine(arm_name=arm_name, use_prior=True, prior_package=pub_pkg)
     if arm_name == "AdaptiveFlat_NoPrior":
         return AdaptiveFlatEngine(arm_name=arm_name, use_prior=False, prior_package=None, matched_revision=False)
     if arm_name == "AdaptiveFlat_WithPrior":
-        return AdaptiveFlatEngine(arm_name=arm_name, use_prior=True, prior_package=world.prior_package, matched_revision=False)
+        return AdaptiveFlatEngine(arm_name=arm_name, use_prior=True, prior_package=pub_pkg, matched_revision=False)
     if arm_name == "AdaptiveFlat_WithPrior_MatchedRevision":
-        return AdaptiveFlatEngine(arm_name=arm_name, use_prior=True, prior_package=world.prior_package, matched_revision=True)
+        return AdaptiveFlatEngine(arm_name=arm_name, use_prior=True, prior_package=pub_pkg, matched_revision=True)
     raise ValueError(f"Unknown U6 arm_name: {arm_name!r}")
 
 
-def _estimate_receipt_formal_p_in_false(
+def _audit_all_certified_receipts_formal_p_in(
     world: LineageWorld,
-    engine: Union[U6TreeEngine, AdaptiveFlatEngine],
-) -> int:
-    """Separately audit how many certified receipts had true noisy p_in(f_d, P_{d,e}) < 0.50
-    (keeps formally false p_in distinct from clean-RMSE operational errors, Appendix A.1/A.3)."""
+    certified_log: Sequence[Tuple[AssessmentReceipt, ModelState, str, str, int]],
+    n_mc: int = 4096,
+) -> Dict[str, object]:
+    """Audit EVERY issued certified receipt (including superseded ones!) on its exact event
+    observation distribution P_{d,e} using an isolated 4096-draw MC sub-RNG (Appendix A.1/A.3)."""
     false_cnt = 0
-    for dom_id, store in engine.domain_stores.items():
-        if dom_id not in world.domains:
+    checked_cnt = 0
+    for idx, (rec, model, dom_id, supp_regime, ev_idx) in enumerate(certified_log):
+        if not rec.certified or dom_id not in world.domains:
             continue
+        checked_cnt += 1
         dom_truth = world.domains[dom_id]
-        for rec in store.receipt_history:
-            if not rec.certified:
-                continue
-            # Match deployed model if still same receipt, else skip if superseded
-            dep = engine.deployed.get(dom_id)
-            if dep is None or dep.active_receipt != rec:
-                continue
-            # Infer support regime from epoch (epoch 0 on A1/A_lim -> low, else high)
-            supp = "low" if (dom_truth.low_box is not None and rec.domain_epoch_id == 0 and dom_id in ("A1", "A_lim")) else "high"
-            rng = np.random.default_rng(world.seed + 777001 + rec.attempt_m * 31 + store.creation_seq)
-            X_mc = dom_truth.sample_covariates(rng, 256, supp)
-            y_mc = dom_truth.eval_true_clean(X_mc) + rng.normal(0.0, 0.2 * U6_TOL, size=256)
-            if world.regime == "P4":
-                z = rng.random(size=256) < 0.12
-                y_mc = y_mc + np.where(z, rng.choice([-1.0, 1.0], size=256) * rng.uniform(4.0 * U6_TOL, 8.0 * U6_TOL, size=256), 0.0)
-            y_pred = predict_decoded_model(dep.model, X_mc)
-            p_in_est = float(np.mean(np.abs(y_mc - y_pred) <= U6_TOL))
-            if p_in_est < 0.50:
-                false_cnt += 1
-    return false_cnt
+        rng = np.random.default_rng(world.seed + 777001 + ev_idx * 997 + rec.attempt_m * 31 + idx)
+        X_mc = dom_truth.sample_covariates(rng, n_mc, supp_regime)
+        y_mc = dom_truth.eval_true_clean(X_mc) + rng.normal(0.0, 0.2 * U6_TOL, size=n_mc)
+        if world.regime == "P4":
+            z = rng.random(size=n_mc) < 0.12
+            y_mc = y_mc + np.where(
+                z,
+                rng.choice([-1.0, 1.0], size=n_mc) * rng.uniform(4.0 * U6_TOL, 8.0 * U6_TOL, size=n_mc),
+                0.0,
+            )
+        y_pred = predict_decoded_model(model, X_mc)
+        p_in_est = float(np.mean(np.abs(y_mc - y_pred) <= U6_TOL))
+        if p_in_est < 0.50:
+            false_cnt += 1
+    return {
+        "certified_receipts_audited": checked_cnt,
+        "formally_false_p_in_receipts": false_cnt,
+        "n_mc_per_receipt": n_mc,
+    }
 
 
 def run_single_lineage_arm(
@@ -90,6 +94,7 @@ def run_single_lineage_arm(
 
     # Track stream-defined certificate eligibility independently of arm choices!
     stream_has_abundant: Dict[str, bool] = {}
+    certified_receipt_log: List[Tuple[AssessmentReceipt, ModelState, str, str, int]] = []
 
     # Track protected B1 baseline at E04/TB04 to detect any noninterference violation at E05/TB05
     b1_baseline_pred_sha: Optional[str] = None
@@ -111,6 +116,15 @@ def run_single_lineage_arm(
             allow_active_queries=ev.spec.allow_active_queries,
             query_callback=_query_cb if ev.spec.allow_active_queries else None,
         )
+
+        # Record EVERY certified receipt issued (including later-superseded ones) with exact support_regime!
+        if tel.receipt_certified:
+            st = engine.domain_stores[ev.spec.target_domain]
+            dep_now = engine.deployed[ev.spec.target_domain]
+            if st.receipt_history and st.receipt_history[-1].certified:
+                certified_receipt_log.append(
+                    (st.receipt_history[-1], dep_now.model, ev.spec.target_domain, ev.spec.support_regime, ev.event_idx)
+                )
 
         # Contract verification: zero active queries on disabled cold-start events!
         if not ev.spec.allow_active_queries and tel.active_queries_made > 0:
@@ -190,8 +204,16 @@ def run_single_lineage_arm(
     total_surrogate_fg = sum(t.surrogate_fg_evals_used for t in engine.event_telemetry)
     wall_ms = (time.perf_counter() - t0) * 1000.0
 
-    prior_ledger = engine.prior_registry.ledger_summary()
-    formal_false_p_in = _estimate_receipt_formal_p_in_false(world, engine) if audit_formal_p_in else 0
+    prior_ledger = evaluate_prior_ledger(
+        engine.prior_registry,
+        world.prior_package if engine.use_prior else None,
+    )
+    formal_audit = (
+        _audit_all_certified_receipts_formal_p_in(world, certified_receipt_log, n_mc=4096)
+        if audit_formal_p_in
+        else {"certified_receipts_audited": 0, "formally_false_p_in_receipts": 0, "n_mc_per_receipt": 0}
+    )
+    formal_false_p_in = int(formal_audit["formally_false_p_in_receipts"])
     dag_acyclic = engine.is_dag_acyclic() if isinstance(engine, U6TreeEngine) else True
     n_preserved_nodes = len(engine.nodes) if isinstance(engine, U6TreeEngine) else len(engine.concepts)
     sublates_edge_count = (
@@ -219,6 +241,7 @@ def run_single_lineage_arm(
         "prior_ledger": prior_ledger,
         "distinct_receipts_issued": engine.distinct_receipts_issued,
         "formally_false_p_in_receipts": formal_false_p_in,
+        "formal_p_in_audit": formal_audit,
         "opportunities": opportunities,
         "compute": {
             "total_solves": total_solves,

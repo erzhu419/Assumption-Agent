@@ -958,10 +958,45 @@ U6_TRACK_B_REGIMES: Tuple[str, ...] = ("P1", "P2", "P3")
 
 
 def manifest_dict() -> Dict[str, object]:
-    """Return canonical JSON-serializable manifest representation."""
+    """Return complete canonical JSON-serializable manifest representation covering ALL
+    frozen protocol constants, 23-type catalog, Track-A/B generators, full event schedules,
+    and disjoint seed schedules."""
+    def _ser_gen(g: MechanismGenSpec) -> Dict[str, object]:
+        return {
+            "type_id": g.type_id,
+            "high_box_str": [list(b) for b in g.high_box_str],
+            "param_ranges": [list(r) for r in g.param_ranges],
+            "signed_param_indices": list(g.signed_param_indices),
+            "coupled_id": g.coupled_id,
+            "low_type_id": g.low_type_id,
+            "low_active_role_pos": g.low_active_role_pos,
+            "low_box_str": [list(b) for b in g.low_box_str] if g.low_box_str is not None else None,
+        }
+
+    def _ser_event(e: EventSpec) -> Dict[str, object]:
+        return {
+            "event_id": e.event_id,
+            "target_domain": e.target_domain,
+            "support_regime": e.support_regime,
+            "batch_size": e.batch_size,
+            "allow_active_queries": e.allow_active_queries,
+            "probe_domains": [list(p) for p in e.probe_domains],
+            "subset_tag": e.subset_tag,
+        }
+
     return {
         "spec_version": U6_SPEC_VERSION,
-        "tol": U6_TOL,
+        "constants": {
+            "tol": U6_TOL,
+            "eps_valid": U6_EPS_VALID,
+            "false_cert_sq": [U6_FALSE_CERT_SQ_NUM, U6_FALSE_CERT_SQ_DEN],
+            "huber_delta": U6_HUBER_DELTA,
+            "tau_mdl_bits": U6_TAU_MDL_BITS,
+            "cp_alpha": U6_CP_ALPHA,
+            "cp_p0": U6_CP_P0,
+            "emp_rms_screen_mult": U6_EMP_RMS_SCREEN_MULT,
+            "ridge_lambda0": U6_RIDGE_LAMBDA0,
+        },
         "budgets": {
             "max_solves": U6_MAX_SOLVES_PER_EVENT,
             "max_candidate_evals": U6_MAX_CANDIDATE_EVALS_PER_EVENT,
@@ -971,6 +1006,7 @@ def manifest_dict() -> Dict[str, object]:
             "phase1_cap": U6_PHASE1_SOLVE_CAP,
             "phase2_prior_cap": U6_PHASE2_PRIOR_SOLVE_CAP,
             "retro_reserve": [U6_RETRO_RESERVE_SOLVES, U6_RETRO_RESERVE_CAND_EVALS, U6_RETRO_RESERVE_AUX_EVALS],
+            "retro_max_targets": U6_RETRO_MAX_TARGETS,
             "max_active_queries": U6_MAX_ACTIVE_QUERIES_PER_LINEAGE,
             "max_active_query_rows": U6_MAX_ACTIVE_QUERY_ROWS_PER_LINEAGE,
         },
@@ -984,16 +1020,27 @@ def manifest_dict() -> Dict[str, object]:
                 "params": [(p.name, p.lo_milli, p.hi_milli, p.bit_width) for p in t.params],
                 "guard": t.guard_kind,
                 "swap": t.swap_kind,
+                "n_restarts": t.n_restarts,
+                "shape_indices": list(t.shape_param_indices),
                 "fresh_L": t.fresh_singleton_bits,
             }
             for t in U6_CATALOG_TYPES
         ],
-        "track_a_events": [e.event_id for e in TRACK_A_EVENTS],
-        "track_b_events": [e.event_id for e in TRACK_B_EVENTS],
+        "track_a_gen_specs": {str(tid): _ser_gen(TRACK_A_GEN_SPECS[tid]) for tid in sorted(TRACK_A_GEN_SPECS)},
+        "track_a_coupled_type_ids": list(TRACK_A_COUPLED_TYPE_IDS),
+        "track_b_gen_specs": {tb_id: _ser_gen(TRACK_B_GEN_SPECS[tb_id]) for tb_id in TRACK_B_IDS},
+        "track_a_events": [_ser_event(e) for e in TRACK_A_EVENTS],
+        "track_b_events": [_ser_event(e) for e in TRACK_B_EVENTS],
+        "false_pools": {
+            "stage1_linear": list(FALSE_STAGE1_LINEAR_TYPES),
+            "stage2_universal": list(FALSE_STAGE2_UNIVERSAL_12_TYPES),
+            "polynomial_truths": list(POLYNOMIAL_TRUTH_TYPES),
+        },
         "seeds": {
             "smoke_a": U6_SMOKE_TRACK_A_SEED,
             "smoke_b": U6_SMOKE_TRACK_B_SEED,
             "calib_t1": list(U6_CALIB_TIER1_SEEDS),
+            "unit_g0": list(U6_UNIT_G0_SEEDS),
             "dev": list(U6_DEV_SEEDS),
             "conf_a": list(U6_CONF_TRACK_A_SEEDS),
             "conf_b": list(U6_CONF_TRACK_B_SEEDS),

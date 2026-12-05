@@ -51,6 +51,7 @@ from .u6_prior_quarantine import (
     DomainEvidenceStore,
     PriorPackage,
     PriorQuarantineRegistry,
+    PublicPriorPackage,
     compute_train_support_box,
 )
 from .u6_shared_proposer import (
@@ -84,12 +85,15 @@ class U6TreeEngine:
         self,
         arm_name: str,
         use_prior: bool,
-        prior_package: Optional[PriorPackage] = None,
+        prior_package: Optional[PublicPriorPackage | PriorPackage] = None,
     ) -> None:
         self.arm_name = arm_name
         self.use_prior = bool(use_prior)
-        pkg = prior_package if (self.use_prior and prior_package is not None) else PriorPackage("empty")
-        self.prior_registry = PriorQuarantineRegistry(pkg)
+        if self.use_prior and prior_package is not None:
+            pub_pkg = prior_package.to_public() if isinstance(prior_package, PriorPackage) else prior_package
+        else:
+            pub_pkg = PublicPriorPackage("empty")
+        self.prior_registry = PriorQuarantineRegistry(pub_pkg)
         self.domain_stores: Dict[str, DomainEvidenceStore] = {}
         self.deployed: Dict[str, DeployedDomainModel] = {}
         self._domain_creation_counter: int = 0
@@ -154,9 +158,14 @@ class U6TreeEngine:
     def _concept_role_hints(self) -> Dict[str, Tuple[int, ...]]:
         return {cid: n.role_hint for cid, n in self.nodes.items()}
 
+    def _routing_digest_with_sublates(
+        self, domain_id: str, concept_id: Optional[str], sublates: Tuple[str, ...]
+    ) -> str:
+        return hashlib.sha256(f"tree|{domain_id}|{concept_id}|{tuple(sorted(sublates))}".encode("utf-8")).hexdigest()
+
     def _routing_digest(self, domain_id: str, concept_id: Optional[str]) -> str:
         sub = tuple(sorted(self.sublates_edges.get(concept_id, set()))) if concept_id else ()
-        return hashlib.sha256(f"tree|{domain_id}|{concept_id}|{sub}".encode("utf-8")).hexdigest()
+        return self._routing_digest_with_sublates(domain_id, concept_id, sub)
 
     def is_dag_acyclic(self) -> bool:
         """Verify strict acyclicity of the sublates derivation DAG via 3-color DFS."""
@@ -255,10 +264,13 @@ class U6TreeEngine:
         for dom_id in candidate_doms:
             if dom_id == source_domain_id or dom_id not in self.domain_stores:
                 continue
+            store = self.domain_stores[dom_id]
+            # Unconditional protected-abundant noninterference guard (protects B1 even if uncertified!)
+            if store.has_ever_received_abundant:
+                continue
             dep = self.deployed.get(dom_id)
             if dep is not None and dep.certified_closure:
-                continue  # Strict protected-B noninterference guard!
-            store = self.domain_stores[dom_id]
+                continue
             err = dep.latest_train_rob_err if dep is not None else math.inf
             key = (-round(float(err), 6), -store.last_seen_event_idx, store.creation_seq)
             ranked.append((key, dom_id))
@@ -285,10 +297,12 @@ class U6TreeEngine:
         updated = 0
 
         for dom_id in target_domains:
+            store = self.domain_stores[dom_id]
+            if store.has_ever_received_abundant:
+                continue  # Unconditional protected-abundant noninterference guard!
             dep = self.deployed.get(dom_id)
             if dep is not None and dep.certified_closure:
                 continue  # NEVER touch certified domains (e.g. B1)
-            store = self.domain_stores[dom_id]
             X_t, y_t, _ = store.get_train_arrays()
             if X_t.shape[0] == 0:
                 continue
@@ -506,7 +520,8 @@ class U6TreeEngine:
             r_digest = self._routing_digest(domain_id, minted_cid)
             dep_digests = (minted_cid,) if minted_cid else ()
         else:
-            # Single-use FRESH_ASSESS consumption
+            # (iv) Assign monotone attempt_m STRICTLY BEFORE inspecting ANY FRESH_ASSESS outcome!
+            store.reserve_next_attempt_m()
             X_val, y_val, val_uids = store.consume_fresh_assess_once(event_idx)
             rev_events = []
             if self.use_prior and not self.prior_registry.package.is_empty:
@@ -531,13 +546,20 @@ class U6TreeEngine:
                         )
                     rev_events.append(rec.__dict__.copy())
                 for rel_spec in outcome.untested_relations:
-                    rec = self.prior_registry.mark_unassessed(rel_spec, event_idx, "budget_overflow_before_test")
+                    rec = self.prior_registry.mark_unassessed(rel_spec, event_idx, "budget_or_guard_untested")
                     rev_events.append(rec.__dict__.copy())
 
             budget.charge_aux_eval(1)
-            r_digest = self._routing_digest(domain_id, winner.concept_id)
-            dep_digests = (winner.concept_id,) if winner.concept_id else ()
             authority_eligible = not win_model.has_unresolved_orbit
+            planned_cid = f"tree_c_{self._concept_mint_counter + 1:04d}" if authority_eligible else winner.concept_id
+            sublated_anc = (
+                prev_cid
+                if (authority_eligible and prev_cid is not None and prev_cid in self.nodes and (support_shifted or predictor_changed))
+                else None
+            )
+            planned_sub = (sublated_anc,) if sublated_anc is not None else ()
+            r_digest = self._routing_digest_with_sublates(domain_id, planned_cid, planned_sub)
+            dep_digests = (planned_cid,) if planned_cid else ()
             receipt, _ = store.attempt_certification(
                 model=win_model,
                 X_val=X_val,
@@ -562,9 +584,8 @@ class U6TreeEngine:
             can_incumbent = bool(cert_closure and not win_model.has_unresolved_orbit)
 
             if can_donor:
-                # Non-destructive Aufhebung: if domain had an earlier concept prev_cid that differs,
-                # mint C_high with sublates -> prev_cid while KEEPING prev_cid alive in self.nodes!
-                sublated_anc = prev_cid if (prev_cid is not None and (support_shifted or predictor_changed)) else None
+                # Non-destructive Aufhebung: mint planned_cid with sublates -> sublated_anc while
+                # KEEPING sublated_anc alive in self.nodes and matching receipt.routing_digest bit-for-bit!
                 minted_cid = self._mint_concept_non_destructive(
                     domain_id=domain_id,
                     store=store,
@@ -572,6 +593,7 @@ class U6TreeEngine:
                     receipt=receipt,
                     sublated_ancestor_cid=sublated_anc,
                 )
+                assert minted_cid == planned_cid
             else:
                 minted_cid = winner.concept_id
 
@@ -622,6 +644,8 @@ class U6TreeEngine:
             auxiliary_evals_used=budget.aux_evals_used,
             surrogate_fg_evals_used=budget.surrogate_fg_evals_used,
             retro_solves_used=budget.retro_solves_used,
+            retro_cand_evals_used=budget.retro_cand_evals_used,
+            retro_aux_evals_used=budget.retro_aux_evals_used,
             retro_targets_checked=retro_checked,
             retro_targets_updated=retro_updated,
             active_queries_made=queries_made,
@@ -631,6 +655,8 @@ class U6TreeEngine:
             winner_source_kind=winner.source_kind,
             winner_type_id=winner.type_id,
             winner_l_pf_bits=winner.fit_result.l_pf_bits,
+            winner_wire_bits=winner.fit_result.wire_bits,
+            winner_wire_sha256=winner.fit_result.wire_sha256,
             certified_closure=cert_closure,
             receipt_issued=receipt_issued,
             receipt_certified=receipt_certified,
@@ -641,15 +667,21 @@ class U6TreeEngine:
         return tel
 
     def predict_domain(self, domain_id: str, X: np.ndarray) -> Tuple[np.ndarray, bool]:
+        """Return (wire-decoded predictions, active_certified_closure) for domain_id.
+        Recomputes LIVE routing & sublation digests from current routing_table and sublates DAG."""
         dep = self.deployed.get(domain_id)
         if dep is None:
             return np.zeros(X.shape[0], dtype=np.float64), False
         store = self.domain_stores[domain_id]
+        live_cid = self.routing_table.get(domain_id)
+        live_r_digest = self._routing_digest(domain_id, live_cid)
+        live_dep_digests = (live_cid,) if live_cid else ()
         is_cert = bool(
             dep.certified_closure
             and dep.active_receipt is not None
+            and store.active_receipt is dep.active_receipt
             and dep.active_receipt.matches_deployment(
-                dep.model, dep.routing_digest, dep.dependency_digests, store.domain_epoch_id
+                dep.model, live_r_digest, live_dep_digests, store.domain_epoch_id
             )
         )
         preds = predict_decoded_model(dep.model, X)
