@@ -851,12 +851,13 @@ def _check_6_quarantine_epoch_and_anti_reuse() -> Dict[str, Any]:
                 assert eng_p3.prior_registry.is_template_retired("G_0", "A1", "high")
                 assert not eng_p3.prior_registry.is_template_publicly_applicable(g0_spec, "A1", a1_e06_ep)
                 assert eng_p3.prior_registry.is_template_publicly_applicable(g0_spec, "C1", a1_e06_ep)
-            elif ev.spec.event_id == "E14_B1_terminal":
+            elif ev.spec.event_id == "E14_terminal_check":
                 b1_e14_ep = eng_p3.domain_stores["B1"].domain_epoch_id
                 assert b1_e14_ep > b1_e04_ep, f"{arm_p3}: expected B1 epoch advance E04({b1_e04_ep}) -> E14({b1_e14_ep})"
                 assert eng_p3.prior_registry.is_template_retired("G_1", "B1", "high")
                 assert not eng_p3.prior_registry.is_template_publicly_applicable(g1_spec, "B1", b1_e14_ep)
                 assert eng_p3.prior_registry.is_template_publicly_applicable(g1_spec, "C1", b1_e14_ep)
+        assert a1_e05_ep >= 0 and a1_e06_ep > a1_e05_ep and b1_e04_ep >= 0 and b1_e14_ep > b1_e04_ep
         assert ("G_0", "A1", scope_guard_digest("high")) in eng_p3.prior_registry.retired_template_scopes
         assert ("G_1", "B1", scope_guard_digest("high")) in eng_p3.prior_registry.retired_template_scopes
         p3_retirement_persisted[arm_p3] = {
