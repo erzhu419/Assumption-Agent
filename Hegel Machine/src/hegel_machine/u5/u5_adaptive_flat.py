@@ -1043,6 +1043,7 @@ class AdaptiveFlatEngine:
         self.domain_train_observations: dict[str, list[WorldObservation]] = {}
         self.domain_first_seen_order: dict[str, int] = {}
         self.verified_template_domains: set[tuple[str, int, str]] = set()
+        self.abstained_domains: set[str] = set()
         self._shared_mint_counter: int = 0
         self.version: int = 0
 
@@ -1073,6 +1074,7 @@ class AdaptiveFlatEngine:
         payload = {
             "canonical_ir": self.to_canonical_model_ir(),
             "archived_count": len(self.archived_models),
+            "abstained_domains": sorted(self.abstained_domains),
             "version": int(self.version),
             "ledger": det_ledger,
         }
@@ -1102,6 +1104,13 @@ class AdaptiveFlatEngine:
     ) -> dict[str, Any]:
         """Execute decoded quantized predictor `theta_tilde` on `domain` (`R2-P1-01`)."""
         dom = str(domain)
+        if dom in self.abstained_domains:
+            return {
+                "status": "abstained",
+                "predictions": None,
+                "certified_closure": False,
+                "error_message": "ABSTAINED",
+            }
         if dom not in self.domain_models:
             return {"status": "abstained", "predictions": None, "certified_closure": False, "error_message": ""}
         f_names = tuple(str(f) for f in feature_names)
@@ -1924,6 +1933,15 @@ class AdaptiveFlatEngine:
             "shared_override": None,
         }
 
+    def _apply_step_deployment_state(self, dom: str, out: dict[str, Any]) -> dict[str, Any]:
+        """Synchronize per-domain abstention readout state with the returned step action."""
+        key = str(dom)
+        if out.get("action") == "abstain":
+            self.abstained_domains.add(key)
+        else:
+            self.abstained_domains.discard(key)
+        return out
+
     def _step_single_observation(
         self,
         obs: WorldObservation,
@@ -1932,6 +1950,17 @@ class AdaptiveFlatEngine:
         common_bank: ProposerResult | None = None,
     ) -> dict[str, Any]:
         """Process one arriving public `WorldObservation` into `ev_ledger`."""
+        out = self._step_single_observation_impl(obs, ev_ledger, common_bank=common_bank)
+        return self._apply_step_deployment_state(obs.domain, out)
+
+    def _step_single_observation_impl(
+        self,
+        obs: WorldObservation,
+        ev_ledger: U5ResourceLedger,
+        *,
+        common_bank: ProposerResult | None = None,
+    ) -> dict[str, Any]:
+        """Core single-observation update implementation before deployment-state synchronization."""
         validate_public_prefix_zero_leakage([obs], None, self.effective_prior_pkg)
         if self.oracle is not None and hasattr(self.oracle, "reveal_observation"):
             self.oracle.reveal_observation(obs)

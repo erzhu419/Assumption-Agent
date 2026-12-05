@@ -1479,9 +1479,95 @@ def test_option_b_scarce_predictions_never_gain_prior_authority(engine_cls, arm)
     assert reuse(obs.domain, obs.feature_names, np.array(obs.x_rows), np.array(obs.y_values), obs.tolerance, ledger) is None
     assert ledger.retrieval_count == 0
     assert engine.step(replace(obs, step_index=2, evidence_id="target_second"))["action"] != "cache_reuse"
+    public_probe = U5PublicProbeInput(obs.domain, np.asarray(obs.x_rows, dtype=float))
+    donor_probe = U5PublicProbeInput(donor.anchor_domain, np.asarray(obs.x_rows, dtype=float))
+    pre_abstain_closure = (
+        engine.blanket.execution_closure_digest(engine, obs.domain) if isinstance(engine, U5TreeEngine) else None
+    )
+    pre_abstain_digest = engine.state_digest()
+    pre_donor_closure = (
+        engine.blanket.execution_closure_digest(engine, donor.anchor_domain)
+        if isinstance(engine, U5TreeEngine) else None
+    )
+    pre_donor_detail = engine.predict_public_probe(donor_probe)
+
+    # 1. Exhaustion under DEFAULT_U5_BUDGET (96 prior candidate evals in the event ledger) must abstain on readout.
+    default_exhausted = deepcopy(engine)
+    default_exhausted.budget = DEFAULT_U5_BUDGET
+    prior_ledger = U5ResourceLedger(candidate_eval_count=DEFAULT_U5_BUDGET.max_candidate_evals_per_event)
+    ev_abstain = U5PublicEvent(
+        event_idx=1,
+        batches=(
+            U5PublicDomainBatch(
+                domain_id=obs.domain,
+                x_mat=np.asarray(obs.x_rows, dtype=float),
+                y_obs=np.asarray(obs.y_values, dtype=float),
+                feature_names=obs.feature_names,
+                tolerance=obs.tolerance,
+                noise_scale=0.2 * obs.tolerance,
+                evidence_ids=tuple(f"ev_default_exhausted_{i}" for i in range(len(obs.x_rows))),
+            ),
+        ),
+    )
+    ev_out = default_exhausted.process_event(ev_abstain, common_bank_ledger=prior_ledger)
+    assert ev_out["batches"][0]["action"] == "abstain"
+    assert ev_out["batches"][0]["budget_exhausted"] is True
+    for detail in (
+        default_exhausted.predict_domain_detailed(obs.domain, obs.feature_names, obs.x_rows),
+        default_exhausted.predict_public_probe(public_probe),
+    ):
+        assert detail["status"] == "abstained"
+        assert detail["predictions"] is None
+        assert detail["certified_closure"] is False
+    # Historical trial state, provenance, and unrelated donor remain preserved.
+    assert default_exhausted.prior_registry.get_instance(key) is not None
+    assert len(default_exhausted.prior_registry.get_instance(key).source_provenance_ids) > 0
+    assert default_exhausted.predict_public_probe(donor_probe)["status"] == pre_donor_detail["status"]
+    assert default_exhausted.state_digest() != pre_abstain_digest
+    if isinstance(default_exhausted, U5TreeEngine):
+        assert default_exhausted.blanket.execution_closure_digest(default_exhausted, obs.domain) != pre_abstain_closure
+        assert default_exhausted.blanket.execution_closure_digest(default_exhausted, donor.anchor_domain) == pre_donor_closure
+
+    # 1b. Non-exhaustion no-winner abstention (budget_exhausted=False) also suppresses the retained trial on readout.
+    no_winner = deepcopy(engine)
+    no_winner_out = no_winner.step(
+        replace(obs, step_index=3, evidence_id="target_no_winner", observable_context={"row_evidence_ids": ["ancestor", "nw1", "nw2", "nw3"]}),
+        common_bank=empty_bank,
+    )
+    assert no_winner_out["action"] == "abstain" and no_winner_out["budget_exhausted"] is False
+    for detail in (
+        no_winner.predict_domain_detailed(obs.domain, obs.feature_names, obs.x_rows),
+        no_winner.predict_public_probe(public_probe),
+    ):
+        assert detail["status"] == "abstained"
+        assert detail["predictions"] is None
+        assert detail["certified_closure"] is False
+
+    # 2. Zero-candidate-budget exhaustion must also abstain on both readers, then recover on a subsequent eligible step.
     engine.budget = replace(DEFAULT_U5_BUDGET, max_candidate_evals_per_event=0)
     exhausted = engine.step(replace(obs, step_index=3, evidence_id="target_exhausted"))
     assert exhausted["action"] == "abstain" and exhausted["budget_exhausted"]
+    for detail in (
+        engine.predict_domain_detailed(obs.domain, obs.feature_names, obs.x_rows),
+        engine.predict_public_probe(public_probe),
+    ):
+        assert detail["status"] == "abstained"
+        assert detail["predictions"] is None
+        assert detail["certified_closure"] is False
+    # Restoring budget and installing an eligible update clears domain abstention.
+    engine.budget = DEFAULT_U5_BUDGET
+    recovered = engine.step(
+        replace(
+            obs,
+            step_index=4,
+            evidence_id="target_recovered",
+            observable_context={"row_evidence_ids": ["rec_0", "rec_1", "rec_2", "rec_3"]},
+        )
+    )
+    assert recovered["action"] == "updated"
+    rec_detail = engine.predict_public_probe(public_probe)
+    assert rec_detail["status"] == "valid" and rec_detail["predictions"] is not None
+    assert rec_detail["certified_closure"] is False
 
 
 @pytest.mark.parametrize(("engine_cls", "arm"), [
@@ -2548,6 +2634,97 @@ def test_query_disambiguation_charges_only_invoked_predictions(monkeypatch, engi
         assert len(attempted) == expected_calls
         assert result["ledger"]["candidate_eval_count"] == len(bank.candidates) + expected_calls
         assert oracle_ledger.active_query_calls == 0
+
+
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (U5TreeEngine, "U5_Tree_WithPrior"),
+    (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior"),
+])
+def test_abstention_runner_utility_and_authorized_incumbent_survival(monkeypatch, engine_cls, arm):
+    """R4-P1-01 regression: runner scores 0.0 utility on trial-only abstention while authorized incumbents survive exhaustion."""
+    from hegel_machine.u5 import u5_runner
+
+    # Part A: Authorized incumbent survives frozen-budget exhaustion with action="incumbent_keep" and valid readout.
+    pkg, cand = _constant_prior_fixture()
+    obs_verified = _indexed_batch(1, y=[1.0] * 16)
+    inc_engine = engine_cls(arm=arm, prior_pkg=pkg, eval_mode="mode_b_online_search")
+    r_init = inc_engine.step(obs_verified, common_bank=ProposerResult(obs_verified.domain, obs_verified.feature_names, (cand,), False, None))
+    assert r_init["action"] == "updated"
+    inc_key = PriorInstanceKey("tpl_constant", 2, compute_scope_guard_digest(None), obs_verified.domain)
+    assert inc_engine.prior_registry.has_incumbent_authority(inc_key)
+    pub_inc = U5PublicProbeInput(obs_verified.domain, np.asarray(obs_verified.x_rows, dtype=float))
+    pre_inc_pred = inc_engine.predict_public_probe(pub_inc)
+    assert pre_inc_pred["status"] == "valid" and pre_inc_pred["predictions"] is not None
+
+    prior_ledger = U5ResourceLedger(candidate_eval_count=DEFAULT_U5_BUDGET.max_candidate_evals_per_event)
+    ev_inc = U5PublicEvent(
+        event_idx=2,
+        batches=(
+            U5PublicDomainBatch(
+                domain_id=obs_verified.domain,
+                x_mat=np.asarray(obs_verified.x_rows, dtype=float),
+                y_obs=np.asarray(obs_verified.y_values, dtype=float),
+                feature_names=obs_verified.feature_names,
+                tolerance=obs_verified.tolerance,
+                noise_scale=0.2 * obs_verified.tolerance,
+                evidence_ids=tuple(f"ev_inc_exhausted_{i}" for i in range(len(obs_verified.x_rows))),
+            ),
+        ),
+    )
+    inc_exhausted = inc_engine.process_event(ev_inc, common_bank_ledger=prior_ledger)
+    assert inc_exhausted["batches"][0]["action"] == "incumbent_keep"
+    assert inc_exhausted["batches"][0]["budget_exhausted"] is True
+    post_inc_pred = inc_engine.predict_public_probe(pub_inc)
+    assert post_inc_pred["status"] == "valid"
+    assert post_inc_pred["certified_closure"] == pre_inc_pred["certified_closure"]
+    np.testing.assert_array_equal(post_inc_pred["predictions"], pre_inc_pred["predictions"])
+
+    # Part B: End-to-end locked runner assigns 0.0 abstention utility (0 contract/scope/closure errors)
+    # when a domain that previously held a trial branch selects action="abstain" on a subsequent event.
+    world = build_u5_lineage_world(suite="dev", lineage_idx=0, regime="P2_OutdatedPartialPrior")
+    e02_idx = next(idx for idx, role in world.event_roles.items() if role == "E02_A2_scarce_low")
+    a2_domain = world.physics.slot_to_public_domain["A2"]
+    e04_idx = next(idx for idx, role in world.event_roles.items() if role == "E04_A1_high_retro")
+    orig_process_event = engine_cls.process_event
+
+    def spy_process_event(self, event, **kwargs):
+        if event.event_idx == e02_idx:
+            # Install an eligible trial branch on A2, then immediately hit abstention on a follow-up A2 batch.
+            out = orig_process_event(self, event, **kwargs)
+            saved_budget = self.budget
+            try:
+                self.budget = replace(saved_budget, max_candidate_evals_per_event=0)
+                a2_batch = event.batches[0]
+                follow = U5PublicEvent(
+                    event_idx=event.event_idx,
+                    batches=(replace(a2_batch, evidence_ids=tuple(f"{eid}_exhaust" for eid in a2_batch.evidence_ids)),),
+                )
+                abstain_out = orig_process_event(self, follow)
+                assert abstain_out["batches"][0]["domain"] == a2_domain
+                assert abstain_out["batches"][0]["action"] == "abstain"
+                assert abstain_out["batches"][0]["budget_exhausted"] is True
+            finally:
+                self.budget = saved_budget
+            return out
+        return orig_process_event(self, event, **kwargs)
+
+    monkeypatch.setattr(engine_cls, "process_event", spy_process_event)
+    res = u5_runner.run_single_lineage_arm(world, arm)
+    e02_trace = next(tr for tr in res["event_traces"] if tr["role"] == "E02_A2_scarce_low")
+    a2_probe = next(p for p in e02_trace["probes"] if p["probe_name"] == "A2_low_field")
+    assert a2_probe["status"] == "abstained"
+    assert a2_probe["rmse"] is None
+    assert a2_probe["utility"] == 0.0
+    assert a2_probe["certified_closure"] is False
+    assert e02_trace["utility"] == 0.0
+    assert res["engine_contract_errors"] == 0
+    assert res["record"].incorrect_closure_count == 0
+    # Unrelated Event-4 B1 protected domain remains completely unaffected by A2 abstention.
+    e04_trace = next(tr for tr in res["event_traces"] if tr["role"] == "E04_A1_high_retro")
+    b1_probe = next(p for p in e04_trace["probes"] if p["probe_name"] == "B1_protected_full")
+    assert b1_probe["status"] == "valid"
+    assert res["record"].sibling_b_noninterference_violations == 0
+
 
 
 

@@ -396,6 +396,7 @@ class DynamicRevisionBlanket:
 
         closure_obj = {
             "domain": dom,
+            "abstained": dom in engine.abstained_domains,
             "routing_path": nodes_payload,
             "bound_concepts": concept_payload,
             "active_wormholes": wh_payload,
@@ -447,6 +448,7 @@ class U5TreeEngine:
         self.domain_train_observations: dict[str, list[WorldObservation]] = {}
         self.domain_first_seen_order: dict[str, int] = {}
         self.verified_template_domains: set[tuple[str, int, str]] = set()
+        self.abstained_domains: set[str] = set()
         self.archived_domain_snapshots: list[dict[str, Any]] = []
 
         self._node_seq: int = 0
@@ -519,6 +521,7 @@ class U5TreeEngine:
             "n_concepts": len(self.concepts),
             "n_wormholes": len(self.wormholes),
             "archived_count": len(self.archived_domain_snapshots),
+            "abstained_domains": sorted(self.abstained_domains),
             "version": int(self.version),
             "ledger": det_ledger,
         }
@@ -533,6 +536,13 @@ class U5TreeEngine:
     ) -> dict[str, Any]:
         """Execute decoded quantized predictor `theta_tilde` along domain's active `TheoryNode` path."""
         dom = str(domain)
+        if dom in self.abstained_domains:
+            return {
+                "status": "abstained",
+                "predictions": None,
+                "certified_closure": False,
+                "error_message": "ABSTAINED",
+            }
         nids = self.active_domain_node_ids.get(dom)
         if not nids:
             return {"status": "abstained", "predictions": None, "certified_closure": False, "error_message": ""}
@@ -1617,6 +1627,7 @@ class U5TreeEngine:
                 sib_node.child_node_ids.append(new_nid)
                 self.theory_nodes[new_nid] = upgraded_node
                 self.active_domain_node_ids[sib_dom] = [new_nid]
+                self.abstained_domains.discard(sib_dom)
                 wh_match.concept_id = new_concept.concept_id
                 wh_match.role_map = dict(new_rmap_sib)
                 wh_match.gauge_params = {
@@ -1641,7 +1652,26 @@ class U5TreeEngine:
                     propagated.append(rec_prop)
         return propagated
 
+    def _apply_step_deployment_state(self, dom: str, out: dict[str, Any]) -> dict[str, Any]:
+        """Synchronize per-domain abstention readout state with the returned step action."""
+        key = str(dom)
+        if out.get("action") == "abstain":
+            self.abstained_domains.add(key)
+        else:
+            self.abstained_domains.discard(key)
+        return out
+
     def _step_single_observation(
+        self,
+        obs: WorldObservation,
+        ev_ledger: U5ResourceLedger,
+        *,
+        common_bank: ProposerResult | None = None,
+    ) -> dict[str, Any]:
+        out = self._step_single_observation_impl(obs, ev_ledger, common_bank=common_bank)
+        return self._apply_step_deployment_state(obs.domain, out)
+
+    def _step_single_observation_impl(
         self,
         obs: WorldObservation,
         ev_ledger: U5ResourceLedger,
