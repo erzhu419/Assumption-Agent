@@ -470,7 +470,14 @@ class AdaptiveFlatEngine:
         r_digest = self._routing_digest(domain_id, route_cid)
         dep_digests = (planned_cid,) if planned_cid else ()
         if prev_dep is not None and not support_shifted and (
-            predictor_changed or r_digest != prev_dep.routing_digest or dep_digests != prev_dep.dependency_digests
+            predictor_changed
+            or (
+                prev_dep.certified_closure
+                and (
+                    r_digest != prev_dep.routing_digest
+                    or dep_digests != prev_dep.dependency_digests
+                )
+            )
         ):
             store.increment_epoch(reset_train_window=False)
 

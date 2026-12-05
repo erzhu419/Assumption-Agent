@@ -536,8 +536,13 @@ class U6TreeEngine:
         planned_dep_digests = (planned_cid,) if planned_cid else ()
         if prev_dep is not None and not support_shifted and (
             predictor_changed
-            or planned_r_digest != prev_dep.routing_digest
-            or planned_dep_digests != prev_dep.dependency_digests
+            or (
+                prev_dep.certified_closure
+                and (
+                    planned_r_digest != prev_dep.routing_digest
+                    or planned_dep_digests != prev_dep.dependency_digests
+                )
+            )
         ):
             store.increment_epoch(reset_train_window=False)
 

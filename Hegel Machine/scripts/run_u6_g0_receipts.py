@@ -569,6 +569,50 @@ def _check_repeated_assessment_binding() -> Dict[str, Any]:
                 assert second.wire_bits == third.wire_bits
             route_epochs[arm] = [d.domain_epoch_id for d in deployments]
 
+    # Repeated failed assessments after a support shift must NOT spuriously advance epoch on unchanged deployment!
+    x_shift = (0.9, 0.9, 0.5, 0.6)
+    probe_shift = np.array([x_shift])
+    shift_fail_epochs: Dict[str, List[int]] = {}
+    for engine_class, arm, prefix in (
+        (U6TreeEngine, "U6_Tree_NoPrior", "tree_c_"),
+        (AdaptiveFlatEngine, "AdaptiveFlat_NoPrior", "flat_c_"),
+    ):
+        live = engine_class(arm, use_prior=False)
+        routes = live.routing_table if isinstance(live, U6TreeEngine) else live.domain_latest_concept_id
+        pool = live.nodes if isinstance(live, U6TreeEngine) else live.concepts
+        ep_seq: List[int] = []
+        batches = (
+            (27, x, False),
+            (27, x, False),
+            (36, x_shift, True),
+            (36, x_shift, True),
+            (36, x_shift, False),
+        )
+        for idx, (n, pt, corrupt_assess) in enumerate(batches):
+            rows = [(f"sf_{idx}_{i}", pt, 0.0) for i in range(n)]
+            if corrupt_assess:
+                _, assess, _ = DomainEvidenceStore("split_sf", 0).ingest_batch(rows, idx)
+                assess_uids = {r.row_uid for r in assess}
+                rows = [
+                    (uid, cov, (100.0 if (k % 2 == 0) else -100.0) if uid in assess_uids else y)
+                    for k, (uid, cov, y) in enumerate(rows)
+                ]
+            tel = live.observe_event(idx, f"sf-{idx}", "D", rows, False)
+            store, dep = live.domain_stores["D"], live.deployed["D"]
+            ep_seq.append(store.domain_epoch_id)
+            if idx == 2:
+                assert tel.support_shifted and not dep.certified_closure and store.active_receipt is None
+            elif idx == 3:
+                assert not tel.support_shifted and not dep.certified_closure and store.active_receipt is None
+                assert f"{prefix}0003" not in pool and routes["D"] == f"{prefix}0002"
+                assert dep.dependency_digests == (f"{prefix}0002",)
+            elif idx == 4:
+                # Subsequent passing batch certifies & mints 0003 cleanly at epoch 2!
+                assert not tel.support_shifted and dep.certified_closure and live.predict_domain("D", probe_shift)[1]
+                assert routes["D"] == f"{prefix}0003" and f"{prefix}0003" in pool
+        assert ep_seq == [0, 1, 2, 2, 2], f"{arm} failed-shift epoch sequence {ep_seq} != [0, 1, 2, 2, 2]"
+        shift_fail_epochs[arm] = ep_seq
+
     # Ordinary Flat also evicts a concept that a different scarce domain can still reference.
     flat = AdaptiveFlatEngine("AdaptiveFlat_NoPrior", use_prior=False)
     rows = [(f"a{i}", x, 0.0) for i in range(27)]
@@ -581,7 +625,11 @@ def _check_repeated_assessment_binding() -> Dict[str, Any]:
     borrowed = flat.deployed["B"]
     assert borrowed.concept_id is None or borrowed.concept_id in flat.concepts
     assert all(cid in flat.concepts for cid in borrowed.dependency_digests)
-    return {"route_change_epochs": route_epochs, "failed_assessment_relation_status": failed_relation_status}
+    return {
+        "route_change_epochs": route_epochs,
+        "failed_assessment_relation_status": failed_relation_status,
+        "failed_shift_repeat_epochs": shift_fail_epochs,
+    }
 
 
 def _check_6_quarantine_epoch_and_anti_reuse() -> Dict[str, Any]:
