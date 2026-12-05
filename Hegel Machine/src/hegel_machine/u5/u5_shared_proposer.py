@@ -786,7 +786,7 @@ def fit_and_score_proposal_candidate(
             evaluate, x_mat, y_vec, s_o, free_names, cand.param_bounds, cand.param_init,
             None, None, 0.0, ledger, budget, is_refit=is_refit,
         )
-        if fit.budget_exhausted:
+        if fit.budget_exhausted and not math.isfinite(fit.nll_bits_decoded):
             if exhaustion_flag is not None:
                 exhaustion_flag.append(True)
             return None
@@ -982,8 +982,10 @@ def enumerate_generic_grammar_skeletons(
 
     retired_templates = set((neutral_state or {}).get("retired_template_ids") or ())
     retired_keys = {tuple(key) for key in (neutral_state or {}).get("retired_template_keys", ())}
+    discredited_keys = {tuple(key) for key in (neutral_state or {}).get("discredited_template_keys", ())}
     revoked_relations: set[str] = set((neutral_state or {}).get("revoked_relation_ids") or ())
     active_shared: Mapping[str, Mapping[str, Any]] = (neutral_state or {}).get("active_shared_models") or {}
+    speculative_prior_mods: list[CandidateProposalIR] = []
 
     shared_defs: dict[str, tuple[tuple[str, ...], tuple[Any, ...]]] = {}
     for sid, sdata in sorted(active_shared.items()):
@@ -1199,10 +1201,24 @@ def enumerate_generic_grammar_skeletons(
         ordered_tmpls = sorted(
             (
                 t for t in prior_ir.templates
-                if t.template_id not in retired_templates and (t.template_id, t.version) not in retired_keys
+                if t.template_id not in retired_templates
+                and (t.template_id, t.version) not in retired_keys
+                and (
+                    (t.template_id, t.version) not in discredited_keys
+                    or t.template_id in hinted_templates
+                )
             ),
             key=lambda t: (0 if t.template_id in hinted_templates else 1, t.template_id, t.version),
         )
+        # Bound speculative modifier cross-products to at most the 2 newest active concepts
+        # so multi-template prior packages do not crowd out generic grammar search.
+        mod_target_sids = [
+            sid
+            for sid, _ in sorted(
+                ((sid, sdata) for sid, sdata in active_shared.items() if not sdata.get("structure_only")),
+                key=lambda item: (-int(item[1].get("mint_seq", 0)), item[0]),
+            )[:2]
+        ]
         for tmpl in ordered_tmpls:
             t_roles = tuple(tmpl.input_roles)
             t_ast = _prior_template_ast(tmpl)
@@ -1254,8 +1270,8 @@ def enumerate_generic_grammar_skeletons(
             except U5ProposerProtocolError:
                 pass
 
-            # Compose <=3-param prior modifier templates with active grounded shared concepts when n_rows >= 12
-            if n_rows >= 12 and len(t_params) <= 3:
+            # Compose <=3-param prior modifier templates with newest grounded shared concepts when n_rows >= 12
+            if n_rows >= 12 and len(t_params) <= 3 and (tmpl.template_id, tmpl.version) not in discredited_keys:
                 mod_rename = {p: f"mod_{i}" for i, p in enumerate(t_params)}
                 mod_ast_ren = substitute_ast_vars(t_ast, {}, param_rename=mod_rename)
                 mod_pnames = tuple(mod_rename[p] for p in t_params)
@@ -1265,10 +1281,8 @@ def enumerate_generic_grammar_skeletons(
                     mod_rename[p]: t_init[p] if p in shape_inits else (0.6, u_q_med, 0.4)[i]
                     for i, p in enumerate(t_params)
                 }
-                for sid in sorted(active_shared.keys()):
+                for sid in mod_target_sids:
                     sdata = active_shared[sid]
-                    if sdata.get("structure_only"):
-                        continue
                     s_roles, s_ast_cur = shared_defs[sid]
                     sh_pnames = tuple(str(p) for p in (sdata.get("param_names") or collect_ast_params(s_ast_cur)))
                     sh_pvals = {str(k): float(v) for k, v in (sdata.get("params") or {}).items()}
@@ -1282,7 +1296,7 @@ def enumerate_generic_grammar_skeletons(
                         [make_binary("mul", make_param("loc_a"), call_s), mod_ast_ren, make_param("loc_c")]
                     )
                     try:
-                        proposals.append(
+                        speculative_prior_mods.append(
                             _build_candidate_spec(
                                 candidate_id=f"prior_mod_{sid}_{tmpl.template_id}_v{tmpl.version}",
                                 proposal_source="residual_extension",
@@ -1695,6 +1709,7 @@ def enumerate_generic_grammar_skeletons(
                 )
             )
 
+    proposals.extend(speculative_prior_mods)
     return proposals
 
 
@@ -1737,16 +1752,25 @@ def propose(
         prior_ir=prior_ir,
     )
 
+    revoked_relations: set[str] = set((neutral_state or {}).get("revoked_relation_ids") or ())
+    hinted_tids: set[str] = set()
+    if prior_ir is not None:
+        for rel in prior_ir.relations:
+            if rel.relation_id not in revoked_relations and rel.target_domain_hint == cur_obs.domain:
+                hinted_tids.add(rel.target_template_id or rel.source_template_id)
+
     fitted: list[CandidateProposalIR] = []
     exhausted = False
     solve_capped: list[bool] = []
     has_nonprior_candidate = False
+    tested_tids: set[str] = set()
     for skel in skeletons:
         if (
             active_ledger.solve_count >= budget.max_solves_per_event
             or active_ledger.candidate_eval_count >= budget.max_candidate_evals_per_event
         ):
-            exhausted = True
+            if not fitted:
+                exhausted = True
             break
         res = fit_and_score_proposal_candidate(
             skel,
@@ -1761,12 +1785,19 @@ def propose(
         if res is not None:
             fitted.append(res)
             has_nonprior_candidate |= res.template_id is None
+            if res.template_id is not None:
+                tested_tids.add(res.template_id)
             # Early stopping once a parsimonious candidate fits cleanly well inside public noise scale
+            # and any relation-hinted templates for this domain have been empirically tested.
             if (
                 len(fitted) >= 3
                 and has_nonprior_candidate
+                and hinted_tids.issubset(tested_tids)
                 and res.train_rmse <= 0.32 * tol
-                and res.proposal_source in {"shared_concept", "prior_template"}
+                and (
+                    res.proposal_source == "shared_concept"
+                    or (res.proposal_source == "prior_template" and len(y_all) >= budget.assessment_min_batch_rows)
+                )
             ):
                 break
     if not fitted and solve_capped:

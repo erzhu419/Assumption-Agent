@@ -63,6 +63,7 @@ from .u5_adaptive_flat import (
     registry_retired_templates_for_domain,
     registry_revoke_relation,
     registry_revoked_relations,
+    robust_residual_scale,
     run_eb_rho_selection,
     run_eb_candidate_precision,
 )
@@ -755,12 +756,16 @@ class U5TreeEngine:
                 "expression": concept.expression, "param_names": list(concept.param_names),
                 "params": dict(concept.params), "param_bounds": {k: list(v) for k, v in concept.param_bounds.items()},
                 "template_id": concept.template_id, "template_version": concept.template_version,
+                "mint_seq": int(concept.mint_seq),
                 "structure_only": overlaps,
             }
         return {
             "active_shared_models": active,
             "retired_template_keys": [] if self.is_rigid_topdown else list(
                 registry_retired_templates_for_domain(self.prior_registry, domain)
+            ),
+            "discredited_template_keys": [] if self.is_rigid_topdown else list(
+                self.prior_registry.discredited_template_keys()
             ),
             "revoked_relation_ids": [] if self.is_rigid_topdown else list(registry_revoked_relations(self.prior_registry)),
         }
@@ -827,11 +832,17 @@ class U5TreeEngine:
             exp_ast = expand_macro_ast(dom_frag, s_defs)
             matched_rel_id = rel_for_dom.get(str(cn.template_id or ""))
 
-            for gauge_mode, loc_free, frz_extra in (
-                ("wormhole_2dof", ("loc_a", "loc_c"), {"loc_s": 1.0}),
-                ("wormhole_3dof", ("loc_s", "loc_a", "loc_c"), {}),
-            ):
-                if gauge_mode == "wormhole_3dof" and n_rows < 4:
+            gauge_modes: list[tuple[str, tuple[str, ...], dict[str, float], str]] = [
+                ("wormhole_2dof", ("loc_a", "loc_c"), {"loc_s": 1.0}, "limiting_reduction" if cn.status == "limiting_case" else "affine_gauge"),
+                ("wormhole_3dof", ("loc_s", "loc_a", "loc_c"), {}, "limiting_reduction" if cn.status == "limiting_case" else "affine_gauge"),
+            ]
+            if cn.status == "active" and cn.limiting_case_of is not None and "k_g" in sh_pnames:
+                # Exact physical limiting-case reduction (`k_g = 0`) reuses the active upgraded concept via 1 wire override.
+                gauge_modes.append(("limiting_kg0_2dof", ("loc_a", "loc_c"), {"k_g": 0.0, "loc_s": 1.0}, "limiting_reduction"))
+                gauge_modes.append(("limiting_kg0_3dof", ("loc_s", "loc_a", "loc_c"), {"k_g": 0.0}, "limiting_reduction"))
+
+            for gauge_mode, loc_free, frz_extra, morph_name in gauge_modes:
+                if gauge_mode.endswith("3dof") and n_rows < 4:
                     continue
                 if ev_ledger.solve_count >= self.budget.max_solves_per_event or not candidate_evals_available(ev_ledger, self.budget, 2):
                     break
@@ -853,7 +864,7 @@ class U5TreeEngine:
                     new_param_names=loc_free,
                     expanded_param_names=(*sh_pnames, "loc_s", "loc_a", "loc_c"),
                     param_bounds={**sh_bounds, "loc_s": (0.35, 2.5), "loc_a": (-15.0, 15.0), "loc_c": (-10.0, 10.0)},
-                    param_init={**sh_pvals, "loc_s": 1.0, "loc_a": 1.0, "loc_c": 0.0},
+                    param_init={**sh_pvals, "loc_s": 1.0, "loc_a": 1.0, "loc_c": 0.0, **frz_extra},
                     frozen_params={**sh_pvals, **frz_extra},
                     additive_term_count=2,
                     max_term_depth=3,
@@ -910,7 +921,7 @@ class U5TreeEngine:
                             "concept_override": None,
                             "supersedes_concept_id": None,
                             "wormhole_concept_id": cn.concept_id,
-                            "wormhole_morphism": ("limiting_reduction" if cn.status == "limiting_case" else "affine_gauge"),
+                            "wormhole_morphism": morph_name,
                         }
                     )
 
@@ -1397,7 +1408,7 @@ class U5TreeEngine:
             ):
                 continue
             trial_link = wh_match.status == "trial_link"
-            if not trial_link and ev_ledger.verify_count >= self.budget.max_verifies_per_event:
+            if (not trial_link or new_concept.template_id is None) and ev_ledger.verify_count >= self.budget.max_verifies_per_event:
                 continue
 
             sib_obs_list = [o for o in self.domain_train_observations.get(sib_dom, ()) if o.feature_names == sib_node.feature_names]
@@ -1433,8 +1444,6 @@ class U5TreeEngine:
                         assessment.append((x, y, ids))
                 if (trial_link and assessment) or (not trial_link and not assessment):
                     continue  # Validated edges need assessment; trial links stay prediction-only.
-            elif trial_link:
-                continue
             assessed_x = np.vstack([x for x, _, _ in assessment]) if assessment else x_sib[:0]
             assessed_y = np.concatenate([y for _, y, _ in assessment]) if assessment else y_sib[:0]
             assessment_ids = tuple(rid for _, _, ids in assessment for rid in ids)
@@ -1483,11 +1492,11 @@ class U5TreeEngine:
                 ("align2", ("loc_a", "loc_c"), {"loc_s": mapped_s}),
                 ("align3", ("loc_s", "loc_a", "loc_c"), {}),
             ):
-                if sib_mode == "align3" and (n_sib < 4 or (fitted_sib is not None and best_rmse <= tol_sib)):
+                if sib_mode == "align3" and (n_sib < 4 or (n_sib < 6 and fitted_sib is not None and best_rmse <= 0.5 * tol_sib)):
                     break
                 if sib_mode == "align2" and not 0.35 <= mapped_s <= 2.5:
                     continue
-                if trial_link and n_sib < len(loc_free_sib) + 2:
+                if trial_link and new_concept.template_id is not None and n_sib < len(loc_free_sib) + 2:
                     continue
                 if (
                     ev_ledger.solve_count >= self.budget.max_solves_per_event
@@ -1558,7 +1567,15 @@ class U5TreeEngine:
                 if sibling_rmse < best_rmse:
                     fitted_sib, best_branch, best_rmse = cand_fit, branch, sibling_rmse
 
-            if fitted_sib is not None and best_rmse <= 1.25 * tol_sib:
+            sib_rob_err = best_rmse
+            if fitted_sib is not None and best_branch is not None and best_rmse > 1.25 * tol_sib and n_sib >= 4:
+                y_sib_p = self._candidate_prediction(
+                    sib_dom, [best_branch], x_sib, ledger=ev_ledger, for_residuals=True,
+                )
+                if np.all(np.isfinite(y_sib_p)):
+                    sib_rob_err = robust_residual_scale(y_sib - y_sib_p)
+
+            if fitted_sib is not None and sib_rob_err <= 1.25 * tol_sib:
                 best_ir = self._candidate_model_ir(sib_dom, [best_branch])
                 wire_idx = domain_wire_index(sib_dom, self.domain_first_seen_order)
                 if best_branch["template_id"]:
@@ -1733,7 +1750,19 @@ class U5TreeEngine:
                 residuals = y_batch - pred_inc["predictions"]
                 inc_rmse = float(np.sqrt(np.mean(residuals ** 2)))
                 coherence = check_regional_coherence_equivariant(x_batch, y_batch, residuals, fnames, tol)
-                if inc_rmse <= 0.85 * tol and not coherence.get("triggered"):
+                has_untested_rel = bool(
+                    self.effective_prior_pkg is not None
+                    and len(y_batch) >= 12
+                    and any(
+                        rel.target_domain_hint == dom
+                        and not self.prior_registry.is_relation_revoked(rel.relation_id)
+                        and str(inc_branches[-1].get("template_id") or "") not in {
+                            rel.source_template_id, *([rel.target_template_id] if rel.target_template_id else [])
+                        }
+                        for rel in self.effective_prior_pkg.relations
+                    )
+                )
+                if inc_rmse <= 0.85 * tol and not coherence.get("triggered") and not has_untested_rel:
                     certified = closure_authorized(
                         self.prior_registry, dom, inc_branches,
                         self.to_canonical_model_ir(), self.effective_prior_pkg,
@@ -1907,12 +1936,22 @@ class U5TreeEngine:
                         n_q = min(2, int(self.budget.max_points_per_query_call), int(rem_rows))
                         x_min = np.min(x_train, axis=0)
                         x_max = np.max(x_train, axis=0)
-                        q_mat = np.vstack([x_min + (0.35 + 0.30 * qi) * (x_max - x_min) for qi in range(n_q)])
+                        cand_q = np.vstack([x_min + alpha * (x_max - x_min) for alpha in (0.10, 0.35, 0.65, 0.90, 1.05)])
                         p0_q, p1_q = (
-                            self._candidate_prediction(dom, item["branches"], q_mat, item["concept_override"], ledger=ev_ledger)
+                            self._candidate_prediction(dom, item["branches"], cand_q, item["concept_override"], ledger=ev_ledger)
                             for item in top2
                         )
-                        if float(np.max(np.abs(p0_q - p1_q))) > 1.5 * tol:
+                        diffs_q = np.abs(p0_q - p1_q)
+                        diffs_q = np.where(np.isfinite(diffs_q), diffs_q, 0.0)
+                        top_q_idx = sorted(range(len(diffs_q)), key=lambda idx_q: (-float(diffs_q[idx_q]), idx_q))[:n_q]
+                        q_mat = cand_q[top_q_idx]
+                        needs_scale_support = any(
+                            int(item.get("k_free", 0)) > len(y_train) - 2
+                            and item["branches"][-1].get("shared_id") is not None
+                            and abs(float((item["branches"][-1].get("params") or {}).get("loc_s", 1.0)) - 1.0) > 0.05
+                            for item in top2
+                        )
+                        if float(np.max(diffs_q)) > 1.5 * tol or needs_scale_support:
                             q_ids: tuple[str, ...] = ()
                             if hasattr(self.oracle, "query"):
                                 pre_c = self.ledger.active_query_calls
@@ -2014,6 +2053,14 @@ class U5TreeEngine:
             dom, superseded_cid, self.concepts, active_links, self.active_domains()
         )
 
+        winner_rob_err = winner["rmse"]
+        if len(y_train) >= 12:
+            y_win_tr = self._candidate_prediction(
+                dom, winner["branches"], x_train, winner["concept_override"], ledger=ev_ledger, for_residuals=True,
+            )
+            if np.all(np.isfinite(y_win_tr)):
+                winner_rob_err = robust_residual_scale(y_train - y_win_tr)
+
         # Commit ConceptNode update & preserve superseded ancestor as `limiting_case` (Event 4 -> Event 11!)
         old_cn_for_prop: ConceptNode | None = None
         new_cn_for_prop: ConceptNode | None = None
@@ -2031,7 +2078,7 @@ class U5TreeEngine:
                 new_cn.provenance_evidence_ids.update(
                     self.prior_registry.get_instance(new_cn.prior_key).source_provenance_ids
                 )
-            new_cn.verified_non_prior = new_cn.prior_key is None and winner["rmse"] <= tol
+            new_cn.verified_non_prior = new_cn.prior_key is None and winner_rob_err <= tol
             self.concepts[new_cn.concept_id] = new_cn
             self._concept_seq = max(self._concept_seq, int(new_cn.mint_seq)) + 1
 
@@ -2152,7 +2199,7 @@ class U5TreeEngine:
             self.effective_prior_pkg is not None
             and (not self.is_rigid_topdown)
             and len(y_train) >= 12
-            and winner["rmse"] <= 1.25 * tol
+            and winner_rob_err <= 1.25 * tol
         ):
             # Check relation records explicitly targeting `dom`
             for rel in self.effective_prior_pkg.relations:
@@ -2160,7 +2207,7 @@ class U5TreeEngine:
                     continue
                 rel_tids = {rel.source_template_id, *([rel.target_template_id] if rel.target_template_id else [])}
                 if str(win_tmpl or "") not in rel_tids:
-                    fail_cut = max(1.45 * tol, winner["rmse"] + 0.45 * tol)
+                    fail_cut = max(1.10 * tol, winner_rob_err + 0.30 * tol)
                     inc_used_rel = bool(
                         inc_branches
                         and (
@@ -2191,6 +2238,7 @@ class U5TreeEngine:
             _retire_falsified_priors(
                 self.prior_registry, prop_candidates, self.verified_template_domains,
                 previous_dom_observations, obs, x_batch, train_ev_ids, "falsified_on_initial_domain_support",
+                y_batch=y_batch, ledger=ev_ledger,
             )
 
         if not invoked_proposer:

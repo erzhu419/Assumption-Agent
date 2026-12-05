@@ -702,6 +702,29 @@ class PriorHeritageRegistry:
         rec = self._instances.get(key)
         return bool(rec is not None and rec.s_c == "retired")
 
+    def discredited_template_keys(self, *, min_retired_domains: int = 2) -> tuple[tuple[str, int], ...]:
+        """Return `(template_id, version)` pairs empirically falsified globally on >=2 domains with 0 verifications."""
+        verified_tkeys: set[tuple[str, int]] = {
+            (key.template_id, int(key.version))
+            for key, rec in self._instances.items()
+            if rec.s_c == "verified_active"
+        }
+        for key, _ in self._verified_receipts:
+            verified_tkeys.add((key.template_id, int(key.version)))
+        global_digest = compute_scope_guard_digest(())
+        retired_domains: dict[tuple[str, int], set[str]] = {}
+        for key, rec in self._instances.items():
+            if rec.s_c == "retired" and (rec.scope_guards == () or key.scope_guard_digest == global_digest):
+                tkey = (key.template_id, int(key.version))
+                retired_domains.setdefault(tkey, set()).add(key.domain_id)
+        return tuple(
+            sorted(
+                tkey
+                for tkey, doms in retired_domains.items()
+                if tkey not in verified_tkeys and len(doms) >= int(min_retired_domains)
+            )
+        )
+
     def _resolve_verified_record(
         self,
         key: PriorInstanceKey,

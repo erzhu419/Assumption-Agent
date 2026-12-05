@@ -1567,9 +1567,10 @@ def u5_robust_fit(
     nfev_used = 0
     best_theta = x0
     best_value = math.inf
+    init_value = math.inf
 
     def _objective(theta_vec: np.ndarray) -> float:
-        nonlocal nfev_used, best_theta, best_value
+        nonlocal nfev_used, best_theta, best_value, init_value
         if nfev_used >= budget.max_nfev_per_solve:
             raise ObjectiveBudgetExhausted
         nfev_used += 1
@@ -1583,6 +1584,8 @@ def u5_robust_fit(
         nll_nats = float(-np.sum(huber_bin_log_prob_nats(y_arr, yp, s_o, delta=delta, bin_width=bin_width)))
         prior_pen = _neg_log_prior_nats(theta_vec, lam_rho, m_rho, log_norm)
         val = nll_nats + prior_pen
+        if nfev_used == 1 and math.isfinite(val):
+            init_value = val
         if val < best_value:
             best_theta = theta_vec.copy()
             best_value = val
@@ -1595,7 +1598,12 @@ def u5_robust_fit(
             x0,
             method="L-BFGS-B",
             bounds=bounds_list,
-            options={"maxfun": budget.max_nfev_per_solve, "maxiter": budget.max_nfev_per_solve},
+            options={
+                "maxfun": budget.max_nfev_per_solve,
+                "maxiter": budget.max_nfev_per_solve,
+                "ftol": 1e-6,
+                "gtol": 1e-3,
+            },
         )
     except ObjectiveBudgetExhausted:
         res = None
@@ -1605,8 +1613,16 @@ def u5_robust_fit(
 
     success = res is not None and bool(res.success) and math.isfinite(best_value)
     exhausted = res is None or (not success and nfev_used >= budget.max_nfev_per_solve)
+    usable_partial = (
+        exhausted
+        and nfev_used > d + 1
+        and math.isfinite(best_value)
+        and best_value < 1e12
+        and math.isfinite(init_value)
+        and best_value < init_value - 1e-3
+    )
     theta_hat = np.clip(
-        np.asarray(best_theta if exhausted else res.x, dtype=np.float64),
+        np.asarray(best_theta if (res is None or not success) else res.x, dtype=np.float64),
         [b[0] for b in bounds_list],
         [b[1] for b in bounds_list],
     )
@@ -1615,7 +1631,7 @@ def u5_robust_fit(
     assert isinstance(decoded_dict, dict)
 
     nll_bits_dec = nll_nats_raw = math.inf
-    if not exhausted:
+    if not exhausted or usable_partial:
         if ledger is not None:
             ledger.auxiliary_eval_count += 1
         yp_dec = np.asarray(eval_fn(x_arr, decoded_dict), dtype=np.float64).reshape(-1)

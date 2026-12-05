@@ -2726,6 +2726,104 @@ def test_abstention_runner_utility_and_authorized_incumbent_survival(monkeypatch
     assert res["record"].sibling_b_noninterference_violations == 0
 
 
+def test_round6_robust_residual_scale_ignores_single_gross_outlier() -> None:
+    from hegel_machine.u5.u5_adaptive_flat import robust_residual_scale
+
+    small = np.array([0.02, -0.02, 0.02], dtype=float)
+    assert robust_residual_scale(small) == pytest.approx(float(np.sqrt(np.mean(small ** 2))), abs=1e-12)
+    contaminated = np.array([0.01, -0.015, 0.02, -0.01, 0.015, 0.01, -0.02, 3.5], dtype=float)
+    assert float(np.sqrt(np.mean(contaminated ** 2))) > 1.0
+    assert robust_residual_scale(contaminated) < 0.03
+
+
+def test_round6_discredited_template_keys_require_zero_verifications() -> None:
+    from hegel_machine.u5.u5_adaptive_flat import create_isolated_prior_registry
+    from hegel_machine.u5.u5_manifest import PriorHeritagePackage, PriorTemplateIR
+    from hegel_machine.u5.u5_prior_quarantine import AssessmentReceipt, PriorInstanceKey
+
+    t_bad = PriorTemplateIR("tpl_bad", 1, ("v0",), ("mul", ("param", 0), ("var", 0)), "p0*v0", ("p0",), {"p0": (-5.0, 5.0)})
+    t_good = PriorTemplateIR("tpl_good", 1, ("v0",), ("mul", ("param", 0), ("var", 0)), "p0*v0", ("p0",), {"p0": (-5.0, 5.0)})
+    reg = create_isolated_prior_registry(PriorHeritagePackage("test", "P3_AdversarialGarbagePrior", (t_bad, t_good), ()))
+    g = compute_scope_guard_digest(None)
+    # Retire t_bad on 2 distinct domains with 0 verifications -> globally discredited
+    for d in ("d_01", "d_02"):
+        reg.retire_instance(PriorInstanceKey("tpl_bad", 1, g, d), "falsified", "a" * 64)
+    assert reg.discredited_template_keys(min_retired_domains=2) == (("tpl_bad", 1),)
+    # Verify t_good on d_01, retire on d_02 & d_03 -> must NEVER be globally discredited
+    k_ok = PriorInstanceKey("tpl_good", 1, g, "d_01")
+    reg.ground_trial(
+        template_id="tpl_good",
+        version=1,
+        scope_guard_digest=g,
+        domain_id="d_01",
+        frozen_params_decoded={"p0": 1.0},
+        source_provenance_ids=frozenset({"ev_1"}),
+    )
+    rcpt = AssessmentReceipt.for_assessment(
+        k_ok,
+        evidence_ids=("ev_1", "ev_2"),
+        frozen_params_decoded={"p0": 1.0},
+        assessed_n=4,
+        assessment_rmse=0.01,
+        tolerance=0.1,
+        n_target=10,
+        k_free=1,
+    )
+    reg.promote_to_verified(k_ok, rcpt, rho_c=0.0)
+    for d in ("d_02", "d_03"):
+        reg.retire_instance(PriorInstanceKey("tpl_good", 1, g, d), "falsified", "b" * 64)
+    assert ("tpl_good", 1) not in reg.discredited_template_keys(min_retired_domains=2)
+
+
+def test_round6_optimizer_usable_partial_preserves_honest_budget_exhausted_flag() -> None:
+    import math
+    from hegel_machine.u5.u5_coding_and_eb import u5_robust_fit
+
+    x = np.linspace(0.2, 2.0, 12).reshape(-1, 1)
+    y = 2.5 * x[:, 0] + 0.7
+
+    def eval_fn(xm: np.ndarray, p: dict[str, float]) -> np.ndarray:
+        return p["a"] * xm[:, 0] + p["b"]
+
+    tight_1 = replace(DEFAULT_U5_BUDGET, max_nfev_per_solve=1)
+    fit_1 = u5_robust_fit(eval_fn, x, y, 0.05, ("a", "b"), {"a": (-5.0, 5.0), "b": (-5.0, 5.0)}, budget=tight_1)
+    assert fit_1.budget_exhausted is True and not math.isfinite(fit_1.nll_bits_decoded)
+
+    tight_8 = replace(DEFAULT_U5_BUDGET, max_nfev_per_solve=8)
+    fit_8 = u5_robust_fit(eval_fn, x, y, 0.05, ("a", "b"), {"a": (-5.0, 5.0), "b": (-5.0, 5.0)}, budget=tight_8)
+    if fit_8.budget_exhausted:
+        assert math.isfinite(fit_8.nll_bits_decoded)
+
+
+def test_round6_trial_link_nonprior_sublation_propagates_without_closure() -> None:
+    from hegel_machine.u5 import u5_runner
+
+    world = build_u5_lineage_world(suite="dev", lineage_idx=0, regime="P2_OutdatedPartialPrior")
+    res = u5_runner.run_single_lineage_arm(world, "U5_Tree_WithPrior")
+    assert len(res["trial_propagations"]) >= 1
+    assert all(p["certified_closure"] is False for p in res["trial_propagations"])
+    assert res["record"].event4_sibling_utility > 0.60
+    assert res["record"].sibling_b_noninterference_violations == 0
+    assert res["record"].incorrect_closure_count == 0
+    assert res["record"].valid_prior_destroyed == 0
+    assert res["record"].false_relation_revoked == res["record"].false_relation_total == 1
+
+
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (U5TreeEngine, "U5_Tree_WithPrior"),
+    (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior"),
+])
+def test_round6_cache_reuse_does_not_bypass_unrevoked_abundant_relation(engine_cls, arm) -> None:
+    from hegel_machine.u5 import u5_runner
+
+    world = build_u5_lineage_world(suite="dev", lineage_idx=1, regime="P2_OutdatedPartialPrior")
+    res = u5_runner.run_single_lineage_arm(world, arm)
+    assert res["record"].false_relation_revoked == res["record"].false_relation_total == 1
+    assert res["record"].valid_prior_destroyed == 0
+    assert res["engine_contract_errors"] == 0
+
+
+
 
 
 

@@ -169,6 +169,19 @@ def branch_execution_digest(branch: Mapping[str, Any]) -> str:
     return hashlib.sha256(json.dumps(execution, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def robust_residual_scale(residuals: np.ndarray) -> float:
+    """Outlier-resistant residual scale: exact L2 RMSE for n < 4, 20% upper-trimmed RMSE for n >= 4."""
+    r = np.asarray(residuals, dtype=float).reshape(-1)
+    if r.size == 0 or not np.all(np.isfinite(r)):
+        return float("inf")
+    if r.size < 4:
+        return float(np.sqrt(np.mean(r ** 2)))
+    abs_sorted = np.sort(np.abs(r))
+    trim = max(1, int(math.floor(0.2 * r.size)))
+    keep = max(2, r.size - trim)
+    return float(np.sqrt(np.mean(abs_sorted[:keep] ** 2)))
+
+
 def prior_branch_has_authority(
     registry: PriorHeritageRegistry, branch: Mapping[str, Any], domain: str, *, closure: bool = False
 ) -> bool:
@@ -361,15 +374,37 @@ def _retire_falsified_priors(
     x_batch: np.ndarray,
     evidence_ids: frozenset[str],
     initial_failure_reason: str,
+    y_batch: np.ndarray | None = None,
+    ledger: U5ResourceLedger | None = None,
 ) -> None:
     failed = [pc for pc in candidates
               if pc.proposal_source == "prior_template" and pc.template_id and pc.train_rmse > 2.5 * obs.tolerance]
     if not failed:
         return
     prior_rows = [o.x_rows for o in previous_observations if o.feature_names == obs.feature_names and len(o.x_rows)]
-    high_guard = _infer_high_field_retirement_guard(np.vstack(prior_rows), x_batch) if prior_rows else None
+    prev_x = np.vstack(prior_rows) if prior_rows else None
+    y_cur = (
+        np.asarray(y_batch, dtype=float).reshape(-1)
+        if y_batch is not None
+        else np.asarray(obs.y_values, dtype=float).reshape(-1)
+    )
+    env_batch = {name: x_batch[:, idx] for idx, name in enumerate(obs.feature_names)} if len(x_batch) else {}
     for pc in failed:
+        if len(x_batch) and len(y_cur) == len(x_batch):
+            if ledger is not None:
+                ledger.auxiliary_eval_count += 1
+            y_pc = evaluate_grammar_ast(pc.expanded_ast, env_batch, pc.fitted_params, n_rows=len(x_batch))
+            if robust_residual_scale(y_cur - y_pc) <= 2.5 * obs.tolerance:
+                continue
+        else:
+            y_pc = None
         if (pc.template_id, pc.template_version or 1, obs.domain) in verified_domains:
+            if prev_x is None or y_pc is None:
+                continue
+            fail_mask = (~np.isfinite(y_pc)) | (np.abs(y_pc - y_cur) > 2.5 * obs.tolerance)
+            if int(fail_mask.sum()) < 2:
+                continue
+            high_guard = _infer_high_field_retirement_guard(prev_x, x_batch[fail_mask])
             if high_guard is None:
                 continue
             guards = high_guard
@@ -706,7 +741,7 @@ def authorize_prior_candidate(
         n_assessed = int(mask.sum())
         if n_assessed < 2 or not np.all(np.isfinite(y_assess[mask])):
             return False
-        rmse = float(np.sqrt(np.mean((y_assess[mask] - assessment_y[mask]) ** 2)))
+        rmse = robust_residual_scale(y_assess[mask] - assessment_y[mask])
         if not math.isfinite(rmse) or rmse > 1.35 * tolerance:
             return False
         if len(evidence_ids) == len(mask):
@@ -1701,10 +1736,12 @@ class AdaptiveFlatEngine:
                 "params": dict(shared["params"]), "param_bounds": {k: list(v) for k, v in shared["param_bounds"].items()},
                 "template_id": shared.get("template_id"), "template_version": shared.get("template_version"),
                 "structure_only": overlaps,
+                "mint_seq": int(shared.get("mint_seq", 0)),
             }
         return {
             "active_shared_models": active,
             "retired_template_keys": list(registry_retired_templates_for_domain(self.prior_registry, domain)),
+            "discredited_template_keys": list(self.prior_registry.discredited_template_keys()),
             "revoked_relation_ids": list(registry_revoked_relations(self.prior_registry)),
         }
 
@@ -2007,7 +2044,19 @@ class AdaptiveFlatEngine:
                 residuals = y_batch - pred_inc["predictions"]
                 inc_rmse = float(np.sqrt(np.mean(residuals ** 2)))
                 coherence = check_regional_coherence_equivariant(x_batch, y_batch, residuals, fnames, tol)
-                if inc_rmse <= 0.85 * tol and not coherence.get("triggered"):
+                has_untested_rel = bool(
+                    self.effective_prior_pkg is not None
+                    and len(y_batch) >= 12
+                    and any(
+                        rel.target_domain_hint == dom
+                        and not self.prior_registry.is_relation_revoked(rel.relation_id)
+                        and str(inc_branches[-1].get("template_id") or "") not in {
+                            rel.source_template_id, *([rel.target_template_id] if rel.target_template_id else [])
+                        }
+                        for rel in self.effective_prior_pkg.relations
+                    )
+                )
+                if inc_rmse <= 0.85 * tol and not coherence.get("triggered") and not has_untested_rel:
                     certified = closure_authorized(
                         self.prior_registry, dom, inc_branches,
                         self.to_canonical_model_ir(), self.effective_prior_pkg,
@@ -2173,12 +2222,22 @@ class AdaptiveFlatEngine:
                         n_q = min(2, int(self.budget.max_points_per_query_call), int(rem_rows))
                         x_min = np.min(x_train, axis=0)
                         x_max = np.max(x_train, axis=0)
-                        q_mat = np.vstack([x_min + (0.35 + 0.30 * qi) * (x_max - x_min) for qi in range(n_q)])
+                        cand_q = np.vstack([x_min + alpha * (x_max - x_min) for alpha in (0.10, 0.35, 0.65, 0.90, 1.05)])
                         p0_q, p1_q = (
-                            self._candidate_prediction(dom, item["branch"], q_mat, item["shared_override"], ledger=ev_ledger)
+                            self._candidate_prediction(dom, item["branch"], cand_q, item["shared_override"], ledger=ev_ledger)
                             for item in top2
                         )
-                        if float(np.max(np.abs(p0_q - p1_q))) > 1.5 * tol:
+                        diffs_q = np.abs(p0_q - p1_q)
+                        diffs_q = np.where(np.isfinite(diffs_q), diffs_q, 0.0)
+                        top_q_idx = sorted(range(len(diffs_q)), key=lambda idx_q: (-float(diffs_q[idx_q]), idx_q))[:n_q]
+                        q_mat = cand_q[top_q_idx]
+                        needs_scale_support = any(
+                            int(item.get("k_free", 0)) > len(y_train) - 2
+                            and item["branch"].get("shared_id") is not None
+                            and abs(float((item["branch"].get("params") or {}).get("loc_s", 1.0)) - 1.0) > 0.05
+                            for item in top2
+                        )
+                        if float(np.max(diffs_q)) > 1.5 * tol or needs_scale_support:
                             q_ids: tuple[str, ...] = ()
                             if hasattr(self.oracle, "query"):
                                 pre_c = self.ledger.active_query_calls
@@ -2262,6 +2321,14 @@ class AdaptiveFlatEngine:
                 target_x, established_non_prior=established, k_free=int(winner["k_free"]), ledger=ev_ledger,
             )
         )
+        winner_rob_err = winner["rmse"]
+        if len(y_train) >= 12:
+            y_win_tr = self._candidate_prediction(
+                dom, winner["branch"], x_train, winner["shared_override"], ledger=ev_ledger, for_residuals=True,
+            )
+            if np.all(np.isfinite(y_win_tr)):
+                winner_rob_err = robust_residual_scale(y_train - y_win_tr)
+
         if established:
             incumbent["certified_closure"] = certified_closure
             for branch in branches:
@@ -2279,7 +2346,7 @@ class AdaptiveFlatEngine:
                     m_entry["provenance_evidence_ids"].update(
                         self.prior_registry.get_instance(m_entry["prior_key"]).source_provenance_ids
                     )
-                m_entry["verified_non_prior"] = m_entry["prior_key"] is None and winner["rmse"] <= tol
+                m_entry["verified_non_prior"] = m_entry["prior_key"] is None and winner_rob_err <= tol
                 self.shared_models[m_id] = m_entry
                 self._shared_mint_counter = max(self._shared_mint_counter, int(m_entry.get("mint_seq", 0))) + 1
 
@@ -2313,13 +2380,13 @@ class AdaptiveFlatEngine:
             self.version += 1
 
         # Equal prior rejection & false-relation revocation on abundant domain data (P0-02 fairness!)
-        if self.effective_prior_pkg is not None and len(y_train) >= 12 and winner["rmse"] <= 1.25 * tol:
+        if self.effective_prior_pkg is not None and len(y_train) >= 12 and winner_rob_err <= 1.25 * tol:
             for rel in self.effective_prior_pkg.relations:
                 if rel.target_domain_hint != dom or self.prior_registry.is_relation_revoked(rel.relation_id):
                     continue
                 rel_tids = {rel.source_template_id, *([rel.target_template_id] if rel.target_template_id else [])}
                 if str(win_tmpl or "") not in rel_tids:
-                    fail_cut = max(1.45 * tol, winner["rmse"] + 0.45 * tol)
+                    fail_cut = max(1.10 * tol, winner_rob_err + 0.30 * tol)
                     inc_leaves = incumbent.get("branches") or [incumbent] if incumbent is not None else []
                     inc_used_rel = bool(
                         inc_leaves
@@ -2348,6 +2415,7 @@ class AdaptiveFlatEngine:
             _retire_falsified_priors(
                 self.prior_registry, prop_candidates, self.verified_template_domains,
                 previous_dom_observations, obs, x_batch, train_ev_ids, "falsified_on_domain_scope",
+                y_batch=y_batch, ledger=ev_ledger,
             )
 
         if not invoked_proposer:
