@@ -14,6 +14,7 @@ Covers all 9 mandatory G0 engine & protocol checks (`U5_FROZEN_SPEC_v2` + R2 ame
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import asdict, replace
 import json
 import re
@@ -24,7 +25,9 @@ import pytest
 from hegel_machine.cognition.m11_contracts import EvaluationProbe, WorldObservation
 from hegel_machine.u5.u5_adaptive_flat import (
     AdaptiveFlatEngine,
+    authorize_prior_candidate,
     branch_prior_key,
+    closure_authorized,
     registry_record_promotion,
 )
 from hegel_machine.u5.u5_benchmark_worlds import (
@@ -1256,3 +1259,272 @@ def test_engine_prediction_mdl_and_assessment_use_decoded_roles(engine_cls, arm,
     deployed = engine.predict_domain_detailed(obs.domain, obs.feature_names, x)
     assert deployed["status"] == "valid"
     np.testing.assert_array_equal(deployed["predictions"], x[:, 1])
+
+
+def test_aliased_shared_role_map_preserves_extra_public_feature_in_residual() -> None:
+    """P0-1b regression: mapping both shared roles to x0 never drops x2 from local_ast."""
+    concept = _donor_concept()
+    features = ("x0", "x1", "x2")
+    residual = make_binary("mul", make_param("r"), make_var("x2"))
+    gauge = make_binary("mul", make_param("loc_s"), make_unary("pos_part", make_var("x0")))
+    body = combine_additive_terms([
+        make_binary("mul", make_param("loc_a"), make_binary("mul", make_param("p"), gauge)),
+        residual,
+        make_param("loc_c"),
+    ])
+    branch = {
+        "role_map": {"v0": "x0", "v1": "x0"},
+        "expanded_ast": body,
+        "local_residual_ast": residual,
+        "shared_id": concept.concept_id,
+        "params": {"loc_s": 1.0, "loc_a": 2.0, "loc_c": -0.5, "r": 1.5, "p": 1.25},
+        "scope_guard": (),
+    }
+    ir = build_canonical_active_model_ir(
+        {concept.concept_id: concept.to_shared_def_dict()},
+        {"d_01": {"feature_names": features, "branches": [branch]}},
+    )
+    decoded = decode_model_state(encode_model_state(ir, None), None)
+    binding = decoded["domain_bindings"][0]
+    assert binding["role_perm"] == (0, 0, 0)
+    assert binding["local_ast"] == ("mul", ("param", 0), ("var", 2))
+    x = np.array([[1.0, 9.0, 2.0], [2.0, 7.0, -3.0], [3.0, 5.0, 4.0]])
+    env = dict(zip(features, x.T))
+    expected = evaluate_grammar_ast(body, env, branch["params"], n_rows=len(x))
+    np.testing.assert_allclose(predict_decoded_domain(decoded, 0, x, None), expected, atol=1e-6)
+
+
+def test_prior_assessment_and_closure_use_decoded_wire_guards(monkeypatch) -> None:
+    """P0-1a regression: decoder-perturbed guards yielding 0 executed rows must never issue a receipt."""
+    from hegel_machine.u5 import u5_adaptive_flat
+
+    pkg, _ = _constant_prior_fixture()
+    registry = u5_adaptive_flat.create_isolated_prior_registry(pkg)
+    features = ("x0", "x1")
+    fallback = {
+        "feature_names": features,
+        "role_map": {"v0": "x0", "v1": "x1"},
+        "expanded_ast": make_param("p"),
+        "expanded_param_names": ("p",),
+        "params": {"p": 1.0},
+        "scope_guard": (),
+        "k_free": 1,
+    }
+    prior_branch = {
+        "feature_names": features,
+        "role_map": {"v0": "x0", "v1": "x1"},
+        "expanded_ast": make_param("p"),
+        "expanded_param_names": ("p",),
+        "params": {"p": 1.0},
+        "template_id": "tpl_constant",
+        "template_version": 2,
+        "scope_guard": ({"field": "x0", "op": ">=", "value": 0.5},),
+        "k_free": 1,
+    }
+    branches = [fallback, prior_branch]
+    ir = build_canonical_active_model_ir(
+        {}, {"d_01": {"feature_names": features, "branches": branches}}, prior_pkg=pkg,
+    )
+    assess_x = np.array([[1.0, 0.0], [2.0, 0.0], [3.0, 0.0], [4.0, 0.0]])
+    assess_y = np.ones(4)
+    fallback_x = np.array([[-1.0, 0.0], [-2.0, 0.0], [-3.0, 0.0], [-4.0, 0.0]])
+    target_x = np.vstack([fallback_x, assess_x, assess_x])
+
+    def decode_with_shifted_prior_guard(stream, prior_pkg):
+        model = decode_model_state(stream, prior_pkg)
+        model["domain_bindings"][1]["guards"] = [{"feature_idx": 0, "op": ">=", "threshold": 9.0}]
+        return model
+
+    monkeypatch.setattr(u5_adaptive_flat, "decode_model_state", decode_with_shifted_prior_guard)
+    ledger = U5ResourceLedger()
+    ok = authorize_prior_candidate(
+        registry, "d_01", branches, ir, pkg, 0,
+        assess_x, assess_y, target_x, ("ev_1_0", "ev_1_1", "ev_1_2", "ev_1_3"),
+        frozenset({"ev_1_4"}), 0.12, ledger, DEFAULT_U5_BUDGET, 1,
+    )
+    assert ok is False
+    key = branch_prior_key(prior_branch, "d_01", features)
+    assert not registry.has_incumbent_authority(key)
+
+    # Positive control without perturbation succeeds, then closure fails if decoded guard drops support
+    monkeypatch.setattr(u5_adaptive_flat, "decode_model_state", decode_model_state)
+    ok_clean = authorize_prior_candidate(
+        registry, "d_01", branches, ir, pkg, 0,
+        assess_x, assess_y, target_x, ("ev_1_0", "ev_1_1", "ev_1_2", "ev_1_3"),
+        frozenset({"ev_1_4"}), 0.12, U5ResourceLedger(), DEFAULT_U5_BUDGET, 1,
+    )
+    assert ok_clean is True
+    assert registry.has_incumbent_authority(key)
+    assert closure_authorized(registry, "d_01", branches, ir, pkg, 0, target_x, established_non_prior=True, k_free=1)
+    monkeypatch.setattr(u5_adaptive_flat, "decode_model_state", decode_with_shifted_prior_guard)
+    assert not closure_authorized(registry, "d_01", branches, ir, pkg, 0, target_x, established_non_prior=True, k_free=1)
+
+
+@pytest.mark.parametrize(("engine_cls", "arm", "module"), [
+    (U5TreeEngine, "U5_Tree_WithPrior", "u5_tree_engine"),
+    (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior", "u5_adaptive_flat"),
+])
+def test_live_donor_overlap_blocks_heldout_assessment_evidence_without_eb_solves(
+    engine_cls, arm, module, monkeypatch
+) -> None:
+    """P1-2 regression: donor provenance containing a held-out assessment row is rejected with 0 EB solves."""
+    obs = _indexed_batch(1)
+    train_obs, _, _ = deterministic_assessment_split(obs)
+    train_ids = set(train_obs.observable_context["row_evidence_ids"])
+    heldout_ids = [rid for rid in obs.observable_context["row_evidence_ids"] if rid not in train_ids]
+    assert "ev_1_3" in heldout_ids
+    x = np.asarray(obs.x_rows)
+    obs = replace(obs, y_values=tuple(x[:, 0]))
+
+    donor = _donor_concept(template_id="tpl_linear", template_version=2)
+    donor = replace(donor, provenance_evidence_ids={"ev_src_0", "ev_1_3"})
+    template = PriorTemplateIR(
+        "tpl_linear", 2, donor.input_roles, donor.body_ast, donor.expression, donor.param_names, donor.param_bounds,
+    )
+    pkg = PriorHeritagePackage("fixture", "unlabeled", (template,), ())
+    engine = engine_cls(arm=arm, prior_pkg=pkg, eval_mode="mode_b_online_search")
+    guard = compute_scope_guard_digest(None)
+    donor.prior_key = PriorInstanceKey("tpl_linear", 2, guard, "d_source")
+    registry_record_promotion(
+        engine.prior_registry, template_id="tpl_linear", template_version=2, guard_digest=guard,
+        domain="d_source", evidence_ids=("ev_1_3",), frozen_params=donor.params,
+        assessed_n=4, assessment_rmse=0.0, tolerance=0.12, n_target=8, k_free=1,
+        provenance_ids=frozenset(donor.provenance_evidence_ids),
+        posterior_mean=(1.0,), posterior_prec_sqrt=np.eye(1),
+    )
+    donor.prior_receipt_sha256 = engine.prior_registry.get_instance(donor.prior_key).assessment_receipt.evidence_receipt_sha256
+    _install_donor(engine, donor)
+
+    eb_calls = 0
+
+    def fail_if_eb_runs(**kwargs):
+        nonlocal eb_calls
+        eb_calls += 1
+        pytest.fail("EB screening ran on a donor whose provenance overlapped held-out assessment row ev_1_3")
+
+    monkeypatch.setattr(f"hegel_machine.u5.{module}.run_eb_rho_selection", fail_if_eb_runs)
+    # Also confirm direct live step excludes the donor completely from transfer & neutral state
+    result = engine.step(obs)
+    assert eb_calls == 0
+    if isinstance(engine, U5TreeEngine):
+        active_branches = [engine.theory_nodes[nid].to_branch_dict() for nid in engine.active_domain_node_ids.get(obs.domain, ())]
+    else:
+        dm = engine.domain_models.get(obs.domain)
+        active_branches = (dm.get("branches") or [dm]) if dm else []
+    for br in active_branches:
+        assert br.get("shared_id") != donor.concept_id
+    assert result["action"] in {"updated", "abstain"}
+
+
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior"),
+    (U5TreeEngine, "U5_Tree_WithPrior"),
+])
+def test_archived_withprior_restoration_is_symmetric_and_invariant_to_heldout_y(engine_cls, arm) -> None:
+    """P1-3 & parity regression: verified WithPrior archive restores in 0 solves regardless of held-out y."""
+    pkg, cand_v1 = _constant_prior_fixture()
+    cand_v2 = replace(cand_v1, candidate_id="constant_v2_alt", fitted_params={"p": 5.0})
+    obs1 = _indexed_batch(1, y=[1.0] * 16)
+    obs2_rows = tuple((float(i + 1) * 0.25, float((i % 5) - 2) * 0.5) for i in range(24))
+    obs2 = WorldObservation(
+        evidence_id="ev_2", step_index=2, domain=obs1.domain, feature_names=obs1.feature_names,
+        x_rows=obs2_rows, y_values=tuple([5.0] * 24), tolerance=0.12,
+        observable_context={"row_evidence_ids": [f"ev_2_{i}" for i in range(24)]},
+    )
+
+    engine = engine_cls(arm=arm, prior_pkg=pkg, eval_mode="mode_b_online_search")
+    r1 = engine.step(obs1, common_bank=ProposerResult(obs1.domain, obs1.feature_names, (cand_v1,), False, None))
+    assert r1["action"] == "updated"
+    r2 = engine.step(obs2, common_bank=ProposerResult(obs2.domain, obs2.feature_names, (cand_v2,), False, None))
+    assert r2["action"] == "updated"
+
+    # Build Event 3 returning to y=1.0 on the 12 training rows; vary ONLY the 4 held-out assessment rows!
+    obs3_clean = _indexed_batch(3, y=[1.0] * 16)
+    train3, _, _ = deterministic_assessment_split(obs3_clean)
+    train_ids = set(train3.observable_context["row_evidence_ids"])
+    y_corrupted = [
+        1.0 if rid in train_ids else 99.0
+        for rid in obs3_clean.observable_context["row_evidence_ids"]
+    ]
+    obs3_perturbed = replace(obs3_clean, y_values=tuple(y_corrupted))
+
+    clone_clean = deepcopy(engine)
+    clone_perturbed = deepcopy(engine)
+    res_clean = clone_clean.step(obs3_clean)
+    res_perturbed = clone_perturbed.step(obs3_perturbed)
+    assert res_clean["action"] == "archived_reemergence_reuse"
+    assert res_perturbed["action"] == "archived_reemergence_reuse"
+    assert res_clean["ledger"]["solve_count"] == res_perturbed["ledger"]["solve_count"] == 0
+    det_clean = clone_clean.predict_domain_detailed(obs3_clean.domain, obs3_clean.feature_names, obs3_clean.x_rows)
+    det_perturbed = clone_perturbed.predict_domain_detailed(obs3_clean.domain, obs3_clean.feature_names, obs3_clean.x_rows)
+    np.testing.assert_array_equal(det_clean["predictions"], np.ones(16))
+    np.testing.assert_array_equal(det_perturbed["predictions"], np.ones(16))
+
+    # Negative control: retiring the key blocks archived restoration
+    clone_retired = deepcopy(engine)
+    key = PriorInstanceKey("tpl_constant", 2, compute_scope_guard_digest(None), obs1.domain)
+    clone_retired.prior_registry.retire_instance(key, "empirical_falsification", "sha_ret_test")
+    res_ret = clone_retired.step(obs3_clean)
+    assert res_ret["action"] != "archived_reemergence_reuse"
+
+
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (U5TreeEngine, "U5_Tree_NoPrior"),
+    (AdaptiveFlatEngine, "AdaptiveFlat_NoPrior"),
+])
+def test_per_solve_nfev_exhaustion_is_reported_as_budget_exhausted(engine_cls, arm) -> None:
+    """P1-5 regression: max_nfev_per_solve=1 reports budget_exhausted=True when all solves cap out."""
+    budget = replace(DEFAULT_U5_BUDGET, max_nfev_per_solve=1)
+    engine = engine_cls(arm=arm, budget=budget, eval_mode="mode_b_online_search")
+    obs = _indexed_batch(1)
+    result = engine.step(obs)
+    assert result["action"] == "abstain"
+    assert result["budget_exhausted"] is True
+    assert result["ledger"]["solve_count"] > 0
+    assert result["ledger"]["optimizer_nfev_total"] <= result["ledger"]["solve_count"]
+    assert result["ledger"]["candidate_eval_count"] == 0
+
+
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (AdaptiveFlatEngine, "AdaptiveFlat_NoPrior"),
+    (U5TreeEngine, "U5_Tree_NoPrior"),
+])
+def test_flat_and_tree_both_evaluate_newest_upgraded_donor_first_under_8_solve_budget(engine_cls, arm) -> None:
+    """AdaptiveFlat parity regression: both engines evaluate upgraded donor before superseded older donor."""
+    roles = ("v0", "v1")
+    old_donor = _donor_concept()
+    old_donor = replace(old_donor, concept_id="c_old", mint_seq=0, anchor_domain="d_src_old")
+    up_ast = make_binary(
+        "add",
+        make_binary("mul", make_param("p"), make_var("v0")),
+        make_binary("mul", make_param("q"), make_var("v1")),
+    )
+    new_donor = ConceptNode(
+        concept_id="c_upgrade", version=2, status="active", limiting_case_of="c_old", template_id=None,
+        input_roles=roles, body_ast=up_ast, expression="p*v0 + q*v1",
+        param_names=("p", "q"), params={"p": 1.0, "q": 2.0},
+        param_bounds={"p": (-5.0, 5.0), "q": (-5.0, 5.0)},
+        prior_mean={"p": 1.0, "q": 2.0}, prior_precision_sqrt=np.eye(2),
+        provenance_evidence_ids={"src_up_0"}, anchor_domain="d_src_new",
+        mint_seq=1, verified_non_prior=True,
+    )
+    budget = replace(DEFAULT_U5_BUDGET, max_solves_per_event=8)
+    engine = engine_cls(arm=arm, budget=budget, eval_mode="mode_b_online_search")
+    _install_donor(engine, old_donor)
+    _install_donor(engine, new_donor)
+
+    x_rows = tuple((float(i + 1) * 0.25, float((i % 5) - 2) * 0.6) for i in range(16))
+    y_vals = tuple(1.0 * r[0] + 2.0 * r[1] for r in x_rows)
+    obs = WorldObservation(
+        evidence_id="ev_target", step_index=1, domain="d_target",
+        feature_names=("x0", "x1"), x_rows=x_rows, y_values=y_vals, tolerance=0.12,
+        observable_context={"row_evidence_ids": [f"ev_t_{i}" for i in range(16)]},
+    )
+    result = engine.step(obs)
+    assert result["action"] == "updated"
+    assert result["rmse"] <= 0.05
+    assert result["ledger"]["solve_count"] <= 8
+    det = engine.predict_domain_detailed(obs.domain, obs.feature_names, obs.x_rows)
+    assert det["status"] == "valid"
+    assert float(np.sqrt(np.mean((det["predictions"] - np.asarray(y_vals)) ** 2))) <= 0.05
+

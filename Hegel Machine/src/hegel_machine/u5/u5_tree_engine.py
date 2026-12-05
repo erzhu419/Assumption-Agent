@@ -31,6 +31,7 @@ import numpy as np
 from hegel_machine.cognition.m11_contracts import EvaluationProbe, WorldObservation
 
 from .u5_adaptive_flat import (
+    _MAX_FLAT_ARCHIVE_LEN,
     _clauses_to_quarantine_guards,
     assessment_evidence_ids,
     authorize_prior_candidate,
@@ -39,6 +40,7 @@ from .u5_adaptive_flat import (
     candidate_evals_available,
     closure_authorized,
     donor_has_authority,
+    donor_provenance_ids,
     domain_wire_index,
     donor_relations_for_domain,
     predict_active_wire,
@@ -394,6 +396,7 @@ class U5TreeEngine:
         self.domain_train_observations: dict[str, list[WorldObservation]] = {}
         self.domain_first_seen_order: dict[str, int] = {}
         self.verified_template_domains: set[tuple[str, int, str]] = set()
+        self.archived_domain_snapshots: list[dict[str, Any]] = []
 
         self._node_seq: int = 0
         self._concept_seq: int = 0
@@ -463,6 +466,7 @@ class U5TreeEngine:
             "canonical_ir": self.to_canonical_model_ir(),
             "n_concepts": len(self.concepts),
             "n_wormholes": len(self.wormholes),
+            "archived_count": len(self.archived_domain_snapshots),
             "version": int(self.version),
             "ledger": det_ledger,
         }
@@ -508,9 +512,113 @@ class U5TreeEngine:
     def _ordered_concepts(self, *, include_limiting: bool = True) -> list[ConceptNode]:
         allowed = {"active", "limiting_case"} if include_limiting else {"active"}
         items = [cn for cn in self.concepts.values() if cn.status in allowed]
-        # Active concepts first, then limiting_case ancestors via genealogy order
-        items.sort(key=lambda c: (0 if c.status == "active" else 1, int(c.mint_seq), c.concept_id))
+        # Active concepts first (newest/upgraded first), then limiting_case ancestors (newest first)
+        items.sort(key=lambda c: (0 if c.status == "active" else 1, -int(c.mint_seq), c.concept_id))
         return items
+
+    def _archive_active_domain_snapshot(self, dom: str) -> None:
+        nids = list(self.active_domain_node_ids.get(dom, ()))
+        if not nids:
+            return
+        branches = [deepcopy(self.theory_nodes[nid].to_branch_dict()) for nid in nids]
+        self.archived_domain_snapshots = [
+            *self.archived_domain_snapshots,
+            {
+                "domain": dom,
+                "feature_names": branches[0]["feature_names"],
+                "branches": branches,
+                "node_ids": nids,
+            },
+        ][-_MAX_FLAT_ARCHIVE_LEN:]
+
+    def _try_historical_domain_reuse(
+        self, dom: str, fnames: tuple[str, ...], x_batch: np.ndarray, y_batch: np.ndarray,
+        tolerance: float, ledger: U5ResourceLedger,
+        *,
+        x_support: np.ndarray | None = None,
+    ) -> dict[str, Any] | None:
+        """Validate a previously authorized historical domain snapshot strictly on arriving training rows."""
+        if self.is_rigid_topdown or not len(y_batch):
+            return None
+        for snapshot in reversed(self.archived_domain_snapshots):
+            if ledger.verify_count >= self.budget.max_verifies_per_event or not candidate_evals_available(ledger, self.budget):
+                break
+            if snapshot.get("domain") != dom or tuple(snapshot["feature_names"]) != fnames:
+                continue
+            branches = deepcopy(snapshot["branches"])
+            if not all(prior_branch_has_authority(self.prior_registry, branch, dom) for branch in branches):
+                continue
+            ledger.retrieval_count += 1
+            ledger.verify_count += 1
+            ledger.candidate_eval_count += 1
+            y_pred = self._candidate_prediction(dom, branches, x_batch)
+            rmse = float(np.sqrt(np.mean((y_pred - y_batch) ** 2)))
+            if not math.isfinite(rmse) or rmse > tolerance:
+                continue
+            if check_regional_coherence_equivariant(x_batch, y_batch, y_batch - y_pred, fnames, tolerance).get("triggered"):
+                continue
+            support_x = x_batch if x_support is None else x_support
+            certified = closure_authorized(
+                self.prior_registry, dom, branches,
+                self._candidate_model_ir(dom, branches), self.effective_prior_pkg,
+                domain_wire_index(dom, self.domain_first_seen_order),
+                support_x, established_non_prior=True,
+            )
+            inc_nids = list(self.active_domain_node_ids.get(dom, ()))
+            if inc_nids:
+                self._archive_active_domain_snapshot(dom)
+                for old_nid in inc_nids:
+                    self.theory_nodes[old_nid].status = "superseded"
+            next_version = (self.theory_nodes[inc_nids[0]].version + 1) if inc_nids else 1
+            new_dom_nids: list[str] = []
+            parent_ids = tuple(inc_nids[-1:]) if inc_nids else ()
+            for br_idx, br in enumerate(branches):
+                nid = f"tn_{self._node_seq:03d}"
+                self._node_seq += 1
+                tn_restored = TheoryNode(
+                    node_id=nid,
+                    domain=dom,
+                    feature_names=fnames,
+                    version=next_version,
+                    status="active",
+                    parent_node_ids=(tuple(new_dom_nids[-1:]) if br_idx > 0 else parent_ids),
+                    child_node_ids=[],
+                    limiting_case_of=None,
+                    scope_guard=tuple(br.get("scope_guard") or ()),
+                    concept_id=br.get("shared_id"),
+                    template_id=br.get("template_id"),
+                    template_version=br.get("template_version"),
+                    k_free=int(br.get("k_free", 0)),
+                    source_provenance_ids=frozenset(br.get("source_provenance_ids") or ()),
+                    prior_receipt_sha256=br.get("prior_receipt_sha256"),
+                    prior_execution_sha256=br.get("prior_execution_sha256"),
+                    relation_id=br.get("relation_id"),
+                    wormhole_id=None,
+                    role_map=dict(br.get("role_map") or {}),
+                    fragment_ast=br["fragment_ast"],
+                    expanded_ast=br["expanded_ast"],
+                    local_residual_ast=br.get("local_residual_ast"),
+                    expression=str(br.get("expression", "")),
+                    expanded_expression=str(br.get("expanded_expression", "")),
+                    local_param_names=tuple(br.get("local_param_names") or ()),
+                    expanded_param_names=tuple(br.get("expanded_param_names") or ()),
+                    params=dict(br["params"]),
+                    param_bounds=dict(br.get("param_bounds") or {}),
+                    rho_value=br.get("rho_value"),
+                    certified_closure=certified,
+                )
+                if br_idx > 0 and new_dom_nids:
+                    self.theory_nodes[new_dom_nids[-1]].child_node_ids.append(nid)
+                self.theory_nodes[nid] = tn_restored
+                new_dom_nids.append(nid)
+            self.active_domain_node_ids[dom] = new_dom_nids
+            self.version += 1
+            record_zero_work_reuse(ledger)
+            return {
+                "domain": dom, "action": "archived_reemergence_reuse", "rmse": rmse,
+                "certified_closure": certified,
+            }
+        return None
 
     def _candidate_model_ir(
         self, dom: str, branches: list[dict[str, Any]], concept_override: ConceptNode | None = None,
@@ -552,7 +660,12 @@ class U5TreeEngine:
                 concept.prior_receipt_sha256, template_version=concept.template_version,
             ):
                 continue
-            overlaps = bool(concept.provenance_evidence_ids & target_ids)
+            overlaps = bool(
+                donor_provenance_ids(
+                    self.prior_registry, concept.prior_key,
+                    concept.provenance_evidence_ids, concept.prior_receipt_sha256,
+                ) & target_ids
+            )
             if overlaps and concept.anchor_domain != domain:
                 continue
             active[cid] = {
@@ -580,6 +693,8 @@ class U5TreeEngine:
         s_o: float,
         target_ev_ids: frozenset[str],
         ev_ledger: U5ResourceLedger,
+        *,
+        exhaustion_flag: list[bool] | None = None,
     ) -> list[dict[str, Any]]:
         """Instantiate active `ConceptNode`s AND `limiting_case` genealogy ancestors via wormhole morphisms."""
         n_rows = int(y_train.shape[0])
@@ -589,7 +704,7 @@ class U5TreeEngine:
 
         rel_for_dom = donor_relations_for_domain(self.prior_registry, dom, include_revoked=self.is_rigid_topdown)
 
-        # Traverse active concepts first, then `limiting_case_of` ancestors directly (Event 11!)
+        # Traverse active concepts first (newest/upgraded first), then `limiting_case_of` ancestors (Event 11!)
         ordered_c = self._ordered_concepts(include_limiting=True)
         for cn in ordered_c:
             if ev_ledger.solve_count >= self.budget.max_solves_per_event or not candidate_evals_available(ev_ledger, self.budget, 2):
@@ -599,7 +714,10 @@ class U5TreeEngine:
                 cn.prior_receipt_sha256, template_version=cn.template_version,
             ):
                 continue
-            source_ids = frozenset(cn.provenance_evidence_ids)
+            source_ids = donor_provenance_ids(
+                self.prior_registry, cn.prior_key,
+                cn.provenance_evidence_ids, cn.prior_receipt_sha256,
+            )
             if source_ids & target_ev_ids:
                 continue
             if cn.status == "limiting_case":
@@ -666,6 +784,7 @@ class U5TreeEngine:
                     budget=self.budget,
                     ledger=ev_ledger,
                     is_refit=True,
+                    exhaustion_flag=exhaustion_flag,
                 )
                 if fitted_w is not None:
                     br_w = {
@@ -680,6 +799,7 @@ class U5TreeEngine:
                         "template_id": cn.template_id,
                         "template_version": cn.template_version,
                         "source_provenance_ids": source_ids,
+                        "donor_provenance_ids": source_ids,
                         "posterior_mean": tuple(cn.prior_mean[p] for p in sh_pnames),
                         "posterior_prec_sqrt": cn.prior_precision_sqrt,
                         "relation_id": matched_rel_id,
@@ -729,7 +849,7 @@ class U5TreeEngine:
                     env_in = {fn: x_in[:, idx] for idx, fn in enumerate(fnames)}
                     return evaluate_grammar_ast(exp_ast, env_in, {**p_map, "loc_s": 1.0}, n_rows=int(x_in.shape[0]))
 
-                rho_sel, q_eb_params, _ = run_eb_rho_selection(
+                rho_sel, q_eb_params, eb_reason = run_eb_rho_selection(
                     eval_fn=_eb_eval,
                     x_mat=x_train,
                     y_vec=y_train,
@@ -745,6 +865,8 @@ class U5TreeEngine:
                     budget=self.budget,
                 )
                 if not q_eb_params:
+                    if exhaustion_flag is not None and isinstance(eb_reason, str) and "budget" in eb_reason:
+                        exhaustion_flag.append(True)
                     continue
                 q_eb_full = {
                     **q_eb_params,
@@ -762,6 +884,7 @@ class U5TreeEngine:
                     "template_id": cn.template_id,
                     "template_version": cn.template_version,
                     "source_provenance_ids": source_ids,
+                    "donor_provenance_ids": source_ids,
                     "posterior_mean": tuple(q_eb_full[p] for p in eb_pnames),
                     "posterior_prec_sqrt": estimate_source_precision_sqrt(_eb_eval, x_train, q_eb_params, eb_pnames, s_o),
                     "relation_id": matched_rel_id,
@@ -901,7 +1024,28 @@ class U5TreeEngine:
         """Materialize a fitted `CandidateProposalIR` into a `ConceptNode` + `TheoryNode` branch spec."""
         use_cid: str | None = cand.shared_id if (cand.shared_id in self.concepts) else None
         donor = self.concepts.get(cand.shared_id)
-        source_ids = frozenset(donor.provenance_evidence_ids) if donor is not None else frozenset()
+        source_ids = (
+            donor_provenance_ids(
+                self.prior_registry, donor.prior_key,
+                donor.provenance_evidence_ids, donor.prior_receipt_sha256,
+            )
+            if donor is not None else frozenset()
+        )
+        cross_domain_donor = bool(donor is not None and donor.anchor_domain != dom)
+        if cross_domain_donor and (source_ids & train_ev_ids):
+            return {
+                "branches": [{"feature_names": cand.feature_names, "params": {}, "expanded_ast": cand.expanded_ast}],
+                "rmse": math.inf,
+                "total_bits": math.inf,
+                "model_bits": math.inf,
+                "data_bits": math.inf,
+                "used_symbolic_search": (cand.proposal_source == "grammar_fresh"),
+                "k_free": cand.total_fitted_dof,
+                "concept_override": None,
+                "supersedes_concept_id": None,
+                "wormhole_concept_id": None,
+                "wormhole_morphism": "rejected_overlap",
+            }
         params_q = dict(cand.fitted_params)
         bounds_q = dict(cand.param_bounds)
         supersedes_cid: str | None = None
@@ -1009,7 +1153,10 @@ class U5TreeEngine:
                     provenance_evidence_ids=set(source_ids | train_ev_ids),
                     anchor_domain=dom,
                     dependent_domain_ids={dom},
-                    mint_seq=self._concept_seq,
+                    mint_seq=max(
+                        self._concept_seq,
+                        max((int(c.mint_seq) for c in self.concepts.values()), default=-1) + 1,
+                    ),
                 )
                 mint_pnames = ("loc_s", "loc_a", "loc_c")
                 br_m = {
@@ -1024,6 +1171,7 @@ class U5TreeEngine:
                     "template_id": cand.template_id,
                     "template_version": cand.template_version,
                     "source_provenance_ids": source_ids,
+                    "donor_provenance_ids": source_ids if cross_domain_donor else frozenset(),
                     "posterior_mean": tuple(c_params[p] for p in c_pnames),
                     "posterior_prec_sqrt": r_c,
                     "relation_id": cand.relation_id,
@@ -1066,6 +1214,7 @@ class U5TreeEngine:
             "template_id": cand.template_id,
             "template_version": cand.template_version,
             "source_provenance_ids": source_ids,
+            "donor_provenance_ids": source_ids if cross_domain_donor else frozenset(),
             "relation_id": cand.relation_id,
             "local_param_names": cand.new_param_names,
             "expanded_param_names": cand.expanded_param_names,
@@ -1152,10 +1301,13 @@ class U5TreeEngine:
             ))
 
             sibling_ids = frozenset(
-                row_id for obs in sib_obs_list
+                row_id for obs in (*sib_obs_list, *self.domain_observations.get(sib_dom, ()))
                 for row_id in (obs.evidence_id, *(obs.observable_context.get("row_evidence_ids") or ()))
             )
-            source_ids = frozenset(new_concept.provenance_evidence_ids)
+            source_ids = donor_provenance_ids(
+                self.prior_registry, new_concept.prior_key,
+                new_concept.provenance_evidence_ids, new_concept.prior_receipt_sha256,
+            )
             if source_ids & sibling_ids:
                 continue
             c_roles = new_concept.input_roles
@@ -1259,6 +1411,7 @@ class U5TreeEngine:
                     "expanded_param_names": cand_fit.expanded_param_names, "params": cand_fit.fitted_params,
                     "param_bounds": cand_fit.param_bounds, "rho_value": 1.0,
                     "k_free": len(loc_free_sib), "source_provenance_ids": source_ids,
+                    "donor_provenance_ids": source_ids,
                     "posterior_mean": tuple(new_concept.prior_mean[p] for p in new_concept.param_names),
                     "posterior_prec_sqrt": new_concept.prior_precision_sqrt,
                 }
@@ -1284,16 +1437,28 @@ class U5TreeEngine:
                         continue
                     assessed_x = np.vstack([x for _, x, _ in assessment])
                     assessed_y = np.concatenate([y for _, _, y in assessment])
-                    assessment_ids = tuple(o.evidence_id for o, _, _ in assessment)
+                    assessment_ids = tuple(
+                        rid for o, _, _ in assessment
+                        for rid in assessment_evidence_ids(
+                            o,
+                            deterministic_assessment_split(
+                                o, min_batch_rows=self.budget.assessment_min_batch_rows,
+                                holdout_frac=self.budget.assessment_holdout_frac,
+                            )[0],
+                        )
+                    )
                     if not authorize_prior_candidate(
                         self.prior_registry, sib_dom, [best_branch],
-                        lambda x: self._candidate_prediction(sib_dom, [best_branch], x),
+                        self._candidate_model_ir(sib_dom, [best_branch]),
+                        self.effective_prior_pkg,
+                        domain_wire_index(sib_dom, self.domain_first_seen_order),
                         assessed_x, assessed_y, np.vstack((x_sib, assessed_x)), assessment_ids,
                         sibling_ids, tol_sib, ev_ledger, self.budget, best_branch["k_free"],
                     ):
                         continue
                 else:
                     ev_ledger.verify_count += 1
+                self._archive_active_domain_snapshot(sib_dom)
                 sib_node.status = "limiting_case"
                 new_nid = f"tn_{self._node_seq:03d}"
                 self._node_seq += 1
@@ -1413,13 +1578,23 @@ class U5TreeEngine:
                 coherence = check_regional_coherence_equivariant(x_batch, y_batch, residuals, fnames, tol)
                 if inc_rmse <= 0.85 * tol and not coherence.get("triggered"):
                     certified = closure_authorized(
-                        self.prior_registry, dom, inc_branches, np.vstack((x_batch, assess_x)),
+                        self.prior_registry, dom, inc_branches,
+                        self.to_canonical_model_ir(), self.effective_prior_pkg,
+                        self.domain_first_seen_order.get(dom, 0),
+                        np.vstack((x_batch, assess_x)),
                         established_non_prior=True,
                     )
                     for nid in inc_nids:
                         self.theory_nodes[nid].certified_closure = certified
                     record_zero_work_reuse(ev_ledger)
                     return {"domain": dom, "action": "cache_reuse", "rmse": inc_rmse, "certified_closure": certified}
+        if common_bank is None:
+            archived = self._try_historical_domain_reuse(
+                dom, fnames, x_batch, y_batch, tol, ev_ledger,
+                x_support=np.vstack((x_batch, assess_x)),
+            )
+            if archived is not None:
+                return archived
 
         dom_train_list = [o for o in self.domain_train_observations[dom] if o.feature_names == fnames]
         x_train = np.vstack([np.asarray(o.x_rows, dtype=float) for o in dom_train_list])
@@ -1430,9 +1605,19 @@ class U5TreeEngine:
             for rid in (o.observable_context.get("row_evidence_ids") or ()):
                 row_ev_ids.add(str(rid))
         train_ev_ids = frozenset(row_ev_ids)
+        all_dom_ev_ids: set[str] = set(train_ev_ids)
+        all_dom_ev_ids.add(obs.evidence_id)
+        for rid in evidence_ids:
+            all_dom_ev_ids.add(str(rid))
+        for o in self.domain_observations[dom]:
+            all_dom_ev_ids.add(o.evidence_id)
+            for rid in (o.observable_context.get("row_evidence_ids") or ()):
+                all_dom_ev_ids.add(str(rid))
+        target_ev_ids = frozenset(all_dom_ev_ids)
         target_x = np.vstack((x_train, assess_x))
 
         scored_pool: list[dict[str, Any]] = []
+        solve_capped: list[bool] = []
         inc_residuals_tr: np.ndarray | None = None
         rmse_inc_tr: float = float("inf")
 
@@ -1460,7 +1645,8 @@ class U5TreeEngine:
 
         # 3. Concept & Limiting-Case Genealogy Transfer + EB Shrinkage
         transfer_cands = self._try_concept_and_limiting_transfer(
-            dom, fnames, x_train, y_train, tol, s_o, train_ev_ids, ev_ledger
+            dom, fnames, x_train, y_train, tol, s_o, target_ev_ids, ev_ledger,
+            exhaustion_flag=solve_capped,
         )
         scored_pool.extend(transfer_cands)
 
@@ -1487,7 +1673,7 @@ class U5TreeEngine:
             invoked_proposer = True
             prop_res = propose(
                 public_prefix=self.train_history,
-                neutral_state=self._build_neutral_proposer_state(dom, train_ev_ids),
+                neutral_state=self._build_neutral_proposer_state(dom, target_ev_ids),
                 prior_ir=self.effective_prior_pkg,
                 budget=self.budget,
                 ledger=ev_ledger,
@@ -1504,7 +1690,7 @@ class U5TreeEngine:
                 if has_prior_pc:
                     continue
             mat_c = self._materialize_proposer_candidate(
-                dom, pc, x_train, y_train, s_o, train_ev_ids, ev_ledger, inc_concept_id
+                dom, pc, x_train, y_train, s_o, target_ev_ids, ev_ledger, inc_concept_id
             )
             scored_pool.append(mat_c)
 
@@ -1526,7 +1712,7 @@ class U5TreeEngine:
                 res_for_split = y_train - y_tc
             if base_for_split is not None and res_for_split is not None:
                 child_cand = self._try_scoped_child_carving(
-                    dom, base_for_split, fnames, x_train, y_train, res_for_split, tol, s_o, ev_ledger, train_ev_ids
+                    dom, base_for_split, fnames, x_train, y_train, res_for_split, tol, s_o, ev_ledger, target_ev_ids
                 )
                 if child_cand is not None:
                     if child_cand.get("budget_exhausted"):
@@ -1605,16 +1791,18 @@ class U5TreeEngine:
                     except Exception:  # noqa: BLE001
                         pass
 
-        # Assess a frozen prior candidate from its wire representation before installing it.
+        # Assess a frozen prior candidate strictly from its decoded wire representation before installing it.
         winner = None
+        dom_idx = domain_wire_index(dom, self.domain_first_seen_order)
         for candidate in sorted(scored_pool, key=lambda c: (round(c["total_bits"], 6), round(c["rmse"], 8))):
             if not math.isfinite(candidate["total_bits"]):
                 continue
             branches = candidate["branches"]
+            cand_ir = self._candidate_model_ir(dom, candidate["branches"], candidate["concept_override"])
             if authorize_prior_candidate(
                 self.prior_registry, dom, branches,
-                lambda x: self._candidate_prediction(dom, candidate["branches"], x, candidate["concept_override"]),
-                assess_x, assess_y, target_x, evidence_ids, train_ev_ids, tol, ev_ledger,
+                cand_ir, self.effective_prior_pkg, dom_idx,
+                assess_x, assess_y, target_x, evidence_ids, target_ev_ids, tol, ev_ledger,
                 self.budget, int(candidate["k_free"]),
             ):
                 winner = candidate
@@ -1622,7 +1810,11 @@ class U5TreeEngine:
         if winner is None:
             return budget_fallback(
                 dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer, used_active_query,
-                exhausted=not candidate_evals_available(ev_ledger, self.budget),
+                exhausted=(
+                    bool(solve_capped)
+                    or ev_ledger.solve_count >= self.budget.max_solves_per_event
+                    or not candidate_evals_available(ev_ledger, self.budget)
+                ),
             )
 
         top_leaf = branches[-1]
@@ -1631,11 +1823,13 @@ class U5TreeEngine:
             if (key := branch_prior_key(branch, dom, fnames)) is not None:
                 self.verified_template_domains.add((key.template_id, key.version, dom))
         established = bool(winner.get("is_incumbent"))
+        win_ir = self._candidate_model_ir(dom, winner["branches"], winner["concept_override"])
         certified_closure = bool(
             not winner["used_symbolic_search"] and not invoked_proposer
             and winner["rmse"] <= tol and closure_authorized(
-                self.prior_registry, dom, branches, target_x,
-                established_non_prior=established, k_free=int(winner["k_free"]),
+                self.prior_registry, dom, branches,
+                win_ir, self.effective_prior_pkg, dom_idx,
+                target_x, established_non_prior=established, k_free=int(winner["k_free"]),
             )
         )
         if established:
@@ -1669,10 +1863,12 @@ class U5TreeEngine:
                 )
             new_cn.verified_non_prior = new_cn.prior_key is None and winner["rmse"] <= tol
             self.concepts[new_cn.concept_id] = new_cn
-            self._concept_seq += 1
+            self._concept_seq = max(self._concept_seq, int(new_cn.mint_seq)) + 1
 
         # Mark old domain TheoryNodes superseded / limiting_case & create new active TheoryNodes
         if not winner.get("is_incumbent"):
+            if inc_nids:
+                self._archive_active_domain_snapshot(dom)
             for old_nid in inc_nids:
                 self.theory_nodes[old_nid].status = "limiting_case" if superseded_cid else "superseded"
 

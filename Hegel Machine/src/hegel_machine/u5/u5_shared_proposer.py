@@ -749,6 +749,7 @@ def fit_and_score_proposal_candidate(
     budget: U5BudgetConfig,
     ledger: U5ResourceLedger,
     is_refit: bool = False,
+    exhaustion_flag: list[bool] | None = None,
 ) -> CandidateProposalIR | None:
     """Fit free coordinates with the shared solver and rank the decoded candidate."""
     from .u5_coding_and_eb import (
@@ -759,14 +760,20 @@ def fit_and_score_proposal_candidate(
     )
 
     if ledger.candidate_eval_count >= budget.max_candidate_evals_per_event:
+        if exhaustion_flag is not None:
+            exhaustion_flag.append(True)
         return None
     free_names = tuple(p for p in cand.expanded_param_names if p not in cand.frozen_params)
     s_o = max(NOISE_SCALE_TO_TOL_RATIO * max(float(tolerance), 1e-6), 1e-6)
     params = dict(cand.frozen_params)
     if free_names:
         if ledger.solve_count >= budget.max_solves_per_event:
+            if exhaustion_flag is not None:
+                exhaustion_flag.append(True)
             return None
         if is_refit and ledger.refit_count >= budget.max_refits_per_event:
+            if exhaustion_flag is not None:
+                exhaustion_flag.append(True)
             return None
 
         def evaluate(x_in: np.ndarray, free_params: Mapping[str, float]) -> np.ndarray:
@@ -778,6 +785,8 @@ def fit_and_score_proposal_candidate(
             None, None, 0.0, ledger, budget, is_refit=is_refit,
         )
         if fit.budget_exhausted:
+            if exhaustion_flag is not None:
+                exhaustion_flag.append(True)
             return None
         params.update(fit.params_decoded)
 
@@ -1678,6 +1687,7 @@ def propose(
 
     fitted: list[CandidateProposalIR] = []
     exhausted = False
+    solve_capped: list[bool] = []
     has_nonprior_candidate = False
     for skel in skeletons:
         if (
@@ -1694,6 +1704,7 @@ def propose(
             budget=budget,
             ledger=active_ledger,
             is_refit=False,
+            exhaustion_flag=solve_capped,
         )
         if res is not None:
             fitted.append(res)
@@ -1706,6 +1717,8 @@ def propose(
                 and res.proposal_source in {"shared_concept", "prior_template"}
             ):
                 break
+    if not fitted and solve_capped:
+        exhausted = True
 
     fitted.sort(key=lambda c: (round(c.two_part_score_bits, 6), round(c.train_rmse, 8), c.candidate_id))
     return ProposerResult(
@@ -2260,14 +2273,12 @@ def build_canonical_active_model_ir(
                 if sid not in shared:
                     roles = tuple(concept.get("input_roles") or ("v0", "v1"))
                     shared[sid] = {"id": sid, **operator(concept, concept["body_ast"], roles, concept_params)}
-                # Shared body roles lead; the residual may also use other public inputs.
+                # Shared body roles map via role_perm; local_ast indexes canonical public features directly
+                # so aliased role maps never truncate or drop extra public input columns.
                 role_vars = matched.pop("role_vars")
-                vars_in_order = (*role_vars, *(name for name in features if name not in role_vars))
-                # The shared role map may alias a single observed column.
-                vars_in_order = vars_in_order[:n_vars]
                 residual = matched.pop("local_ast")
                 residual_params = collect_ast_params(residual) if residual is not None else ()
-                local_ast = named_ast_to_indexed_ast(residual, vars_in_order, residual_params) if residual is not None else None
+                local_ast = named_ast_to_indexed_ast(residual, features, residual_params) if residual is not None else None
                 if local_ast is not None:
                     max_depth = max(max_depth, ast_depth(local_ast))
                 p_vals = branch["params"]
@@ -2275,7 +2286,7 @@ def build_canonical_active_model_ir(
                     **binding, **matched,
                     "kind": "shared_ref",
                     "shared_id": sid,
-                    "role_perm": role_perm(vars_in_order, features),
+                    "role_perm": role_perm(role_vars, features),
                     "rho": float(branch.get("rho_value") or 0.0),
                     "local_ast": local_ast,
                     "local_params": [float(p_vals[name]) for name in residual_params],
@@ -2300,13 +2311,13 @@ def build_canonical_active_model_ir(
     }
 
 
-def predict_decoded_domain(
+def predict_decoded_domain_with_masks(
     decoded_ir: Mapping[str, Any],
     domain_index: int,
     x_mat: np.ndarray,
     prior_pkg: PriorHeritagePackage | None,
-) -> np.ndarray:
-    """Execute the decoded stream on columns in the domain's public schema order."""
+) -> tuple[np.ndarray, list[np.ndarray]]:
+    """Execute the decoded stream and return `(y_pred, wire_branch_masks)` in binding order."""
     templates = {
         (t.template_id, t.version): t for t in (prior_pkg.templates if prior_pkg is not None else ())
     }
@@ -2317,16 +2328,18 @@ def predict_decoded_domain(
         t = templates[(operator["template_id"], operator["template_version"])]
         return named_ast_to_indexed_ast(_prior_template_ast(t), t.input_roles, t.parameter_names)
 
+    dom_bindings = [b for b in decoded_ir["domain_bindings"] if b["domain_index"] == domain_index]
     y_pred = np.full(len(x_mat), np.nan, dtype=float)
     available = np.ones(len(x_mat), dtype=bool)
-    for binding in reversed(decoded_ir["domain_bindings"]):
-        if binding["domain_index"] != domain_index:
-            continue
+    masks_rev: list[np.ndarray] = []
+    for binding in reversed(dom_bindings):
         mask = available & _decoded_guard_mask(binding["guards"], x_mat)
+        masks_rev.append(mask.copy())
         if not np.any(mask):
             continue
         cols = x_mat[mask]
         env = {str(i): cols[:, j] for i, j in enumerate(binding["role_perm"])}
+        public_env = {str(i): cols[:, i] for i in range(cols.shape[1])}
         operator = binding
         if binding["kind"] == "shared_ref":
             operator = decoded_ir["shared_defs"][binding["shared_index"]]
@@ -2352,10 +2365,20 @@ def predict_decoded_domain(
         residual = binding.get("local_ast")
         if residual is not None:
             local_params = {str(i): v for i, v in enumerate(binding["local_params"])}
-            local_vals = evaluate_grammar_ast(residual, env, local_params, n_rows=len(cols))
+            local_vals = evaluate_grammar_ast(residual, public_env, local_params, n_rows=len(cols))
             vals = np.clip(vals + local_vals, -_VALUE_CLIP, _VALUE_CLIP)
         if gauge and binding.get("offset_after_residual"):
             vals = np.clip(vals + loc_c, -_VALUE_CLIP, _VALUE_CLIP)
         y_pred[mask] = vals
         available[mask] = False
-    return y_pred
+    return y_pred, list(reversed(masks_rev))
+
+
+def predict_decoded_domain(
+    decoded_ir: Mapping[str, Any],
+    domain_index: int,
+    x_mat: np.ndarray,
+    prior_pkg: PriorHeritagePackage | None,
+) -> np.ndarray:
+    """Execute the decoded stream on columns in the domain's public schema order."""
+    return predict_decoded_domain_with_masks(decoded_ir, domain_index, x_mat, prior_pkg)[0]

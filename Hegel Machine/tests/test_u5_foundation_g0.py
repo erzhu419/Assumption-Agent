@@ -1328,3 +1328,20 @@ def test_g3_zero_reference_resource_edge_case() -> None:
     assert rep["gates"]["G3"]["solves_within_115x"] is True
     assert rep["gates"]["G3"]["evals_within_115x"] is True
 
+
+def test_package_id_never_fingerprints_seed_across_all_48_frozen_lineages() -> None:
+    """P0-3 regression: package_id is purely a regime schema digest, zero seed fingerprinting."""
+    ids_by_regime: dict[str, set[str]] = {reg: set() for reg in U5_STRESS_REGIMES}
+    for suite, n_lineages in (("dev", 16), ("confirmation", 32)):
+        for idx in range(n_lineages):
+            for reg in U5_STRESS_REGIMES:
+                w = build_u5_lineage_world(suite=suite, lineage_idx=idx, regime=reg)
+                assert_public_stream_clean(w)
+                ids_by_regime[reg].add(w.prior_package.package_id)
+    for reg, id_set in ids_by_regime.items():
+        assert len(id_set) == 1, f"Regime {reg} leaked seed into package_id: {len(id_set)} distinct IDs"
+    assert ids_by_regime["P2_OutdatedPartialPrior"] == ids_by_regime["P4_PairedContamination"]
+    all_ids = set().union(*ids_by_regime.values())
+    assert len(all_ids) == 3
+
+

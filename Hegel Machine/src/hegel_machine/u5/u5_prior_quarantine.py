@@ -232,6 +232,7 @@ class PriorHeritageRegistry:
         self._templates: dict[tuple[str, int], PriorTemplateIR] = {}
         self._relations: dict[str, RelationInstanceRecord] = {}
         self._instances: dict[PriorInstanceKey, PriorInstanceRecord] = {}
+        self._verified_receipts: dict[tuple[PriorInstanceKey, str], PriorInstanceRecord] = {}
         self._audit_log: list[dict[str, Any]] = []
         self.valid_prior_destruction_count: int = 0
         self.false_relation_revocation_count: int = 0
@@ -434,6 +435,21 @@ class PriorHeritageRegistry:
         rec.s_c = "verified_active"
         rec.a_c = 1
         rec.assessment_receipt = receipt
+        self._verified_receipts[(key, receipt.evidence_receipt_sha256)] = PriorInstanceRecord(
+            key=key,
+            s_c="verified_active",
+            a_c=1,
+            rho_c=float(rec.rho_c),
+            frozen_params_decoded=dict(rec.frozen_params_decoded),
+            posterior_mean=tuple(rec.posterior_mean) if rec.posterior_mean is not None else None,
+            posterior_prec_sqrt=(
+                np.array(rec.posterior_prec_sqrt, dtype=np.float64, copy=True)
+                if rec.posterior_prec_sqrt is not None
+                else None
+            ),
+            source_provenance_ids=frozenset(rec.source_provenance_ids),
+            assessment_receipt=receipt,
+        )
         self._audit_log.append(
             {
                 "event": "promote_to_verified",
@@ -615,6 +631,80 @@ class PriorHeritageRegistry:
     def is_retired(self, key: PriorInstanceKey) -> bool:
         rec = self._instances.get(key)
         return bool(rec is not None and rec.s_c == "retired")
+
+    def _resolve_verified_record(
+        self,
+        key: PriorInstanceKey,
+        receipt_sha256: str | None,
+    ) -> PriorInstanceRecord | None:
+        if not receipt_sha256 or self.is_retired(key):
+            return None
+        cur = self._instances.get(key)
+        if (
+            cur is not None
+            and cur.s_c == "verified_active"
+            and cur.a_c == 1
+            and cur.assessment_receipt is not None
+            and cur.assessment_receipt.evidence_receipt_sha256 == receipt_sha256
+            and cur.assessment_receipt.matches_assessment(key, cur.frozen_params_decoded)
+        ):
+            return cur
+        hist = self._verified_receipts.get((key, str(receipt_sha256)))
+        if (
+            hist is not None
+            and hist.s_c == "verified_active"
+            and hist.a_c == 1
+            and hist.assessment_receipt is not None
+            and hist.assessment_receipt.evidence_receipt_sha256 == receipt_sha256
+            and hist.assessment_receipt.matches_assessment(key, hist.frozen_params_decoded)
+        ):
+            return hist
+        return None
+
+    def has_verified_receipt_authority(
+        self,
+        key: PriorInstanceKey,
+        frozen_params_decoded: dict[str, float],
+        receipt_sha256: str | None,
+        *,
+        closure: bool = False,
+    ) -> bool:
+        rec = self._resolve_verified_record(key, receipt_sha256)
+        if rec is None or rec.assessment_receipt is None:
+            return False
+        if rec.frozen_params_decoded != frozen_params_decoded:
+            return False
+        if not rec.assessment_receipt.matches_assessment(key, frozen_params_decoded):
+            return False
+        if closure:
+            receipt = rec.assessment_receipt
+            return receipt.n_target >= max(receipt.k_free + 2, CERTIFIED_CLOSURE_MIN_BASE)
+        return True
+
+    def has_verified_donor_receipt_authority(
+        self,
+        key: PriorInstanceKey,
+        receipt_sha256: str | None,
+    ) -> bool:
+        rec = self._resolve_verified_record(key, receipt_sha256)
+        return bool(
+            rec is not None
+            and rec.posterior_mean is not None
+            and rec.posterior_prec_sqrt is not None
+            and len(rec.source_provenance_ids) > 0
+        )
+
+    def get_verified_receipt_provenance(
+        self,
+        key: PriorInstanceKey | None,
+        receipt_sha256: str | None = None,
+    ) -> frozenset[str]:
+        if key is None:
+            return frozenset()
+        rec = self._resolve_verified_record(key, receipt_sha256) if receipt_sha256 else self._instances.get(key)
+        if rec is None:
+            rec = self._instances.get(key)
+        return frozenset(rec.source_provenance_ids) if rec is not None else frozenset()
 
     def active_verified_instances(self, domain_id: str | None = None) -> list[PriorInstanceRecord]:
         """Return ONLY instances with verified_active authority (empty right after registration!)."""

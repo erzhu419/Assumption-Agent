@@ -656,7 +656,22 @@ def _build_prior_package(
         templates=templates,
         relations=relations,
     )
-    return replace(pkg, package_id=pkg.canonical_digest()), tuple(false_rel_ids)
+    return replace(pkg, package_id=_package_schema_id(templates, relations)), tuple(false_rel_ids)
+
+
+def _package_schema_id(
+    templates: tuple[PriorTemplateIR, ...],
+    relations: tuple[PriorRelationIR, ...],
+) -> str:
+    """Compute a seed-invariant 64-hex catalog ID independent of per-lineage domain hints."""
+    neutral_relations = tuple(replace(rel, target_domain_hint=None) for rel in relations)
+    schema_pkg = PriorHeritagePackage(
+        package_id="",
+        regime="unlabeled",
+        templates=templates,
+        relations=neutral_relations,
+    )
+    return schema_pkg.canonical_digest()
 
 
 # =====================================================================
@@ -1124,8 +1139,8 @@ def assert_public_stream_clean(world: U5LineageWorld) -> None:
             chunks.extend(b.feature_names)
             chunks.extend(b.evidence_ids)
     pkg = world.prior_package
-    if pkg.regime != "unlabeled" or pkg.package_id != replace(pkg, package_id="").canonical_digest():
-        raise AssertionError("Prior package identity depends on metadata outside the public package")
+    if pkg.regime != "unlabeled" or pkg.package_id != _package_schema_id(pkg.templates, pkg.relations):
+        raise AssertionError("Prior package identity depends on seed-specific metadata or domain hints")
     for tpl in pkg.templates:
         chunks.append(tpl.template_id)
         chunks.append(tpl.expression)
