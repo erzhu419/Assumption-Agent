@@ -194,21 +194,26 @@ def evaluate_run_metrics(
     for sid in scope_ids_unique:
         s_idx = [i for i, s in enumerate(scope_ids_hold) if s == sid]
         mse_s = _safe_mse(y_true[s_idx], y_pred[s_idx])
-        denom_s = max(float(np.var(y_true[s_idx])), 0.25 * y_var_all, 1e-6)
+        denom_s = max(float(np.var(y_true[s_idx])), 1e-6)
         scope_nmse[sid] = mse_s / denom_s
 
     # Match each certification layer's truth domain strictly to what that layer certified:
-    # Local & Scope FAR evaluate on tested validation scopes; Global FAR evaluates on ALL scopes!
+    # Local FAR evaluates on tested scopes (>=1 pt) using their own variance;
+    # Scope FAR evaluates on scope-certified scopes (>=2 pts) using per-scope variance;
+    # Global FAR evaluates on ALL scopes (discovery_validated < 0.5).
     val_scope_counts = (cert_details or {}).get("val_scope_counts") or {}
     tested_scopes = [sid for sid in scope_ids_unique if int(val_scope_counts.get(sid, 0)) >= 1]
     if not tested_scopes:
         tested_scopes = list(scope_ids_unique)
+    scope_checked_scopes = [sid for sid in scope_ids_unique if int(val_scope_counts.get(sid, 0)) >= 2]
+    if not scope_checked_scopes:
+        scope_checked_scopes = list(tested_scopes)
     tested_set = set(tested_scopes)
     local_idx = [i for i, s in enumerate(scope_ids_hold) if s in tested_set]
     local_mse = _safe_mse(y_true[local_idx], y_pred[local_idx])
-    local_denom = max(float(np.var(y_true[local_idx])), 0.25 * y_var_all, 1e-6)
+    local_denom = max(float(np.var(y_true[local_idx])), 1e-6)
     local_true_valid = bool(local_idx) and (local_mse / local_denom <= discovery_nmse_threshold)
-    scope_true_valid = bool(tested_scopes) and all(scope_nmse[sid] <= 0.08 for sid in tested_scopes)
+    scope_true_valid = bool(scope_checked_scopes) and all(scope_nmse[sid] <= 0.08 for sid in scope_checked_scopes)
 
     far_local = 1.0 if (cert_local_certified and not local_true_valid) else 0.0
     far_scope = 1.0 if (cert_scope_certified and not scope_true_valid) else 0.0
