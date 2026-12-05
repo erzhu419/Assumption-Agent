@@ -664,3 +664,59 @@ def test_u4_strict_box_check_catches_narrow_interior_rational_log1p_pole():
         {"b": 1.0, "a": 0.1, "k": 0.2, "h": 3.0, "c": 1.0},
     )
     assert ok is False
+
+
+def test_u4_domain_pullback_guard_catches_negative_shift_log1p_singularity():
+    import numpy as np
+    from hegel_machine.cognition.m11_contracts import ConceptContract, SymbolicMechanism, TheoryNode, WorldObservation
+    from hegel_machine.cognition.m11_dialectical_engine import DialecticalRevisionEngine
+    from hegel_machine.cognition.m11_theory_state import GlobalTheoryState
+
+    # Positive-domain ln(x0) = log1p(x0 - 1) stays valid on strictly positive covariates.
+    assert transport.strict_expression_valid_on_box(
+        "b + a * log1p(x0 - 1)",
+        ("x0",),
+        ((0.25,), (1.0,), (6.25,)),
+        {"b": 1.0, "a": 2.0},
+    ) is True
+    # Shifted singularity log1p(4*x0 - 1.9) survives x0>=0.25 locally but fails at 0.25*lo=0.0625.
+    assert transport.strict_expression_valid_on_box(
+        "b + a * log1p(4 * x0 - 1.9)",
+        ("x0",),
+        ((0.25,), (1.0,), (6.25,)),
+        {"b": 1.0, "a": 2.0},
+    ) is False
+
+    # Wormhole pullback into a log1p(__a0 - 1) concept must reject negative affine shifts that
+    # cross <= 0 below observed training min (0.25 -> 0.0625), preventing unseen covariate-shift crashes.
+    th = GlobalTheoryState()
+    c_log = ConceptContract(
+        concept_id="c_log_pos", version=1, input_roles=("__a0",), output_role="y",
+        body_ir="p0 + p1 * log1p(__a0 - 1)", parameter_names=("p0", "p1"),
+        parameter_values={"p0": 1.0, "p1": 2.0}, epistemic_status="active", scope_tier="global",
+    )
+    th.register_concept_node(c_log)
+    c_node = th.nodes["concept:c_log_pos"]
+    x_tr = np.array([0.25, 0.5, 1.0, 2.0, 4.0, 6.25], dtype=float)
+    # True target has a negative shift (-0.22) that is valid on x>=0.25 yet singular at x=0.125!
+    y_tr = 1.0 + 2.0 * np.log(x_tr - 0.22)
+    obs = WorldObservation("ev_log", 1, "d_shifted", ("x0",), tuple((float(v),) for v in x_tr), tuple(float(v) for v in y_tr), 0.15)
+    eng = DialecticalRevisionEngine(arm="FullHegel", u4_empowered_mode=True)
+    fit = eng._fit_l3_wormhole_morphism(th, c_node, ["__a0"], ["__r0"], ("x0",), [obs])
+    if fit is not None:
+        _, in_map, _, _, _, _ = fit
+        sx = float((in_map.get("scales") or {}).get("__r0", 1.0))
+        tx = float((in_map.get("shifts") or {}).get("__r0", 0.0))
+        # Must remain strictly inside log1p(__a0 - 1) domain at lower covariate shift x0=0.125!
+        assert sx * 0.125 + tx > 0.0
+    # And explicit verification of a singular negative-shift binding must fail cleanly.
+    cand_th = th.clone()
+    bad_node, _ = eng._bind_domain_node_to_concept(
+        cand_th, contract=c_log, target_id="inst_bad_shift", domain="d_shifted",
+        in_map={"role_map": {"__r0": "x0"}, "scales": {"__r0": 1.0}, "shifts": {"__r0": -0.22}},
+        out_map={"scale": 1.0, "shift": 0.0}, morphism_kind="affine_scale", hop_rmse=0.0,
+        tolerance=0.15, step_index=1, donor_rows=6, source_evidence_ids=["ev_log"],
+        x_ref=x_tr.reshape(-1, 1), feature_names=("x0",),
+    )
+    ok_rt, _ = eng._verify_concept_roundtrip_and_stability(cand_th, bad_node, [obs])
+    assert ok_rt is False

@@ -37,8 +37,13 @@ def strict_expression_valid_on_box(
         lo, hi = np.min(arr, axis=0).copy(), np.max(arr, axis=0).copy()
         any_signed = bool(np.any(lo < 0.0))
         for j in range(d):
+            span_j = max(float(hi[j] - lo[j]), abs(float(hi[j])), abs(float(lo[j])), 1e-6)
             if lo[j] < 0.0 or (not any_signed and len(arr) <= 4 and float(hi[j]) <= 1.25):
-                lo[j], hi[j] = min(float(lo[j]), -1.25), max(float(hi[j]), 1.25)
+                lo[j], hi[j] = min(float(lo[j]) - 0.15 * span_j, -1.25), max(float(hi[j]) + 0.15 * span_j, 1.25)
+            else:
+                if lo[j] > 0.0:
+                    lo[j] = 0.25 * float(lo[j])
+                hi[j] = float(hi[j]) + 0.15 * span_j
         if d <= 4:
             corners = np.asarray(list(product(*((float(lo[j]), float(hi[j])) for j in range(d)))), dtype=float)
         else:

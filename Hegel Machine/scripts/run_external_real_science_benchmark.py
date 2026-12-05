@@ -93,8 +93,10 @@ def _json_sha256(payload: Any) -> str:
 
 
 def _real_forbidden_strings(real_spec: RealScienceLineageSpec, *, upto_episode: int | None = None) -> tuple[str, ...]:
-    toks = set(REAL_SCIENCE_CANARY_STRINGS)
-    toks.update(u4ext.u4_lineage_forbidden_strings(real_spec.u4_spec, upto_episode=upto_episode))
+    # Filter to >=5-char tokens for `verify_sandbox_isolation` so 8-char random `mkdtemp` suffixes never false-collide
+    # (short tokens like 'co2'/'ppm'/'spl' are already enforced on all serialized public payloads by zero-leakage checks).
+    toks = {t for t in REAL_SCIENCE_CANARY_STRINGS if len(t) >= 5}
+    toks.update(t for t in u4ext.u4_lineage_forbidden_strings(real_spec.u4_spec, upto_episode=upto_episode) if len(t) >= 5)
     for t in real_spec.real_nested_tasks:
         toks.update([t.task_id, t.domain, *(o.evidence_id for o in t.calibration_by_n.values()), *(p.probe_id for p in t.probes)])
     return tuple(sorted(x for x in toks if x))

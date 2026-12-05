@@ -25,7 +25,7 @@ import ast
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from graphlib import CycleError, TopologicalSorter
-from itertools import combinations, permutations
+from itertools import combinations, permutations, product
 import math
 import time
 from typing import Any, Callable
@@ -132,6 +132,42 @@ INTRINSIC_ACTION_COSTS: dict[str, float] = {
 
 MAX_COMPACT_BASIS_TERMS: int = 5
 MAX_COMPACT_NODE_MDL_BITS: float = 100.0
+
+
+def _domain_pullback_envelope_probes(x_cat: np.ndarray) -> np.ndarray:
+    """Build universal strictly-causal domain-of-definition pullback probes around observed covariates.
+
+    Preserves positivity on strictly positive physical axes (`lo > 0 -> 0.25 * lo`), keeps zero-anchored
+    axes at `0.0`, and expands signed axes symmetrically so singular primitives (`log1p`, `sqrt`, `/`
+    under affine wormhole pullback) are caught before candidate admission.
+    """
+    arr = np.asarray(x_cat, dtype=float)
+    if arr.ndim != 2 or arr.shape[0] == 0 or arr.shape[1] == 0:
+        return np.zeros((0, arr.shape[1] if arr.ndim == 2 else 0), dtype=float)
+    d = arr.shape[1]
+    lo = np.min(arr, axis=0).astype(float, copy=True)
+    hi = np.max(arr, axis=0).astype(float, copy=True)
+    for j in range(d):
+        span_j = max(float(hi[j] - lo[j]), abs(float(hi[j])), abs(float(lo[j])), 1e-6)
+        if lo[j] < 0.0:
+            lo[j] = min(float(lo[j]) - 0.15 * span_j, -1.25)
+            hi[j] = max(float(hi[j]) + 0.15 * span_j, 1.25)
+        else:
+            if lo[j] > 0.0:
+                lo[j] = 0.25 * float(lo[j])
+            hi[j] = float(hi[j]) + 0.15 * span_j
+    if d <= 4:
+        corners = np.asarray(list(product(*((float(lo[j]), float(hi[j])) for j in range(d)))), dtype=float)
+    else:
+        corners = np.vstack([lo, hi])
+    mid = 0.5 * (lo + hi)
+    blocks: list[np.ndarray] = [corners]
+    for j in range(d):
+        if hi[j] > lo[j]:
+            grid = np.repeat(mid.reshape(1, -1), 17, axis=0)
+            grid[:, j] = np.linspace(float(lo[j]), float(hi[j]), 17)
+            blocks.append(grid)
+    return np.vstack(blocks)
 
 
 @dataclass
@@ -3313,6 +3349,7 @@ class DialecticalRevisionEngine:
 
         candidates: list[tuple[float, dict[str, Any], dict[str, Any], str, int, float]] = []
         cand_nll_bits: list[float] = []
+        x_pullback_probes = _domain_pullback_envelope_probes(x_cat)
 
         def try_record(
             sx: np.ndarray,
@@ -3333,6 +3370,10 @@ class DialecticalRevisionEngine:
                 if g_precomputed is None:
                     g_precomputed = eval_donor(x_cat * sx[None, :] + tx[None, :])
                 y_h = sy * g_precomputed + ty
+                if x_pullback_probes.size > 0:
+                    g_pb = eval_donor(x_pullback_probes * sx[None, :] + tx[None, :])
+                    if not np.all(np.isfinite(g_pb)):
+                        return
             except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
                 return
             mr, m_rmse = score_pred(y_h)
@@ -4910,6 +4951,16 @@ class DialecticalRevisionEngine:
                 except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
                     return False, float("inf")
                 if not np.all(np.isfinite(p_out)) or float(np.max(np.abs(p_out))) > 8.0 * max_y_scale:
+                    return False, float("inf")
+            pb_probes = _domain_pullback_envelope_probes(x_cat)
+            if pb_probes.size > 0:
+                try:
+                    pb_out = cand_th.evaluate_single_node(
+                        target_node, present[-1].domain, fnames_ref, pb_probes, strict=True
+                    )
+                except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
+                    return False, float("inf")
+                if not np.all(np.isfinite(pb_out)):
                     return False, float("inf")
         return True, max_rmse
 
