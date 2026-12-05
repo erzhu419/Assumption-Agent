@@ -25,12 +25,16 @@ Post-freeze read-only trace forensics yielded four working mechanism hypotheses 
 
 ---
 
-## 3. Authoritative Specification & Execution Plan
+## 3. Authoritative Specification & Execution Plan (Prospective V6 Amendment)
 
-- **Authoritative Spec**: `workflow/01_plan/U6_FROZEN_SPEC_v5.md` (final standalone freeze: `U6-R1-P0-01`, `U6-R2-P1-01..08`, `U6-R3-P1-02..04` verified CLOSED in Rounds 2–4; sole remaining Round-4 blocker `U6-R4-P1-01` closed via exact `fractions.Fraction` rational moments/inversion for polynomials + outward-rounded kink-split cell-interval enclosures for non-polynomials + complete 15-mechanism continuous-parameter-box Stage-2 uniform proofs `>= 0.3128 > 0.301` + `sum_rational_pair` G0 #9 fixture + registered scope ledger).
-- **Two Evaluation Tracks (Frozen Simultaneously Before Opening Either Confirmation Track)**:
-  - **Track A (`u6dev` $n=16$ diagnostic; `u6conf` $n=32$ primary confirmation)**: `512` primary runs (`2×2` factorial) + `128` 5th-arm `MatchedRevision` runs = `640` runs across complete 14-event compositional streams (`E01`–`E14`, explicit 15-row generator manifest `types 8..22`, coupled Aufhebung pairs `TA1`–`TA6`, pure 6-row passive cold-start `E02`/`E07`, high-field Aufhebung `E05`, certified revocation `E10`/`E12`, and limiting-case ancestor return `E13`).
-  - **Track B (`u6real_physics_suite`, $n=16$ secondary confirmatory generalization suite)**: Separately implemented, textbook-derived synthetic correspondence suite over 6 common-grammar physics correspondences (`TB1`–`TB6`), `192` primary + `48` 5th-arm = `240` runs across complete 12-event streams (`TB01`–`TB12`).
-- **Strict Workflow Governance (`research-relay-workflow`)**:
-  - Round 5 (`batch_013_u6_frozen_spec_v5`): `U6_FROZEN_SPEC_v5.md` review by ChatGPT Web `6 Pro` Max -> **`GO_BUILD`**.
-  - Build `src/hegel_machine/u6/` + `14/14` G0 checks -> Tier-1 Codex `read-only` audit + Tier-2 `6 Pro` audit -> `u6dev` diagnostic -> Exact-pin freeze (`0 P0, 0 P1`) + `GO_U6CONF` -> Single locked `u6conf` + `u6real` confirmation -> Honest final sign-off -> `paper-writing-relay`.
+- **Sealed V5 Development Record (Preserved Intact, Never Overwritten)**:
+  - `workflow/01_plan/U6_FROZEN_SPEC_v5.md` (`9d419b5461cfb6478...`), engine pin `9810b5150`, 14/14 G0 receipts `398cff534`, 320-run `u6dev` archive `3a2c9a659`, `6 Pro` Max Strategic Fork consultation & reconciliation note `8d5320062`.
+  - V5 `u6dev` verdict: **`FAIL`** (`G0/CERT_SAFE` PASS; strong prior value, `100%` revocation with `0%` valid destruction in `P2`/`P4`, `0/1,917` MC-flagged `p_in` receipts; negative architectural result `P1_delta_arch_overall = -0.0003`, `Hier_* = 0.0000`, `G3` missed by `0.0005`). V5 confirmation seeds `30650000+` and `30750000+` remain **100% unopened and formally retired**.
+- **Active Authoritative Specification (`U6_FROZEN_SPEC_v6`, PI-Approved Path B with 6 Arms)**:
+  - Spec: `workflow/01_plan/U6_FROZEN_SPEC_v6.md`
+  - Provenance Ledger: `workflow/01_plan/U6_V5_TO_V6_AMENDMENT_LEDGER.md` (discloses every change + `batch_016` and exploratory `batch_017` dev runs verbatim).
+  - **6-Arm 2×3 Factorial Design**: `{U6_Tree, AdaptiveFlat, AdaptiveFlat_MatchedRevision} × {NoPrior, WithPrior}` + dev-only `U6_Tree_GraphDisabled_Diag` causal ablation.
+  - **Core V6 Pillars**: Registered `E1–E4` (metered 3-tier public Aufhebung DAG selector vs strong scale-invariant `rel_gain_screen` source-aware `MatchedRevision`; symmetric `E2` wire-decoded aligned Huber MDL with prefix-monotone `I_prior` & current-snapshot incumbent re-encoding; general shared `E3` Phase-1a screening & symmetric envelope cache; `E4` non-shadowing `registered_scope_digest`); strict event-indexed `release_event_idx` 2×2 information × load matrix (`DH_P1..P4`, `DL_P1`, `EL_P1`, `EH_P1` on Track A; `TB_DH_P1..P3`, `TB_EL_P1` on Track B); honest `E13` ancestor non-regression + MDL/compute diagnostic; aligned $U_{\text{rev}}$ / $U_{\text{core}}$ / $U_{\text{all}}$ endpoints with 4-outcome deterministic verdict; fresh cryptographic V6 namespaces (`u6_v6_public_fixtures / development / confirmation_track_a / confirmation_track_b`, `n=48` Track A / `n=24` Track B) with 6-purpose paired randomness streams.
+- **Strict Finite Stopping Rule & Workflow Governance (`research-relay-workflow`)**:
+  - Round 10 (`batch_018_u6_v6_prospective_spec`): Codex `read-only` spec audit + ChatGPT `6 Pro` Max **`GO_BUILD_V6`**.
+  - Implement V6 6-arm engine, 2×2 Track-A & Track-B generators, 16/16 G0 suite, and sweep harness -> Codex `read-only` exact-pin audit (`0 P0 / 0 P1`) -> **ONE** authorized `u6_v6_development` diagnostic sweep (`672` + `64` diag runs) + at most ONE bounded bug/audit closure pass -> Simultaneous Track-A + Track-B freeze (`0 P0 / 0 P1` Codex + `6 Pro` Max `GO_U6CONF_V6`) -> Single locked `u6_v6_confirmation_track_a` (`2,016` runs) + `u6_v6_confirmation_track_b` (`576` runs) -> Complete honest reporting -> `paper-writing-relay`.

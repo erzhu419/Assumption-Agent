@@ -1,0 +1,389 @@
+diff --git a/Hegel Machine/scripts/run_u6_g0_receipts.py b/Hegel Machine/scripts/run_u6_g0_receipts.py
+index ddf69fa15..64e02041f 100644
+--- a/Hegel Machine/scripts/run_u6_g0_receipts.py	
++++ b/Hegel Machine/scripts/run_u6_g0_receipts.py	
+@@ -126,7 +126,7 @@ from hegel_machine.u6.u6_prior_quarantine import (
+     PublicPriorRelationSpec,
+     PublicPriorTemplateSpec,
+     evaluate_prior_ledger,
+-    scope_guard_digest,
++    registered_scope_digest,
+ )
+ from hegel_machine.u6.u6_runner import make_u6_engine, run_single_lineage_arm
+ from hegel_machine.u6.u6_shared_proposer import (
+@@ -893,8 +893,8 @@ def _check_6_quarantine_epoch_and_anti_reuse() -> Dict[str, Any]:
+                 assert not eng_p3.prior_registry.is_template_publicly_applicable(g1_spec, "B1", b1_e14_ep)
+                 assert eng_p3.prior_registry.is_template_publicly_applicable(g1_spec, "C1", b1_e14_ep)
+         assert a1_e05_ep >= 0 and a1_e06_ep > a1_e05_ep and b1_e04_ep >= 0 and b1_e14_ep > b1_e04_ep
+-        assert ("G_0", "A1", scope_guard_digest("high")) in eng_p3.prior_registry.retired_template_scopes
+-        assert ("G_1", "B1", scope_guard_digest("high")) in eng_p3.prior_registry.retired_template_scopes
++        assert ("G_0", "A1", registered_scope_digest("high")) in eng_p3.prior_registry.retired_template_scopes
++        assert ("G_1", "B1", registered_scope_digest("high")) in eng_p3.prior_registry.retired_template_scopes
+         p3_retirement_persisted[arm_p3] = {
+             "A1_epochs": [a1_e05_ep, a1_e06_ep],
+             "B1_epochs": [b1_e04_ep, b1_e14_ep],
+diff --git a/Hegel Machine/scripts/run_u6_sweep.py b/Hegel Machine/scripts/run_u6_sweep.py
+index 1688b02fc..83235d354 100644
+--- a/Hegel Machine/scripts/run_u6_sweep.py	
++++ b/Hegel Machine/scripts/run_u6_sweep.py	
+@@ -65,6 +65,26 @@ from hegel_machine.u6.u6_manifest import (
+ from hegel_machine.u6.u6_runner import run_single_lineage_arm
+ 
+ 
++def _sanitize_strict_json(obj: Any) -> Any:
++    """Convert non-finite display floats (e.g. infinite t_stat on zero-variance nonzero contrasts)
++    into JSON-compliant strings so strict `allow_nan=False` serialization never fails."""
++    if isinstance(obj, float):
++        if obj == float("inf"):
++            return "inf"
++        if obj == float("-inf"):
++            return "-inf"
++        if obj != obj:
++            return "nan"
++        return obj
++    if isinstance(obj, dict):
++        return {k: _sanitize_strict_json(v) for k, v in obj.items()}
++    if isinstance(obj, list):
++        return [_sanitize_strict_json(v) for v in obj]
++    if isinstance(obj, tuple):
++        return [_sanitize_strict_json(v) for v in obj]
++    return obj
++
++
+ def _u6_src_tree_sha256() -> str:
+     """Compute canonical SHA-256 over all executable Python files in src/hegel_machine/u6/."""
+     h = hashlib.sha256()
+@@ -535,9 +555,10 @@ def main() -> int:
+                 rec_meta = rec.get("_ckpt_meta")
+                 if rec_meta != expected_ckpt_meta:
+                     raise ValueError(f"Checkpoint provenance mismatch for {key}: got {rec_meta}, expected {expected_ckpt_meta}")
+-                if require_formal and int(rec.get("formal_p_in_audit", {}).get("n_mc_per_receipt", 0)) != REQUIRED_FORMAL_P_IN_MC_DRAWS:
++                raw_draws = rec.get("formal_p_in_audit", {}).get("n_mc_per_receipt")
++                if require_formal and (type(raw_draws) is not int or raw_draws != REQUIRED_FORMAL_P_IN_MC_DRAWS):
+                     raise ValueError(
+-                        f"Checkpoint record {key} lacks required {REQUIRED_FORMAL_P_IN_MC_DRAWS}-draw formal p_in audit"
++                        f"Checkpoint record {key} lacks exact integer {REQUIRED_FORMAL_P_IN_MC_DRAWS}-draw formal p_in audit (got {raw_draws!r})"
+                     )
+                 completed[key] = rec
+                 valid_lines.append(line)
+@@ -632,7 +653,10 @@ def main() -> int:
+             },
+             **agg,
+         }
+-        summary_path.write_text(json.dumps(summary_obj, indent=2, sort_keys=True, allow_nan=False), encoding="utf-8")
++        summary_path.write_text(
++            json.dumps(_sanitize_strict_json(summary_obj), indent=2, sort_keys=True, allow_nan=False),
++            encoding="utf-8",
++        )
+         summary_sha = hashlib.sha256(summary_path.read_bytes()).hexdigest()
+         verdict = summary_obj["gate_evaluation"]["verdict"]
+         print(
+diff --git a/Hegel Machine/src/hegel_machine/u6/u6_adaptive_flat.py b/Hegel Machine/src/hegel_machine/u6/u6_adaptive_flat.py
+index 312fc3903..24742306a 100644
+--- a/Hegel Machine/src/hegel_machine/u6/u6_adaptive_flat.py	
++++ b/Hegel Machine/src/hegel_machine/u6/u6_adaptive_flat.py	
+@@ -128,6 +128,40 @@ def _symmetric_active_query_points(X_tr: np.ndarray) -> np.ndarray:
+     return pts.astype(np.float64)
+ 
+ 
++def _should_accept_retro_trial(
++    dep: Optional[DeployedDomainModel],
++    m_new: ModelState,
++    l_pf_new: int,
++    rob_new: float,
++    X_t: np.ndarray,
++    y_t: np.ndarray,
++) -> bool:
++    """Shared wire-decoded retroactive acceptance criterion (identical across U6TreeEngine
++    and AdaptiveFlat_WithPrior_MatchedRevision).
++
++    Accepts a trial_link iff either:
++      (a) strict robust residual reduction >= 0.05 * tol, OR
++      (b) wire-decoded aligned Huber MDL strictly beats the existing uncertified model by >= 2.0 bits
++          while keeping robust residual within safe non-degradation bounds (allowing 0-param certified
++          concepts to replace overfitted scarce-row models without risking degradation on wrong laws).
++    """
++    if dep is None:
++        return True
++    cur_err = dep.latest_train_rob_err
++    if rob_new + 0.05 * U6_TOL < cur_err:
++        return True
++    if rob_new <= max(cur_err + 0.25 * U6_TOL, 0.45 * U6_TOL):
++        pred_cur = predict_decoded_model(dep.model, X_t)
++        pred_new = predict_decoded_model(m_new, X_t)
++        if np.all(np.isfinite(pred_cur)) and np.all(np.isfinite(pred_new)):
++            sigma_ref = max(min(cur_err, rob_new), 0.15 * U6_TOL)
++            mdl_cur = huber_loss_bits(y_t - pred_cur, scale=sigma_ref) + float(dep.l_pf_bits)
++            mdl_new = huber_loss_bits(y_t - pred_new, scale=sigma_ref) + float(l_pf_new)
++            if mdl_new + 2.0 < mdl_cur:
++                return True
++    return False
++
++
+ class AdaptiveFlatEngine:
+     """Ordinary AdaptiveFlat engine (supports NoPrior, WithPrior, and MatchedRevision modes).
+ 
+@@ -326,11 +360,9 @@ class AdaptiveFlatEngine:
+             if best_fit is None:
+                 continue
+ 
+-            cur_err = dep.latest_train_rob_err if dep is not None else math.inf
+-            # Accept retroactive trial_link iff strict robust residual improvement >= 0.05 * tol
+-            if best_fit[4] + 0.05 * U6_TOL < cur_err:
++            m_new, bits_new, l_pf_new, sha_new, rob_new = best_fit
++            if _should_accept_retro_trial(dep, m_new, l_pf_new, rob_new, X_t, y_t):
+                 store.increment_epoch(reset_train_window=False)
+-                m_new, bits_new, l_pf_new, sha_new, rob_new = best_fit
+                 self.deployed[dom_id] = DeployedDomainModel(
+                     domain_id=dom_id,
+                     model=m_new,
+diff --git a/Hegel Machine/src/hegel_machine/u6/u6_prior_quarantine.py b/Hegel Machine/src/hegel_machine/u6/u6_prior_quarantine.py
+index aee7512a7..a0a7f597e 100644
+--- a/Hegel Machine/src/hegel_machine/u6/u6_prior_quarantine.py	
++++ b/Hegel Machine/src/hegel_machine/u6/u6_prior_quarantine.py	
+@@ -528,13 +528,13 @@ class RevocationRecord:
+     fit_status: Optional[str] = None
+ 
+ 
+-def scope_guard_digest(registered_scope: str) -> str:
+-    """Canonical stable scope_guard_digest for a registered mathematical scope (Appendix B.2).
++def registered_scope_digest(registered_scope: str) -> str:
++    """Canonical stable digest for a registered mathematical scope (Appendix B.2).
+ 
+-    Strictly invariant to deployment domain_epoch_id, predictor/parameter changes,
+-    routing/dependency changes, and repeated TRAIN-envelope sampling within the same
+-    registered scope, while distinguishing genuinely different registered scopes
+-    (e.g., 'low' vs 'high').
++    Strictly distinct from `u6_coding_and_eb.scope_guard_digest(model)` (branch-guard digest
++    on `AssessmentReceipt`), invariant to deployment domain_epoch_id, predictor/parameter
++    changes, routing/dependency changes, and repeated TRAIN-envelope sampling within the same
++    registered scope, while distinguishing genuinely different registered scopes (e.g. 'low' vs 'high').
+     """
+     norm = str(registered_scope).strip()
+     if not norm:
+@@ -577,11 +577,11 @@ class PriorQuarantineRegistry:
+         )
+ 
+     def is_template_retired(self, template_id: str, domain_id: str, registered_scope: str) -> bool:
+-        return (template_id, domain_id, scope_guard_digest(registered_scope)) in self.retired_template_scopes
++        return (template_id, domain_id, registered_scope_digest(registered_scope)) in self.retired_template_scopes
+ 
+     def retire_template_scoped(self, template_id: str, domain_id: str, registered_scope: str) -> None:
+-        """Retire template strictly for (template_id, domain_id, scope_guard_digest) — NEVER globally!"""
+-        self.retired_template_scopes.add((template_id, domain_id, scope_guard_digest(registered_scope)))
++        """Retire template strictly for (template_id, domain_id, registered_scope_digest) — NEVER globally!"""
++        self.retired_template_scopes.add((template_id, domain_id, registered_scope_digest(registered_scope)))
+ 
+     def is_template_publicly_applicable(self, tmpl: PublicPriorTemplateSpec, domain_id: str, epoch_id: int) -> bool:
+         if self.is_template_retired(tmpl.template_id, domain_id, tmpl.registered_scope):
+@@ -772,7 +772,7 @@ def evaluate_prior_ledger(
+     for t in truth_package.templates:
+         if not t.truth_is_valid_on_registered_scope:
+             continue
+-        expected_sk = scope_guard_digest(t.registered_scope)
++        expected_sk = registered_scope_digest(t.registered_scope)
+         destroyed = False
+         for (tid, dom, sk) in registry.retired_template_scopes:
+             if tid != t.template_id:
+diff --git a/Hegel Machine/src/hegel_machine/u6/u6_shared_proposer.py b/Hegel Machine/src/hegel_machine/u6/u6_shared_proposer.py
+index 77d26e360..814c8e9d4 100644
+--- a/Hegel Machine/src/hegel_machine/u6/u6_shared_proposer.py	
++++ b/Hegel Machine/src/hegel_machine/u6/u6_shared_proposer.py	
+@@ -592,6 +592,9 @@ def propose_for_domain(
+     best_baseline_screen_score = max((o.screen_score for o in orbits if o.tier == 1), default=-math.inf)
+ 
+     # 1a. Active concept frozen & refit transfers
++    orbit_rank: Dict[Tuple[int, Tuple[OrbitMember, ...]], int] = {
++        (o.type_id, o.orbit_members): idx for idx, o in enumerate(orbits)
++    }
+     concept_order: List[Tuple[int, ConceptSnapshotEntry]] = list(enumerate(dictionary.active_concepts))
+     if preferred_concept_ids:
+         pref_rank = {cid: idx for idx, cid in enumerate(preferred_concept_ids)}
+@@ -625,12 +628,15 @@ def propose_for_domain(
+                 candidates.append(frozen_best)
+                 best_baseline_screen_score = max(best_baseline_screen_score, chosen_orb.screen_score)
+ 
+-        # Optionally refit concept structure (capped at 4 active transfer solves across the entire event)
++        # Optionally refit concept structure (capped at 4 active transfer solves across the entire event;
++        # skip refitting poorly-screened unrelated concepts outside the top-36 screened orbits while always
++        # preserving 0-solve frozen transfers above!)
++        okey = (chosen_orb.type_id, chosen_orb.orbit_members)
+         if (
+             budget.active_refit_solves_used < budget.phase1_active_refit_cap
+             and budget.phase1_solves_used < budget.phase1_solve_cap
++            and orbit_rank.get(okey, U6_MAX_SOLVES_PER_EVENT) < U6_MAX_SOLVES_PER_EVENT
+         ):
+-            okey = (chosen_orb.type_id, chosen_orb.orbit_members)
+             if okey not in fitted_orbit_keys:
+                 spec = CATALOG_BY_ID[chosen_orb.type_id]
+                 if budget.can_run_main_solve(spec.n_restarts):
+diff --git a/Hegel Machine/src/hegel_machine/u6/u6_tree_engine.py b/Hegel Machine/src/hegel_machine/u6/u6_tree_engine.py
+index 713393efa..e4de31392 100644
+--- a/Hegel Machine/src/hegel_machine/u6/u6_tree_engine.py	
++++ b/Hegel Machine/src/hegel_machine/u6/u6_tree_engine.py	
+@@ -16,6 +16,7 @@ import numpy as np
+ from .u6_adaptive_flat import (
+     DeployedDomainModel,
+     EventStepTelemetry,
++    _should_accept_retro_trial,
+     _symmetric_active_query_points,
+ )
+ from .u6_coding_and_eb import (
+@@ -239,19 +240,40 @@ class U6TreeEngine:
+         self.concept_blanket_domains[c_id] = blanket
+         return c_id
+ 
++    def _active_prior_domain_links(self, source_domain_id: str) -> Set[str]:
++        """Compute live undirected domain-blanket hints strictly from active (non-revoked,
++        non-retired) public PriorPackage relations/templates."""
++        if self.prior_registry.package.is_empty:
++            return set()
++        by_tmpl: Dict[str, Set[str]] = {}
++        for r in self.prior_registry.package.relations:
++            if r.relation_id in self.prior_registry.revoked_relations:
++                continue
++            by_tmpl.setdefault(r.tgt_template_id, set()).add(r.target_domain_hint)
++            by_tmpl.setdefault(r.src_template_id, set()).add(r.target_domain_hint)
++        for t in self.prior_registry.package.templates:
++            if t.target_domain_hint is not None:
++                if self.prior_registry.is_template_retired(t.template_id, t.target_domain_hint, t.registered_scope):
++                    continue
++                by_tmpl.setdefault(t.template_id, set()).add(t.target_domain_hint)
++        linked: Set[str] = set()
++        for doms in by_tmpl.values():
++            if source_domain_id in doms and len(doms) >= 2:
++                linked.update(d for d in doms if d != source_domain_id)
++        return linked
++
+     def _blanket_retro_targets(self, source_domain_id: str, concept_id: Optional[str]) -> List[str]:
+         """Collect eligible uncertified/scarce domains in the active concept's blanket,
+         ranked deterministically by (-round(latest_train_rob_err, 6), -last_seen_event_idx, creation_seq)."""
+-        candidate_doms: Set[str] = set()
++        explicit_doms: Set[str] = set()
+         # 1. Blanket domains of current concept and its sublated ancestors
+         if concept_id is not None:
+-            candidate_doms |= self.concept_blanket_domains.get(concept_id, set())
++            explicit_doms |= self.concept_blanket_domains.get(concept_id, set())
+             for anc in self.sublates_edges.get(concept_id, set()):
+-                candidate_doms |= self.concept_blanket_domains.get(anc, set())
+-        # 2. Public prior-relation structural blanket links (WithPrior only; empty in NoPrior!)
+-        candidate_doms |= self._prior_domain_links.get(source_domain_id, set())
+-        # 3. Also include previously observed uncertified domains that lacked a verified concept
+-        #    and had covariate overlap with this domain's blanket when no prior links exist
++                explicit_doms |= self.concept_blanket_domains.get(anc, set())
++        # 2. Active (non-revoked) public prior-relation structural blanket links
++        explicit_doms |= self._active_prior_domain_links(source_domain_id)
++        # 3. Previously observed uncertified domains sharing this concept or its sublated ancestors
+         for dom_id, dep in self.deployed.items():
+             if dom_id == source_domain_id or dep.certified_closure:
+                 continue
+@@ -259,22 +281,33 @@ class U6TreeEngine:
+                 dep.concept_id == concept_id
+                 or dep.concept_id in self.sublates_edges.get(concept_id or "", set())
+             ):
+-                candidate_doms.add(dom_id)
+-            elif self.prior_registry.package.is_empty and dep.permission_state in ("trial_link", "cold_trial_prediction"):
+-                # With empty prior package (NoPrior or WithPrior(empty)), open uncertified scarce domains join blanket
+-                candidate_doms.add(dom_id)
++                explicit_doms.add(dom_id)
+ 
+-        ranked: List[Tuple[Tuple[float, int, int], str]] = []
+-        for dom_id in candidate_doms:
++        def _is_eligible_scarce(dom_id: str) -> bool:
+             if dom_id == source_domain_id or dom_id not in self.domain_stores:
+-                continue
++                return False
+             store = self.domain_stores[dom_id]
+             # Unconditional protected-abundant noninterference guard (protects B1 even if uncertified!)
+             if store.has_ever_received_abundant:
+-                continue
++                return False
+             dep = self.deployed.get(dom_id)
+             if dep is not None and dep.certified_closure:
+-                continue
++                return False
++            return True
++
++        candidate_doms: Set[str] = {d for d in explicit_doms if _is_eligible_scarce(d)}
++        # If no eligible scarce domain sits in explicit prior/sublation blanket links (e.g. NoPrior,
++        # empty prior, or after adversarial garbage relations are revoked in P3), open uncertified
++        # scarce domains join the blanket cleanly!
++        if not candidate_doms:
++            for dom_id, dep in self.deployed.items():
++                if _is_eligible_scarce(dom_id) and dep.permission_state in ("trial_link", "cold_trial_prediction"):
++                    candidate_doms.add(dom_id)
++
++        ranked: List[Tuple[Tuple[float, int, int], str]] = []
++        for dom_id in candidate_doms:
++            store = self.domain_stores[dom_id]
++            dep = self.deployed.get(dom_id)
+             err = dep.latest_train_rob_err if dep is not None else math.inf
+             key = (-round(float(err), 6), -store.last_seen_event_idx, store.creation_seq)
+             ranked.append((key, dom_id))
+@@ -363,10 +396,9 @@ class U6TreeEngine:
+             if best_fit is None:
+                 continue
+ 
+-            cur_err = dep.latest_train_rob_err if dep is not None else math.inf
+-            if best_fit[4] + 0.05 * U6_TOL < cur_err:
++            m_new, bits_new, l_pf_new, sha_new, rob_new = best_fit
++            if _should_accept_retro_trial(dep, m_new, l_pf_new, rob_new, X_t, y_t):
+                 store.increment_epoch(reset_train_window=False)
+-                m_new, bits_new, l_pf_new, sha_new, rob_new = best_fit
+                 self.routing_table[dom_id] = new_concept_id
+                 self.concept_blanket_domains.setdefault(new_concept_id, set()).add(dom_id)
+                 self.deployed[dom_id] = DeployedDomainModel(
+diff --git a/Hegel Machine/tests/test_u6_foundation_g0.py b/Hegel Machine/tests/test_u6_foundation_g0.py
+index e52d749d8..76dc350cf 100644
+--- a/Hegel Machine/tests/test_u6_foundation_g0.py	
++++ b/Hegel Machine/tests/test_u6_foundation_g0.py	
+@@ -73,7 +73,7 @@ from hegel_machine.u6.u6_prior_quarantine import (
+     PublicPriorRelationSpec,
+     PublicPriorTemplateSpec,
+     evaluate_prior_ledger,
+-    scope_guard_digest,
++    registered_scope_digest,
+ )
+ from hegel_machine.u6.u6_shared_proposer import (
+     EventBudgetTracker,
+@@ -335,6 +335,11 @@ def test_track_a_rejects_nonfrozen_sizes_and_impossible_counts() -> None:
+ 
+ 
+ def test_scoped_retirement_persists_across_epochs_and_preserves_scope_isolation() -> None:
++    from hegel_machine.u6 import u6_coding_and_eb, u6_prior_quarantine
++    # U6-R7-P2-01 regression: registered_scope_digest MUST NOT shadow u6_coding_and_eb.scope_guard_digest!
++    assert u6_prior_quarantine.scope_guard_digest is u6_coding_and_eb.scope_guard_digest
++    assert registered_scope_digest("high") != registered_scope_digest("low")
++
+     t_high = PublicPriorTemplateSpec("T", "v1", 8, (0, 1), "D", "high", 0, None)
+     t_low = PublicPriorTemplateSpec("T", "v1", 8, (0, 1), "D", "low", 0, None)
+     r_high = PublicPriorRelationSpec("r", "T", "T", "D", "high", 0)
+@@ -342,7 +347,7 @@ def test_scoped_retirement_persists_across_epochs_and_preserves_scope_isolation(
+     reg.revoked_relations.add("r")
+     reg.retire_template_scoped("T", "D", "high")
+ 
+-    assert ("T", "D", scope_guard_digest("high")) in reg.retired_template_scopes
++    assert ("T", "D", registered_scope_digest("high")) in reg.retired_template_scopes
+     for ep in (0, 1, 2, 3, 4):
+         assert reg.is_template_retired("T", "D", "high")
+         assert not reg.is_template_publicly_applicable(t_high, "D", ep)
+@@ -433,10 +438,17 @@ def test_scheduler_phase_quotas_and_phase2_screening_stop() -> None:
+             relations=(PublicPriorRelationSpec("r0", "P_1", "P_0", "D", "high", 0),),
+         )
+     )
+-    # Include 5 active concepts so Phase-1 active_refit <= 4 is also saturated and bounded!
++    # Include 5 top-screened active concepts so Phase-1 active_refit <= 4 is saturated and bounded!
++    top_orbs6, _ = build_screened_orbits(X6, y6, EventBudgetTracker(36, 144))
++    top_tids: list[int] = []
++    for o in top_orbs6:
++        if o.type_id not in top_tids:
++            top_tids.append(o.type_id)
++        if len(top_tids) == 5:
++            break
+     five_concepts = [
+         ConceptSnapshotEntry(f"c{i}", i + 1, tid, tuple(p.quantize_value(p.mid) for p in CATALOG_BY_ID[tid].params))
+-        for i, tid in enumerate((1, 2, 3, 5, 6))
++        for i, tid in enumerate(top_tids)
+     ]
+     dic_many = CodingDictionary.build(active_concepts=five_concepts, prior_templates=reg_many.prior_snapshot_entries)
+     bud_cont = EventBudgetTracker(36, 144)
