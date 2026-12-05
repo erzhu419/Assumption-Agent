@@ -1066,18 +1066,25 @@ class U5TreeEngine:
             budget=self.budget,
             ledger=ev_ledger,
         )
-        sub_truncated = bool(prop_sub.budget_exhausted)
+        sub_exhausted = bool(prop_sub.budget_exhausted or prop_sub.truncated_by_budget)
+        sub_truncated = bool(prop_sub.truncated_by_budget)
         sub_unvisited = int(prop_sub.unvisited_skeleton_count)
         if not prop_sub.candidates:
-            if sub_truncated:
-                return {"budget_exhausted": True, "unvisited_skeleton_count": sub_unvisited}
+            if sub_exhausted:
+                return {
+                    "budget_exhausted": True,
+                    "truncated_by_budget": sub_truncated,
+                    "unvisited_skeleton_count": sub_unvisited,
+                }
             return None
         best_sub = prop_sub.candidates[0]
         shared_id, local_residual = resolve_shared_residual(best_sub, best_sub.shared_id)
         if not candidate_evals_available(ev_ledger, self.budget, 2):
-            if sub_truncated:
-                return {"budget_exhausted": True, "unvisited_skeleton_count": sub_unvisited}
-            return None
+            return {
+                "budget_exhausted": True,
+                "truncated_by_budget": True,
+                "unvisited_skeleton_count": sub_unvisited,
+            }
         child_br = {
             "feature_names": fnames,
             "role_map": best_sub.role_map,
@@ -1115,11 +1122,16 @@ class U5TreeEngine:
                 "wormhole_concept_id": None,
                 "wormhole_morphism": "scoped_child_branch",
                 "carved_scoped_child": True,
+                "sub_budget_exhausted": sub_exhausted,
                 "sub_search_truncated": sub_truncated,
                 "sub_unvisited_skeleton_count": sub_unvisited,
             }
-        if sub_truncated:
-            return {"budget_exhausted": True, "unvisited_skeleton_count": sub_unvisited}
+        if sub_exhausted:
+            return {
+                "budget_exhausted": True,
+                "truncated_by_budget": sub_truncated,
+                "unvisited_skeleton_count": sub_unvisited,
+            }
         return None
 
     def _materialize_proposer_candidate(
@@ -1762,7 +1774,16 @@ class U5TreeEngine:
         self.domain_train_observations.setdefault(dom, []).append(train_obs)
 
         if not candidate_evals_available(ev_ledger, self.budget):
-            return budget_fallback(dom, ev_ledger, has_incumbent)
+            return budget_fallback(
+                dom, ev_ledger, has_incumbent,
+                invoked_proposer=(common_bank is not None),
+                exhausted=True,
+                search_truncated=(
+                    bool(common_bank.truncated_by_budget) or bool(common_bank.candidates)
+                    if common_bank is not None else True
+                ),
+                unvisited_skeleton_count=int(common_bank.unvisited_skeleton_count) if common_bank is not None else 0,
+            )
         if has_incumbent and len(y_batch) and common_bank is None:
             ev_ledger.candidate_eval_count += 1
             pred_inc = self.predict_domain_detailed(dom, fnames, x_batch)
@@ -1872,23 +1893,28 @@ class U5TreeEngine:
 
         # 4. Shared Proposer (Mode A common bank or Mode B online search)
         invoked_proposer = False
+        proposer_exhausted = False
         proposer_truncated = False
         proposer_unvisited = 0
         prop_candidates: Sequence[CandidateProposalIR] = ()
         if common_bank is not None:
             invoked_proposer = True
-            if common_bank.budget_exhausted:
-                proposer_truncated = True
+            if common_bank.budget_exhausted or common_bank.truncated_by_budget:
+                proposer_exhausted = True
+                proposer_truncated = bool(common_bank.truncated_by_budget)
                 proposer_unvisited = int(common_bank.unvisited_skeleton_count)
                 if not common_bank.candidates or not candidate_evals_available(ev_ledger, self.budget):
+                    if common_bank.candidates and not candidate_evals_available(ev_ledger, self.budget):
+                        proposer_truncated = True
                     return budget_fallback(
                         dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True,
-                        search_truncated=True, unvisited_skeleton_count=proposer_unvisited,
+                        exhausted=True, search_truncated=proposer_truncated,
+                        unvisited_skeleton_count=proposer_unvisited,
                     )
             prop_candidates = common_bank.candidates
         elif best_transfer_rmse > 0.72 * tol:
             if ev_ledger.solve_count >= self.budget.max_solves_per_event or not candidate_evals_available(ev_ledger, self.budget):
-                return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr)
+                return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr, exhausted=True, search_truncated=True)
             invoked_proposer = True
             prop_res = propose(
                 public_prefix=self.train_history,
@@ -1897,25 +1923,29 @@ class U5TreeEngine:
                 budget=self.budget,
                 ledger=ev_ledger,
             )
-            if prop_res.budget_exhausted:
-                proposer_truncated = True
+            if prop_res.budget_exhausted or prop_res.truncated_by_budget:
+                proposer_exhausted = True
+                proposer_truncated = bool(prop_res.truncated_by_budget)
                 proposer_unvisited = int(prop_res.unvisited_skeleton_count)
                 if not prop_res.candidates or not candidate_evals_available(ev_ledger, self.budget):
+                    if prop_res.candidates and not candidate_evals_available(ev_ledger, self.budget):
+                        proposer_truncated = True
                     return budget_fallback(
                         dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True,
-                        search_truncated=True, unvisited_skeleton_count=proposer_unvisited,
+                        exhausted=True, search_truncated=proposer_truncated,
+                        unvisited_skeleton_count=proposer_unvisited,
                     )
             prop_candidates = prop_res.candidates
 
-        for idx_pc, pc in enumerate(prop_candidates):
+        for pc in prop_candidates:
             if not candidate_evals_available(ev_ledger, self.budget):
+                proposer_exhausted = True
                 proposer_truncated = True
-                proposer_unvisited += len(prop_candidates) - idx_pc
                 if scored_pool:
                     break
                 return budget_fallback(
                     dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=invoked_proposer,
-                    search_truncated=True, unvisited_skeleton_count=proposer_unvisited,
+                    exhausted=True, search_truncated=True, unvisited_skeleton_count=proposer_unvisited,
                 )
             if self.is_rigid_topdown and self.effective_prior_pkg is not None and pc.proposal_source != "prior_template":
                 has_prior_pc = any(p.proposal_source == "prior_template" for p in prop_candidates)
@@ -1948,17 +1978,22 @@ class U5TreeEngine:
                 )
                 if child_cand is not None:
                     if child_cand.get("budget_exhausted"):
-                        proposer_truncated = True
+                        proposer_exhausted = True
+                        if child_cand.get("truncated_by_budget"):
+                            proposer_truncated = True
                         proposer_unvisited += int(child_cand.get("unvisited_skeleton_count", 0))
                         if not scored_pool:
                             return budget_fallback(
                                 dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True,
-                                search_truncated=True, unvisited_skeleton_count=proposer_unvisited,
+                                exhausted=True, search_truncated=proposer_truncated,
+                                unvisited_skeleton_count=proposer_unvisited,
                             )
                     else:
+                        if child_cand.get("sub_budget_exhausted"):
+                            proposer_exhausted = True
                         if child_cand.get("sub_search_truncated"):
                             proposer_truncated = True
-                            proposer_unvisited += int(child_cand.get("sub_unvisited_skeleton_count", 0))
+                        proposer_unvisited += int(child_cand.get("sub_unvisited_skeleton_count", 0))
                         scored_pool.append(child_cand)
 
         # Optional Active Query Disambiguation on scarce underdetermined episodes
@@ -2063,12 +2098,13 @@ class U5TreeEngine:
             return budget_fallback(
                 dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer, used_active_query,
                 exhausted=(
-                    bool(proposer_truncated)
+                    bool(proposer_exhausted)
+                    or bool(proposer_truncated)
                     or bool(solve_capped)
                     or ev_ledger.solve_count >= self.budget.max_solves_per_event
                     or not candidate_evals_available(ev_ledger, self.budget)
                 ),
-                search_truncated=proposer_truncated,
+                search_truncated=bool(proposer_truncated),
                 unvisited_skeleton_count=proposer_unvisited,
             )
 
@@ -2341,7 +2377,7 @@ class U5TreeEngine:
             "rmse": winner["rmse"],
             "total_bits": winner["total_bits"],
             "certified_closure": certified_closure,
-            "budget_exhausted": bool(proposer_truncated),
+            "budget_exhausted": bool(proposer_exhausted or proposer_truncated),
             "search_truncated_by_budget": bool(proposer_truncated),
             "unvisited_skeleton_count": int(proposer_unvisited),
             "retroactive_propagations": propagated_siblings,

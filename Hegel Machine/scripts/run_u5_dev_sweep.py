@@ -22,6 +22,12 @@ import sys
 import time
 from typing import Any
 
+# Pin BLAS/OpenMP single-threaded BEFORE importing NumPy/SciPy so forked worker pools never thrash threads.
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
+
 import numpy as np
 import scipy
 
@@ -56,6 +62,19 @@ DEFAULT_OUT_DIR = (
 )
 
 
+EXPECTED_U5_MODULES: tuple[str, ...] = (
+    "u5_manifest.py",
+    "u5_coding_and_eb.py",
+    "u5_prior_quarantine.py",
+    "u5_shared_proposer.py",
+    "u5_benchmark_worlds.py",
+    "u5_adaptive_flat.py",
+    "u5_tree_engine.py",
+    "u5_gate_evaluator.py",
+    "u5_runner.py",
+)
+
+
 def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -71,8 +90,21 @@ def _verify_code_pin(receipt_path: Path, audited_commit: str | None = None) -> d
             f"Manifest SHA-256 mismatch: current={cur_manifest} vs receipt={receipt['manifest_sha256']}"
         )
     u5_dir = SRC_DIR / "hegel_machine" / "u5"
+    disk_mods = {p.name for p in u5_dir.glob("*.py") if p.name != "__init__.py"}
+    expected_mods = set(EXPECTED_U5_MODULES)
+    if disk_mods != expected_mods:
+        raise RuntimeError(
+            f"Unexpected U5 module set on disk: disk={sorted(disk_mods)} vs expected={sorted(expected_mods)}"
+        )
+    receipt_mods = receipt.get("u5_module_sha256")
+    if not isinstance(receipt_mods, dict) or set(receipt_mods.keys()) != expected_mods:
+        raise RuntimeError(
+            "G0 receipt u5_module_sha256 must contain exact hashes for all 9 U5 modules; "
+            f"got keys={sorted(receipt_mods.keys()) if isinstance(receipt_mods, dict) else type(receipt_mods).__name__}"
+        )
     actual_hashes: dict[str, str] = {}
-    for mod_name, expected_sha in receipt["u5_module_sha256"].items():
+    for mod_name in EXPECTED_U5_MODULES:
+        expected_sha = receipt_mods[mod_name]
         actual_sha = _sha256_file(u5_dir / mod_name)
         actual_hashes[mod_name] = actual_sha
         if actual_sha != expected_sha:
@@ -89,6 +121,16 @@ def _verify_code_pin(receipt_path: Path, audited_commit: str | None = None) -> d
             text=True,
         ).strip()
     )
+    dirty_driver = bool(
+        subprocess.check_output(
+            [
+                "git", "status", "--porcelain", "--",
+                "scripts/run_u5_dev_sweep.py", "scripts/run_u5_g0_receipts.py",
+            ],
+            cwd=str(REPO_ROOT),
+            text=True,
+        ).strip()
+    )
     rel_receipt = (
         str(resolved_receipt.relative_to(REPO_ROOT))
         if resolved_receipt.is_relative_to(REPO_ROOT)
@@ -97,9 +139,12 @@ def _verify_code_pin(receipt_path: Path, audited_commit: str | None = None) -> d
     return {
         "git_head": git_head,
         "git_u5_dirty": dirty_u5,
+        "git_driver_dirty": dirty_driver,
+        "driver_sha256": _sha256_file(Path(__file__).resolve()),
         "audited_code_commit": audited_commit,
         "audit_status": (
-            "tier1_audited_exact_pin" if audited_commit == git_head and not dirty_u5
+            "tier1_audited_exact_pin"
+            if audited_commit == git_head and not dirty_u5 and not dirty_driver
             else "pending_exact_pin_tier1_audit"
         ),
         "manifest_sha256": cur_manifest,

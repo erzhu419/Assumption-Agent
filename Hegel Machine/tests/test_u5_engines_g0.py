@@ -2849,28 +2849,81 @@ def test_r6_p1_02_aligned_revocation_negative_and_positive_controls(engine_cls, 
     from hegel_machine.u5.u5_manifest import PriorHeritagePackage, PriorRelationIR, PriorTemplateIR
     from hegel_machine.u5.u5_shared_proposer import CandidateProposalIR
 
-    # Exact R6-P1-02 counterexample: tau=1.0, 16 rows (12 train + 4 assess) where train has 11 zeros + one 10.0 outlier.
-    # Identical predictors (y_pred == 0) have trimmed error 0.0 and raw L2 RMSE = sqrt(100/12) = 2.887 > 1.10.
+    # Exact R6-P1-02 counterexample: tau=1.0, 16 rows (12 train + 4 assess) with 2/16 (12.5%) heavy-tail
+    # outliers (10.0) placed strictly on training rows. A 3-parameter relation prior (p0 + p1*x0 + p2*x1,
+    # all zero -> identical predictions 0.0) has higher MDL than the 1-parameter non-prior winner (p0=0.0),
+    # guaranteeing the non-prior wins and exercises the aligned robust revocation comparison!
+    prior_ast = combine_additive_terms([
+        make_param("p0"),
+        make_binary("mul", make_param("p1"), make_var("x0")),
+        make_binary("mul", make_param("p2"), make_var("x1")),
+    ])
     tpl = PriorTemplateIR(
-        "tpl_const_rel", 1, ("v0",), ("param", 0), "p0", ("p0",), {"p0": (-5.0, 5.0)},
+        "tpl_const_rel", 1, ("v0", "v1"),
+        combine_additive_terms([
+            make_param("p0"),
+            make_binary("mul", make_param("p1"), make_var("v0")),
+            make_binary("mul", make_param("p2"), make_var("v1")),
+        ]),
+        "p0 + p1*v0 + p2*v1", ("p0", "p1", "p2"),
+        {"p0": (-5.0, 5.0), "p1": (-5.0, 5.0), "p2": (-5.0, 5.0)},
     )
     rel = PriorRelationIR("rel_test", "tpl_const_rel", "tpl_const_rel", "d_contam", "analogous")
     pkg = PriorHeritagePackage("r6_p1_02", "unlabeled", (tpl,), (rel,))
 
-    x_rows = tuple((float(i + 1) * 0.25, 0.0) for i in range(16))
-    # Assessment split holds out 4 indices; put the single 10.0 outlier cleanly on train index 0.
-    y_vals = [0.0] * 16
-    y_vals[0] = 10.0
-    obs = WorldObservation(
-        "ev_contam", 1, "d_contam", ("x0", "x1"), x_rows, tuple(y_vals), 1.0,
+    x_rows = tuple((float(i + 1) * 0.25, float((i % 3) - 1) * 0.5) for i in range(16))
+    probe_obs = WorldObservation(
+        "ev_contam", 1, "d_contam", ("x0", "x1"), x_rows, tuple([0.0] * 16), 1.0,
         observable_context={"row_evidence_ids": [f"row_{i}" for i in range(16)]},
     )
+    tr_split = deterministic_assessment_split(
+        probe_obs,
+        min_batch_rows=DEFAULT_U5_BUDGET.assessment_min_batch_rows,
+        holdout_frac=DEFAULT_U5_BUDGET.assessment_holdout_frac,
+    )[0]
+    train_ids = set(tr_split.observable_context["row_evidence_ids"])
+    train_positions = [i for i in range(16) if f"row_{i}" in train_ids]
+    assert len(train_positions) >= 10
+    y_vals = [0.0] * 16
+    # Place 2/16 (12.5%) heavy-tail outliers strictly on training rows.
+    y_vals[train_positions[0]] = 10.0
+    y_vals[train_positions[1]] = -10.0
+    obs = replace(probe_obs, y_values=tuple(y_vals))
     const_ast = make_param("p0")
 
     def _cand(cid: str, val: float, *, is_prior: bool, raw_rmse: float, score: float) -> CandidateProposalIR:
+        if is_prior:
+            return CandidateProposalIR(
+                candidate_id=cid,
+                proposal_source="prior_template",
+                domain="d_contam",
+                feature_names=("x0", "x1"),
+                role_map={"v0": "x0", "v1": "x1"},
+                fragment_ast=prior_ast,
+                expanded_ast=prior_ast,
+                expression="p0 + p1*x0 + p2*x1",
+                expanded_expression="p0 + p1*x0 + p2*x1",
+                shared_id=None,
+                template_id="tpl_const_rel",
+                template_version=1,
+                relation_id="rel_test",
+                shared_param_names=(),
+                new_param_names=("p0", "p1", "p2"),
+                expanded_param_names=("p0", "p1", "p2"),
+                param_bounds={"p0": (-5.0, 5.0), "p1": (-5.0, 5.0), "p2": (-5.0, 5.0)},
+                param_init={"p0": val, "p1": 0.0, "p2": 0.0},
+                frozen_params={},
+                fitted_params={"p0": val, "p1": 0.0, "p2": 0.0},
+                additive_term_count=3,
+                max_term_depth=2,
+                train_rmse=raw_rmse,
+                train_nll_bits=score,
+                code_length_bits=40.0,
+                two_part_score_bits=score + 40.0,
+            )
         return CandidateProposalIR(
             candidate_id=cid,
-            proposal_source="prior_template" if is_prior else "grammar_fresh",
+            proposal_source="grammar_fresh",
             domain="d_contam",
             feature_names=("x0", "x1"),
             role_map={"v0": "x0"},
@@ -2879,9 +2932,9 @@ def test_r6_p1_02_aligned_revocation_negative_and_positive_controls(engine_cls, 
             expression="p0",
             expanded_expression="p0",
             shared_id=None,
-            template_id="tpl_const_rel" if is_prior else None,
-            template_version=1 if is_prior else None,
-            relation_id="rel_test" if is_prior else None,
+            template_id=None,
+            template_version=None,
+            relation_id=None,
             shared_param_names=(),
             new_param_names=("p0",),
             expanded_param_names=("p0",),
@@ -2893,22 +2946,29 @@ def test_r6_p1_02_aligned_revocation_negative_and_positive_controls(engine_cls, 
             max_term_depth=1,
             train_rmse=raw_rmse,
             train_nll_bits=score,
-            code_length_bits=10.0 if not is_prior else 20.0,
-            two_part_score_bits=score + (10.0 if not is_prior else 20.0),
+            code_length_bits=10.0,
+            two_part_score_bits=score + 10.0,
         )
 
-    # Negative control: non-prior winner (p0=0.0) and relation prior (p0=0.0) are IDENTICAL predictors -> MUST NOT revoke!
+    # Negative control: non-prior winner (p0=0.0) wins by MDL and compares against identical relation prior
+    # (p0=0.0, p1=0, p2=0) under 12.5% training outliers -> comparison MUST run and MUST NOT revoke!
     eng_neg = engine_cls(arm=arm, prior_pkg=pkg, eval_mode="mode_a_common_candidate")
-    c_win_neg = _cand("fresh_zero", 0.0, is_prior=False, raw_rmse=2.887, score=10.0)
-    c_rel_neg = _cand("prior_zero_identical", 0.0, is_prior=True, raw_rmse=2.887, score=50.0)
+    c_win_neg = _cand("fresh_zero", 0.0, is_prior=False, raw_rmse=4.082, score=10.0)
+    c_rel_neg = _cand("prior_zero_identical", 0.0, is_prior=True, raw_rmse=4.082, score=50.0)
     bank_neg = ProposerResult("d_contam", ("x0", "x1"), (c_win_neg, c_rel_neg), False, None)
     out_neg = eng_neg.step(obs, common_bank=bank_neg)
     assert out_neg["action"] == "updated"
+    if isinstance(eng_neg, U5TreeEngine):
+        active_tpl = eng_neg.theory_nodes[eng_neg.active_domain_node_ids["d_contam"][-1]].template_id
+    else:
+        active_tpl = eng_neg.domain_models["d_contam"].get("template_id")
+    assert active_tpl is None, "Negative control must deploy the non-prior winner so revocation runs"
+    assert out_neg["ledger"]["auxiliary_eval_count"] >= 2, "Aligned robust revocation must meter auxiliary evals"
     assert eng_neg.prior_registry.is_relation_revoked("rel_test") is False
 
-    # Positive control: non-prior winner (p0=0.0) fits clean rows while relation prior (p0=3.5) truly fails -> MUST revoke!
+    # Positive control: non-prior winner (p0=0.0) fits clean rows while relation prior (p0=3.5) fails -> MUST revoke!
     eng_pos = engine_cls(arm=arm, prior_pkg=pkg, eval_mode="mode_a_common_candidate")
-    c_rel_bad = _cand("prior_bad_3p5", 3.5, is_prior=True, raw_rmse=4.0, score=200.0)
+    c_rel_bad = _cand("prior_bad_3p5", 3.5, is_prior=True, raw_rmse=5.38, score=200.0)
     bank_pos = ProposerResult("d_contam", ("x0", "x1"), (c_win_neg, c_rel_bad), False, None)
     out_pos = eng_pos.step(obs, common_bank=bank_pos)
     assert out_pos["action"] == "updated"
@@ -3018,6 +3078,136 @@ def test_r6_p1_03_scoped_carving_truncation_preserves_scored_pool() -> None:
             assert b0["budget_exhausted"] is True
             assert b0["search_truncated_by_budget"] is True
             assert int(b0["unvisited_skeleton_count"]) >= 1
+
+
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (U5TreeEngine, "U5_Tree_WithPrior"),
+    (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior"),
+])
+def test_c7_p1_01_truncation_telemetry_exact_three_controls(engine_cls, arm) -> None:
+    """Verify all three C7-P1-01 telemetry controls symmetrically on both engines:
+    (1) 1-eval common_bank early-return preserves common_bank.unvisited_skeleton_count;
+    (2) 2-solve/3-eval cap never double-counts fitted candidates into unvisited_skeleton_count;
+    (3) Per-solve optimizer exhaustion with 0 unvisited skeletons reports truncated=False."""
+    obs = _indexed_batch()
+    tr_obs = deterministic_assessment_split(
+        obs,
+        min_batch_rows=DEFAULT_U5_BUDGET.assessment_min_batch_rows,
+        holdout_frac=DEFAULT_U5_BUDGET.assessment_holdout_frac,
+    )[0]
+    total_skeletons = len(
+        enumerate_generic_grammar_skeletons(
+            tr_obs.domain, tr_obs.feature_names, np.asarray(tr_obs.x_rows, dtype=float), np.asarray(tr_obs.y_values, dtype=float)
+        )
+    )
+
+    # Control 1: 1-eval cap + real common_bank (1 fitted, total_skeletons - 1 unvisited)
+    b1 = replace(DEFAULT_U5_BUDGET, max_candidate_evals_per_event=1)
+    led1 = U5ResourceLedger()
+    bank1 = build_common_candidate_bank([obs], None, budget=b1, ledger=led1)
+    assert len(bank1.candidates) == 1
+    assert bank1.truncated_by_budget is True
+    assert bank1.unvisited_skeleton_count == total_skeletons - 1
+    eng1 = engine_cls(arm=arm, prior_pkg=None, budget=b1, eval_mode="mode_a_common_candidate")
+    out1 = eng1.step(obs, common_bank=bank1, common_bank_ledger=led1)
+    assert out1["action"] == "abstain"
+    assert out1["budget_exhausted"] is True
+    assert out1["search_truncated_by_budget"] is True
+    assert out1["unvisited_skeleton_count"] == bank1.unvisited_skeleton_count
+
+    # Control 2: 2 solves + 3 evals -> 2 fitted candidates, total_skeletons - 2 unvisited (never +1!)
+    b2 = replace(DEFAULT_U5_BUDGET, max_solves_per_event=2, max_candidate_evals_per_event=3)
+    eng2 = engine_cls(arm=arm, prior_pkg=None, budget=b2)
+    out2 = eng2.step(obs)
+    assert out2["budget_exhausted"] is True
+    assert out2["search_truncated_by_budget"] is True
+    assert out2["unvisited_skeleton_count"] == total_skeletons - 2
+
+    # Control 3: all skeletons attempted, only per-solve optimizer caps hit (truncated_by_budget=False)
+    bank3 = ProposerResult(
+        obs.domain, obs.feature_names, (),
+        budget_exhausted=True, fallback_action="abstain",
+        truncated_by_budget=False, unvisited_skeleton_count=0,
+    )
+    eng3 = engine_cls(arm=arm, prior_pkg=None, eval_mode="mode_a_common_candidate")
+    out3 = eng3.step(obs, common_bank=bank3)
+    assert out3["action"] == "abstain"
+    assert out3["budget_exhausted"] is True
+    assert out3["search_truncated_by_budget"] is False
+    assert out3["unvisited_skeleton_count"] == 0
+
+
+def test_c7_p1_02_verify_code_pin_rejects_partial_receipt_and_dirty_driver(monkeypatch) -> None:
+    """Verify _verify_code_pin fails closed on partial/empty u5_module_sha256 receipts
+    and refuses tier1_audited_exact_pin whenever the sweep driver itself is dirty."""
+    import subprocess
+    import run_u5_dev_sweep
+    from hegel_machine.u5.u5_manifest import manifest_sha256
+
+    u5_dir = run_u5_dev_sweep.SRC_DIR / "hegel_machine" / "u5"
+    full_hashes = {
+        m: run_u5_dev_sweep._sha256_file(u5_dir / m)
+        for m in run_u5_dev_sweep.EXPECTED_U5_MODULES
+    }
+    base_receipt = {
+        "g0_overall_passed": True,
+        "manifest_sha256": manifest_sha256(),
+        "generated_at_utc": "2026-12-05T00:00:00+00:00",
+        "u5_module_sha256": full_hashes,
+    }
+    fake_path = Path("/virtual/mock_g0_receipt.json")
+    orig_read_text = Path.read_text
+    orig_read_bytes = Path.read_bytes
+
+    def _patch_receipt(payload: dict) -> None:
+        raw = json.dumps(payload).encode("utf-8")
+        monkeypatch.setattr(
+            Path, "read_text",
+            lambda self, *a, **kw: raw.decode("utf-8") if self == fake_path.resolve() else orig_read_text(self, *a, **kw),
+        )
+        monkeypatch.setattr(
+            Path, "read_bytes",
+            lambda self, *a, **kw: raw if self == fake_path.resolve() else orig_read_bytes(self, *a, **kw),
+        )
+
+    # 1. Empty u5_module_sha256 map must raise RuntimeError
+    _patch_receipt({**base_receipt, "u5_module_sha256": {}})
+    with pytest.raises(RuntimeError, match="all 9 U5 modules"):
+        run_u5_dev_sweep._verify_code_pin(fake_path)
+
+    # 2. Partial (8/9) u5_module_sha256 map must raise RuntimeError
+    partial = dict(full_hashes)
+    partial.pop("u5_runner.py")
+    _patch_receipt({**base_receipt, "u5_module_sha256": partial})
+    with pytest.raises(RuntimeError, match="all 9 U5 modules"):
+        run_u5_dev_sweep._verify_code_pin(fake_path)
+
+    # 3. Simulated dirty sweep driver must NOT return tier1_audited_exact_pin
+    _patch_receipt(base_receipt)
+    fake_head = "deadbeef" * 5
+    def _mock_git(cmd, **kw):
+        if cmd[:3] == ["git", "rev-parse", "HEAD"]:
+            return fake_head + "\n"
+        if "src/hegel_machine/u5" in cmd:
+            return ""
+        if "scripts/run_u5_dev_sweep.py" in cmd:
+            return " M scripts/run_u5_dev_sweep.py\n"
+        return ""
+    monkeypatch.setattr(subprocess, "check_output", _mock_git)
+    prov_dirty = run_u5_dev_sweep._verify_code_pin(fake_path, audited_commit=fake_head)
+    assert prov_dirty["git_u5_dirty"] is False
+    assert prov_dirty["git_driver_dirty"] is True
+    assert prov_dirty["audit_status"] == "pending_exact_pin_tier1_audit"
+
+    # 4. Clean U5 + clean driver + matching audited_commit -> tier1_audited_exact_pin
+    monkeypatch.setattr(
+        subprocess, "check_output",
+        lambda cmd, **kw: (fake_head + "\n") if cmd[:3] == ["git", "rev-parse", "HEAD"] else "",
+    )
+    prov_clean = run_u5_dev_sweep._verify_code_pin(fake_path, audited_commit=fake_head)
+    assert prov_clean["git_u5_dirty"] is False
+    assert prov_clean["git_driver_dirty"] is False
+    assert prov_clean["audit_status"] == "tier1_audited_exact_pin"
 
 
 
