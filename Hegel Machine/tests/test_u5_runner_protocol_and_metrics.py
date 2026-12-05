@@ -264,3 +264,62 @@ def test_p1_07_paused_incomplete_batch_never_crashes_or_seals(
     assert not (out_dir / "SHA256SUMS.txt").exists()
     saved = json.loads((out_dir / "real_science_benchmark_summary.json").read_text(encoding="utf-8"))
     assert saved["batch_status"] == "paused_incomplete"
+
+
+def test_p1_06_unmarked_journal_dir_rejected_and_disk_ledger_binds_stream_and_uuid(tmp_path: Path) -> None:
+    # 1. Unmarked directory containing an existing call receipt must be rejected by _enforce_directory_protocol!
+    unmarked = tmp_path / "unmarked_dir"
+    call_dir = unmarked / "checkpoints" / "calls" / "r1_real_00__11_U4_FullHegel"
+    call_dir.mkdir(parents=True)
+    (call_dir / "c0001.json").write_text(json.dumps({"call_uuid": "u1"}), encoding="utf-8")
+    with pytest.raises(Exception, match="unmarked checkpoints/journals"):
+        rbench._enforce_directory_protocol(unmarked, {"context_policy_version": "u5_bounded_prefix_v1"})
+
+    # 2. Disk-ledger cross-check must catch swapped stream receipts, replaced UUIDs, and missing calls dir!
+    def _mk_rec(uid: str, lin: str, arm: str) -> dict[str, Any]:
+        return {
+            "call_uuid": uid,
+            "lineage_id": lin,
+            "arm_label": arm,
+            "prompt_tokens": 100,
+            "cached_tokens": 0,
+            "completion_tokens": 20,
+            "usage_known": True,
+            "usage_unknown_attempt_count": 0,
+            "scope1_v2_cost_units": 180.0,
+            "wall_ms": 10.0,
+            "attempt_count": 1,
+        }
+
+    r_a = _mk_rec("uuid_a", "lin_0", "11_U4_FullHegel")
+    r_b = _mk_rec("uuid_b", "lin_1", "11_U4_FullHegel")
+    rows = [
+        {"lineage_id": "lin_0", "suite": "r1_yacht", "arm": "11_U4_FullHegel", "status": "completed", "raw_call_receipts": [r_a], "engine_error_count": 0, "unknown_usage_count": 0, "blanket_audit_failures": 0},
+        {"lineage_id": "lin_1", "suite": "r1_yacht", "arm": "11_U4_FullHegel", "status": "completed", "raw_call_receipts": [r_b], "engine_error_count": 0, "unknown_usage_count": 0, "blanket_audit_failures": 0},
+    ]
+    # Missing calls dir with nonzero receipts -> MUST fail conservation!
+    missing_dir = tmp_path / "missing_calls"
+    missing_dir.mkdir()
+    rep_missing = rbench.aggregate_real_benchmark_results(rows, meta={}, expected_streams=2, out_dir=missing_dir)
+    assert rep_missing["ledger_conservation"]["conserved"] is False
+    assert rep_missing["batch_status"] == "paused_incomplete"
+
+    # Swapped receipts across stream directories -> MUST fail conservation!
+    swapped_dir = tmp_path / "swapped_calls"
+    for sk, rec in (("lin_0__11_U4_FullHegel", r_b), ("lin_1__11_U4_FullHegel", r_a)):
+        p = swapped_dir / "checkpoints" / "calls" / sk / "c0001.json"
+        p.parent.mkdir(parents=True)
+        p.write_text(json.dumps(rec), encoding="utf-8")
+    rep_swapped = rbench.aggregate_real_benchmark_results(rows, meta={}, expected_streams=2, out_dir=swapped_dir)
+    assert rep_swapped["ledger_conservation"]["conserved"] is False
+    assert rep_swapped["ledger_conservation"]["error"] == "disk_receipts_mismatch"
+
+    # Exact matching stream + UUID + usage -> MUST pass!
+    good_dir = tmp_path / "good_calls"
+    for sk, rec in (("lin_0__11_U4_FullHegel", r_a), ("lin_1__11_U4_FullHegel", r_b)):
+        p = good_dir / "checkpoints" / "calls" / sk / "c0001.json"
+        p.parent.mkdir(parents=True)
+        p.write_text(json.dumps(rec), encoding="utf-8")
+    rep_good = rbench.aggregate_real_benchmark_results(rows, meta={}, expected_streams=2, out_dir=good_dir)
+    assert rep_good["ledger_conservation"]["conserved"] is True
+    assert rep_good["batch_status"] == "completed"

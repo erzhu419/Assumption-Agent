@@ -1226,3 +1226,58 @@ def test_tied_historical_targets_rank_by_model_not_domain_or_node_id(monkeypatch
     run(("aaa", "zzz"), False)
     run(("zzz", "aaa"), True)
     assert len(attempted) == 2 and attempted[0] == attempted[1]
+
+
+def test_stale_cleanup_preserves_displaced_concept_with_active_child_concept_dependency() -> None:
+    _, eng, state, _ = _deferred_cache_fixture()
+    c_old = ConceptContract(
+        concept_id="c_old_dep",
+        version=1,
+        input_roles=("__a0",),
+        output_role="y",
+        body_ir="__a0 ** 2 + 0.03",
+        parameter_names=(),
+        parameter_values={},
+        parameter_constraints={},
+        epistemic_status="active",
+    )
+    c_child = ConceptContract(
+        concept_id="c_uncalled_child",
+        version=1,
+        input_roles=("__a0",),
+        output_role="y",
+        body_ir="sin(c_old_dep(__a0))",
+        parameter_names=(),
+        parameter_values={},
+        parameter_constraints={},
+        dependency_concept_versions={"c_old_dep": 1},
+        epistemic_status="active",
+    )
+    state.register_concept_node(c_old)
+    state.register_concept_node(c_child)
+    eng._deprecate_unreferenced_concepts(state, displaced_cids={"c_old_dep"}, protected_cids=set())
+    contracts = state.all_concept_contracts()
+    assert contracts["c_old_dep"].is_executable
+    assert contracts["c_uncalled_child"].is_executable
+
+
+def test_deferred_rejection_cache_invalidates_when_validated_donor_evidence_is_added() -> None:
+    _, eng, state, current = _deferred_cache_fixture()
+    # Add a fresh donor obligation to a clone; cache key must differ when validated obligations change!
+    extra_obs = replace(current, evidence_id="extra_donor_ev", step_index=current.step_index)
+    state_enriched = state.clone()
+    state_enriched.append_observation(extra_obs)
+    state_enriched.explain_obligation(extra_obs, update_ledger=True)
+    # Structural theory_sha256 is identical, but obligations differ -> fit_context_digest MUST differ.
+    assert state_enriched.theory_sha256() == state.theory_sha256()
+    blanket_1 = DynamicRevisionBlanket.discover_blanket(state, current, explanation_path=["donor"])
+    blanket_2 = DynamicRevisionBlanket.discover_blanket(state_enriched, current, explanation_path=["donor"])
+    seen_keys_1 = set(eng._deferred_adoption_attempt_cache.keys())
+    eng._propose_multi_arity_deferred_concept_adoption(state, current, blanket_1, [], 0.0)
+    # Manually inject a rejection for state's keys and confirm enriched state still runs (cache miss)!
+    attempts_before = int(eng.deferred_adoption_stats.get("attempts", 0))
+    for k in list(eng._deferred_adoption_attempt_cache.keys()):
+        eng._deferred_adoption_attempt_cache[k] = False
+    eng._propose_multi_arity_deferred_concept_adoption(state_enriched, current, blanket_2, [], 0.0)
+    assert int(eng.deferred_adoption_stats.get("attempts", 0)) > attempts_before
+    _ = seen_keys_1

@@ -185,6 +185,12 @@ def _enforce_directory_protocol(out_dir: Path, protocol_payload: Mapping[str, An
                     "Use a distinct --out-dir per treatment/ablation."
                 )
     else:
+        ckpt_root = out_dir / "checkpoints"
+        if ckpt_root.exists() and any(ckpt_root.rglob("*.json")):
+            raise u4r.U4ProtocolError(
+                f"{out_dir} contains existing unmarked checkpoints/journals without real_science_protocol.json; "
+                "use a distinct --out-dir per treatment/ablation."
+            )
         write_json_checkpoint(proto_path, dict(protocol_payload), base=proto_path, allow_nan=False)
 
 
@@ -1472,15 +1478,29 @@ def aggregate_real_benchmark_results(
         cons_ok, cons_err = False, str(exc)
     if cons_ok and (total_unknown_usage > 0 or int(grand_ledger.get("usage_unknown_attempt_count", 0) or 0) > 0):
         cons_ok, cons_err = False, "unknown_usage_present"
-    if cons_ok and out_dir is not None and (out_dir / "checkpoints" / "calls").exists():
-        disk_calls = [
-            dict(item.get("receipt", item), stream_key=p.parent.name)
-            for p in sorted((out_dir / "checkpoints" / "calls").glob("*/c*.json"))
-            for item in [read_json_checkpoint(p)]
-        ]
+    if cons_ok and out_dir is not None:
+        calls_root = out_dir / "checkpoints" / "calls"
+        disk_calls = (
+            [
+                dict(item.get("receipt", item), stream_key=p.parent.name)
+                for p in sorted(calls_root.glob("*/c*.json"))
+                for item in [read_json_checkpoint(p)]
+            ]
+            if calls_root.exists()
+            else []
+        )
+        disk_identities = {
+            (str(r["stream_key"]), str(r["call_uuid"]), u4r._usage_vector(r))
+            for r in disk_calls
+        }
+        row_identities = {
+            (f"{r['lineage_id']}__{r['arm_label']}", str(r["call_uuid"]), u4r._usage_vector(r))
+            for r in all_raw
+        }
         if (
             len({r["call_uuid"] for r in disk_calls}) != len(disk_calls)
             or len(disk_calls) != len(all_raw)
+            or disk_identities != row_identities
             or u4r._format_ledger(disk_calls) != grand_ledger
         ):
             cons_ok, cons_err = False, "disk_receipts_mismatch"

@@ -585,17 +585,15 @@ def _prefix_filtered_theory(theory: GlobalTheoryState, step_index: int) -> Globa
         nid for nid, node in theory.nodes.items() if int(node.metadata.get("created_step", 0) or 0) > step_index
     }
     future_eids = theory.obligations.keys() - prefix.obligations.keys()
-    prefix_max_gen = theory.generation_index
-    if future_eids:
-        # Older ledgers did not attach generations to observations. Use
-        # their known current generation unless generation evidence exists.
-        generations = {
-            eid: int(gen)
-            for eid, obl in theory.obligations.items()
-            if (gen := obl.observation.observable_context.get("generation_index")) is not None
-        }
-        if generations:
-            prefix_max_gen = max((generations.get(eid, 0) for eid in prefix.obligations), default=0)
+    prefix_max_gen = int(theory.generation_index)
+    generations = {
+        eid: int(gen)
+        for eid, obl in theory.obligations.items()
+        if (gen := obl.observation.observable_context.get("generation_index")) is not None
+    }
+    if generations:
+        prefix_max_gen = max((generations.get(eid, 0) for eid in prefix.obligations), default=0)
+        if future_eids:
             prefix.generation_index = prefix_max_gen
     for nid, node in theory.nodes.items():
         if node.layer_role != "concept" or nid in future_ids:
@@ -610,10 +608,8 @@ def _prefix_filtered_theory(theory: GlobalTheoryState, step_index: int) -> Globa
         )
         if (
             int(meta.get("created_step", 0) or 0) > step_index
-            or (future_eids and (
-                introduction > prefix_max_gen
-                or not sources.issubset(prefix.obligations)
-            ))
+            or introduction > prefix_max_gen
+            or (future_eids and not sources.issubset(prefix.obligations))
         ):
             future_ids.add(nid)
     if not future_ids:
@@ -2314,8 +2310,9 @@ def verify_sandbox_isolation(
     if isinstance(pub.get("revision_blanket"), dict):
         host_pub_slice["conflict_evidence_id"] = pub["revision_blanket"].get("conflict_evidence_id")
     host_pub_serialized = json.dumps(host_pub_slice, ensure_ascii=False)
+    host_pub_lower = host_pub_serialized.lower()
     for tok in host_input_only_forbidden_tokens:
-        if tok and tok in host_pub_serialized:
+        if tok and tok.lower() in host_pub_lower:
             raise AssertionError(f"Zero-leakage canary triggered: token {tok!r} found in host public_context.json")
 
     for hist_item in pub.get("historical_prefix_summary", []):

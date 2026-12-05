@@ -11138,7 +11138,7 @@ class DialecticalRevisionEngine:
 
     @staticmethod
     def _deprecate_unreferenced_concepts(cand_th: GlobalTheoryState, *, displaced_cids: set[str], protected_cids: set[str]) -> None:
-        """Deprecate active `ConceptContract`s that no longer have any active non-concept callers."""
+        """Deprecate displaced `ConceptContract`s that have neither active domain callers nor active concept dependents."""
         if not displaced_cids:
             return
         still_called: set[str] = set(protected_cids)
@@ -11147,6 +11147,10 @@ class DialecticalRevisionEngine:
                 for used_cid in cand_th._transitive_called_concepts(extract_node_called_concepts(nd_chk)):
                     still_called.add(used_cid)
         contracts = cand_th.all_concept_contracts()
+        for cid_k, cc in contracts.items():
+            if cc.is_executable and cid_k not in displaced_cids:
+                for dep_cid in cand_th._transitive_called_concepts(tuple(cc.dependency_concept_versions.keys())):
+                    still_called.add(dep_cid)
         for old_cid in sorted(displaced_cids - still_called):
             old_cc = contracts.get(old_cid)
             if old_cc is not None and old_cc.is_executable:
@@ -11441,6 +11445,10 @@ class DialecticalRevisionEngine:
             fit_context_digest = canonical_json_hash([
                 cand_base_th.theory_sha256(),
                 cand_base_th._concept_version_history,
+                [
+                    (eid, obl.observation.observation_digest(), obl.epistemic_status, bool(obl.ever_validated))
+                    for eid, obl in sorted(cand_base_th.obligations.items())
+                ],
                 self.epistemic_scoring_mode,
                 self.public_noise_scale_ratio,
                 self.u4_empowered_mode,

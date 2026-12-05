@@ -1273,3 +1273,37 @@ def test_manifest_host_canaries_exempt_only_proposer_identifiers(tmp_path):
         _write_minimal_sandbox(tmp_path, public_context=contaminated)
         with pytest.raises(AssertionError, match="host public_context"):
             bridge.verify_sandbox_isolation(tmp_path, current_step_index=45)
+    # Mixed-case host-only canary in selected_history_domains must also be rejected!
+    mixed_case = deepcopy(context)
+    mixed_case["context_selection_manifest"]["selected_history_domains"] = ["dom_EXP_SAT"]
+    _write_minimal_sandbox(tmp_path, public_context=mixed_case)
+    with pytest.raises(AssertionError, match="host public_context"):
+        bridge.verify_sandbox_isolation(tmp_path, current_step_index=45)
+
+
+def test_restored_future_gen_concept_without_future_obligation_is_excluded():
+    th, obs, diagnosis, blanket = _build_synthetic_45_domain_theory()
+    base_before = bridge.prefix_filtered_theory_sha256(th, obs.step_index)
+    th_with_future = th.clone()
+    th_with_future.register_concept_node(
+        ConceptContract(
+            concept_id="c_gen99_orphan",
+            version=1,
+            input_roles=("__a0",),
+            output_role="y",
+            body_ir="p0 * sin(p1 * __a0)",
+            parameter_names=("p0", "p1"),
+            parameter_values={"p0": 1.0, "p1": 2.0},
+            parameter_constraints={"p0": (-5.0, 5.0), "p1": (0.1, 5.0)},
+            source_evidence_ids=("future_ev_not_in_ledger",),
+            metadata={"introduced_generation": 99},
+        )
+    )
+    assert bridge.prefix_filtered_theory_sha256(th_with_future, obs.step_index) == base_before
+    ctx = bridge.build_public_proposer_context(
+        public_state=th_with_future, obs=obs, diagnosis=diagnosis, blanket=blanket,
+        allowed_operations=bridge.allowed_operations_for_engine_arm("FullHegel", allow_concept_invention=True),
+        allow_concept_invention=True, dialectical_context=True, generation_context=True, u4_empowered_context=True,
+        context_policy_version="u5_bounded_prefix_v1",
+    )
+    assert "c_gen99_orphan" not in [c["concept_id"] for c in ctx.get("active_concepts", [])]
