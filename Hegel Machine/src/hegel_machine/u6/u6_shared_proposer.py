@@ -420,6 +420,7 @@ class CandidateProposal:
     canonical_sig_tuple: Tuple[str, ...]
     concept_id: Optional[str] = None
     prior_template_id: Optional[str] = None
+    prior_template_version: Optional[str] = None
     relation_ids: Tuple[str, ...] = ()
 
 
@@ -803,6 +804,7 @@ def propose_for_domain(
                 type_id=orb.type_id,
                 canonical_sig_tuple=orb.canonical_sig_tuple,
                 prior_template_id=tmpl.template_id,
+                prior_template_version=tmpl.template_version,
                 relation_ids=tuple(r.relation_id for r in pending_rels),
             )
             candidates.append(prop)

@@ -602,9 +602,15 @@ class PriorQuarantineRegistry:
         return tuple(t for t in candidates if t.registered_scope == relation.registered_scope)
 
     def is_relation_publicly_applicable(
-        self, relation: PublicPriorRelationSpec | PriorRelationSpec, domain_id: str, domain_epoch_id: int
+        self,
+        relation: PublicPriorRelationSpec | PriorRelationSpec,
+        domain_id: str,
+        domain_epoch_id: int,
+        target_template_version: Optional[str] = None,
     ) -> bool:
         targets = self.matching_templates_for_relation(relation)
+        if target_template_version is not None:
+            targets = tuple(t for t in targets if t.template_version == target_template_version)
         return (
             relation.target_domain_hint == domain_id
             and domain_epoch_id >= relation.public_min_epoch
@@ -640,9 +646,12 @@ class PriorQuarantineRegistry:
         X_val: np.ndarray,
         y_val: np.ndarray,
         domain_epoch_id: int,
+        target_template_version: Optional[str] = None,
     ) -> RevocationRecord:
         """Execute prospectively fixed 4-conjunct aligned robust MDL revocation (Appendix B.2)."""
-        if not self.is_relation_publicly_applicable(relation, relation.target_domain_hint, domain_epoch_id):
+        if not self.is_relation_publicly_applicable(
+            relation, relation.target_domain_hint, domain_epoch_id, target_template_version=target_template_version
+        ):
             return self.mark_unassessed(relation, event_idx, "relation_scope_expired_at_epoch", fit_status)
         # Conjunct 1: MUST have terminated with status == 'OK' (zero truncation, zero abnormal exit!)
         if fit_status != "OK" or rel_model is None:

@@ -782,6 +782,24 @@ def _check_6_quarantine_epoch_and_anti_reuse() -> Dict[str, Any]:
         assert not reg.revoked_relations and not reg.retired_template_scopes
         expired[engine_class.__name__] = rec.status
 
+    # Adding a sibling version v2 eligible at epoch 1 MUST NOT allow the expired v1 fit to revoke!
+    t_exp_v1 = PublicPriorTemplateSpec("T_exp", "v1", 15, (0, 1), "D_g", "low", 0, 0)
+    t_exp_v2 = PublicPriorTemplateSpec("T_exp", "v2", 0, (), "D_g", "low", 1, None)
+    r_exp = PublicPriorRelationSpec("r_exp", "T_exp", "T_exp", "D_g", "low", 0)
+    for ord_exp in ((t_exp_v1, t_exp_v2), (t_exp_v2, t_exp_v1)):
+        pkg_exp = PublicPriorPackage("exp_sibling_ver", ord_exp, (r_exp,))
+        for eng_exp in (
+            U6TreeEngine("U6_Tree_WithPrior", use_prior=True, prior_package=pkg_exp),
+            AdaptiveFlatEngine("AdaptiveFlat_WithPrior", use_prior=True, prior_package=pkg_exp, matched_revision=False),
+            AdaptiveFlatEngine("AdaptiveFlat_WithPrior_MatchedRevision", use_prior=True, prior_package=pkg_exp, matched_revision=True),
+        ):
+            eng_exp.observe_event(0, "scarce", "D_g", scope_rows, False)
+            tel_e = eng_exp.observe_event(1, "abundant", "D_g", abundant_rows, False)
+            assert not tel_e.support_shifted and eng_exp.domain_stores["D_g"].domain_epoch_id == 1
+            rec_e = eng_exp.prior_registry.revocation_records["r_exp"]
+            assert rec_e.status == "UNASSESSED" and rec_e.reason == "relation_scope_expired_at_epoch"
+            assert not eng_exp.prior_registry.revoked_relations and not eng_exp.prior_registry.retired_template_scopes
+
     rel = reg_g.relations_by_id["rel_g"]
     direct = reg_g.evaluate_relation_revocation(
         rel, 1, "OK", m_c0, 60, m_c1, 10, X_scope, np.ones(6), X_scope, np.ones(6), 1,

@@ -574,3 +574,35 @@ def test_scheduler_phase_quotas_and_phase2_screening_stop() -> None:
     dic_st = CodingDictionary.build(prior_templates=reg_st.prior_snapshot_entries)
     out_st = propose_for_domain("D_sv", 0, X, y_lin, dic_st, reg_st, EventBudgetTracker(36, 144))
     assert "r_many" in out_st.tested_relations and "u_other" in out_st.tested_relations
+
+    # 8. Expired fitted version v1 MUST NOT drive revocation at epoch 1 even if sibling version v2 activates at epoch 1!
+    X_exp = np.random.default_rng(30450101).uniform(0.15, 0.65, size=(6, 4))
+    rows_exp0 = [(f"ex0_{i:02d}", tuple(float(v) for v in X_exp[i]), 0.0) for i in range(6)]
+    rows_exp1 = [(f"ex1_{i:02d}", tuple(float(v) for v in X_exp[i % 6]), 2.0) for i in range(27)]
+    t_exp_v1 = PublicPriorTemplateSpec("T_exp", "v1", 15, (0, 1), "D_exp", "high", 0, 0)
+    t_exp_v2 = PublicPriorTemplateSpec("T_exp", "v2", 0, (), "D_exp", "high", 1, None)
+    r_exp = PublicPriorRelationSpec("r_exp", "T_exp", "T_exp", "D_exp", "high", 0)
+    truth_exp = PriorPackage(
+        "truth_exp",
+        templates=(
+            PriorTemplateSpec("T_exp", "v1", 15, (0, 1), "D_exp", "high", 0, 0, False, "false"),
+            PriorTemplateSpec("T_exp", "v2", 0, (), "D_exp", "high", 1, None, True, "exact"),
+        ),
+        relations=(PriorRelationSpec("r_exp", "T_exp", "T_exp", "D_exp", "high", 0, True),),
+    )
+    for ord_exp in ((t_exp_v1, t_exp_v2), (t_exp_v2, t_exp_v1)):
+        pkg_exp = PublicPriorPackage("exp_ver_pkg", ord_exp, (r_exp,))
+        for eng_exp in (
+            U6TreeEngine("U6_Tree_WithPrior", use_prior=True, prior_package=pkg_exp),
+            AdaptiveFlatEngine("AdaptiveFlat_WithPrior", use_prior=True, prior_package=pkg_exp, matched_revision=False),
+            AdaptiveFlatEngine("AdaptiveFlat_WithPrior_MatchedRevision", use_prior=True, prior_package=pkg_exp, matched_revision=True),
+        ):
+            eng_exp.observe_event(0, "exp_scarce", "D_exp", rows_exp0, allow_active_queries=False)
+            assert eng_exp.domain_stores["D_exp"].domain_epoch_id == 0
+            tel_exp = eng_exp.observe_event(1, "exp_abundant", "D_exp", rows_exp1, allow_active_queries=False)
+            assert not tel_exp.support_shifted and eng_exp.domain_stores["D_exp"].domain_epoch_id == 1
+            rec_exp = eng_exp.prior_registry.revocation_records["r_exp"]
+            assert rec_exp.status == "UNASSESSED" and rec_exp.reason == "relation_scope_expired_at_epoch"
+            assert not eng_exp.prior_registry.revoked_relations
+            assert evaluate_prior_ledger(eng_exp.prior_registry, truth_exp)["valid_prior_destroyed"] == 0
+            assert eng_exp.contract_errors == []

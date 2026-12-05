@@ -525,7 +525,12 @@ class AdaptiveFlatEngine:
             if self.use_prior and not self.prior_registry.package.is_empty:
                 for rel_id, rel_prop in outcome.tested_relations.items():
                     rel_spec = self.prior_registry.relations_by_id[rel_id]
-                    if not self.prior_registry.is_relation_publicly_applicable(rel_spec, domain_id, store.domain_epoch_id):
+                    if not self.prior_registry.is_relation_publicly_applicable(
+                        rel_spec,
+                        domain_id,
+                        store.domain_epoch_id,
+                        target_template_version=rel_prop.prior_template_version,
+                    ):
                         rec = self.prior_registry.mark_unassessed(
                             rel_spec, event_idx, "relation_scope_expired_at_epoch", rel_prop.fit_result.status
                         )
@@ -545,6 +550,7 @@ class AdaptiveFlatEngine:
                             X_val=X_val,
                             y_val=y_val,
                             domain_epoch_id=store.domain_epoch_id,
+                            target_template_version=rel_prop.prior_template_version,
                         )
                     rev_events.append(rec.__dict__.copy())
                 for rel_spec in outcome.untested_relations:
