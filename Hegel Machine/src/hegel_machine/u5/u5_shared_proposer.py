@@ -2078,6 +2078,22 @@ def evaluate_scope_guard_clauses(
     return _decoded_guard_mask(canonical_scope_guard_clauses(clauses, feature_names, role_map), x_mat)
 
 
+def assessment_split_indices(
+    n_rows: int,
+    *,
+    min_batch_rows: int = DEFAULT_U5_BUDGET.assessment_min_batch_rows,
+    holdout_frac: float = DEFAULT_U5_BUDGET.assessment_holdout_frac,
+) -> tuple[list[int], list[int]]:
+    """Deterministic positional `(train_idx, assess_idx)` independent of response values."""
+    if n_rows < max(2, int(min_batch_rows)) or holdout_frac <= 0.0:
+        return list(range(n_rows)), []
+    n_hold = min(n_rows - 1, max(2, int(round(n_rows * float(holdout_frac)))))
+    assess_idx = [((i + 1) * n_rows // n_hold) - 1 for i in range(n_hold)]
+    held = set(assess_idx)
+    train_idx = [i for i in range(n_rows) if i not in held]
+    return train_idx, assess_idx
+
+
 def deterministic_assessment_split(
     obs: WorldObservation,
     *,
@@ -2086,17 +2102,16 @@ def deterministic_assessment_split(
 ) -> tuple[WorldObservation, np.ndarray, np.ndarray]:
     """Split by public row position before observing any response values."""
     n_rows = len(obs.x_rows)
-    if n_rows < max(2, int(min_batch_rows)) or holdout_frac <= 0.0:
+    train_idx, assess_idx = assessment_split_indices(
+        n_rows, min_batch_rows=min_batch_rows, holdout_frac=holdout_frac,
+    )
+    if not assess_idx:
         return obs, np.zeros((0, len(obs.feature_names)), dtype=float), np.zeros(0, dtype=float)
 
-    n_hold = min(n_rows - 1, max(2, int(round(n_rows * float(holdout_frac)))))
-    assess_idx = [((i + 1) * n_rows // n_hold) - 1 for i in range(n_hold)]
-    held = set(assess_idx)
-    train_idx = [i for i in range(n_rows) if i not in held]
     context = dict(obs.observable_context)
     row_ids = context.get("row_evidence_ids")
-    if row_ids is not None and len(row_ids) == n_rows:
-        context["row_evidence_ids"] = tuple(row_ids[i] for i in train_idx)
+    if row_ids is not None:
+        context["row_evidence_ids"] = tuple(row_ids[i] for i in train_idx if i < len(row_ids))
     train_obs = WorldObservation(
         evidence_id=obs.evidence_id,
         step_index=obs.step_index,

@@ -103,9 +103,13 @@ def coerce_to_world_observation(obs_or_batch: Any, step_index: int) -> WorldObse
         return obs_or_batch
     if hasattr(obs_or_batch, "domain_id") and hasattr(obs_or_batch, "x_mat") and hasattr(obs_or_batch, "y_obs"):
         ev_ids = tuple(getattr(obs_or_batch, "evidence_ids", ()))
-        ev_id = str(ev_ids[0]) if ev_ids else f"ev_{obs_or_batch.domain_id}_{step_index}"
         x_arr = np.asarray(obs_or_batch.x_mat, dtype=float)
         y_arr = np.asarray(obs_or_batch.y_obs, dtype=float).reshape(-1)
+        ev_id = (
+            str(ev_ids[0])
+            if (ev_ids and len(ev_ids) == len(y_arr) and len(set(ev_ids)) == len(ev_ids))
+            else f"ev_{obs_or_batch.domain_id}_{step_index}"
+        )
         return WorldObservation(
             evidence_id=ev_id,
             step_index=int(step_index),
@@ -1445,6 +1449,8 @@ class U5TreeEngine:
                                 o, min_batch_rows=self.budget.assessment_min_batch_rows,
                                 holdout_frac=self.budget.assessment_holdout_frac,
                             )[0],
+                            min_batch_rows=self.budget.assessment_min_batch_rows,
+                            holdout_frac=self.budget.assessment_holdout_frac,
                         )
                     )
                     if not authorize_prior_candidate(
@@ -1541,7 +1547,11 @@ class U5TreeEngine:
         )
         x_batch = np.asarray(train_obs.x_rows, dtype=float)
         y_batch = np.asarray(train_obs.y_values, dtype=float)
-        evidence_ids = assessment_evidence_ids(obs, train_obs)
+        evidence_ids = assessment_evidence_ids(
+            obs, train_obs,
+            min_batch_rows=self.budget.assessment_min_batch_rows,
+            holdout_frac=self.budget.assessment_holdout_frac,
+        )
 
         if dom not in self.domain_first_seen_order:
             self.domain_first_seen_order[dom] = len(self.domain_first_seen_order)

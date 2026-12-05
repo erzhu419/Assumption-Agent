@@ -1607,3 +1607,89 @@ def test_scoped_prior_receipt_names_only_rows_executed_by_prior_branch() -> None
     assert "ev_1_3" not in receipt.evidence_ids and "ev_1_7" not in receipt.evidence_ids
 
 
+def test_single_ulp_decoded_guard_fault_is_rejected_by_assessment_and_closure(monkeypatch) -> None:
+    """P0-1 regression: even a 1-ULP same-8-decimal-digest guard fault is rejected."""
+    import math
+    from hegel_machine.u5 import u5_adaptive_flat
+
+    pkg, _ = _constant_prior_fixture()
+    registry = u5_adaptive_flat.create_isolated_prior_registry(pkg)
+    features = ("x0", "x1")
+    fallback = {
+        "feature_names": features, "role_map": {"v0": "x0", "v1": "x1"},
+        "expanded_ast": make_param("p"), "expanded_param_names": ("p",),
+        "params": {"p": 1.0}, "scope_guard": (), "k_free": 1,
+    }
+    prior_branch = {
+        "feature_names": features, "role_map": {"v0": "x0", "v1": "x1"},
+        "expanded_ast": make_param("p"), "expanded_param_names": ("p",),
+        "params": {"p": 4.0}, "template_id": "tpl_constant", "template_version": 2,
+        "scope_guard": ({"field": "x0", "op": ">=", "value": 2.5},), "k_free": 1,
+    }
+    branches = [fallback, prior_branch]
+    ir = build_canonical_active_model_ir(
+        {}, {"d_01": {"feature_names": features, "branches": branches}}, prior_pkg=pkg,
+    )
+    assess_x = np.array([[1.0, 0.0], [2.5, 0.0], [3.0, 0.0], [4.0, 0.0]])
+    assess_y = np.array([1.0, 1.0, 4.0, 4.0])
+    target_x = np.vstack([
+        np.array([[0.5, 0.0], [1.0, 0.0], [1.5, 0.0], [2.0, 0.0]]),
+        assess_x,
+        assess_x,
+    ])
+
+    def decode_with_1ulp_guard(stream, prior_pkg):
+        model = decode_model_state(stream, prior_pkg)
+        model["domain_bindings"][1]["guards"][0]["threshold"] = math.nextafter(2.5, 3.0)
+        return model
+
+    monkeypatch.setattr(u5_adaptive_flat, "decode_model_state", decode_with_1ulp_guard)
+    assert authorize_prior_candidate(
+        registry, "d_01", branches, ir, pkg, 0,
+        assess_x, assess_y, target_x, ("ev_1_3", "ev_1_7", "ev_1_11", "ev_1_15"),
+        frozenset({"ev_1_0"}), 0.12, U5ResourceLedger(), DEFAULT_U5_BUDGET, 1,
+    ) is False
+    key = branch_prior_key(prior_branch, "d_01", features)
+    assert not registry.has_incumbent_authority(key)
+
+    # Even if promoted cleanly, closure_authorized rejects the 1-ULP faulted decoder
+    monkeypatch.setattr(u5_adaptive_flat, "decode_model_state", decode_model_state)
+    clean_y = np.array([1.0, 4.0, 4.0, 4.0])
+    assert authorize_prior_candidate(
+        registry, "d_01", branches, ir, pkg, 0,
+        assess_x, clean_y, target_x, ("ev_1_3", "ev_1_7", "ev_1_11", "ev_1_15"),
+        frozenset({"ev_1_0"}), 0.12, U5ResourceLedger(), DEFAULT_U5_BUDGET, 1,
+    ) is True
+    assert closure_authorized(registry, "d_01", branches, ir, pkg, 0, target_x, established_non_prior=True, k_free=1)
+    monkeypatch.setattr(u5_adaptive_flat, "decode_model_state", decode_with_1ulp_guard)
+    assert not closure_authorized(registry, "d_01", branches, ir, pkg, 0, target_x, established_non_prior=True, k_free=1)
+
+
+def test_assessment_evidence_ids_handles_duplicate_and_truncated_row_ids_positionally() -> None:
+    """P1 regression: duplicate or incomplete row_evidence_ids never attribute fallback/training rows."""
+    from hegel_machine.u5.u5_adaptive_flat import assessment_evidence_ids
+
+    base = _indexed_batch(2)
+    # Case 1: duplicate row ID colliding with training row ev_2_0
+    dup_ids = [f"ev_2_{i}" for i in range(16)]
+    dup_ids[15] = "ev_2_0"
+    obs_dup = replace(base, observable_context={"row_evidence_ids": dup_ids})
+    tr_dup, _, _ = deterministic_assessment_split(obs_dup)
+    ev_dup = assessment_evidence_ids(obs_dup, tr_dup)
+    assert len(ev_dup) == 4
+    assert ev_dup[2] == "ev_2_11"
+    assert ev_dup[3] != "ev_2_0"
+    assert len(set(ev_dup)) == 4
+
+    # Case 2: truncated 12 IDs on a 16-row batch never falls back to ev_2_0
+    obs_trunc = replace(base, observable_context={"row_evidence_ids": [f"ev_2_{i}" for i in range(12)]})
+    tr_trunc, _, _ = deterministic_assessment_split(obs_trunc)
+    ev_trunc = assessment_evidence_ids(obs_trunc, tr_trunc)
+    assert len(ev_trunc) == 4
+    assert "ev_2_0" not in ev_trunc
+    assert ev_trunc[2] == "ev_2_11"
+    assert ev_trunc[3].endswith("#row_15")
+    assert "ev_2_3" not in tr_trunc.observable_context["row_evidence_ids"]
+
+
+

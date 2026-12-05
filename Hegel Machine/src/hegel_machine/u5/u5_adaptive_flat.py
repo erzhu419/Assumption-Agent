@@ -46,6 +46,7 @@ from .u5_shared_proposer import (
     CandidateProposalIR,
     ProposerResult,
     U5ProposerProtocolError,
+    assessment_split_indices,
     ast_to_expression,
     build_canonical_active_model_ir,
     canonical_scope_guard_clauses,
@@ -377,6 +378,18 @@ def scoped_branch_masks(
     return list(reversed(masks))
 
 
+def _exact_guard_clauses(
+    guards: Sequence[Mapping[str, Any]] | None,
+) -> tuple[tuple[int, str, float], ...]:
+    """Exact unrounded IEEE-754 guard clause tuples for wire-vs-encoded equality checks."""
+    return tuple(
+        sorted(
+            (int(g["feature_idx"]), str(g["op"]), float(g["threshold"]))
+            for g in (guards or ())
+        )
+    )
+
+
 def _decoded_branch_frozen_params(
     branch: Mapping[str, Any],
     enc_binding: Mapping[str, Any],
@@ -504,6 +517,11 @@ def authorize_prior_candidate(
         or len(support_masks) != len(branches)
     ):
         return False
+    if any(
+        _exact_guard_clauses(eb.get("guards")) != _exact_guard_clauses(db.get("guards"))
+        for eb, db in zip(enc_bindings, dom_bindings)
+    ):
+        return False
     receipts = []
     for idx, branch, key in pending:
         if compute_scope_guard_digest(dom_bindings[idx]["guards"]) != key.scope_guard_digest:
@@ -543,10 +561,29 @@ def authorize_prior_candidate(
     return all(prior_branch_has_authority(registry, branch, domain) for branch in branches)
 
 
-def assessment_evidence_ids(observation: WorldObservation, train_observation: WorldObservation) -> tuple[str, ...]:
-    source_rows = observation.observable_context.get("row_evidence_ids") or ()
-    used_rows = frozenset(train_observation.observable_context.get("row_evidence_ids") or ())
-    return tuple(row_id for row_id in source_rows if row_id not in used_rows) or (observation.evidence_id,)
+def assessment_evidence_ids(
+    observation: WorldObservation,
+    train_observation: WorldObservation,
+    *,
+    min_batch_rows: int = DEFAULT_U5_BUDGET.assessment_min_batch_rows,
+    holdout_frac: float = DEFAULT_U5_BUDGET.assessment_holdout_frac,
+) -> tuple[str, ...]:
+    """Return exact positional held-out row IDs matching `deterministic_assessment_split`."""
+    _ = train_observation
+    _, assess_idx = assessment_split_indices(
+        len(observation.x_rows), min_batch_rows=min_batch_rows, holdout_frac=holdout_frac,
+    )
+    if not assess_idx:
+        return ()
+    source_rows = tuple(str(r) for r in (observation.observable_context.get("row_evidence_ids") or ()))
+    counts: dict[str, int] = {}
+    for rid in source_rows:
+        counts[rid] = counts.get(rid, 0) + 1
+    batch_tag = f"batch_{observation.domain}_s{observation.step_index}"
+    return tuple(
+        source_rows[i] if (i < len(source_rows) and counts.get(source_rows[i], 0) == 1) else f"{batch_tag}#row_{i}"
+        for i in assess_idx
+    )
 
 
 def closure_authorized(
@@ -562,6 +599,11 @@ def closure_authorized(
         len(enc_bindings) != len(branches)
         or len(dom_bindings) != len(branches)
         or len(support_masks) != len(branches)
+    ):
+        return False
+    if any(
+        _exact_guard_clauses(eb.get("guards")) != _exact_guard_clauses(db.get("guards"))
+        for eb, db in zip(enc_bindings, dom_bindings)
     ):
         return False
     for idx, (branch, mask) in enumerate(zip(branches, support_masks)):
@@ -1630,7 +1672,11 @@ class AdaptiveFlatEngine:
         )
         x_batch = np.asarray(train_obs.x_rows, dtype=float)
         y_batch = np.asarray(train_obs.y_values, dtype=float)
-        evidence_ids = assessment_evidence_ids(obs, train_obs)
+        evidence_ids = assessment_evidence_ids(
+            obs, train_obs,
+            min_batch_rows=self.budget.assessment_min_batch_rows,
+            holdout_frac=self.budget.assessment_holdout_frac,
+        )
 
         if dom not in self.domain_first_seen_order:
             self.domain_first_seen_order[dom] = len(self.domain_first_seen_order)
