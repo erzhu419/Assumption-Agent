@@ -239,6 +239,8 @@ def _aggregate_track_a(
     p3_solves_tnp = sum(int(r["compute"]["total_solves"]) for r in p3_tnp)
     p3_evals_twp = sum(int(r["compute"]["total_candidate_evals"]) for r in p3_twp)
     p3_evals_tnp = sum(int(r["compute"]["total_candidate_evals"]) for r in p3_tnp)
+    p3_solves_ratio = float(p3_solves_twp / p3_solves_tnp) if p3_solves_tnp > 0 else float("inf")
+    p3_evals_ratio = float(p3_evals_twp / p3_evals_tnp) if p3_evals_tnp > 0 else float("inf")
 
     payload = {
         "g0_all_14_passed": bool(g0_all_14_passed),
@@ -252,8 +254,8 @@ def _aggregate_track_a(
         "p2_false_rel_total": sum(int(r["prior_ledger"]["false_relation_total"]) for r in p2_twp),
         "p2_valid_prior_destroyed": sum(int(r["prior_ledger"]["valid_prior_destroyed"]) for r in p2_twp),
         "p2_valid_prior_total": sum(int(r["prior_ledger"]["valid_prior_total"]) for r in p2_twp),
-        "p3_solves_ratio": float(p3_solves_twp / max(p3_solves_tnp, 1)),
-        "p3_evals_ratio": float(p3_evals_twp / max(p3_evals_tnp, 1)),
+        "p3_solves_ratio": p3_solves_ratio,
+        "p3_evals_ratio": p3_evals_ratio,
         "p4_false_rel_revoked": sum(int(r["prior_ledger"]["false_relation_revoked"]) for r in p4_twp),
         "p4_false_rel_total": sum(int(r["prior_ledger"]["false_relation_total"]) for r in p4_twp),
         "p4_valid_prior_destroyed": sum(int(r["prior_ledger"]["valid_prior_destroyed"]) for r in p4_twp),
@@ -414,18 +416,47 @@ def main() -> int:
     parser.add_argument("--out-dir", required=True, help="Output directory for checkpoint JSONL & summary JSON.")
     parser.add_argument("--workers", type=int, default=8, help="Parallel worker processes (single-threaded BLAS each).")
     parser.add_argument("--confirm-locked-authorized", action="store_true", help="Required safety flag for u6conf/u6real.")
-    parser.add_argument("--go-u6conf-token", default="", help="Dual-approved GO_U6CONF pin token required for u6conf/u6real.")
+    parser.add_argument(
+        "--go-u6conf-token",
+        default="",
+        help="Exact freeze binding '<code_sha>:<u6_src_tree_sha256>:<manifest_sha256>' required for u6conf/u6real.",
+    )
     parser.add_argument("--no-formal-p-in", action="store_true", help="Disable 4096-draw formal p_in MC audit (NOT for conf!).")
     args = parser.parse_args()
+
+    # Compute & verify exact executable provenance BEFORE any sweep execution!
+    git_head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=str(PROJECT_ROOT), capture_output=True, text=True, check=True, timeout=15
+    ).stdout.strip()
+    src_tree_sha = _u6_src_tree_sha256()
+    cur_manifest_sha = manifest_sha256()
+    g0_path = PROJECT_ROOT / "workflow" / "02_implementation" / "u6_g0_receipts.json"
+    g0_sha = hashlib.sha256(g0_path.read_bytes()).hexdigest() if g0_path.exists() else None
+    g0_data = json.loads(g0_path.read_text(encoding="utf-8")) if g0_path.exists() else {}
+    g0_passed = bool(g0_data.get("all_14_passed", False))
+    g0_code_sha = str(g0_data.get("git_head_sha") or "")
 
     if args.mode in ("conf_track_a", "conf_track_b"):
         if not args.confirm_locked_authorized or not args.go_u6conf_token.strip():
             raise SystemExit(
                 f"REFUSED: --mode {args.mode} accesses LOCKED confirmation seeds! "
-                "Requires --confirm-locked-authorized and non-empty --go-u6conf-token after dual GO_U6CONF."
+                "Requires --confirm-locked-authorized and exact --go-u6conf-token after dual GO_U6CONF."
             )
         if args.no_formal_p_in:
             raise SystemExit("REFUSED: --no-formal-p-in is forbidden on locked confirmation sweeps!")
+        if not g0_passed or not g0_code_sha or g0_data.get("manifest_sha256") != cur_manifest_sha:
+            raise SystemExit("REFUSED: pinned 14/14 G0 receipts do not match current manifest_sha256!")
+        src_diff = subprocess.run(
+            ["git", "diff", "--name-only", g0_code_sha, "--", "src/hegel_machine/u6/"],
+            cwd=str(PROJECT_ROOT), capture_output=True, text=True, check=True, timeout=15,
+        ).stdout.strip()
+        if src_diff:
+            raise SystemExit(f"REFUSED: src/hegel_machine/u6/ differs from G0 receipt code pin {g0_code_sha}: {src_diff}")
+        expected_token = f"{g0_code_sha}:{src_tree_sha}:{cur_manifest_sha}"
+        if args.go_u6conf_token.strip() != expected_token:
+            raise SystemExit(
+                f"REFUSED: --go-u6conf-token mismatch! Expected exact freeze pin '{expected_token}'."
+            )
 
     if args.mode == "dev":
         track = "track_a"
@@ -447,24 +478,57 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     ckpt_path = out_dir / f"{args.mode}_runs_checkpoint.jsonl"
     summary_path = out_dir / f"{args.mode}_summary.json"
+    require_formal = not args.no_formal_p_in
+    expected_ckpt_meta = {
+        "mode": args.mode,
+        "track": track,
+        "u6_src_tree_sha256": src_tree_sha,
+        "manifest_sha256": cur_manifest_sha,
+        "audit_formal_p_in": require_formal,
+    }
 
-    # Load existing completed runs if resuming
+    # Load existing completed runs if resuming, strictly validating provenance & recovering a torn final line!
     completed: Dict[Tuple[str, int, str], Dict[str, Any]] = {}
     if ckpt_path.exists():
-        with ckpt_path.open("r", encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if not line:
-                    continue
+        raw_lines = ckpt_path.read_text(encoding="utf-8").splitlines()
+        valid_lines: List[str] = []
+        torn_recovered = False
+        for idx, raw_line in enumerate(raw_lines):
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
                 rec = json.loads(line)
-                completed[(str(rec["regime"]), int(rec["lineage_idx"]), str(rec["arm"]))] = rec
+            except json.JSONDecodeError as exc:
+                if idx == len(raw_lines) - 1:
+                    torn_recovered = True
+                    print(f"[u6_sweep] WARN: recovered torn final checkpoint line ({exc}); truncating cleanly.", flush=True)
+                    break
+                raise ValueError(f"Corrupt non-final checkpoint line {idx + 1} in {ckpt_path}: {exc}") from exc
+            key = (str(rec["regime"]), int(rec["lineage_idx"]), str(rec["arm"]))
+            if key in completed:
+                raise ValueError(f"Duplicate checkpoint key {key} in {ckpt_path}")
+            li = key[1]
+            if not (0 <= li < len(seeds)) or int(rec.get("seed", -1)) != seeds[li]:
+                raise ValueError(f"Checkpoint seed mismatch for {key}: got {rec.get('seed')}, expected {seeds[li] if 0 <= li < len(seeds) else 'OOB'}")
+            rec_meta = rec.get("_ckpt_meta")
+            if rec_meta != expected_ckpt_meta:
+                raise ValueError(f"Checkpoint provenance mismatch for {key}: got {rec_meta}, expected {expected_ckpt_meta}")
+            if require_formal and int(rec.get("formal_p_in_audit", {}).get("n_mc_per_receipt", 0)) <= 0:
+                raise ValueError(f"Checkpoint record {key} lacks required formal p_in audit")
+            completed[key] = rec
+            valid_lines.append(line)
+        if torn_recovered:
+            tmp_ckpt = ckpt_path.with_suffix(".jsonl.tmp")
+            tmp_ckpt.write_text("\n".join(valid_lines) + ("\n" if valid_lines else ""), encoding="utf-8")
+            os.replace(tmp_ckpt, ckpt_path)
 
     pending_tasks: List[Tuple[str, int, int, str, Tuple[str, ...], bool]] = []
     for reg in regimes:
         for li, seed in enumerate(seeds):
             missing_arms = tuple(arm for arm in U6_ALL_ARMS if (reg, li, arm) not in completed)
             if missing_arms:
-                pending_tasks.append((track, li, seed, reg, missing_arms, not args.no_formal_p_in))
+                pending_tasks.append((track, li, seed, reg, missing_arms, require_formal))
 
     total_expected = len(regimes) * len(seeds) * len(U6_ALL_ARMS)
     print(
@@ -481,6 +545,7 @@ def main() -> int:
                 for idx, task in enumerate(pending_tasks, 1):
                     recs = _run_world_all_arms(task)
                     for rec in recs:
+                        rec["_ckpt_meta"] = expected_ckpt_meta
                         ckpt_fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
                         completed[(str(rec["regime"]), int(rec["lineage_idx"]), str(rec["arm"]))] = rec
                     ckpt_fh.flush()
@@ -492,6 +557,7 @@ def main() -> int:
                     for recs in pool.map(_run_world_all_arms, pending_tasks):
                         done_worlds += 1
                         for rec in recs:
+                            rec["_ckpt_meta"] = expected_ckpt_meta
                             ckpt_fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
                             completed[(str(rec["regime"]), int(rec["lineage_idx"]), str(rec["arm"]))] = rec
                         ckpt_fh.flush()
@@ -509,20 +575,10 @@ def main() -> int:
         for arm in U6_ALL_ARMS
     ]
 
-    # Verify pinned G0 receipt file status
-    g0_path = PROJECT_ROOT / "workflow" / "02_implementation" / "u6_g0_receipts.json"
-    g0_sha = hashlib.sha256(g0_path.read_bytes()).hexdigest() if g0_path.exists() else None
-    g0_data = json.loads(g0_path.read_text(encoding="utf-8")) if g0_path.exists() else {}
-    g0_passed = bool(g0_data.get("all_14_passed", False))
-
     if track == "track_a":
         agg = _aggregate_track_a(ordered_runs, n_lineages=len(seeds), allow_dev_n=allow_dev_n, g0_all_14_passed=g0_passed)
     else:
         agg = _aggregate_track_b(ordered_runs, n_lineages=len(seeds))
-
-    git_head = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=str(PROJECT_ROOT), capture_output=True, text=True, check=True, timeout=15
-    ).stdout.strip()
 
     elapsed_sec = time.perf_counter() - t0
     ckpt_sha = hashlib.sha256(ckpt_path.read_bytes()).hexdigest()
@@ -538,10 +594,10 @@ def main() -> int:
         "elapsed_sec": round(elapsed_sec, 3),
         "provenance": {
             "git_head_sha": git_head,
-            "u6_src_tree_sha256": _u6_src_tree_sha256(),
-            "manifest_sha256": manifest_sha256(),
+            "u6_src_tree_sha256": src_tree_sha,
+            "manifest_sha256": cur_manifest_sha,
             "g0_receipts_sha256": g0_sha,
-            "g0_receipts_git_head_sha": g0_data.get("git_head_sha"),
+            "g0_receipts_git_head_sha": g0_code_sha,
             "g0_all_14_passed": g0_passed,
             "go_u6conf_token": args.go_u6conf_token if args.mode != "dev" else None,
             "checkpoint_file": str(ckpt_path.name),
