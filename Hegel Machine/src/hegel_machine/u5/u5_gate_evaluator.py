@@ -17,6 +17,7 @@ Features:
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from fractions import Fraction
 import math
 from typing import Any, Mapping, Sequence
 
@@ -34,7 +35,9 @@ from hegel_machine.u5.u5_manifest import (
     HOLM_ALPHA,
     INTERVAL_CONVENTION,
     PRIMARY_EVAL_MODE,
+    U5_PRIMARY_ARMS,
     U5_STRESS_REGIMES,
+    U5_SUITE_SEEDS,
     manifest_sha256,
 )
 
@@ -212,6 +215,31 @@ def _index_records(
     return table
 
 
+def _cohort_errors(
+    table: Mapping[tuple[str, str], Mapping[int, U5LineageScoreRecord]],
+    expected_n: int,
+) -> list[str]:
+    errors: list[str] = []
+    expected_ids = set(range(expected_n))
+    for regime in U5_STRESS_REGIMES:
+        for arm in U5_PRIMARY_ARMS:
+            cells = table.get((regime, arm), {})
+            missing = sorted(expected_ids - cells.keys())
+            unexpected = sorted(cells.keys() - expected_ids)
+            if missing or unexpected:
+                errors.append(f"{regime}/{arm}: missing lineages {missing}, unexpected lineages {unexpected}")
+            for lineage, cell in sorted(cells.items()):
+                if cell.overall_utility is None or not math.isfinite(cell.overall_utility):
+                    errors.append(f"{regime}/{arm}/lineage {lineage}: missing or nonfinite overall_utility")
+                if (
+                    regime == "P2_OutdatedPartialPrior"
+                    and arm in (ARM_TREE_PRIOR, ARM_TREE_NOPRIOR, ARM_FLAT_PRIOR)
+                    and (cell.event4_sibling_utility is None or not math.isfinite(cell.event4_sibling_utility))
+                ):
+                    errors.append(f"{regime}/{arm}/lineage {lineage}: missing or nonfinite event4_sibling_utility")
+    return errors
+
+
 def _paired_diffs(
     table: dict[tuple[str, str], dict[int, U5LineageScoreRecord]],
     regime: str,
@@ -265,8 +293,13 @@ def evaluate_u5_gates(
     g0_passed: bool,
     eval_mode: str = PRIMARY_EVAL_MODE,
     bootstrap_resamples: int = BOOTSTRAP_RESAMPLES_DIAGNOSTIC,
+    suite: str = "confirmation",
+    expected_n: int | None = None,
 ) -> dict[str, Any]:
     """Evaluate all frozen Boolean gates G0-G4 + 2x2 Interaction Gamma + Holm-Bonferroni.
+
+    Mode B uses the full zero-based cohort for the selected suite or explicit
+    `expected_n`. Mode A may report diagnostics for a partial cohort.
 
     Returns a JSON-serializable structured report with exact verdict:
     - `'PASS'`: Mode B AND `G0 & G1 & G2 & G3 & G4` all true.
@@ -275,8 +308,39 @@ def evaluate_u5_gates(
     - `'FAIL'`: Mode B AND G0 failed OR any hard safety/resource/point-estimate criterion failed.
     - `'DIAGNOSTIC_ONLY'`: eval_mode != PRIMARY_EVAL_MODE (Mode A cannot certify or rescue Mode B).
     """
-    table = _index_records(records)
     is_primary_mode = eval_mode == PRIMARY_EVAL_MODE
+    if expected_n is None:
+        expected_n = U5_SUITE_SEEDS.get(suite, {}).get("n_lineages")
+
+    cohort_errors = []
+    table = {}
+    if not isinstance(expected_n, int) or expected_n < 8:
+        cohort_errors.append(f"expected_n must be an integer >= 8 or a known suite (got {suite=}, {expected_n=})")
+    else:
+        try:
+            table = _index_records(records)
+        except ValueError as exc:
+            cohort_errors.append(str(exc))
+        else:
+            if is_primary_mode:
+                cohort_errors.extend(_cohort_errors(table, expected_n))
+
+    if cohort_errors:
+        return {
+            "manifest_sha256": manifest_sha256(),
+            "eval_mode": eval_mode,
+            "is_primary_decision": is_primary_mode,
+            "interval_convention": INTERVAL_CONVENTION,
+            "expected_n": expected_n,
+            "verdict": "FAIL" if is_primary_mode else "DIAGNOSTIC_ONLY",
+            "all_gates_passed": False,
+            "hard_failure_reasons": [f"INVALID_COHORT: {reason}" for reason in cohort_errors],
+            "uncertain_reasons": [],
+            "gates": {
+                "G0": {"passed": bool(g0_passed)},
+                **{gate: {"passed": False, "status": "INVALID_COHORT"} for gate in ("G1", "G2", "G3", "G4")},
+            },
+        }
 
     def _stats(arr: np.ndarray, seed_offset: int) -> PairedContrastStats:
         return compute_paired_t_and_bootstrap(
@@ -336,17 +400,19 @@ def evaluate_u5_gates(
     b_violations = sum(int(r.sibling_b_noninterference_violations) for r in p2_tp_recs)
     false_rev = sum(int(r.false_relation_revoked) for r in p2_tp_recs)
     false_tot = sum(int(r.false_relation_total) for r in p2_tp_recs)
-    rev_rate = (false_rev / false_tot) if false_tot > 0 else 0.0
-    rev_cp_lcb = clopper_pearson_one_sided_lcb(false_rev, false_tot, alpha=0.05)
+    rev_den_ok = false_tot > 0 and all(0 <= r.false_relation_revoked <= r.false_relation_total for r in p2_tp_recs)
+    rev_rate = (false_rev / false_tot) if rev_den_ok else None
+    rev_cp_lcb = clopper_pearson_one_sided_lcb(false_rev, false_tot, alpha=0.05) if rev_den_ok else None
 
     valid_dest = sum(int(r.valid_prior_destroyed) for r in p2_tp_recs)
     valid_tot = sum(int(r.valid_prior_total) for r in p2_tp_recs)
-    dest_rate = (valid_dest / valid_tot) if valid_tot > 0 else 0.0
-    dest_cp_ucb = clopper_pearson_one_sided_ucb(valid_dest, valid_tot, alpha=0.05)
+    dest_den_ok = valid_tot > 0 and all(0 <= r.valid_prior_destroyed <= r.valid_prior_total for r in p2_tp_recs)
+    dest_rate = (valid_dest / valid_tot) if dest_den_ok else None
+    dest_cp_ucb = clopper_pearson_one_sided_ucb(valid_dest, valid_tot, alpha=0.05) if dest_den_ok else None
 
     g2_noninterference_ok = b_violations <= G2_MAX_SIBLING_B_NONINTERFERENCE_VIOLATIONS
-    g2_revocation_ok = (false_tot > 0) and (rev_rate >= G2_MIN_FALSE_WORMHOLE_REVOCATION_RATE)
-    g2_destruction_ok = dest_rate <= G2_MAX_VALID_PRIOR_DESTRUCTION_RATE
+    g2_revocation_ok = rev_rate is not None and rev_rate >= G2_MIN_FALSE_WORMHOLE_REVOCATION_RATE
+    g2_destruction_ok = dest_rate is not None and dest_rate <= G2_MAX_VALID_PRIOR_DESTRUCTION_RATE
     g2_points_pos = (
         s_p2_prior.valid
         and s_p2_arch.valid
@@ -373,9 +439,13 @@ def evaluate_u5_gates(
     if not g2_passed:
         if not g2_noninterference_ok:
             hard_failure_reasons.append("G2_sibling_B_noninterference_violated")
-        if not g2_revocation_ok:
+        if not rev_den_ok:
+            hard_failure_reasons.append("G2_INVALID_DENOMINATOR_false_wormhole_revocation")
+        elif not g2_revocation_ok:
             hard_failure_reasons.append("G2_false_wormhole_revocation_rate_below_floor")
-        if not g2_destruction_ok:
+        if not dest_den_ok:
+            hard_failure_reasons.append("G2_INVALID_DENOMINATOR_valid_prior_destruction")
+        elif not g2_destruction_ok:
             hard_failure_reasons.append("G2_valid_prior_destruction_rate_exceeded")
         if not g2_points_pos:
             hard_failure_reasons.append("G2_contrast_point_estimate_nonpositive")
@@ -398,8 +468,9 @@ def evaluate_u5_gates(
     sum_evals_tn = sum(int(p3_tn_map[lid].candidate_eval_count) for lid in common_p3)
 
     # Exact aggregate inequality (safe even when reference total == 0!)
-    solves_within_115 = sum_solves_tp <= G3_MAX_AGGREGATE_RESOURCE_RATIO * sum_solves_tn
-    evals_within_115 = sum_evals_tp <= G3_MAX_AGGREGATE_RESOURCE_RATIO * sum_evals_tn
+    resource_ratio = Fraction(str(G3_MAX_AGGREGATE_RESOURCE_RATIO))
+    solves_within_115 = resource_ratio.denominator * sum_solves_tp <= resource_ratio.numerator * sum_solves_tn
+    evals_within_115 = resource_ratio.denominator * sum_evals_tp <= resource_ratio.numerator * sum_evals_tn
     g3_resource_ok = bool(len(common_p3) >= 2 and solves_within_115 and evals_within_115)
     g3_ni_point_ok = s_p3_cum.valid and s_p3_cum.mean > G3_NONINFERIORITY_MARGIN
     g3_ni_lcb_ok = s_p3_cum.valid and s_p3_cum.lcb_95 > G3_NONINFERIORITY_MARGIN
@@ -487,6 +558,7 @@ def evaluate_u5_gates(
         "eval_mode": eval_mode,
         "is_primary_decision": is_primary_mode,
         "interval_convention": INTERVAL_CONVENTION,
+        "expected_n": expected_n,
         "verdict": verdict,
         "all_gates_passed": all_gates_passed if is_primary_mode else False,
         "hard_failure_reasons": hard_failure_reasons,

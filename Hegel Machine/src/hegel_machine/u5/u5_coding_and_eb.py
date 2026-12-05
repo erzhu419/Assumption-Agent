@@ -7,7 +7,7 @@ Implements:
   concatenated-record parsing and malformed-code rejection.
 - R2-P1-01: Exact Huber CDF bin likelihood (with log-space tail stability) and
   decode-based execution `theta_tilde = Decode(Encode(theta_hat))`.
-- R2-P1-02: Exact central-finite-difference negative log-posterior Hessian
+- R2-P1-02: Data Hessian by central differences with exact prior curvature,
   Laplace marginal evidence over RHO_GRID with proper baseline prior p_0,
   interior-box & conditioning validation, deterministic rho=0.0 fallback, and
   transitive provenance overlap rejection.
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
+import struct
 import time
 from typing import Any, Callable, Iterable, Sequence
 
@@ -83,6 +84,9 @@ class BitWriter:
 
     def to_bitstring(self) -> str:
         return "".join("1" if b else "0" for b in self._bits)
+
+    def append(self, other: BitWriter) -> None:
+        self._bits.extend(other._bits)
 
     def to_bytes(self) -> bytes:
         """Pack bits MSB-first into bytes, zero-padding the final partial byte."""
@@ -567,6 +571,38 @@ def _sorted_prior_templates(prior_pkg: PriorHeritagePackage | None) -> tuple[Any
     return tuple(sorted(prior_pkg.templates, key=lambda t: (t.template_id, int(t.version))))
 
 
+def _encode_model_scalar(
+    value: float, bounds: tuple[float, float], step: float, writer: BitWriter
+) -> None:
+    """Use the grid when exact and reserve one codeword for a finite binary64 value."""
+    _, _, n_bins, _ = _grid_spec(bounds, step)
+    width = bits_for_cardinality(n_bins + 1)
+    idx, representative = quantize_param(value, bounds, step)
+    same_zero_sign = value != 0.0 or math.copysign(1.0, value) == math.copysign(1.0, representative)
+    if value == representative and same_zero_sign:
+        writer.write_bits(idx, width)
+    else:
+        writer.write_bits(n_bins, width)
+        writer.write_bits(int.from_bytes(struct.pack(">d", value), "big"), 64)
+
+
+def _decode_model_scalar(bounds: tuple[float, float], step: float, reader: BitReader) -> float:
+    lo, hi, n_bins, _ = _grid_spec(bounds, step)
+    idx = reader.read_bits(bits_for_cardinality(n_bins + 1))
+    if idx < n_bins:
+        return _bin_representative(idx, lo, hi, n_bins, step)
+    if idx != n_bins:
+        raise ValueError(f"Malformed model scalar codeword {idx}")
+    value, = struct.unpack(">d", reader.read_bits(64).to_bytes(8, "big"))
+    if not math.isfinite(value):
+        raise ValueError("Malformed non-finite model scalar")
+    return value
+
+
+_GUARD_OPS = ("<=", ">", "<", ">=")
+_GAUGE_KINDS = ("positive", "raw", "identity")
+
+
 def _encode_rho_index(rho_index: int, writer: BitWriter) -> None:
     if not isinstance(rho_index, (int, np.integer)) or isinstance(rho_index, bool):
         raise ValueError(f"rho_index must be an int, got {rho_index!r}")
@@ -597,35 +633,22 @@ def _encode_guards(
     guards: Sequence[dict[str, Any]],
     n_vars: int,
     writer: BitWriter,
-) -> list[dict[str, Any]]:
-    """Encode canonically sorted guard clauses; return decoded guard representations."""
+) -> None:
+    """Encode all conjunctive guards in canonical order."""
     canonical_guards = sorted(
         guards,
-        key=lambda g: (int(g["feature_idx"]), 0 if g["op"] == "<=" else 1, float(g["threshold"])),
+        key=lambda g: (int(g["feature_idx"]), _GUARD_OPS.index(g["op"]), float(g["threshold"])),
     )
     encode_nonneg_gamma(len(canonical_guards), writer)
     feat_bits = bits_for_cardinality(n_vars)
-    decoded_guards: list[dict[str, Any]] = []
     for g in canonical_guards:
         f_idx = int(g["feature_idx"])
         if f_idx < 0 or f_idx >= n_vars:
             raise ValueError(f"Guard feature_idx {f_idx} out of range [0, {n_vars - 1}]")
         op = str(g["op"])
-        if op not in ("<=", ">"):
-            raise ValueError(f"Guard op must be '<=' or '>', got {op!r}")
-        box = PARAM_DEFAULT_BOX
         writer.write_bits(f_idx, feat_bits)
-        writer.write_bit(0 if op == "<=" else 1)
-        thr_dec = encode_param(float(g["threshold"]), box, writer, step=GUARD_GRID_STEP)
-        decoded_guards.append(
-            {
-                "feature_idx": f_idx,
-                "op": op,
-                "threshold": thr_dec,
-                "bounds": (float(box[0]), float(box[1])),
-            }
-        )
-    return decoded_guards
+        writer.write_bits(_GUARD_OPS.index(op), 2)
+        _encode_model_scalar(float(g["threshold"]), PARAM_DEFAULT_BOX, GUARD_GRID_STEP, writer)
 
 
 def _decode_guards(
@@ -642,9 +665,8 @@ def _decode_guards(
         f_idx = reader.read_bits(feat_bits)
         if f_idx >= n_vars:
             raise ValueError(f"Malformed guard feature index {f_idx} >= n_vars {n_vars}")
-        op_bit = reader.read_bit()
-        op = "<=" if op_bit == 0 else ">"
-        thr = decode_param(guard_box, reader, step=GUARD_GRID_STEP)
+        op = _GUARD_OPS[reader.read_bits(2)]
+        thr = _decode_model_scalar(guard_box, GUARD_GRID_STEP, reader)
         out.append({"feature_idx": f_idx, "op": op, "threshold": thr, "bounds": guard_box})
     return out
 
@@ -674,6 +696,27 @@ def _decode_role_perm(n_vars: int, reader: BitReader) -> tuple[int, ...]:
     return tuple(out)
 
 
+def _prior_template_index(spec: dict[str, Any], prior_templates: tuple[Any, ...]) -> int:
+    tid = spec.get("template_id")
+    version = spec.get("template_version")
+    if "template_index" in spec:
+        index = int(spec["template_index"])
+        if index < 0 or index >= len(prior_templates):
+            raise ValueError(f"template_index {index} out of range for prior package")
+        template = prior_templates[index]
+        if ((tid is not None and template.template_id != tid)
+                or (version is not None and int(template.version) != int(version))):
+            raise ValueError("Prior template_index disagrees with template identity")
+        return index
+    matches = [
+        idx for idx, template in enumerate(prior_templates)
+        if template.template_id == tid and (version is None or int(template.version) == int(version))
+    ]
+    if len(matches) != 1:
+        raise ValueError(f"Expected one prior template for ({tid!r}, {version!r}), found {len(matches)}")
+    return matches[0]
+
+
 def _encode_operator_body(
     spec: dict[str, Any],
     n_vars: int,
@@ -687,18 +730,7 @@ def _encode_operator_body(
         if not prior_templates:
             raise ValueError("Cannot encode source='prior' when prior_pkg has no templates")
         writer.write_bit(0)
-        if "template_index" in spec:
-            t_idx = int(spec["template_index"])
-        elif "template_id" in spec:
-            tid = str(spec["template_id"])
-            matches = [i for i, t in enumerate(prior_templates) if t.template_id == tid]
-            if not matches:
-                raise ValueError(f"Prior template_id {tid!r} not found in prior_pkg")
-            t_idx = matches[0]
-        else:
-            raise ValueError("Prior spec requires 'template_index' or 'template_id'")
-        if t_idx < 0 or t_idx >= len(prior_templates):
-            raise ValueError(f"template_index {t_idx} out of range [0, {len(prior_templates) - 1}]")
+        t_idx = _prior_template_index(spec, prior_templates)
         t_bits = bits_for_cardinality(len(prior_templates))
         writer.write_bits(t_idx, t_bits)
         tpl = prior_templates[t_idx]
@@ -713,9 +745,10 @@ def _encode_operator_body(
             )
         for p_name, p_val in zip(tpl.parameter_names, params):
             b = tpl.parameter_bounds.get(p_name, PARAM_DEFAULT_BOX)
-            encode_param(float(p_val), b, writer, step=PARAM_GRID_STEP)
+            _encode_model_scalar(float(p_val), b, PARAM_GRID_STEP, writer)
     elif source == "fresh":
         writer.write_bit(1)
+        _encode_role_perm(spec.get("role_perm", tuple(range(n_vars))), n_vars, writer)
         params = list(spec.get("params", ()))
         n_params = int(spec.get("n_params", len(params)))
         if len(params) != n_params:
@@ -724,7 +757,7 @@ def _encode_operator_body(
         encode_ast(spec["body_ast"], max_ast_depth, n_vars, n_params, writer)
         _encode_rho_index(_resolve_rho_index(spec), writer)
         for p_val in params:
-            encode_param(float(p_val), PARAM_DEFAULT_BOX, writer, step=PARAM_GRID_STEP)
+            _encode_model_scalar(float(p_val), PARAM_DEFAULT_BOX, PARAM_GRID_STEP, writer)
     else:
         raise ValueError(f"Operator source must be 'prior' or 'fresh', got {source!r}")
 
@@ -751,62 +784,41 @@ def _decode_operator_body(
         params: list[float] = []
         for p_name in tpl.parameter_names:
             b = tpl.parameter_bounds.get(p_name, PARAM_DEFAULT_BOX)
-            params.append(decode_param(b, reader, step=PARAM_GRID_STEP))
+            params.append(_decode_model_scalar(b, PARAM_GRID_STEP, reader))
         return {
             "source": "prior",
             "template_index": t_idx,
             "template_id": tpl.template_id,
+            "template_version": int(tpl.version),
             "role_perm": role_perm,
             "rho_index": rho_index,
             "rho": RHO_GRID[rho_index],
             "params": tuple(params),
         }
     else:
+        role_perm = _decode_role_perm(n_vars, reader)
         n_params = decode_nonneg_gamma(reader)
         if n_params > 64:
             raise ValueError(f"Malformed n_params {n_params}")
         body_ast = decode_ast(max_ast_depth, n_vars, n_params, reader)
         rho_index = _decode_rho_index(reader)
-        params = [decode_param(PARAM_DEFAULT_BOX, reader, step=PARAM_GRID_STEP) for _ in range(n_params)]
+        params = [_decode_model_scalar(PARAM_DEFAULT_BOX, PARAM_GRID_STEP, reader) for _ in range(n_params)]
         return {
             "source": "fresh",
             "n_params": n_params,
             "body_ast": body_ast,
+            "role_perm": role_perm,
             "rho_index": rho_index,
             "rho": RHO_GRID[rho_index],
             "params": tuple(params),
         }
 
 
-def _canonical_shared_sort_key(item: tuple[int, dict[str, Any]]) -> tuple[Any, ...]:
-    """Deterministic semantic sort key independent of Tree vs Flat internal string IDs."""
-    _, d = item
-    source = str(d.get("source", "fresh"))
-    if source == "prior":
-        ident = str(d.get("template_id", d.get("template_index", "")))
-        body_key = (0, ident, tuple(int(r) for r in d.get("role_perm", ())))
-    else:
-        body_key = (1, repr(normalize_ast(d["body_ast"])), int(d.get("n_params", len(d.get("params", ())))))
-    return (
-        body_key,
-        _resolve_rho_index(d),
-        tuple(round(float(p), 6) for p in d.get("params", ())),
-    )
-
-
-def _canonical_binding_sort_key(b: dict[str, Any]) -> tuple[Any, ...]:
-    guards = tuple(
-        sorted(
-            (int(g["feature_idx"]), 0 if g["op"] == "<=" else 1, round(float(g["threshold"]), 6))
-            for g in b.get("guards", ())
-        )
-    )
-    return (
-        int(b["domain_index"]),
-        guards,
-        0 if b.get("kind", "direct") == "shared_ref" else 1,
-        int(b.get("shared_index", -1)),
-    )
+def _shared_parameter_bounds(spec: dict[str, Any], prior_templates: tuple[Any, ...]) -> tuple[Any, ...]:
+    if spec.get("source", "fresh") == "prior":
+        template = prior_templates[_prior_template_index(spec, prior_templates)]
+        return tuple(template.parameter_bounds.get(name, PARAM_DEFAULT_BOX) for name in template.parameter_names)
+    return (PARAM_DEFAULT_BOX,) * len(spec.get("params", ()))
 
 
 def encode_model_state_bits(
@@ -831,47 +843,50 @@ def encode_model_state_bits(
     prior_templates = _sorted_prior_templates(prior_pkg)
 
     raw_shared = list(canonical_ir.get("shared_defs", ()))
-    indexed_shared = list(enumerate(raw_shared))
-    sorted_shared = sorted(indexed_shared, key=_canonical_shared_sort_key)
+    n_shared = len(raw_shared)
+    id_to_index: dict[str, int] = {}
+    shared_bodies = []
+    for index, definition in enumerate(raw_shared):
+        if definition.get("id") is not None:
+            shared_id = str(definition["id"])
+            if shared_id in id_to_index:
+                raise ValueError(f"Duplicate shared_id {shared_id!r}")
+            id_to_index[shared_id] = index
+        body = BitWriter()
+        _encode_operator_body(definition, n_vars, max_ast_depth, prior_templates, body)
+        shared_bodies.append(body)
 
-    # Map both original integer index and optional string id -> canonical sorted index
-    orig_idx_to_canon: dict[int, int] = {}
-    id_to_canon: dict[str, int] = {}
-    for canon_idx, (orig_idx, sdef) in enumerate(sorted_shared):
-        orig_idx_to_canon[orig_idx] = canon_idx
-        if "id" in sdef and sdef["id"] is not None:
-            id_to_canon[str(sdef["id"])] = canon_idx
+    # Within a domain the last matching branch wins, so retain its authored precedence.
+    sorted_bindings = sorted(
+        (dict(binding) for binding in canonical_ir.get("domain_bindings", ())),
+        key=lambda binding: int(binding["domain_index"]),
+    )
+    first_reference: dict[int, int] = {}
+    for position, binding in enumerate(sorted_bindings):
+        if binding.get("kind", "direct") != "shared_ref":
+            continue
+        if binding.get("shared_id") is not None:
+            shared_index = id_to_index.get(str(binding["shared_id"]), -1)
+        else:
+            shared_index = int(binding.get("shared_index", -1))
+        if not 0 <= shared_index < n_shared:
+            raise ValueError("Binding references an unknown shared definition")
+        binding["shared_index"] = shared_index
+        first_reference.setdefault(shared_index, position)
 
-    # Header: n_vars, max_ast_depth, n_shared
+    # Encoded bytes distinguish every executed state. Equal bodies are interchangeable,
+    # and first use fixes their reference indices without depending on definition order.
+    sorted_shared_indices = sorted(
+        range(n_shared),
+        key=lambda index: (shared_bodies[index].to_bitstring(), first_reference.get(index, len(sorted_bindings))),
+    )
+    canonical_index = {index: position for position, index in enumerate(sorted_shared_indices)}
     encode_gamma(n_vars, writer)
     encode_nonneg_gamma(max_ast_depth, writer)
-    n_shared = len(sorted_shared)
     encode_nonneg_gamma(n_shared, writer)
+    for index in sorted_shared_indices:
+        writer.append(shared_bodies[index])
 
-    for _, sdef in sorted_shared:
-        _encode_operator_body(sdef, n_vars, max_ast_depth, prior_templates, writer)
-
-    # Remap bindings to canonical shared indices before sorting bindings deterministically
-    remapped_bindings: list[dict[str, Any]] = []
-    for raw_b in canonical_ir.get("domain_bindings", ()):
-        b = dict(raw_b)
-        kind = str(b.get("kind", "direct"))
-        if kind == "shared_ref":
-            if "shared_id" in b and b["shared_id"] is not None:
-                sid = str(b["shared_id"])
-                if sid not in id_to_canon:
-                    raise ValueError(f"Binding references unknown shared_id {sid!r}")
-                b["shared_index"] = id_to_canon[sid]
-            elif "shared_index" in b:
-                oidx = int(b["shared_index"])
-                if oidx not in orig_idx_to_canon:
-                    raise ValueError(f"Binding references out-of-range shared_index {oidx}")
-                b["shared_index"] = orig_idx_to_canon[oidx]
-            else:
-                raise ValueError("shared_ref binding requires 'shared_index' or 'shared_id'")
-        remapped_bindings.append(b)
-
-    sorted_bindings = sorted(remapped_bindings, key=_canonical_binding_sort_key)
     encode_nonneg_gamma(len(sorted_bindings), writer)
 
     shared_ptr_bits = bits_for_cardinality(max(1, n_shared))
@@ -880,21 +895,38 @@ def encode_model_state_bits(
         _encode_guards(b.get("guards", ()), n_vars, writer)
         kind = str(b.get("kind", "direct"))
         if kind == "shared_ref":
-            if n_shared == 0:
-                raise ValueError("shared_ref binding invalid when shared_defs is empty")
             writer.write_bit(0)
-            writer.write_bits(int(b["shared_index"]), shared_ptr_bits)
-            local_params = list(b.get("local_params", ()))
+            shared_index = b["shared_index"]
+            writer.write_bits(canonical_index[shared_index], shared_ptr_bits)
+            _encode_role_perm(b.get("role_perm", tuple(range(n_vars))), n_vars, writer)
+            _encode_rho_index(_resolve_rho_index(b), writer)
+            gauge = b.get("gauge_params")
+            writer.write_bit(int(gauge is not None))
+            if gauge is not None:
+                if len(gauge) != 3:
+                    raise ValueError("gauge_params must contain (loc_s, loc_a, loc_c)")
+                writer.write_bits(_GAUGE_KINDS.index(b.get("gauge_kind", "positive")), 2)
+                for value in gauge:
+                    _encode_model_scalar(float(value), PARAM_DEFAULT_BOX, PARAM_GRID_STEP, writer)
+            shared_bounds = _shared_parameter_bounds(raw_shared[shared_index], prior_templates)
+            overrides = sorted((int(index), float(value)) for index, value in b.get("shared_param_overrides", ()))
+            override_indices = {index for index, _ in overrides}
+            if len(override_indices) != len(overrides) or any(not 0 <= i < len(shared_bounds) for i in override_indices):
+                raise ValueError("Invalid shared parameter override indices")
+            encode_nonneg_gamma(len(overrides), writer)
+            for index, value in overrides:
+                writer.write_bits(index, bits_for_cardinality(len(shared_bounds)))
+                _encode_model_scalar(value, shared_bounds[index], PARAM_GRID_STEP, writer)
+            local_params = tuple(b.get("local_params", ()))
             local_ast = b.get("local_ast")
-            has_override = bool(local_params) or (local_ast is not None)
-            writer.write_bit(1 if has_override else 0)
-            if has_override:
-                encode_nonneg_gamma(len(local_params), writer)
-                for p_val in local_params:
-                    encode_param(float(p_val), PARAM_DEFAULT_BOX, writer, step=PARAM_GRID_STEP)
-                writer.write_bit(1 if local_ast is not None else 0)
-                if local_ast is not None:
-                    encode_ast(local_ast, max_ast_depth, n_vars, len(local_params), writer)
+            encode_nonneg_gamma(len(local_params), writer)
+            for value in local_params:
+                _encode_model_scalar(float(value), PARAM_DEFAULT_BOX, PARAM_GRID_STEP, writer)
+            writer.write_bit(int(local_ast is not None))
+            if local_ast is not None:
+                encode_ast(local_ast, max_ast_depth, n_vars, len(local_params), writer)
+                if gauge is not None:
+                    writer.write_bit(int(bool(b.get("offset_after_residual", False))))
         elif kind == "direct":
             writer.write_bit(1)
             _encode_operator_body(b, n_vars, max_ast_depth, prior_templates, writer)
@@ -941,28 +973,49 @@ def decode_model_state_bits(
             s_idx = reader.read_bits(shared_ptr_bits)
             if s_idx >= n_shared:
                 raise ValueError(f"Malformed shared_index {s_idx} >= n_shared {n_shared}")
-            has_override = reader.read_bit()
-            local_params: tuple[float, ...] = ()
-            local_ast: tuple[Any, ...] | None = None
-            if has_override == 1:
-                n_lp = decode_nonneg_gamma(reader)
-                if n_lp > 64:
-                    raise ValueError(f"Malformed n_local_params {n_lp}")
-                local_params = tuple(
-                    decode_param(PARAM_DEFAULT_BOX, reader, step=PARAM_GRID_STEP)
-                    for _ in range(n_lp)
+            role_perm = _decode_role_perm(n_vars, reader)
+            rho_index = _decode_rho_index(reader)
+            gauge_kind = None
+            gauge_params = None
+            if reader.read_bit():
+                gauge_code = reader.read_bits(2)
+                if gauge_code >= len(_GAUGE_KINDS):
+                    raise ValueError(f"Malformed gauge kind {gauge_code}")
+                gauge_kind = _GAUGE_KINDS[gauge_code]
+                gauge_params = tuple(
+                    _decode_model_scalar(PARAM_DEFAULT_BOX, PARAM_GRID_STEP, reader) for _ in range(3)
                 )
-                has_ast = reader.read_bit()
-                if has_ast == 1:
-                    local_ast = decode_ast(max_ast_depth, n_vars, n_lp, reader)
+            shared_bounds = _shared_parameter_bounds(shared_defs[s_idx], prior_templates)
+            override_count = decode_nonneg_gamma(reader)
+            if override_count > len(shared_bounds):
+                raise ValueError(f"Malformed shared parameter override count {override_count}")
+            overrides = []
+            for _ in range(override_count):
+                index = reader.read_bits(bits_for_cardinality(len(shared_bounds)))
+                if index >= len(shared_bounds) or (overrides and index <= overrides[-1][0]):
+                    raise ValueError(f"Malformed shared parameter override index {index}")
+                overrides.append((index, _decode_model_scalar(shared_bounds[index], PARAM_GRID_STEP, reader)))
+            n_lp = decode_nonneg_gamma(reader)
+            if n_lp > 64:
+                raise ValueError(f"Malformed n_local_params {n_lp}")
+            local_params = tuple(_decode_model_scalar(PARAM_DEFAULT_BOX, PARAM_GRID_STEP, reader) for _ in range(n_lp))
+            local_ast = decode_ast(max_ast_depth, n_vars, n_lp, reader) if reader.read_bit() else None
+            offset_after_residual = bool(reader.read_bit()) if local_ast is not None and gauge_params is not None else False
             domain_bindings.append(
                 {
                     "domain_index": domain_index,
                     "guards": guards,
                     "kind": "shared_ref",
                     "shared_index": s_idx,
+                    "role_perm": role_perm,
+                    "rho_index": rho_index,
+                    "rho": RHO_GRID[rho_index],
+                    "gauge_kind": gauge_kind,
+                    "gauge_params": gauge_params,
+                    "shared_param_overrides": tuple(overrides),
                     "local_params": local_params,
                     "local_ast": local_ast,
+                    "offset_after_residual": offset_after_residual,
                 }
             )
         else:
@@ -1063,13 +1116,13 @@ def huber_cdf(z: float | np.ndarray, delta: float = HUBER_DELTA) -> np.ndarray |
     if np.any(left):
         # F_delta(z) = exp(delta*z + 0.5*delta^2) / (delta * Z_delta)
         log_f = delta * z_arr[left] + 0.5 * delta * delta - math.log(delta * z_norm)
-        out[left] = np.exp(np.clip(log_f, -745.0, 0.0))
+        out[left] = np.exp(log_f)
     if np.any(mid):
         phi_z = 0.5 * (1.0 + erf(z_arr[mid] / _SQRT_2))
         out[mid] = p_tail + (_SQRT_2PI / z_norm) * (phi_z - phi_neg_delta)
     if np.any(right):
         log_sf = -delta * z_arr[right] + 0.5 * delta * delta - math.log(delta * z_norm)
-        out[right] = 1.0 - np.exp(np.clip(log_sf, -745.0, 0.0))
+        out[right] = -np.expm1(log_sf)
 
     out = np.clip(out, 0.0, 1.0)
     return float(out[0]) if scalar else out
@@ -1118,7 +1171,7 @@ def huber_bin_log_prob_nats(
     delta: float = HUBER_DELTA,
     bin_width: float = DATA_BIN_WIDTH,
 ) -> np.ndarray:
-    """Exact per-sample log P_delta(B_k | x, theta_tilde) in nats for fixed bin lattice B_k=[k*dw,(k+1)*dw)."""
+    """Exact per-sample log probability in nats for bins centered on the measured observations."""
     if s_o <= 0.0 or not math.isfinite(s_o):
         raise ValueError(f"Scale s_o must be finite and > 0, got {s_o}")
     if bin_width <= 0.0 or not math.isfinite(bin_width):
@@ -1129,19 +1182,35 @@ def huber_bin_log_prob_nats(
         raise ValueError(f"Shape mismatch: y_obs {yo.shape} vs y_pred {yp.shape}")
 
     z_norm = huber_normalizer(delta)
-    k_idx = np.floor(yo / bin_width)
-    b_lo = k_idx * bin_width
-    b_hi = (k_idx + 1.0) * bin_width
-    z_lo = (b_lo - yp) / s_o
-    z_hi = (b_hi - yp) / s_o
+    with np.errstate(over="ignore", invalid="ignore"):
+        z_mid = (yo - yp) / s_o
+    dz = 0.5 * bin_width / s_o
+    scaled_half_width = delta * dz
+    scaled_span = 2.0 * scaled_half_width
+    # Even when the span underflows, its logarithm can still be represented.
+    log_tail_interval = (
+        _log_expm1_neg(scaled_span) if scaled_span > 0.0
+        else math.log(delta) + math.log(bin_width) - math.log(s_o)
+    )
+    tail_constant = 0.5 * delta * delta - math.log(delta * z_norm) + log_tail_interval
 
     log_probs = np.empty(yo.shape[0], dtype=np.float64)
-    for i in range(yo.shape[0]):
-        a = float(z_lo[i])
-        b = float(z_hi[i])
-        if not (math.isfinite(a) and math.isfinite(b)):
-            log_probs[i] = -1e12
+    for i, mid in enumerate(z_mid):
+        if not math.isfinite(mid):
+            log_probs[i] = -math.inf
             continue
+        magnitude = abs(float(mid))
+        tail_start = magnitude - dz
+        if tail_start >= delta:
+            # Keep the interval width separate from its location in the exponential tail.
+            location = delta * magnitude
+            if math.isfinite(location):
+                log_probs[i] = -location + (scaled_half_width + tail_constant)
+            else:
+                log_probs[i] = -delta * tail_start + tail_constant
+            continue
+        a = float(mid) - dz
+        b = float(mid) + dz
         # Split [a, b] at knots -delta and +delta if straddling
         knots = [a]
         if a < -delta < b:
@@ -1248,6 +1317,7 @@ class EmpiricalBayesRhoResult:
     log_evidences: dict[float, float | None]
     diagnostics: dict[float, dict[str, Any]]
     posterior_prec_sqrt: np.ndarray | None = None
+    fit_success: bool = False
 
 
 def _build_prior_precision_and_mean(
@@ -1327,7 +1397,7 @@ def _central_diff_hessian(
         ej[j] = h[j]
         fp = float(fn(theta + ej))
         fm = float(fn(theta - ej))
-        hess[j, j] = (fp - 2.0 * f0 + fm) / (h[j] * h[j])
+        hess[j, j] = ((fp - f0) + (fm - f0)) / (h[j] * h[j])
         for k in range(j + 1, d):
             ek = np.zeros(d, dtype=np.float64)
             ek[k] = h[k]
@@ -1335,7 +1405,7 @@ def _central_diff_hessian(
             fpm = float(fn(theta + ej - ek))
             fmp = float(fn(theta - ej + ek))
             fmm = float(fn(theta - ej - ek))
-            val = (fpp - fpm - fmp + fmm) / (4.0 * h[j] * h[k])
+            val = ((fpp - fpm) - (fmp - fmm)) / (4.0 * h[j] * h[k])
             hess[j, k] = val
             hess[k, j] = val
     return 0.5 * (hess + hess.T)
@@ -1417,14 +1487,12 @@ def u5_robust_fit(
             raw_d = {name: float(x0[j]) for j, name in enumerate(names)}
             dec_d = quantize_and_decode_params(raw_d, bounds_dict, step=PARAM_GRID_STEP)
             assert isinstance(dec_d, dict)
-            yp_dec = np.asarray(eval_fn(x_arr, dec_d), dtype=np.float64).reshape(-1)
-            nll_bits = huber_bin_nll_bits(y_arr, yp_dec, s_o, delta=delta, bin_width=bin_width)
             return U5FitResult(
                 params_decoded=dec_d,
                 params_vec_decoded=tuple(dec_d[name] for name in names),
                 params_raw=raw_d,
-                nll_bits_decoded=nll_bits,
-                nll_nats_raw=nll_bits * _LN2,
+                nll_bits_decoded=math.inf,
+                nll_nats_raw=math.inf,
                 nfev=0,
                 success=False,
                 budget_exhausted=True,
@@ -1436,10 +1504,18 @@ def u5_robust_fit(
         d, float(rho), prior_mean, prior_prec_sqrt, sigma0=sigma0
     )
 
-    nfev_counter = [0]
+    class ObjectiveBudgetExhausted(Exception):
+        pass
+
+    nfev_used = 0
+    best_theta = x0
+    best_value = math.inf
 
     def _objective(theta_vec: np.ndarray) -> float:
-        nfev_counter[0] += 1
+        nonlocal nfev_used, best_theta, best_value
+        if nfev_used >= budget.max_nfev_per_solve:
+            raise ObjectiveBudgetExhausted
+        nfev_used += 1
         p_dict = {name: float(theta_vec[j]) for j, name in enumerate(names)}
         try:
             yp = np.asarray(eval_fn(x_arr, p_dict), dtype=np.float64).reshape(-1)
@@ -1450,23 +1526,30 @@ def u5_robust_fit(
         nll_nats = float(-np.sum(huber_bin_log_prob_nats(y_arr, yp, s_o, delta=delta, bin_width=bin_width)))
         prior_pen = _neg_log_prior_nats(theta_vec, lam_rho, m_rho, log_norm)
         val = nll_nats + prior_pen
+        if val < best_value:
+            best_theta = theta_vec.copy()
+            best_value = val
         return val if math.isfinite(val) else 1e12
 
     t0 = time.perf_counter()
-    res = minimize(
-        _objective,
-        x0,
-        method="L-BFGS-B",
-        bounds=bounds_list,
-        options={"maxfun": budget.max_nfev_per_solve, "maxiter": budget.max_nfev_per_solve},
-    )
+    try:
+        res = minimize(
+            _objective,
+            x0,
+            method="L-BFGS-B",
+            bounds=bounds_list,
+            options={"maxfun": budget.max_nfev_per_solve, "maxiter": budget.max_nfev_per_solve},
+        )
+    except ObjectiveBudgetExhausted:
+        res = None
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    nfev_used = max(int(getattr(res, "nfev", 0)), nfev_counter[0])
     if ledger is not None:
         ledger.record_solve(nfev=nfev_used, is_refit=is_refit, cpu_ms=elapsed_ms)
 
+    success = res is not None and bool(res.success) and math.isfinite(best_value)
+    exhausted = res is None or (not success and nfev_used >= budget.max_nfev_per_solve)
     theta_hat = np.clip(
-        np.asarray(res.x, dtype=np.float64),
+        np.asarray(best_theta if exhausted else res.x, dtype=np.float64),
         [b[0] for b in bounds_list],
         [b[1] for b in bounds_list],
     )
@@ -1474,10 +1557,12 @@ def u5_robust_fit(
     decoded_dict = quantize_and_decode_params(raw_dict, bounds_dict, step=PARAM_GRID_STEP)
     assert isinstance(decoded_dict, dict)
 
-    yp_dec = np.asarray(eval_fn(x_arr, decoded_dict), dtype=np.float64).reshape(-1)
-    nll_bits_dec = huber_bin_nll_bits(y_arr, yp_dec, s_o, delta=delta, bin_width=bin_width)
-    yp_raw = np.asarray(eval_fn(x_arr, raw_dict), dtype=np.float64).reshape(-1)
-    nll_nats_raw = float(-np.sum(huber_bin_log_prob_nats(y_arr, yp_raw, s_o, delta=delta, bin_width=bin_width)))
+    nll_bits_dec = nll_nats_raw = math.inf
+    if not exhausted:
+        yp_dec = np.asarray(eval_fn(x_arr, decoded_dict), dtype=np.float64).reshape(-1)
+        nll_bits_dec = huber_bin_nll_bits(y_arr, yp_dec, s_o, delta=delta, bin_width=bin_width)
+        yp_raw = np.asarray(eval_fn(x_arr, raw_dict), dtype=np.float64).reshape(-1)
+        nll_nats_raw = float(-np.sum(huber_bin_log_prob_nats(y_arr, yp_raw, s_o, delta=delta, bin_width=bin_width)))
 
     return U5FitResult(
         params_decoded=decoded_dict,
@@ -1486,8 +1571,8 @@ def u5_robust_fit(
         nll_bits_decoded=nll_bits_dec,
         nll_nats_raw=nll_nats_raw,
         nfev=nfev_used,
-        success=bool(res.success),
-        budget_exhausted=False,
+        success=success,
+        budget_exhausted=exhausted,
         rho=float(rho),
         posterior_prec_sqrt=None,
     )
@@ -1509,7 +1594,7 @@ def estimate_posterior_prec_sqrt(
     delta: float = HUBER_DELTA,
     sigma0: float = BASELINE_PRIOR_SIGMA0,
 ) -> tuple[np.ndarray | None, dict[str, Any]]:
-    """Compute exact central-diff negative log-posterior Hessian & Cholesky factor R_C at `mode_params`."""
+    """Compute data curvature by central differences and add the exact Gaussian prior precision."""
     names = tuple(param_names)
     d = len(names)
     if d == 0:
@@ -1535,13 +1620,12 @@ def estimate_posterior_prec_sqrt(
         d, float(rho), prior_mean, prior_prec_sqrt, sigma0=sigma0
     )
 
-    def _neg_log_post(t_vec: np.ndarray) -> float:
+    def _data_nll(t_vec: np.ndarray) -> float:
         p_d = {name: float(t_vec[j]) for j, name in enumerate(names)}
         yp = np.asarray(eval_fn(x_arr, p_d), dtype=np.float64).reshape(-1)
-        nll = float(-np.sum(huber_bin_log_prob_nats(y_arr, yp, s_o, delta=delta, bin_width=bin_width)))
-        return nll + _neg_log_prior_nats(t_vec, lam_rho, m_rho, log_norm)
+        return float(-np.sum(huber_bin_log_prob_nats(y_arr, yp, s_o, delta=delta, bin_width=bin_width)))
 
-    hess = _central_diff_hessian(_neg_log_post, theta, bounds_list)
+    hess = _central_diff_hessian(_data_nll, theta, bounds_list) + lam_rho
     if not np.all(np.isfinite(hess)):
         return None, {"valid": False, "reason": "non_finite_hessian"}
 
@@ -1576,7 +1660,7 @@ def estimate_posterior_prec_sqrt(
         "max_eig": max_eig,
         "cond": cond,
         "log_det_h": log_det_h,
-        "neg_log_post": float(_neg_log_post(theta)),
+        "neg_log_post": _data_nll(theta) + _neg_log_prior_nats(theta, lam_rho, m_rho, log_norm),
     }
 
 
@@ -1649,6 +1733,7 @@ def select_empirical_bayes_rho(
                 }
             },
             posterior_prec_sqrt=None,
+            fit_success=fit0.success,
         )
 
     # 2. Ungrounded initial skeleton check
@@ -1671,19 +1756,21 @@ def select_empirical_bayes_rho(
             delta=delta,
             sigma0=sigma0,
         )
-        r_mat, _ = estimate_posterior_prec_sqrt(
-            eval_fn,
-            x_mat,
-            y_vec,
-            s_o,
-            names,
-            bounds,
-            fit0.params_raw,
-            rho=0.0,
-            bin_width=bin_width,
-            delta=delta,
-            sigma0=sigma0,
-        )
+        r_mat = None
+        if fit0.success:
+            r_mat, _ = estimate_posterior_prec_sqrt(
+                eval_fn,
+                x_mat,
+                y_vec,
+                s_o,
+                names,
+                bounds,
+                fit0.params_raw,
+                rho=0.0,
+                bin_width=bin_width,
+                delta=delta,
+                sigma0=sigma0,
+            )
         return EmpiricalBayesRhoResult(
             selected_rho=LAPLACE_INVALID_FALLBACK_RHO,
             rho_index=rho_zero_idx,
@@ -1695,6 +1782,7 @@ def select_empirical_bayes_rho(
             log_evidences={r: None for r in RHO_GRID},
             diagnostics={LAPLACE_INVALID_FALLBACK_RHO: {"valid": False, "reason": "ungrounded_prior_skeleton"}},
             posterior_prec_sqrt=r_mat,
+            fit_success=fit0.success,
         )
 
     # 3. Sweep RHO_GRID under common solve budget
@@ -1726,6 +1814,12 @@ def select_empirical_bayes_rho(
             sigma0=sigma0,
         )
         fits_by_rho[rho] = fit_r
+        if not fit_r.success:
+            diagnostics[rho] = {
+                "valid": False,
+                "reason": "budget_exhausted" if fit_r.budget_exhausted else "optimizer_failed",
+            }
+            continue
         r_mat, diag = estimate_posterior_prec_sqrt(
             eval_fn,
             x_mat,
@@ -1766,6 +1860,7 @@ def select_empirical_bayes_rho(
             log_evidences=log_evidences,
             diagnostics=diagnostics,
             posterior_prec_sqrt=r_mats.get(best_rho),
+            fit_success=True,
         )
 
     # Fallback deterministically to rho = 0.0
@@ -1802,6 +1897,7 @@ def select_empirical_bayes_rho(
         log_evidences=log_evidences,
         diagnostics=diagnostics,
         posterior_prec_sqrt=r_mats.get(LAPLACE_INVALID_FALLBACK_RHO),
+        fit_success=fit0.success,
     )
 
 

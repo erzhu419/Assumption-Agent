@@ -17,14 +17,17 @@ Implements P0-06 & P0-04 (R2 amended):
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import hashlib
+from hmac import compare_digest
 import json
+import math
 from typing import Any, Iterable, Sequence
 
 import numpy as np
 
 from hegel_machine.u5.u5_manifest import (
+    CERTIFIED_CLOSURE_MIN_BASE,
     PriorHeritagePackage,
     PriorRelationIR,
     PriorTemplateIR,
@@ -76,7 +79,7 @@ def compute_evidence_receipt_sha256(
         {
             "evidence_ids": sorted(str(e) for e in evidence_ids),
             "frozen_params_decoded": {
-                str(k): round(float(v), 8) for k, v in sorted(frozen_params_decoded.items())
+                str(k): float(v) for k, v in sorted(frozen_params_decoded.items())
             },
             "assessment_summary": assessment_summary or {},
         },
@@ -109,6 +112,57 @@ class AssessmentReceipt:
     assessment_rmse: float
     tolerance: float
     passed: bool
+    evidence_ids: frozenset[str] = frozenset()
+    n_target: int = 0
+    k_free: int = 0
+
+    @classmethod
+    def for_assessment(
+        cls,
+        key: PriorInstanceKey,
+        *,
+        evidence_ids: Iterable[str],
+        frozen_params_decoded: dict[str, float],
+        assessed_n: int,
+        assessment_rmse: float,
+        tolerance: float,
+        n_target: int,
+        k_free: int,
+    ) -> AssessmentReceipt:
+        """Issue a passing assessment receipt for the exact decoded trial assessed by the caller."""
+        receipt = cls(
+            template_id=key.template_id,
+            version=key.version,
+            scope_guard_digest=key.scope_guard_digest,
+            evidence_receipt_sha256="",
+            domain_set=frozenset({key.domain_id}),
+            assessed_n=assessed_n,
+            assessment_rmse=assessment_rmse,
+            tolerance=tolerance,
+            passed=True,
+            evidence_ids=frozenset(str(e) for e in evidence_ids),
+            n_target=n_target,
+            k_free=k_free,
+        )
+        return replace(receipt, evidence_receipt_sha256=receipt._digest(frozen_params_decoded))
+
+    def _digest(self, frozen_params_decoded: dict[str, float]) -> str:
+        return compute_evidence_receipt_sha256(
+            self.evidence_ids,
+            frozen_params_decoded,
+            {
+                "template_id": self.template_id,
+                "version": self.version,
+                "scope_guard_digest": self.scope_guard_digest,
+                "domain_set": sorted(self.domain_set),
+                "assessed_n": self.assessed_n,
+                "rmse": self.assessment_rmse,
+                "tolerance": self.tolerance,
+                "passed": self.passed,
+                "n_target": self.n_target,
+                "k_free": self.k_free,
+            },
+        )
 
     def matches_key(self, key: PriorInstanceKey) -> bool:
         return (
@@ -118,6 +172,21 @@ class AssessmentReceipt:
             and self.scope_guard_digest == key.scope_guard_digest
             and key.domain_id in self.domain_set
             and bool(self.evidence_receipt_sha256)
+        )
+
+    def matches_assessment(self, key: PriorInstanceKey, frozen_params_decoded: dict[str, float] | None) -> bool:
+        return (
+            frozen_params_decoded is not None
+            and all(math.isfinite(v) for v in frozen_params_decoded.values())
+            and self.matches_key(key)
+            and bool(self.evidence_ids)
+            and 0 < self.assessed_n <= self.n_target
+            and self.k_free >= 0
+            and math.isfinite(self.assessment_rmse)
+            and self.assessment_rmse >= 0.0
+            and math.isfinite(self.tolerance)
+            and self.tolerance > 0.0
+            and compare_digest(self.evidence_receipt_sha256, self._digest(frozen_params_decoded))
         )
 
 
@@ -350,9 +419,10 @@ class PriorHeritageRegistry:
             )
         if rec.frozen_params_decoded is None:
             raise ValueError(f"Instance {key} lacks frozen decoded parameters")
-        if not receipt.matches_key(key):
+        if not receipt.matches_assessment(key, rec.frozen_params_decoded):
             raise ValueError(
-                f"AssessmentReceipt mismatch for {key}: receipt=({receipt.template_id}, "
+                f"AssessmentReceipt mismatch for {key} (identity, support, or frozen parameter digest mismatch): "
+                f"receipt=({receipt.template_id}, "
                 f"v{receipt.version}, scope={receipt.scope_guard_digest}, passed={receipt.passed}, "
                 f"domains={sorted(receipt.domain_set)})"
             )
@@ -448,7 +518,11 @@ class PriorHeritageRegistry:
         rec = self._instances.get(key)
         if rec is None:
             raise KeyError(f"No prior instance found for key {key}")
-        if a_c == 1 and (rec.s_c != "verified_active" or rec.assessment_receipt is None or not rec.assessment_receipt.matches_key(key)):
+        if a_c == 1 and (
+            rec.s_c != "verified_active"
+            or rec.assessment_receipt is None
+            or not rec.assessment_receipt.matches_assessment(key, rec.frozen_params_decoded)
+        ):
             raise ValueError(f"Cannot set a_c=1 on unverified prior instance {key} (state={rec.s_c!r})")
         rec.a_c = int(a_c)
         self._audit_log.append({"event": "set_structural_activation", "key": key.__dict__, "a_c": rec.a_c})
@@ -518,7 +592,7 @@ class PriorHeritageRegistry:
             and rec.s_c == "verified_active"
             and rec.a_c == 1
             and rec.assessment_receipt is not None
-            and rec.assessment_receipt.matches_key(key)
+            and rec.assessment_receipt.matches_assessment(key, rec.frozen_params_decoded)
         )
 
     def has_donor_authority(self, key: PriorInstanceKey) -> bool:
@@ -532,7 +606,11 @@ class PriorHeritageRegistry:
         )
 
     def has_closure_authority(self, key: PriorInstanceKey) -> bool:
-        return self.has_incumbent_authority(key)
+        if not self.has_incumbent_authority(key):
+            return False
+        receipt = self._instances[key].assessment_receipt
+        assert receipt is not None
+        return receipt.n_target >= max(receipt.k_free + 2, CERTIFIED_CLOSURE_MIN_BASE)
 
     def is_retired(self, key: PriorInstanceKey) -> bool:
         rec = self._instances.get(key)

@@ -32,24 +32,34 @@ from hegel_machine.cognition.m11_contracts import EvaluationProbe, WorldObservat
 
 from .u5_adaptive_flat import (
     _clauses_to_quarantine_guards,
+    assessment_evidence_ids,
+    authorize_prior_candidate,
+    branch_prior_key,
+    budget_fallback,
+    candidate_evals_available,
+    closure_authorized,
+    donor_has_authority,
+    domain_wire_index,
+    donor_relations_for_domain,
+    predict_active_wire,
+    prior_branch_has_authority,
+    record_zero_work_reuse,
+    resolve_shared_residual,
+    score_wire_candidate,
+    wire_domain_prediction,
     check_regional_coherence_equivariant,
-    compute_exact_data_nll_bits,
     compute_exact_model_bits,
     create_isolated_prior_registry,
     estimate_source_precision_sqrt,
     quantize_decoded_params,
-    registry_record_promotion,
     registry_record_retirement,
-    registry_record_trial,
-    registry_record_unsupported,
     registry_retired_templates_for_domain,
     registry_revoke_relation,
     registry_revoked_relations,
     run_eb_rho_selection,
 )
-from .u5_prior_quarantine import PriorHeritageRegistry, compute_scope_guard_digest
+from .u5_prior_quarantine import PriorHeritageRegistry, PriorInstanceKey, compute_scope_guard_digest
 from .u5_manifest import (
-    CERTIFIED_CLOSURE_MIN_BASE,
     DEFAULT_U5_BUDGET,
     GRAMMAR_MAX_EXPANDED_PARAMS,
     NOISE_SCALE_TO_TOL_RATIO,
@@ -57,7 +67,6 @@ from .u5_manifest import (
     PriorHeritagePackage,
     REGIONAL_MIN_POINTS,
     RHO_GRID,
-    RHO_GRID_CODE_BITS,
     U5BudgetConfig,
     U5ResourceLedger,
 )
@@ -141,6 +150,11 @@ class TheoryNode:
     param_bounds: dict[str, tuple[float, float]]
     rho_value: float | None = None
     certified_closure: bool = False
+    template_version: int | None = None
+    k_free: int = 0
+    source_provenance_ids: frozenset[str] = frozenset()
+    prior_receipt_sha256: str | None = None
+    prior_execution_sha256: str | None = None
 
     def to_branch_dict(self) -> dict[str, Any]:
         return {
@@ -155,6 +169,11 @@ class TheoryNode:
             "expanded_expression": self.expanded_expression,
             "shared_id": self.concept_id,
             "template_id": self.template_id,
+            "template_version": self.template_version,
+            "k_free": self.k_free,
+            "source_provenance_ids": self.source_provenance_ids,
+            "prior_receipt_sha256": self.prior_receipt_sha256,
+            "prior_execution_sha256": self.prior_execution_sha256,
             "relation_id": self.relation_id,
             "local_param_names": self.local_param_names,
             "expanded_param_names": self.expanded_param_names,
@@ -187,6 +206,10 @@ class ConceptNode:
     dependent_domain_ids: set[str] = field(default_factory=set)
     scope_guard: tuple[dict[str, Any], ...] = ()
     mint_seq: int = 0
+    template_version: int | None = None
+    prior_key: PriorInstanceKey | None = None
+    prior_receipt_sha256: str | None = None
+    verified_non_prior: bool = False
 
     def to_shared_def_dict(self) -> dict[str, Any]:
         return {
@@ -195,6 +218,7 @@ class ConceptNode:
             "status": self.status,
             "limiting_case_of": self.limiting_case_of,
             "template_id": self.template_id,
+            "template_version": self.template_version,
             "input_roles": self.input_roles,
             "body_ast": self.body_ast,
             "expression": self.expression,
@@ -203,6 +227,10 @@ class ConceptNode:
             "param_bounds": dict(self.param_bounds),
             "prior_mean": dict(self.prior_mean),
             "prior_precision_sqrt": self.prior_precision_sqrt,
+            "prior_key": self.prior_key,
+            "prior_receipt_sha256": self.prior_receipt_sha256,
+            "verified_non_prior": self.verified_non_prior,
+            "anchor_domain": self.anchor_domain,
             "provenance_evidence_ids": set(self.provenance_evidence_ids),
             "mint_seq": int(self.mint_seq),
         }
@@ -365,7 +393,7 @@ class U5TreeEngine:
         self.domain_observations: dict[str, list[WorldObservation]] = {}
         self.domain_train_observations: dict[str, list[WorldObservation]] = {}
         self.domain_first_seen_order: dict[str, int] = {}
-        self.verified_template_domains: set[tuple[str, str]] = set()
+        self.verified_template_domains: set[tuple[str, int, str]] = set()
 
         self._node_seq: int = 0
         self._concept_seq: int = 0
@@ -456,67 +484,16 @@ class U5TreeEngine:
         root_node = self.theory_nodes[nids[0]]
         if root_node.feature_names != f_names:
             return {"status": "abstained", "predictions": None, "certified_closure": False, "error_message": ""}
-        try:
-            x_mat = np.asarray(x_rows, dtype=float)
-            if x_mat.ndim == 1:
-                x_mat = x_mat.reshape(-1, len(f_names))
-            if x_mat.ndim != 2 or x_mat.shape[1] != len(f_names) or (x_mat.size > 0 and not np.all(np.isfinite(x_mat))):
-                return {
-                    "status": "engine_contract_error",
-                    "predictions": None,
-                    "certified_closure": False,
-                    "error_message": "Invalid input coordinate matrix",
-                }
-            n_rows = int(x_mat.shape[0])
-            cert = all(self.theory_nodes[nid].certified_closure for nid in nids)
-            if n_rows == 0:
-                return {
-                    "status": "valid",
-                    "predictions": np.empty(0, dtype=float),
-                    "certified_closure": cert,
-                    "error_message": "",
-                }
-            y_pred = np.full(n_rows, np.nan, dtype=float)
-            assigned = np.zeros(n_rows, dtype=bool)
-            for nid in reversed(nids):
-                rem = np.flatnonzero(~assigned)
-                if rem.size == 0:
-                    break
-                tn = self.theory_nodes[nid]
-                mask = evaluate_scope_guard_clauses(tn.scope_guard, f_names, x_mat[rem], tn.role_map)
-                hit_rows = rem[mask]
-                if hit_rows.size > 0:
-                    f_env = {fname: x_mat[hit_rows, idx] for idx, fname in enumerate(f_names)}
-                    vals = evaluate_grammar_ast(tn.expanded_ast, f_env, tn.params, n_rows=int(hit_rows.size))
-                    y_pred[hit_rows] = vals
-                    assigned[hit_rows] = True
-            if not assigned.all():
-                return {
-                    "status": "abstained",
-                    "predictions": None,
-                    "certified_closure": False,
-                    "error_message": "OUT_OF_SCOPE",
-                }
-            if not np.all(np.isfinite(y_pred)):
-                return {
-                    "status": "engine_contract_error",
-                    "predictions": None,
-                    "certified_closure": False,
-                    "error_message": "Non-finite prediction",
-                }
-            return {
-                "status": "valid",
-                "predictions": y_pred,
-                "certified_closure": cert,
-                "error_message": "",
-            }
-        except Exception as exc:  # noqa: BLE001
-            return {
-                "status": "engine_contract_error",
-                "predictions": None,
-                "certified_closure": False,
-                "error_message": str(exc),
-            }
+        branches = [self.theory_nodes[nid].to_branch_dict() for nid in nids]
+        if not all(prior_branch_has_authority(self.prior_registry, branch, dom) for branch in branches):
+            return {"status": "abstained", "predictions": None, "certified_closure": False, "error_message": ""}
+        cert = all(self.theory_nodes[nid].certified_closure for nid in nids) and all(
+            prior_branch_has_authority(self.prior_registry, branch, dom, closure=True) for branch in branches
+        )
+        return predict_active_wire(
+            self.to_canonical_model_ir(), self.effective_prior_pkg, self.domain_first_seen_order.get(dom, 0),
+            f_names, x_rows, cert,
+        )
 
     def predict_probe(self, probe: EvaluationProbe) -> dict[str, Any]:
         return self.predict_domain_detailed(probe.domain, probe.feature_names, probe.x_rows)
@@ -535,75 +512,62 @@ class U5TreeEngine:
         items.sort(key=lambda c: (0 if c.status == "active" else 1, int(c.mint_seq), c.concept_id))
         return items
 
-    def _score_candidate_full_mdl(
-        self,
-        dom: str,
-        branches: list[dict[str, Any]],
-        x_train: np.ndarray,
-        y_train: np.ndarray,
-        s_o: float,
-        *,
-        concept_override: ConceptNode | None = None,
-        extra_rho_bits: int = 0,
-    ) -> tuple[float, float, float]:
+    def _candidate_model_ir(
+        self, dom: str, branches: list[dict[str, Any]], concept_override: ConceptNode | None = None,
+    ) -> dict[str, Any]:
         temp_shared = self._all_grounded_concepts_dict()
         if concept_override is not None:
             temp_shared[concept_override.concept_id] = concept_override.to_shared_def_dict()
         temp_domains = self._active_domain_roots_dict()
-        temp_domains[dom] = {
-            "domain": dom,
-            "feature_names": branches[0]["feature_names"],
-            "branches": branches,
-        }
-        c_ir = build_canonical_active_model_ir(
-            temp_shared,
-            temp_domains,
-            domain_order_map=self.domain_first_seen_order,
+        temp_domains[dom] = {"domain": dom, "feature_names": branches[0]["feature_names"], "branches": branches}
+        return build_canonical_active_model_ir(
+            temp_shared, temp_domains,
+            domain_order_map={**self.domain_first_seen_order, dom: domain_wire_index(dom, self.domain_first_seen_order)},
             prior_pkg=self.effective_prior_pkg,
         )
-        m_bits = compute_exact_model_bits(c_ir, self.effective_prior_pkg) + float(extra_rho_bits)
 
-        f_names = branches[0]["feature_names"]
-        n_rows = int(x_train.shape[0])
-        y_pred = np.zeros(n_rows, dtype=float)
-        assigned = np.zeros(n_rows, dtype=bool)
-        for br in reversed(branches):
-            rem = np.flatnonzero(~assigned)
-            if rem.size == 0:
-                break
-            mask = evaluate_scope_guard_clauses(br.get("scope_guard"), f_names, x_train[rem], br.get("role_map"))
-            hit = rem[mask]
-            if hit.size > 0:
-                f_env = {fname: x_train[hit, idx] for idx, fname in enumerate(f_names)}
-                y_pred[hit] = evaluate_grammar_ast(br["expanded_ast"], f_env, br["params"], n_rows=int(hit.size))
-                assigned[hit] = True
-        if not assigned.all() or not np.all(np.isfinite(y_pred)):
-            return float("inf"), float("inf"), float("inf")
-        d_bits = compute_exact_data_nll_bits(y_train, y_pred, s_o)
-        return m_bits + d_bits, m_bits, d_bits
+    def _candidate_prediction(self, dom: str, branches: list[dict[str, Any]], x_mat: np.ndarray, concept_override=None) -> np.ndarray:
+        return wire_domain_prediction(
+            self._candidate_model_ir(dom, branches, concept_override), self.effective_prior_pkg,
+            domain_wire_index(dom, self.domain_first_seen_order), x_mat,
+        )
 
-    def _build_neutral_proposer_state(self, domain: str) -> dict[str, Any]:
+    def _score_candidate_full_mdl(
+        self, dom: str, branches: list[dict[str, Any]], x_train: np.ndarray, y_train: np.ndarray, s_o: float,
+        ledger: U5ResourceLedger, *, concept_override: ConceptNode | None = None,
+    ) -> tuple[float, float, float, float]:
+        if not candidate_evals_available(ledger, self.budget):
+            return (math.inf,) * 4
+        ledger.candidate_eval_count += 1
+        return score_wire_candidate(
+            self._candidate_model_ir(dom, branches, concept_override), self.effective_prior_pkg,
+            domain_wire_index(dom, self.domain_first_seen_order), x_train, y_train, s_o,
+        )
+
+    def _build_neutral_proposer_state(self, domain: str, target_ids: frozenset[str] = frozenset()) -> dict[str, Any]:
+        active = {}
+        for cid, concept in sorted(self.concepts.items()):
+            if concept.status != "active" or not donor_has_authority(
+                self.prior_registry, concept.template_id, concept.prior_key, concept.verified_non_prior,
+                concept.prior_receipt_sha256, template_version=concept.template_version,
+            ):
+                continue
+            overlaps = bool(concept.provenance_evidence_ids & target_ids)
+            if overlaps and concept.anchor_domain != domain:
+                continue
+            active[cid] = {
+                "input_roles": list(concept.input_roles), "body_ast": concept.body_ast,
+                "expression": concept.expression, "param_names": list(concept.param_names),
+                "params": dict(concept.params), "param_bounds": {k: list(v) for k, v in concept.param_bounds.items()},
+                "template_id": concept.template_id, "template_version": concept.template_version,
+                "structure_only": overlaps,
+            }
         return {
-            "active_shared_models": {
-                cid: {
-                    "input_roles": list(cn.input_roles),
-                    "body_ast": cn.body_ast,
-                    "expression": cn.expression,
-                    "param_names": list(cn.param_names),
-                    "params": dict(cn.params),
-                    "param_bounds": {k: list(v) for k, v in cn.param_bounds.items()},
-                }
-                for cid, cn in sorted(self.concepts.items())
-                if cn.status == "active"
-            },
-            "retired_template_ids": (
-                []
-                if self.is_rigid_topdown
-                else list(registry_retired_templates_for_domain(self.prior_registry, domain))
+            "active_shared_models": active,
+            "retired_template_keys": [] if self.is_rigid_topdown else list(
+                registry_retired_templates_for_domain(self.prior_registry, domain)
             ),
-            "revoked_relation_ids": (
-                [] if self.is_rigid_topdown else list(registry_revoked_relations(self.prior_registry))
-            ),
+            "revoked_relation_ids": [] if self.is_rigid_topdown else list(registry_revoked_relations(self.prior_registry)),
         }
 
     def _try_concept_and_limiting_transfer(
@@ -623,22 +587,21 @@ class U5TreeEngine:
         ranked_cols = rank_domain_features_equivariant(x_train, y_train, fnames)
         results: list[dict[str, Any]] = []
 
-        # Map any candidate PriorRelationIR targeting `dom`
-        rel_for_dom: dict[str, str] = {}
-        if self.effective_prior_pkg is not None:
-            for rel in self.effective_prior_pkg.relations:
-                if (not self.is_rigid_topdown) and self.prior_registry.is_relation_revoked(rel.relation_id):
-                    continue
-                if rel.target_domain_hint == dom:
-                    rel_for_dom[rel.source_template_id] = rel.relation_id
-                    if rel.target_template_id:
-                        rel_for_dom[rel.target_template_id] = rel.relation_id
+        rel_for_dom = donor_relations_for_domain(self.prior_registry, dom, include_revoked=self.is_rigid_topdown)
 
         # Traverse active concepts first, then `limiting_case_of` ancestors directly (Event 11!)
         ordered_c = self._ordered_concepts(include_limiting=True)
         for cn in ordered_c:
-            if ev_ledger.solve_count >= self.budget.max_solves_per_event:
+            if ev_ledger.solve_count >= self.budget.max_solves_per_event or not candidate_evals_available(ev_ledger, self.budget, 2):
                 break
+            if not donor_has_authority(
+                self.prior_registry, cn.template_id, cn.prior_key, cn.verified_non_prior,
+                cn.prior_receipt_sha256, template_version=cn.template_version,
+            ):
+                continue
+            source_ids = frozenset(cn.provenance_evidence_ids)
+            if source_ids & target_ev_ids:
+                continue
             if cn.status == "limiting_case":
                 ev_ledger.retrieval_count += 1
             c_roles = cn.input_roles
@@ -670,7 +633,7 @@ class U5TreeEngine:
             ):
                 if gauge_mode == "wormhole_3dof" and n_rows < 4:
                     continue
-                if ev_ledger.solve_count >= self.budget.max_solves_per_event:
+                if ev_ledger.solve_count >= self.budget.max_solves_per_event or not candidate_evals_available(ev_ledger, self.budget, 2):
                     break
                 cand_w = CandidateProposalIR(
                     candidate_id=f"tree_{gauge_mode}_{cn.concept_id}",
@@ -684,6 +647,7 @@ class U5TreeEngine:
                     expanded_expression=ast_to_expression(exp_ast),
                     shared_id=cn.concept_id,
                     template_id=cn.template_id,
+                    template_version=cn.template_version,
                     relation_id=matched_rel_id,
                     shared_param_names=sh_pnames,
                     new_param_names=loc_free,
@@ -714,6 +678,10 @@ class U5TreeEngine:
                         "expanded_expression": fitted_w.expanded_expression,
                         "shared_id": cn.concept_id,
                         "template_id": cn.template_id,
+                        "template_version": cn.template_version,
+                        "source_provenance_ids": source_ids,
+                        "posterior_mean": tuple(cn.prior_mean[p] for p in sh_pnames),
+                        "posterior_prec_sqrt": cn.prior_precision_sqrt,
                         "relation_id": matched_rel_id,
                         "local_param_names": loc_free,
                         "expanded_param_names": fitted_w.expanded_param_names,
@@ -722,11 +690,11 @@ class U5TreeEngine:
                         "rho_value": 1.0,
                         "scope_guard": (),
                     }
-                    j_tot, m_b, d_b = self._score_candidate_full_mdl(dom, [br_w], x_train, y_train, s_o)
+                    j_tot, m_b, d_b, rmse = self._score_candidate_full_mdl(dom, [br_w], x_train, y_train, s_o, ev_ledger)
                     results.append(
                         {
                             "branches": [br_w],
-                            "rmse": fitted_w.train_rmse,
+                            "rmse": rmse,
                             "total_bits": j_tot,
                             "model_bits": m_b,
                             "data_bits": d_b,
@@ -744,6 +712,7 @@ class U5TreeEngine:
                 cn.status == "active"
                 and cn.prior_precision_sqrt is not None
                 and n_rows >= 6
+                and candidate_evals_available(ev_ledger, self.budget)
                 and ev_ledger.solve_count + len(RHO_GRID) <= self.budget.max_solves_per_event
                 and len(sh_pnames) + 2 <= GRAMMAR_MAX_EXPANDED_PARAMS
             ):
@@ -770,56 +739,55 @@ class U5TreeEngine:
                     init_params=eb_init,
                     prior_mean=p_mean_full,
                     prior_prec_sqrt=r_full,
-                    source_provenance_ids=frozenset(cn.provenance_evidence_ids),
+                    source_provenance_ids=source_ids,
                     target_evidence_ids=target_ev_ids,
                     ledger=ev_ledger,
                     budget=self.budget,
                 )
+                if not q_eb_params:
+                    continue
                 q_eb_full = {
                     **q_eb_params,
                     "loc_s": quantize_decoded_params({"loc_s": 1.0}, {"loc_s": (0.35, 2.5)})["loc_s"],
                 }
-                ev_ledger.candidate_eval_count += 1
-                f_env_tr = {fn: x_train[:, idx] for idx, fn in enumerate(fnames)}
-                y_eb = evaluate_grammar_ast(exp_ast, f_env_tr, q_eb_full, n_rows=n_rows)
-                if np.all(np.isfinite(y_eb)):
-                    rmse_eb = float(np.sqrt(np.mean((y_eb - y_train) ** 2)))
-                    br_eb = {
-                        "feature_names": fnames,
-                        "role_map": rmap,
-                        "fragment_ast": dom_frag,
-                        "expanded_ast": exp_ast,
-                        "local_residual_ast": None,
-                        "expression": ast_to_expression(dom_frag),
-                        "expanded_expression": ast_to_expression(exp_ast),
-                        "shared_id": None,
-                        "template_id": cn.template_id,
-                        "relation_id": matched_rel_id,
-                        "local_param_names": eb_pnames,
-                        "expanded_param_names": (*eb_pnames, "loc_s"),
-                        "params": q_eb_full,
-                        "param_bounds": {**eb_bounds, "loc_s": (0.35, 2.5)},
-                        "rho_value": rho_sel,
-                        "scope_guard": (),
+                br_eb = {
+                    "feature_names": fnames,
+                    "role_map": rmap,
+                    "fragment_ast": dom_frag,
+                    "expanded_ast": exp_ast,
+                    "local_residual_ast": None,
+                    "expression": ast_to_expression(dom_frag),
+                    "expanded_expression": ast_to_expression(exp_ast),
+                    "shared_id": None,
+                    "template_id": cn.template_id,
+                    "template_version": cn.template_version,
+                    "source_provenance_ids": source_ids,
+                    "posterior_mean": tuple(q_eb_full[p] for p in eb_pnames),
+                    "posterior_prec_sqrt": estimate_source_precision_sqrt(_eb_eval, x_train, q_eb_params, eb_pnames, s_o),
+                    "relation_id": matched_rel_id,
+                    "local_param_names": eb_pnames,
+                    "expanded_param_names": (*eb_pnames, "loc_s"),
+                    "params": q_eb_full,
+                    "param_bounds": {**eb_bounds, "loc_s": (0.35, 2.5)},
+                    "rho_value": rho_sel,
+                    "scope_guard": (),
+                }
+                j_tot, m_b, d_b, rmse_eb = self._score_candidate_full_mdl(dom, [br_eb], x_train, y_train, s_o, ev_ledger)
+                results.append(
+                    {
+                        "branches": [br_eb],
+                        "rmse": rmse_eb,
+                        "total_bits": j_tot,
+                        "model_bits": m_b,
+                        "data_bits": d_b,
+                        "used_symbolic_search": False,
+                        "k_free": len(eb_pnames),
+                        "concept_override": None,
+                        "supersedes_concept_id": None,
+                        "wormhole_concept_id": None,
+                        "wormhole_morphism": "eb_partial_pool",
                     }
-                    j_tot, m_b, d_b = self._score_candidate_full_mdl(
-                        dom, [br_eb], x_train, y_train, s_o, extra_rho_bits=RHO_GRID_CODE_BITS
-                    )
-                    results.append(
-                        {
-                            "branches": [br_eb],
-                            "rmse": rmse_eb,
-                            "total_bits": j_tot,
-                            "model_bits": m_b,
-                            "data_bits": d_b,
-                            "used_symbolic_search": False,
-                            "k_free": len(eb_pnames),
-                            "concept_override": None,
-                            "supersedes_concept_id": None,
-                            "wormhole_concept_id": None,
-                            "wormhole_morphism": "eb_partial_pool",
-                        }
-                    )
+                )
         return results
 
     def _try_scoped_child_carving(
@@ -833,6 +801,7 @@ class U5TreeEngine:
         tol: float,
         s_o: float,
         ev_ledger: U5ResourceLedger,
+        train_ev_ids: frozenset[str],
     ) -> dict[str, Any] | None:
         """Carve a scoped child `TheoryNode` on regional residual anomalies (`Event 5` / `Event 10`)."""
         if self.is_rigid_topdown:
@@ -865,25 +834,32 @@ class U5TreeEngine:
         )
         prop_sub = propose(
             public_prefix=[sub_obs],
-            neutral_state=self._build_neutral_proposer_state(dom),
+            neutral_state=self._build_neutral_proposer_state(dom, train_ev_ids),
             prior_ir=self.effective_prior_pkg,
             budget=self.budget,
             ledger=ev_ledger,
         )
+        if prop_sub.budget_exhausted:
+            return {"budget_exhausted": True}
         if not prop_sub.candidates:
             return None
         best_sub = prop_sub.candidates[0]
+        shared_id, local_residual = resolve_shared_residual(best_sub, best_sub.shared_id)
+        if not candidate_evals_available(ev_ledger, self.budget, 2):
+            return None
         child_br = {
             "feature_names": fnames,
             "role_map": best_sub.role_map,
             "fragment_ast": best_sub.fragment_ast,
             "expanded_ast": best_sub.expanded_ast,
-            "local_residual_ast": None,
+            "local_residual_ast": local_residual,
             "expression": best_sub.expression,
             "expanded_expression": best_sub.expanded_expression,
-            "shared_id": best_sub.shared_id if best_sub.shared_id in self.concepts else None,
+            "shared_id": shared_id,
             "template_id": best_sub.template_id,
+            "template_version": best_sub.template_version,
             "relation_id": best_sub.relation_id,
+            "k_free": best_sub.total_fitted_dof,
             "local_param_names": best_sub.new_param_names,
             "expanded_param_names": best_sub.expanded_param_names,
             "params": best_sub.fitted_params,
@@ -892,11 +868,9 @@ class U5TreeEngine:
             "scope_guard": guard_clause,
         }
         combined_branches = [*incumbent_branches, child_br]
-        j_base, _, _ = self._score_candidate_full_mdl(dom, incumbent_branches, x_train, y_train, s_o)
-        j_split, m_sp, d_sp = self._score_candidate_full_mdl(dom, combined_branches, x_train, y_train, s_o)
+        j_base, _, _, _ = self._score_candidate_full_mdl(dom, incumbent_branches, x_train, y_train, s_o, ev_ledger)
+        j_split, m_sp, d_sp, full_rmse = self._score_candidate_full_mdl(dom, combined_branches, x_train, y_train, s_o, ev_ledger)
         if j_split < j_base:
-            full_sq_err = float(np.sum(residuals[~mask] ** 2)) + float((best_sub.train_rmse ** 2) * int(np.sum(mask)))
-            full_rmse = float(np.sqrt(full_sq_err / max(1, len(y_train))))
             return {
                 "branches": combined_branches,
                 "rmse": full_rmse,
@@ -921,10 +895,13 @@ class U5TreeEngine:
         y_train: np.ndarray,
         s_o: float,
         train_ev_ids: frozenset[str],
+        ev_ledger: U5ResourceLedger,
         incumbent_concept_id: str | None,
     ) -> dict[str, Any]:
         """Materialize a fitted `CandidateProposalIR` into a `ConceptNode` + `TheoryNode` branch spec."""
         use_cid: str | None = cand.shared_id if (cand.shared_id in self.concepts) else None
+        donor = self.concepts.get(cand.shared_id)
+        source_ids = frozenset(donor.provenance_evidence_ids) if donor is not None else frozenset()
         params_q = dict(cand.fitted_params)
         bounds_q = dict(cand.param_bounds)
         supersedes_cid: str | None = None
@@ -982,7 +959,7 @@ class U5TreeEngine:
 
             if can_factor:
                 loc_q = quantize_decoded_params(
-                    {"loc_s": 1.0, "loc_a": loc_a_val, "loc_c": loc_c_val},
+                    {"loc_s": float(params_q.get("loc_s", 1.0)), "loc_a": loc_a_val, "loc_c": loc_c_val},
                     {"loc_s": (0.35, 2.5), "loc_a": (-15.0, 15.0), "loc_c": (-10.0, 10.0)},
                 )
                 call_args = [
@@ -998,93 +975,97 @@ class U5TreeEngine:
                 )
                 dom_frag_m = substitute_ast_vars(wrap_slot, {slot: make_var(fn) for slot, fn in cand.role_map.items()})
                 exp_ast_m = expand_macro_ast(dom_frag_m, {mint_id: (c_roles, c_ast)})
-                f_env = {fn: x_train[:, idx] for idx, fn in enumerate(cand.feature_names)}
                 merged_m = {**c_params, **loc_q}
-                y_m = evaluate_grammar_ast(exp_ast_m, f_env, merged_m, n_rows=len(y_train))
-                if np.all(np.isfinite(y_m)):
-                    rmse_m = float(np.sqrt(np.mean((y_m - y_train) ** 2)))
-                    if rmse_m <= cand.train_rmse * 1.05 + 1e-4:
-                        def _c_eval(x_in: np.ndarray, p_c: Mapping[str, float]) -> np.ndarray:
-                            env_c = {fn: x_in[:, idx] for idx, fn in enumerate(cand.feature_names)}
-                            return evaluate_grammar_ast(exp_ast_m, env_c, {**p_c, **loc_q}, n_rows=int(x_in.shape[0]))
+                def _c_eval(x_in: np.ndarray, p_c: Mapping[str, float]) -> np.ndarray:
+                    env_c = {fn: x_in[:, idx] for idx, fn in enumerate(cand.feature_names)}
+                    return evaluate_grammar_ast(exp_ast_m, env_c, {**p_c, **loc_q}, n_rows=int(x_in.shape[0]))
 
-                        r_c = estimate_source_precision_sqrt(_c_eval, x_train, c_params, c_pnames, s_o)
-                        # Link `limiting_case_of` when sublating an existing anchor concept on this domain!
-                        if incumbent_concept_id and incumbent_concept_id in self.concepts:
-                            old_cn = self.concepts[incumbent_concept_id]
-                            if old_cn.anchor_domain == dom:
-                                supersedes_cid = incumbent_concept_id
-                        elif cand.shared_id and cand.shared_id in self.concepts:
-                            old_cn = self.concepts[cand.shared_id]
-                            if old_cn.anchor_domain == dom:
-                                supersedes_cid = cand.shared_id
+                r_c = estimate_source_precision_sqrt(_c_eval, x_train, c_params, c_pnames, s_o)
+                # Link `limiting_case_of` when sublating an existing anchor concept on this domain!
+                if incumbent_concept_id and incumbent_concept_id in self.concepts:
+                    old_cn = self.concepts[incumbent_concept_id]
+                    if old_cn.anchor_domain == dom:
+                        supersedes_cid = incumbent_concept_id
+                elif cand.shared_id and cand.shared_id in self.concepts:
+                    old_cn = self.concepts[cand.shared_id]
+                    if old_cn.anchor_domain == dom:
+                        supersedes_cid = cand.shared_id
 
-                        new_cn = ConceptNode(
-                            concept_id=mint_id,
-                            version=1,
-                            status="active",
-                            limiting_case_of=supersedes_cid,
-                            template_id=cand.template_id,
-                            input_roles=c_roles,
-                            body_ast=c_ast,
-                            expression=ast_to_expression(c_ast),
-                            param_names=c_pnames,
-                            params=c_params,
-                            param_bounds=c_bounds,
-                            prior_mean=dict(c_params),
-                            prior_precision_sqrt=r_c,
-                            provenance_evidence_ids=set(train_ev_ids),
-                            anchor_domain=dom,
-                            dependent_domain_ids={dom},
-                            mint_seq=self._concept_seq,
-                        )
-                        loc_pnames = ("loc_s", "loc_a", "loc_c")
-                        br_m = {
-                            "feature_names": cand.feature_names,
-                            "role_map": cand.role_map,
-                            "fragment_ast": dom_frag_m,
-                            "expanded_ast": exp_ast_m,
-                            "local_residual_ast": None,
-                            "expression": ast_to_expression(dom_frag_m),
-                            "expanded_expression": ast_to_expression(exp_ast_m),
-                            "shared_id": mint_id,
-                            "template_id": cand.template_id,
-                            "relation_id": cand.relation_id,
-                            "local_param_names": loc_pnames,
-                            "expanded_param_names": (*c_pnames, *loc_pnames),
-                            "params": merged_m,
-                            "param_bounds": {**c_bounds, "loc_s": (0.35, 2.5), "loc_a": (-15.0, 15.0), "loc_c": (-10.0, 10.0)},
-                            "rho_value": None,
-                            "scope_guard": cand.scope_guard,
-                        }
-                        j_tot, m_b, d_b = self._score_candidate_full_mdl(
-                            dom, [br_m], x_train, y_train, s_o, concept_override=new_cn
-                        )
-                        return {
-                            "branches": [br_m],
-                            "rmse": rmse_m,
-                            "total_bits": j_tot,
-                            "model_bits": m_b,
-                            "data_bits": d_b,
-                            "used_symbolic_search": (cand.proposal_source == "grammar_fresh"),
-                            "k_free": cand.total_fitted_dof,
-                            "concept_override": new_cn,
-                            "supersedes_concept_id": supersedes_cid,
-                            "wormhole_concept_id": mint_id,
-                            "wormhole_morphism": "anchor_grounding",
-                        }
+                new_cn = ConceptNode(
+                    concept_id=mint_id,
+                    version=1,
+                    status="active",
+                    limiting_case_of=supersedes_cid,
+                    template_id=cand.template_id,
+                    template_version=cand.template_version,
+                    input_roles=c_roles,
+                    body_ast=c_ast,
+                    expression=ast_to_expression(c_ast),
+                    param_names=c_pnames,
+                    params=c_params,
+                    param_bounds=c_bounds,
+                    prior_mean=dict(c_params),
+                    prior_precision_sqrt=r_c,
+                    provenance_evidence_ids=set(source_ids | train_ev_ids),
+                    anchor_domain=dom,
+                    dependent_domain_ids={dom},
+                    mint_seq=self._concept_seq,
+                )
+                mint_pnames = ("loc_s", "loc_a", "loc_c")
+                br_m = {
+                    "feature_names": cand.feature_names,
+                    "role_map": cand.role_map,
+                    "fragment_ast": dom_frag_m,
+                    "expanded_ast": exp_ast_m,
+                    "local_residual_ast": None,
+                    "expression": ast_to_expression(dom_frag_m),
+                    "expanded_expression": ast_to_expression(exp_ast_m),
+                    "shared_id": mint_id,
+                    "template_id": cand.template_id,
+                    "template_version": cand.template_version,
+                    "source_provenance_ids": source_ids,
+                    "posterior_mean": tuple(c_params[p] for p in c_pnames),
+                    "posterior_prec_sqrt": r_c,
+                    "relation_id": cand.relation_id,
+                    "local_param_names": mint_pnames,
+                    "expanded_param_names": (*c_pnames, *mint_pnames),
+                    "params": merged_m,
+                    "param_bounds": {**c_bounds, "loc_s": (0.35, 2.5), "loc_a": (-15.0, 15.0), "loc_c": (-10.0, 10.0)},
+                    "rho_value": None,
+                    "scope_guard": cand.scope_guard,
+                }
+                j_tot, m_b, d_b, rmse_m = self._score_candidate_full_mdl(
+                    dom, [br_m], x_train, y_train, s_o, ev_ledger, concept_override=new_cn
+                )
+                if rmse_m <= cand.train_rmse * 1.05 + 1e-4:
+                    return {
+                        "branches": [br_m],
+                        "rmse": rmse_m,
+                        "total_bits": j_tot,
+                        "model_bits": m_b,
+                        "data_bits": d_b,
+                        "used_symbolic_search": (cand.proposal_source == "grammar_fresh"),
+                        "k_free": cand.total_fitted_dof,
+                        "concept_override": new_cn,
+                        "supersedes_concept_id": supersedes_cid,
+                        "wormhole_concept_id": mint_id,
+                        "wormhole_morphism": "anchor_grounding",
+                    }
 
         # Local residual extension over an existing shared concept (e.g. Event 5 on A_exc) -> does NOT mutate ConceptNode!
+        use_cid, local_residual = resolve_shared_residual(cand, use_cid)
         br = {
             "feature_names": cand.feature_names,
             "role_map": cand.role_map,
             "fragment_ast": cand.fragment_ast,
             "expanded_ast": cand.expanded_ast,
-            "local_residual_ast": None,
+            "local_residual_ast": local_residual,
             "expression": cand.expression,
             "expanded_expression": cand.expanded_expression,
-            "shared_id": None if cand.proposal_source == "residual_extension" else use_cid,
+            "shared_id": use_cid,
             "template_id": cand.template_id,
+            "template_version": cand.template_version,
+            "source_provenance_ids": source_ids,
             "relation_id": cand.relation_id,
             "local_param_names": cand.new_param_names,
             "expanded_param_names": cand.expanded_param_names,
@@ -1093,10 +1074,10 @@ class U5TreeEngine:
             "rho_value": None,
             "scope_guard": cand.scope_guard,
         }
-        j_tot, m_b, d_b = self._score_candidate_full_mdl(dom, [br], x_train, y_train, s_o)
+        j_tot, m_b, d_b, rmse = self._score_candidate_full_mdl(dom, [br], x_train, y_train, s_o, ev_ledger)
         return {
             "branches": [br],
-            "rmse": cand.train_rmse,
+            "rmse": rmse,
             "total_bits": j_tot,
             "model_bits": m_b,
             "data_bits": d_b,
@@ -1115,6 +1096,9 @@ class U5TreeEngine:
         new_concept: ConceptNode,
         blanket_domains: set[str],
         ev_ledger: U5ResourceLedger,
+        *,
+        old_source_branch: Mapping[str, Any] | None = None,
+        new_source_branch: Mapping[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """Selective Blanket Retroactive Propagation (`Event 4 -> Event 2 sibling`).
 
@@ -1122,6 +1106,17 @@ class U5TreeEngine:
         inside `ev_ledger` (`B_verify` & `B_solve`), preserving all protected siblings untouched!
         """
         propagated: list[dict[str, Any]] = []
+        if not donor_has_authority(
+            self.prior_registry, new_concept.template_id, new_concept.prior_key,
+            new_concept.verified_non_prior, new_concept.prior_receipt_sha256,
+            template_version=new_concept.template_version,
+        ):
+            return propagated
+        old_source = old_source_branch or {}
+        new_source = new_source_branch or {}
+        old_params = old_source.get("params", {})
+        new_params = new_source.get("params", {})
+        old_source_roles = {feature: role for role, feature in old_source.get("role_map", {}).items()}
         target_siblings = sorted(
             (d for d in blanket_domains if d != source_domain),
             key=lambda d: (self.domain_first_seen_order.get(d, 0), d),
@@ -1152,13 +1147,26 @@ class U5TreeEngine:
             y_sib = np.concatenate([np.asarray(o.y_values, dtype=float) for o in sib_obs_list])
             tol_sib = float(sib_obs_list[-1].tolerance)
             n_sib = int(y_sib.shape[0])
+            sibling_guard = tuple(_clauses_to_quarantine_guards(
+                sib_node.scope_guard, sib_node.feature_names, sib_node.role_map,
+            ))
 
+            sibling_ids = frozenset(
+                row_id for obs in sib_obs_list
+                for row_id in (obs.evidence_id, *(obs.observable_context.get("row_evidence_ids") or ()))
+            )
+            source_ids = frozenset(new_concept.provenance_evidence_ids)
+            if source_ids & sibling_ids:
+                continue
             c_roles = new_concept.input_roles
-            sib_ranked = rank_domain_features_equivariant(x_sib, y_sib, sib_node.feature_names)
-            new_rmap_sib = {
-                c_roles[i]: sib_ranked[min(i, len(sib_ranked) - 1)][1]
-                for i in range(len(c_roles))
-            }
+            role_pairs = zip(c_roles, old_concept.input_roles)
+            new_rmap_sib = {}
+            for new_role, old_role in role_pairs:
+                new_feature = new_source.get("role_map", {}).get(new_role)
+                corresponding_old_role = old_source_roles.get(new_feature, old_role)
+                new_rmap_sib[new_role] = wh_match.role_map.get(corresponding_old_role)
+            if len(new_rmap_sib) != len(c_roles) or any(field not in sib_node.feature_names for field in new_rmap_sib.values()):
+                continue
             call_args = [
                 make_binary("mul", make_param("loc_s"), make_unary("pos_part", make_var(c_roles[0])))
                 if i == 0
@@ -1177,19 +1185,31 @@ class U5TreeEngine:
             prev_a = float(wh_match.gauge_params.get("loc_a", sib_node.params.get("loc_a", 1.0)))
             prev_c = float(wh_match.gauge_params.get("loc_c", sib_node.params.get("loc_c", 0.0)))
 
-            # Preserve wormhole horizontal scale `loc_s = prev_s` first (2-DOF convex affine gauge alignment),
-            # falling back to 3-DOF refit only if 2-DOF exceeds tolerance!
+            # Compose the previously validated sibling map with the source's gauge change.
+            source_s = float(old_params.get("loc_s", 1.0))
+            source_a = float(old_params.get("loc_a", 1.0))
+            if source_s <= 0.0 or abs(source_a) < 1e-8:
+                continue
+            mapped_s = prev_s * float(new_params.get("loc_s", 1.0)) / source_s
+            mapped_a = prev_a * float(new_params.get("loc_a", 1.0)) / source_a
+            mapped_c = prev_c + (prev_a / source_a) * (
+                float(new_params.get("loc_c", 0.0)) - float(old_params.get("loc_c", 0.0))
+            )
             fitted_sib: CandidateProposalIR | None = None
+            best_branch: dict[str, Any] | None = None
+            best_rmse = math.inf
             for sib_mode, loc_free_sib, frz_extra_sib in (
-                ("align2", ("loc_a", "loc_c"), {"loc_s": prev_s}),
+                ("align2", ("loc_a", "loc_c"), {"loc_s": mapped_s}),
                 ("align3", ("loc_s", "loc_a", "loc_c"), {}),
             ):
-                if sib_mode == "align3" and (n_sib < 4 or (fitted_sib is not None and fitted_sib.train_rmse <= tol_sib)):
+                if sib_mode == "align3" and (n_sib < 4 or (fitted_sib is not None and best_rmse <= tol_sib)):
                     break
+                if sib_mode == "align2" and not 0.35 <= mapped_s <= 2.5:
+                    continue
                 if (
                     ev_ledger.solve_count >= self.budget.max_solves_per_event
                     or ev_ledger.refit_count >= self.budget.max_refits_per_event
-                    or ev_ledger.candidate_eval_count >= self.budget.max_candidate_evals_per_event
+                    or not candidate_evals_available(ev_ledger, self.budget, 2)
                 ):
                     break
                 cand_sib = CandidateProposalIR(
@@ -1204,6 +1224,7 @@ class U5TreeEngine:
                     expanded_expression=ast_to_expression(exp_ast_sib),
                     shared_id=new_concept.concept_id,
                     template_id=new_concept.template_id,
+                    template_version=new_concept.template_version,
                     relation_id=sib_node.relation_id,
                     shared_param_names=new_concept.param_names,
                     new_param_names=loc_free_sib,
@@ -1214,7 +1235,7 @@ class U5TreeEngine:
                         "loc_a": (-15.0, 15.0),
                         "loc_c": (-10.0, 10.0),
                     },
-                    param_init={**new_concept.params, "loc_s": prev_s, "loc_a": prev_a, "loc_c": prev_c},
+                    param_init={**new_concept.params, "loc_s": mapped_s, "loc_a": mapped_a, "loc_c": mapped_c},
                     frozen_params={**new_concept.params, **frz_extra_sib},
                     additive_term_count=2,
                     max_term_depth=3,
@@ -1228,11 +1249,51 @@ class U5TreeEngine:
                     ledger=ev_ledger,
                     is_refit=True,
                 )
-                if cand_fit is not None and (fitted_sib is None or cand_fit.train_rmse < fitted_sib.train_rmse):
-                    fitted_sib = cand_fit
+                if cand_fit is None:
+                    continue
+                branch = {
+                    "feature_names": cand_fit.feature_names, "role_map": cand_fit.role_map,
+                    "fragment_ast": cand_fit.fragment_ast, "expanded_ast": cand_fit.expanded_ast,
+                    "shared_id": new_concept.concept_id, "template_id": new_concept.template_id,
+                    "template_version": new_concept.template_version, "scope_guard": sibling_guard,
+                    "expanded_param_names": cand_fit.expanded_param_names, "params": cand_fit.fitted_params,
+                    "param_bounds": cand_fit.param_bounds, "rho_value": 1.0,
+                    "k_free": len(loc_free_sib), "source_provenance_ids": source_ids,
+                    "posterior_mean": tuple(new_concept.prior_mean[p] for p in new_concept.param_names),
+                    "posterior_prec_sqrt": new_concept.prior_precision_sqrt,
+                }
+                s_o_sib = max(NOISE_SCALE_TO_TOL_RATIO * max(tol_sib, 1e-6), 1e-6)
+                _, _, _, sibling_rmse = self._score_candidate_full_mdl(
+                    sib_dom, [branch], x_sib, y_sib, s_o_sib, ev_ledger,
+                )
+                if sibling_rmse < best_rmse:
+                    fitted_sib, best_branch, best_rmse = cand_fit, branch, sibling_rmse
 
-            ev_ledger.verify_count += 1
-            if fitted_sib is not None and fitted_sib.train_rmse <= 1.25 * tol_sib:
+            if fitted_sib is not None and best_rmse <= 1.25 * tol_sib:
+                if best_branch["template_id"]:
+                    held_out = [
+                        (observation, deterministic_assessment_split(
+                            observation, min_batch_rows=self.budget.assessment_min_batch_rows,
+                            holdout_frac=self.budget.assessment_holdout_frac,
+                        ))
+                        for observation in self.domain_observations.get(sib_dom, ())
+                        if observation.feature_names == sib_node.feature_names
+                    ]
+                    assessment = [(o, x, y) for o, (_, x, y) in held_out if len(y)]
+                    if not assessment:
+                        continue
+                    assessed_x = np.vstack([x for _, x, _ in assessment])
+                    assessed_y = np.concatenate([y for _, _, y in assessment])
+                    assessment_ids = tuple(o.evidence_id for o, _, _ in assessment)
+                    if not authorize_prior_candidate(
+                        self.prior_registry, sib_dom, [best_branch],
+                        lambda x: self._candidate_prediction(sib_dom, [best_branch], x),
+                        assessed_x, assessed_y, np.vstack((x_sib, assessed_x)), assessment_ids,
+                        sibling_ids, tol_sib, ev_ledger, self.budget, best_branch["k_free"],
+                    ):
+                        continue
+                else:
+                    ev_ledger.verify_count += 1
                 sib_node.status = "limiting_case"
                 new_nid = f"tn_{self._node_seq:03d}"
                 self._node_seq += 1
@@ -1245,9 +1306,14 @@ class U5TreeEngine:
                     parent_node_ids=(sib_node.node_id,),
                     child_node_ids=[],
                     limiting_case_of=sib_node.node_id,
-                    scope_guard=sib_node.scope_guard,
+                    scope_guard=sibling_guard,
                     concept_id=new_concept.concept_id,
                     template_id=new_concept.template_id,
+                    template_version=new_concept.template_version,
+                    prior_receipt_sha256=best_branch.get("prior_receipt_sha256"),
+                    prior_execution_sha256=best_branch.get("prior_execution_sha256"),
+                    source_provenance_ids=source_ids | sibling_ids,
+                    k_free=best_branch["k_free"],
                     relation_id=sib_node.relation_id,
                     wormhole_id=wh_match.wormhole_id,
                     role_map=dict(new_rmap_sib),
@@ -1261,7 +1327,10 @@ class U5TreeEngine:
                     params=dict(fitted_sib.fitted_params),
                     param_bounds=dict(fitted_sib.param_bounds),
                     rho_value=1.0,
-                    certified_closure=sib_node.certified_closure,
+                    certified_closure=bool(
+                        best_branch["template_id"] and best_rmse <= tol_sib
+                        and prior_branch_has_authority(self.prior_registry, best_branch, sib_dom, closure=True)
+                    ),
                 )
                 sib_node.child_node_ids.append(new_nid)
                 self.theory_nodes[new_nid] = upgraded_node
@@ -1280,7 +1349,7 @@ class U5TreeEngine:
                     "target_sibling_domain": sib_dom,
                     "old_concept_id": old_concept.concept_id,
                     "new_concept_id": new_concept.concept_id,
-                    "sibling_low_field_rmse": fitted_sib.train_rmse,
+                    "sibling_low_field_rmse": best_rmse,
                 }
                 self.retroactive_propagations.append(rec_prop)
                 propagated.append(rec_prop)
@@ -1301,8 +1370,13 @@ class U5TreeEngine:
         fnames = obs.feature_names
         tol = float(obs.tolerance)
         s_o = max(NOISE_SCALE_TO_TOL_RATIO * max(tol, 1e-6), 1e-6)
-        x_batch = np.asarray(obs.x_rows, dtype=float)
-        y_batch = np.asarray(obs.y_values, dtype=float)
+        train_obs, assess_x, assess_y = deterministic_assessment_split(
+            obs, min_batch_rows=self.budget.assessment_min_batch_rows,
+            holdout_frac=self.budget.assessment_holdout_frac,
+        )
+        x_batch = np.asarray(train_obs.x_rows, dtype=float)
+        y_batch = np.asarray(train_obs.y_values, dtype=float)
+        evidence_ids = assessment_evidence_ids(obs, train_obs)
 
         if dom not in self.domain_first_seen_order:
             self.domain_first_seen_order[dom] = len(self.domain_first_seen_order)
@@ -1312,70 +1386,40 @@ class U5TreeEngine:
         inc_concept_id = self.theory_nodes[inc_nids[0]].concept_id if len(inc_nids) == 1 else None
 
         # Snapshot pre-edit Execution Closures on ALL other active domains (Prop 3 Noninterference!)
-        _, initial_protected = self.blanket.compute_blanket(
-            dom, inc_concept_id, self.concepts, self.wormholes, self.active_domains()
-        )
         pre_closures_all_other = {
             other_d: self.blanket.execution_closure_digest(self, other_d)
             for other_d in self.active_domains()
             if other_d != dom
         }
 
-        # 1. Post-freeze assessment & return-episode cache check BEFORE mutating predictor!
-        if inc_branches and inc_branches[0]["feature_names"] == fnames and len(y_batch) > 0:
-            ev_ledger.candidate_eval_count += 1
-            pred_inc = self.predict_domain_detailed(dom, fnames, x_batch)
-            if pred_inc["status"] == "valid" and pred_inc["predictions"] is not None:
-                y_inc = np.asarray(pred_inc["predictions"], dtype=float)
-                inc_rmse = float(np.sqrt(np.mean((y_inc - y_batch) ** 2)))
-                inc_residuals = y_batch - y_inc
-                top_inc = inc_branches[-1]
-                if top_inc.get("template_id") and ev_ledger.verify_count < self.budget.max_verifies_per_event:
-                    ev_ledger.verify_count += 1
-                    g_dig = compute_scope_guard_digest(
-                        _clauses_to_quarantine_guards(top_inc.get("scope_guard"), fnames)
-                    )
-                    if inc_rmse <= 1.25 * tol:
-                        registry_record_promotion(
-                            self.prior_registry,
-                            template_id=str(top_inc["template_id"]),
-                            guard_digest=g_dig,
-                            domain=dom,
-                            evidence_ids=(obs.evidence_id,),
-                            frozen_params=top_inc.get("params") or {},
-                            assessed_n=len(y_batch),
-                            assessment_rmse=inc_rmse,
-                            tolerance=tol,
-                        )
-                        self.verified_template_domains.add((str(top_inc["template_id"]), dom))
-                coh_batch = check_regional_coherence_equivariant(x_batch, y_batch, inc_residuals, fnames, tol)
-                has_coh = bool(coh_batch.get("triggered"))
-                if inc_rmse <= 0.85 * tol and not has_coh and common_bank is None:
-                    self.public_history.append(obs)
-                    self.domain_observations.setdefault(dom, []).append(obs)
-                    train_part, _, _ = deterministic_assessment_split(
-                        obs,
-                        min_batch_rows=self.budget.assessment_min_batch_rows,
-                        holdout_frac=self.budget.assessment_holdout_frac,
-                    )
-                    self.train_history.append(train_part)
-                    self.domain_train_observations.setdefault(dom, []).append(train_part)
-                    ev_ledger.no_external_proposal_events += 1
-                    ev_ledger.no_symbolic_search_events += 1
-                    ev_ledger.no_numerical_refit_events += 1
-                    ev_ledger.no_active_query_events += 1
-                    return {"domain": dom, "action": "cache_reuse", "rmse": inc_rmse}
-
-        # 2. Internal Train / Assessment Split (R2-P1-03: assessment strictly quarantined from fitting!)
-        train_obs, assess_x, assess_y = deterministic_assessment_split(
-            obs,
-            min_batch_rows=self.budget.assessment_min_batch_rows,
-            holdout_frac=self.budget.assessment_holdout_frac,
+        has_incumbent = bool(
+            inc_branches and tuple(inc_branches[0]["feature_names"]) == fnames
+            and all(prior_branch_has_authority(self.prior_registry, branch, dom) for branch in inc_branches)
         )
+
         self.public_history.append(obs)
         self.domain_observations.setdefault(dom, []).append(obs)
         self.train_history.append(train_obs)
         self.domain_train_observations.setdefault(dom, []).append(train_obs)
+
+        if not candidate_evals_available(ev_ledger, self.budget):
+            return budget_fallback(dom, ev_ledger, has_incumbent)
+        if has_incumbent and len(y_batch) and common_bank is None:
+            ev_ledger.candidate_eval_count += 1
+            pred_inc = self.predict_domain_detailed(dom, fnames, x_batch)
+            if pred_inc["status"] == "valid":
+                residuals = y_batch - pred_inc["predictions"]
+                inc_rmse = float(np.sqrt(np.mean(residuals ** 2)))
+                coherence = check_regional_coherence_equivariant(x_batch, y_batch, residuals, fnames, tol)
+                if inc_rmse <= 0.85 * tol and not coherence.get("triggered"):
+                    certified = closure_authorized(
+                        self.prior_registry, dom, inc_branches, np.vstack((x_batch, assess_x)),
+                        established_non_prior=True,
+                    )
+                    for nid in inc_nids:
+                        self.theory_nodes[nid].certified_closure = certified
+                    record_zero_work_reuse(ev_ledger)
+                    return {"domain": dom, "action": "cache_reuse", "rmse": inc_rmse, "certified_closure": certified}
 
         dom_train_list = [o for o in self.domain_train_observations[dom] if o.feature_names == fnames]
         x_train = np.vstack([np.asarray(o.x_rows, dtype=float) for o in dom_train_list])
@@ -1386,33 +1430,30 @@ class U5TreeEngine:
             for rid in (o.observable_context.get("row_evidence_ids") or ()):
                 row_ev_ids.add(str(rid))
         train_ev_ids = frozenset(row_ev_ids)
-        n_total_dom = sum(len(o.y_values) for o in self.domain_observations[dom] if o.feature_names == fnames)
+        target_x = np.vstack((x_train, assess_x))
 
         scored_pool: list[dict[str, Any]] = []
         inc_residuals_tr: np.ndarray | None = None
         rmse_inc_tr: float = float("inf")
 
-        # Retain incumbent score as fallback anchor
-        if inc_branches and inc_branches[0]["feature_names"] == fnames:
-            j_inc, m_inc, d_inc = self._score_candidate_full_mdl(dom, inc_branches, x_train, y_train, s_o)
-            pred_tr = self.predict_domain_detailed(dom, fnames, x_train)
-            if pred_tr["status"] == "valid" and pred_tr["predictions"] is not None:
-                y_tr_inc = np.asarray(pred_tr["predictions"], dtype=float)
-                inc_residuals_tr = y_train - y_tr_inc
-                rmse_inc_tr = float(np.sqrt(np.mean(inc_residuals_tr ** 2)))
+        # Retain a valid incumbent as the only eligible exhaustion fallback.
+        if has_incumbent and candidate_evals_available(ev_ledger, self.budget):
+            j_inc, m_inc, d_inc, rmse_inc_tr = self._score_candidate_full_mdl(dom, inc_branches, x_train, y_train, s_o, ev_ledger)
+            if math.isfinite(j_inc):
+                inc_residuals_tr = y_train - self._candidate_prediction(dom, inc_branches, x_train)
                 scored_pool.append(
                     {
                         "branches": inc_branches,
+                        "concept_override": None,
+                        "supersedes_concept_id": None,
+                        "wormhole_concept_id": inc_concept_id,
+                        "wormhole_morphism": "incumbent_keep",
                         "rmse": rmse_inc_tr,
                         "total_bits": j_inc,
                         "model_bits": m_inc,
                         "data_bits": d_inc,
                         "used_symbolic_search": False,
-                        "k_free": 0,
-                        "concept_override": None,
-                        "supersedes_concept_id": None,
-                        "wormhole_concept_id": inc_concept_id,
-                        "wormhole_morphism": "incumbent_keep",
+                        "k_free": max(int(branch.get("k_free", 0)) for branch in inc_branches),
                         "is_incumbent": True,
                     }
                 )
@@ -1423,38 +1464,56 @@ class U5TreeEngine:
         )
         scored_pool.extend(transfer_cands)
 
-        best_transfer_rmse = min((c["rmse"] for c in scored_pool), default=float("inf"))
+        can_assess_prior = len(assess_y) >= 2 and ev_ledger.verify_count < self.budget.max_verifies_per_event
+        best_transfer_rmse = min(
+            (c["rmse"] for c in scored_pool if can_assess_prior or all(
+                prior_branch_has_authority(self.prior_registry, branch, dom)
+                for branch in (c["branches"])
+            )),
+            default=math.inf,
+        )
 
         # 4. Shared Proposer (Mode A common bank or Mode B online search)
         invoked_proposer = False
         prop_candidates: Sequence[CandidateProposalIR] = ()
         if common_bank is not None:
+            if common_bank.budget_exhausted:
+                return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True)
             invoked_proposer = True
             prop_candidates = common_bank.candidates
-        elif best_transfer_rmse > 0.72 * tol and ev_ledger.solve_count < self.budget.max_solves_per_event:
+        elif best_transfer_rmse > 0.72 * tol:
+            if ev_ledger.solve_count >= self.budget.max_solves_per_event or not candidate_evals_available(ev_ledger, self.budget):
+                return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr)
             invoked_proposer = True
             prop_res = propose(
                 public_prefix=self.train_history,
-                neutral_state=self._build_neutral_proposer_state(dom),
+                neutral_state=self._build_neutral_proposer_state(dom, train_ev_ids),
                 prior_ir=self.effective_prior_pkg,
                 budget=self.budget,
                 ledger=ev_ledger,
             )
+            if prop_res.budget_exhausted:
+                return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True)
             prop_candidates = prop_res.candidates
 
         for pc in prop_candidates:
+            if not candidate_evals_available(ev_ledger, self.budget):
+                return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=invoked_proposer)
             if self.is_rigid_topdown and self.effective_prior_pkg is not None and pc.proposal_source != "prior_template":
                 has_prior_pc = any(p.proposal_source == "prior_template" for p in prop_candidates)
                 if has_prior_pc:
                     continue
             mat_c = self._materialize_proposer_candidate(
-                dom, pc, x_train, y_train, s_o, train_ev_ids, inc_concept_id
+                dom, pc, x_train, y_train, s_o, train_ev_ids, ev_ledger, inc_concept_id
             )
             scored_pool.append(mat_c)
 
         # 4b. Scoped Child Carving when unified 1-branch models still leave a regional anomaly (`Event 5` / `Event 10`)
         best_unified_rmse = min((c["rmse"] for c in scored_pool), default=float("inf"))
-        if best_unified_rmse > 0.85 * tol and ev_ledger.solve_count < self.budget.max_solves_per_event:
+        if (
+            best_unified_rmse > 0.85 * tol and ev_ledger.solve_count < self.budget.max_solves_per_event
+            and candidate_evals_available(ev_ledger, self.budget, 3)
+        ):
             base_for_split: list[dict[str, Any]] | None = None
             res_for_split: np.ndarray | None = None
             if inc_branches and inc_residuals_tr is not None:
@@ -1463,15 +1522,15 @@ class U5TreeEngine:
             elif transfer_cands:
                 best_tc = min(transfer_cands, key=lambda c: c["total_bits"])
                 base_for_split = best_tc["branches"]
-                br_tc = base_for_split[-1]
-                f_env_tc = {fn: x_train[:, idx] for idx, fn in enumerate(fnames)}
-                y_tc = evaluate_grammar_ast(br_tc["expanded_ast"], f_env_tc, br_tc["params"], n_rows=len(y_train))
+                y_tc = self._candidate_prediction(dom, base_for_split, x_train)
                 res_for_split = y_train - y_tc
             if base_for_split is not None and res_for_split is not None:
                 child_cand = self._try_scoped_child_carving(
-                    dom, base_for_split, fnames, x_train, y_train, res_for_split, tol, s_o, ev_ledger
+                    dom, base_for_split, fnames, x_train, y_train, res_for_split, tol, s_o, ev_ledger, train_ev_ids
                 )
                 if child_cand is not None:
+                    if child_cand.get("budget_exhausted"):
+                        return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True)
                     scored_pool.append(child_cand)
 
         # Optional Active Query Disambiguation on scarce underdetermined episodes
@@ -1481,6 +1540,7 @@ class U5TreeEngine:
             and self.oracle is not None
             and len(scored_pool) >= 2
             and ev_ledger.solve_count + 2 <= self.budget.max_solves_per_event
+            and candidate_evals_available(ev_ledger, self.budget, 2 + len(scored_pool))
         ):
             rem_calls = (
                 self.oracle.remaining_calls
@@ -1500,11 +1560,11 @@ class U5TreeEngine:
                         x_min = np.min(x_train, axis=0)
                         x_max = np.max(x_train, axis=0)
                         q_mat = np.vstack([x_min + (0.35 + 0.30 * qi) * (x_max - x_min) for qi in range(n_q)])
-                        f_env_q = {fn: q_mat[:, idx] for idx, fn in enumerate(fnames)}
-                        b0 = top2[0]["branches"][-1]
-                        b1 = top2[1]["branches"][-1]
-                        p0_q = evaluate_grammar_ast(b0["expanded_ast"], f_env_q, b0["params"], n_rows=n_q)
-                        p1_q = evaluate_grammar_ast(b1["expanded_ast"], f_env_q, b1["params"], n_rows=n_q)
+                        ev_ledger.candidate_eval_count += 2
+                        p0_q, p1_q = (
+                            self._candidate_prediction(dom, item["branches"], q_mat, item["concept_override"])
+                            for item in top2
+                        )
                         if float(np.max(np.abs(p0_q - p1_q))) > 1.5 * tol:
                             if hasattr(self.oracle, "query"):
                                 pre_c = self.ledger.active_query_calls
@@ -1535,27 +1595,52 @@ class U5TreeEngine:
                             self.domain_train_observations[dom].append(q_obs)
                             x_train = np.vstack([x_train, q_mat])
                             y_train = np.concatenate([y_train, np.asarray(y_q, dtype=float)])
-                            n_total_dom += n_q
+                            target_x = np.vstack((target_x, q_mat))
+                            train_ev_ids |= {q_obs.evidence_id}
                             for item in scored_pool:
-                                j_new, m_new, d_new = self._score_candidate_full_mdl(
-                                    dom, item["branches"], x_train, y_train, s_o, concept_override=item["concept_override"]
+                                j_new, m_new, d_new, rmse_new = self._score_candidate_full_mdl(
+                                    dom, item["branches"], x_train, y_train, s_o, ev_ledger, concept_override=item["concept_override"]
                                 )
-                                item["total_bits"], item["model_bits"], item["data_bits"] = j_new, m_new, d_new
+                                item["total_bits"], item["model_bits"], item["data_bits"], item["rmse"] = j_new, m_new, d_new, rmse_new
                     except Exception:  # noqa: BLE001
                         pass
 
-        # 5. Select Winner Under Exact Prefix MDL + Exhaustion Fallback
-        valid_pool = [c for c in scored_pool if math.isfinite(c["total_bits"])]
-        if not valid_pool:
-            if not invoked_proposer:
-                ev_ledger.no_external_proposal_events += 1
-                ev_ledger.no_symbolic_search_events += 1
-            if not used_active_query:
-                ev_ledger.no_active_query_events += 1
-            return {"domain": dom, "action": "abstain", "rmse": None}
+        # Assess a frozen prior candidate from its wire representation before installing it.
+        winner = None
+        for candidate in sorted(scored_pool, key=lambda c: (round(c["total_bits"], 6), round(c["rmse"], 8))):
+            if not math.isfinite(candidate["total_bits"]):
+                continue
+            branches = candidate["branches"]
+            if authorize_prior_candidate(
+                self.prior_registry, dom, branches,
+                lambda x: self._candidate_prediction(dom, candidate["branches"], x, candidate["concept_override"]),
+                assess_x, assess_y, target_x, evidence_ids, train_ev_ids, tol, ev_ledger,
+                self.budget, int(candidate["k_free"]),
+            ):
+                winner = candidate
+                break
+        if winner is None:
+            return budget_fallback(
+                dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer, used_active_query,
+                exhausted=not candidate_evals_available(ev_ledger, self.budget),
+            )
 
-        valid_pool.sort(key=lambda c: (round(c["total_bits"], 6), round(c["rmse"], 8)))
-        winner = valid_pool[0]
+        top_leaf = branches[-1]
+        win_tmpl = top_leaf.get("template_id")
+        for branch in branches:
+            if (key := branch_prior_key(branch, dom, fnames)) is not None:
+                self.verified_template_domains.add((key.template_id, key.version, dom))
+        established = bool(winner.get("is_incumbent"))
+        certified_closure = bool(
+            not winner["used_symbolic_search"] and not invoked_proposer
+            and winner["rmse"] <= tol and closure_authorized(
+                self.prior_registry, dom, branches, target_x,
+                established_non_prior=established, k_free=int(winner["k_free"]),
+            )
+        )
+        if established:
+            for nid in inc_nids:
+                self.theory_nodes[nid].certified_closure = certified_closure
 
         if winner.get("carved_scoped_child"):
             self.scoped_branch_creations += 1
@@ -1565,7 +1650,6 @@ class U5TreeEngine:
         blanket_domains, protected_domains = self.blanket.compute_blanket(
             dom, superseded_cid, self.concepts, self.wormholes, self.active_domains()
         )
-        _ = initial_protected
 
         # Commit ConceptNode update & preserve superseded ancestor as `limiting_case` (Event 4 -> Event 11!)
         old_cn_for_prop: ConceptNode | None = None
@@ -1577,17 +1661,17 @@ class U5TreeEngine:
                 old_cn.status = "limiting_case"
                 old_cn_for_prop = old_cn
                 new_cn_for_prop = new_cn
+            new_cn.prior_key = branch_prior_key(top_leaf, dom, fnames)
+            new_cn.prior_receipt_sha256 = top_leaf.get("prior_receipt_sha256")
+            if new_cn.prior_key is not None:
+                new_cn.provenance_evidence_ids.update(
+                    self.prior_registry.get_instance(new_cn.prior_key).source_provenance_ids
+                )
+            new_cn.verified_non_prior = new_cn.prior_key is None and winner["rmse"] <= tol
             self.concepts[new_cn.concept_id] = new_cn
             self._concept_seq += 1
 
         # Mark old domain TheoryNodes superseded / limiting_case & create new active TheoryNodes
-        k_free = int(winner["k_free"])
-        certified_closure = bool(
-            (not winner["used_symbolic_search"])
-            and (not invoked_proposer)
-            and n_total_dom >= max(k_free + 2, CERTIFIED_CLOSURE_MIN_BASE)
-            and winner["rmse"] <= tol
-        )
         if not winner.get("is_incumbent"):
             for old_nid in inc_nids:
                 self.theory_nodes[old_nid].status = "limiting_case" if superseded_cid else "superseded"
@@ -1633,6 +1717,11 @@ class U5TreeEngine:
                     scope_guard=tuple(br.get("scope_guard") or ()),
                     concept_id=w_cid,
                     template_id=br.get("template_id"),
+                    template_version=br.get("template_version"),
+                    k_free=int(br.get("k_free", winner["k_free"])),
+                    source_provenance_ids=train_ev_ids | frozenset(br.get("source_provenance_ids") or ()),
+                    prior_receipt_sha256=br.get("prior_receipt_sha256"),
+                    prior_execution_sha256=br.get("prior_execution_sha256"),
                     relation_id=br.get("relation_id"),
                     wormhole_id=wh_id,
                     role_map=dict(br["role_map"]),
@@ -1659,7 +1748,8 @@ class U5TreeEngine:
         propagated_siblings: list[dict[str, Any]] = []
         if old_cn_for_prop is not None and new_cn_for_prop is not None and not self.is_rigid_topdown:
             propagated_siblings = self._propagate_sublated_concept_across_blanket(
-                dom, old_cn_for_prop, new_cn_for_prop, blanket_domains, ev_ledger
+                dom, old_cn_for_prop, new_cn_for_prop, blanket_domains, ev_ledger,
+                old_source_branch=inc_branches[-1] if inc_branches else None, new_source_branch=top_leaf,
             )
 
         # 7. Execution-Closure Noninterference Audit (Prop 3) on ALL Protected Sibling Domains!
@@ -1672,67 +1762,6 @@ class U5TreeEngine:
                     raise AssertionError(
                         f"Execution-closure noninterference violated on protected domain {prot_d!r}!"
                     )
-
-        # 8. Post-Freeze Holdout Assessment & Isolated PriorHeritageRegistry Updates (P0-06 & R2-P1-03)
-        top_leaf = winner["branches"][-1]
-        win_tmpl = top_leaf.get("template_id")
-        win_g_dig = compute_scope_guard_digest(
-            _clauses_to_quarantine_guards(top_leaf.get("scope_guard"), fnames)
-        )
-        if win_tmpl:
-            cn_win = self.concepts.get(str(top_leaf.get("shared_id") or ""))
-            p_mean_seq = (
-                [float(cn_win.prior_mean[p]) for p in cn_win.param_names]
-                if (cn_win and cn_win.prior_mean)
-                else None
-            )
-            p_prec_mat = cn_win.prior_precision_sqrt if cn_win else None
-            registry_record_trial(
-                self.prior_registry,
-                template_id=str(win_tmpl),
-                guard_digest=win_g_dig,
-                domain=dom,
-                frozen_params=top_leaf.get("params") or {},
-                provenance_ids=train_ev_ids,
-                posterior_mean=p_mean_seq,
-                posterior_prec_sqrt=p_prec_mat,
-                rho_value=float(top_leaf.get("rho_value") or 0.0),
-            )
-            if assess_x.shape[0] >= 2 and ev_ledger.verify_count < self.budget.max_verifies_per_event:
-                ev_ledger.verify_count += 1
-                pred_ass = self.predict_domain_detailed(dom, fnames, assess_x)
-                if pred_ass["status"] == "valid" and pred_ass["predictions"] is not None:
-                    ass_rmse = float(np.sqrt(np.mean((np.asarray(pred_ass["predictions"], dtype=float) - assess_y) ** 2)))
-                    if ass_rmse <= 1.35 * tol:
-                        registry_record_promotion(
-                            self.prior_registry,
-                            template_id=str(win_tmpl),
-                            guard_digest=win_g_dig,
-                            domain=dom,
-                            evidence_ids=(obs.evidence_id,),
-                            frozen_params=top_leaf.get("params") or {},
-                            assessed_n=int(assess_x.shape[0]),
-                            assessment_rmse=ass_rmse,
-                            tolerance=tol,
-                            rho_value=float(top_leaf.get("rho_value") or 0.0),
-                        )
-                        self.verified_template_domains.add((str(win_tmpl), dom))
-                    elif ass_rmse <= 2.2 * tol:
-                        registry_record_unsupported(
-                            self.prior_registry,
-                            template_id=str(win_tmpl),
-                            guard_digest=win_g_dig,
-                            domain=dom,
-                            reason="indistinguishable_on_holdout",
-                        )
-            elif n_total_dom < self.budget.assessment_min_batch_rows:
-                registry_record_unsupported(
-                    self.prior_registry,
-                    template_id=str(win_tmpl),
-                    guard_digest=win_g_dig,
-                    domain=dom,
-                    reason="scarce_sample_below_assessment_floor",
-                )
 
         # Falsification of false relations & garbage priors on abundant domain data (preserving valid limiting priors!)
         if (
@@ -1779,13 +1808,14 @@ class U5TreeEngine:
             # a classical limiting template that was ALREADY verified on low-field `(tmpl, dom)`!
             for pc in prop_candidates:
                 if pc.proposal_source == "prior_template" and pc.template_id and pc.train_rmse > 2.5 * tol:
-                    if (pc.template_id, dom) in self.verified_template_domains:
+                    if (pc.template_id, pc.template_version or 1, dom) in self.verified_template_domains:
                         # High-field breakdown of a verified low-field prior: sublate/scope-restrict, do NOT destroy!
                         high_u_guard = [{"feature_idx": 0, "op": ">", "threshold": float(np.median(x_train[:, 0]))}]
                         high_dig = compute_scope_guard_digest(high_u_guard)
                         registry_record_retirement(
                             self.prior_registry,
                             template_id=pc.template_id,
+                            template_version=pc.template_version or 1,
                             guard_digest=high_dig,
                             domain=dom,
                             evidence_ids=train_ev_ids,
@@ -1794,11 +1824,12 @@ class U5TreeEngine:
                         )
                     elif not pc.relation_id:
                         pc_g_dig = compute_scope_guard_digest(
-                            _clauses_to_quarantine_guards(pc.scope_guard, fnames)
+                            _clauses_to_quarantine_guards(pc.scope_guard, fnames, pc.role_map)
                         )
                         registry_record_retirement(
                             self.prior_registry,
                             template_id=pc.template_id,
+                            template_version=pc.template_version or 1,
                             guard_digest=pc_g_dig,
                             domain=dom,
                             evidence_ids=train_ev_ids,
@@ -1817,7 +1848,7 @@ class U5TreeEngine:
 
         return {
             "domain": dom,
-            "action": "updated",
+            "action": "incumbent_keep" if established else "updated",
             "rmse": winner["rmse"],
             "total_bits": winner["total_bits"],
             "certified_closure": certified_closure,

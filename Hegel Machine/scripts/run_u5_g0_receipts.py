@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime, timezone
 import hashlib
-import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -24,6 +24,7 @@ for _p in (_REPO_ROOT / "src", _REPO_ROOT / "scripts"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+from hegel_machine.cognition.checkpoint_storage import write_json_checkpoint  # noqa: E402
 from hegel_machine.cognition.m11_contracts import WorldObservation  # noqa: E402
 from hegel_machine.u5.u5_adaptive_flat import AdaptiveFlatEngine  # noqa: E402
 from hegel_machine.u5.u5_benchmark_worlds import (  # noqa: E402
@@ -78,6 +79,7 @@ from hegel_machine.u5.u5_shared_proposer import (  # noqa: E402
     make_param,
     make_unary,
     make_var,
+    predict_decoded_domain,
     propose,
     verify_u5_grammar_representability,
 )
@@ -175,12 +177,25 @@ def _check_kraft_and_codec() -> dict[str, Any]:
     b2 = encode_model_state(m2, None)
     concat_decoded = decode_concatenated_models(b1 + b2, None)
     concat_ok = len(concat_decoded) == 2
+    override = {
+        **m1["domain_bindings"][0],
+        "role_perm": (1, 0),
+        "guards": [{"feature_idx": 0, "op": ">=", "threshold": 1.0}],
+    }
+    overlap = {**m1, "domain_bindings": [*m1["domain_bindings"], override]}
+    x = np.array([[0.5, 8.0], [1.0, 9.0]])
+    overlap_stream = encode_model_state(overlap, None)
+    complete_wire_execution = bool(np.array_equal(
+        predict_decoded_domain(decode_model_state(overlap_stream, None), 0, x, None),
+        [0.625, 11.25],
+    ))
 
     passed = bool(
         kraft_sum_d1 <= 1.0 + 1e-12
         and len(bitstrings) == len(asts_d1)
         and counterexample_distinct
         and concat_ok
+        and complete_wire_execution
     )
     return {
         "passed": passed,
@@ -188,6 +203,7 @@ def _check_kraft_and_codec() -> dict[str, Any]:
         "kraft_sum_depth1": round(kraft_sum_d1, 12),
         "sin_sin_vs_add_distinct": counterexample_distinct,
         "concatenated_stream_roundtrip_ok": concat_ok,
+        "wire_role_guard_and_precedence_execution": complete_wire_execution,
     }
 
 
@@ -534,16 +550,16 @@ def generate_g0_receipts(out_path: Path = DEFAULT_RECEIPT_PATH) -> dict[str, Any
         "engine_protocol_and_smoke_details": engine_checks,
     }
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    write_json_checkpoint(out_path, receipt, base=DEFAULT_RECEIPT_PATH, allow_nan=False)
     return receipt
 
 
 def main() -> None:
-    receipt = generate_g0_receipts()
+    out_path = Path(os.environ.get("HEGEL_U5_G0_RECEIPT_PATH", str(DEFAULT_RECEIPT_PATH)))
+    receipt = generate_g0_receipts(out_path)
     print(f"G0 overall passed: {receipt['g0_overall_passed']}")
     print(f"Manifest SHA256:   {receipt['manifest_sha256']}")
-    print(f"Receipt written:   {DEFAULT_RECEIPT_PATH}")
+    print(f"Receipt written:   {out_path}")
     for k, v in receipt["g0_boolean_checks"].items():
         print(f"  [{ 'PASS' if v else 'FAIL' }] {k}")
     if not receipt["g0_overall_passed"]:

@@ -21,7 +21,7 @@ Implements `U5_FROZEN_SPEC_v2` Section 4 + R2-P1-05:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import hashlib
 import json
 import math
@@ -62,6 +62,7 @@ U5_FORBIDDEN_CANARY_STRINGS: tuple[str, ...] = (
     "a_lim",
     "good_prior",
     "bad_prior",
+    "decoy",
     "local_exception",
     "false_analogy",
     "outlier_mask",
@@ -522,7 +523,7 @@ def _generic_prior_templates(regime: str) -> tuple[PriorTemplateIR, ...]:
         parameter_bounds=_box_map(("p0", "p1", "p2", "p3", "p4")),
     )
     tpl_g1 = PriorTemplateIR(
-        template_id="tpl_decoy_osc_inv",
+        template_id="tpl_osc_inv",
         version=1,
         input_roles=("x0", "x1", "x2"),
         body_ast=ast_garbage_1,
@@ -531,7 +532,7 @@ def _generic_prior_templates(regime: str) -> tuple[PriorTemplateIR, ...]:
         parameter_bounds=_box_map(("p0", "p1")),
     )
     tpl_g2 = PriorTemplateIR(
-        template_id="tpl_decoy_sin2_tanh",
+        template_id="tpl_sin2_tanh",
         version=1,
         input_roles=("x0", "x1", "x2"),
         body_ast=ast_garbage_2,
@@ -540,7 +541,7 @@ def _generic_prior_templates(regime: str) -> tuple[PriorTemplateIR, ...]:
         parameter_bounds=_box_map(("p0", "p1")),
     )
     tpl_g3 = PriorTemplateIR(
-        template_id="tpl_decoy_exp_ratio",
+        template_id="tpl_exp_ratio",
         version=1,
         input_roles=("x0", "x1", "x2"),
         body_ast=ast_garbage_3,
@@ -562,8 +563,6 @@ def _generic_prior_templates(regime: str) -> tuple[PriorTemplateIR, ...]:
 def _build_prior_package(
     regime: str,
     slot_to_pub: Mapping[str, str],
-    var_perm: tuple[int, int, int],
-    package_id: str,
 ) -> tuple[PriorHeritagePackage, tuple[str, ...]]:
     """Build frozen PriorHeritagePackage using strictly neutral domain IDs.
 
@@ -571,7 +570,6 @@ def _build_prior_package(
     is stored ONLY in private_metadata for post-hoc G2 auditing.
     """
     templates = _generic_prior_templates(regime)
-    role_perm = (int(var_perm[0]), int(var_perm[1]), int(var_perm[2]))
     false_rel_ids: list[str] = []
 
     if regime == "P1_ValidAbstractPrior":
@@ -582,7 +580,6 @@ def _build_prior_package(
                 target_template_id="tpl_sat_rational_core",
                 target_domain_hint=slot_to_pub["A2"],
                 morphism_kind="affine_gauge",
-                role_permutation=role_perm,
             ),
             PriorRelationIR(
                 relation_id="rel_02",
@@ -590,7 +587,6 @@ def _build_prior_package(
                 target_template_id="tpl_sat_rational_core",
                 target_domain_hint=slot_to_pub["A3"],
                 morphism_kind="affine_gauge",
-                role_permutation=role_perm,
             ),
             PriorRelationIR(
                 relation_id="rel_03",
@@ -598,7 +594,6 @@ def _build_prior_package(
                 target_template_id="tpl_sat_rational_core",
                 target_domain_hint=slot_to_pub["A_lim"],
                 morphism_kind="limiting_reduction",
-                role_permutation=role_perm,
             ),
         )
     elif regime in ("P2_OutdatedPartialPrior", "P4_PairedContamination"):
@@ -609,7 +604,6 @@ def _build_prior_package(
                 target_template_id="tpl_sat_rational_core",
                 target_domain_hint=slot_to_pub["A2"],
                 morphism_kind="affine_gauge",
-                role_permutation=role_perm,
             ),
             PriorRelationIR(
                 relation_id="rel_02",
@@ -617,7 +611,6 @@ def _build_prior_package(
                 target_template_id="tpl_sat_rational_core",
                 target_domain_hint=slot_to_pub["A3"],
                 morphism_kind="affine_gauge",
-                role_permutation=role_perm,
             ),
             # 1 false analogy linking novel domain N1 to A core (strictly neutral ID!)
             PriorRelationIR(
@@ -626,7 +619,6 @@ def _build_prior_package(
                 target_template_id="tpl_sat_rational_core",
                 target_domain_hint=slot_to_pub["N1"],
                 morphism_kind="candidate_analogy",
-                role_permutation=role_perm,
             ),
         )
         false_rel_ids.append("rel_03")
@@ -634,27 +626,24 @@ def _build_prior_package(
         relations = (
             PriorRelationIR(
                 relation_id="rel_01",
-                source_template_id="tpl_decoy_osc_inv",
-                target_template_id="tpl_decoy_sin2_tanh",
+                source_template_id="tpl_osc_inv",
+                target_template_id="tpl_sin2_tanh",
                 target_domain_hint=slot_to_pub["A2"],
                 morphism_kind="candidate_analogy",
-                role_permutation=role_perm,
             ),
             PriorRelationIR(
                 relation_id="rel_02",
-                source_template_id="tpl_decoy_sin2_tanh",
-                target_template_id="tpl_decoy_exp_ratio",
+                source_template_id="tpl_sin2_tanh",
+                target_template_id="tpl_exp_ratio",
                 target_domain_hint=slot_to_pub["N1"],
                 morphism_kind="candidate_analogy",
-                role_permutation=role_perm,
             ),
             PriorRelationIR(
                 relation_id="rel_03",
-                source_template_id="tpl_decoy_exp_ratio",
-                target_template_id="tpl_decoy_osc_inv",
+                source_template_id="tpl_exp_ratio",
+                target_template_id="tpl_osc_inv",
                 target_domain_hint=slot_to_pub["A3"],
                 morphism_kind="candidate_analogy",
-                role_permutation=role_perm,
             ),
         )
         false_rel_ids.extend(["rel_01", "rel_02", "rel_03"])
@@ -662,12 +651,12 @@ def _build_prior_package(
         raise ValueError(f"Unknown regime {regime!r}")
 
     pkg = PriorHeritagePackage(
-        package_id=package_id,
-        regime=regime,
+        package_id="",
+        regime="unlabeled",
         templates=templates,
         relations=relations,
     )
-    return pkg, tuple(false_rel_ids)
+    return replace(pkg, package_id=pkg.canonical_digest()), tuple(false_rel_ids)
 
 
 # =====================================================================
@@ -867,12 +856,10 @@ def build_u5_lineage_world(
         y_clean = physics.evaluate_slot_clean(slot, x_pub)
         n_rows = x_pub.shape[0]
         y_obs = np.empty(n_rows, dtype=np.float64)
-        ev_ids: list[str] = []
         pub_dom = slot_to_pub[slot]
         for i in range(n_rows):
             eps = _stateless_noise(seed, f"{slot}:{role_tag}", i, x_pub[i], s_o, tag="passive")
             y_obs[i] = float(y_clean[i] + eps)
-            ev_ids.append(f"ev_{role_tag}_{pub_dom}_r{i}")
         if is_p4:
             y_obs, k_out = _apply_p4_contamination(y_obs, p4_rng, tol)
             p4_total_outliers += k_out
@@ -883,7 +870,7 @@ def build_u5_lineage_world(
             feature_names=feat_names,
             tolerance=tol,
             noise_scale=s_o,
-            evidence_ids=tuple(ev_ids),
+            evidence_ids=(),
             is_returning_batch=is_returning,
         )
 
@@ -1062,7 +1049,14 @@ def build_u5_lineage_world(
     event_roles: dict[int, str] = {}
     for idx, role in enumerate(ordered_roles, start=1):
         batches, probes = role_entries[role]
-        public_events.append(U5PublicEvent(event_idx=idx, batches=batches))
+        public_batches: list[U5PublicDomainBatch] = []
+        next_row = 0
+        for batch in batches:
+            end_row = next_row + len(batch.y_obs)
+            evidence_ids = tuple(f"ev_{idx}_{row}" for row in range(next_row, end_row))
+            public_batches.append(replace(batch, evidence_ids=evidence_ids))
+            next_row = end_row
+        public_events.append(U5PublicEvent(event_idx=idx, batches=tuple(public_batches)))
         sealed_event_probes[idx] = probes
         event_roles[idx] = role
 
@@ -1070,8 +1064,6 @@ def build_u5_lineage_world(
     prior_pkg, false_rel_ids = _build_prior_package(
         regime=regime,
         slot_to_pub=slot_to_pub,
-        var_perm=var_perm,
-        package_id=f"u5_prior_{suite}_{lineage_idx:02d}_{regime}",
     )
 
     digest_payload = json.dumps(
@@ -1123,16 +1115,25 @@ def assert_public_stream_clean(world: U5LineageWorld) -> None:
     """G0 leakage check: verify zero forbidden canary strings or corruption flags in public events/prior IR."""
     chunks: list[str] = []
     for ev in world.public_events:
+        evidence_ids = [e for batch in ev.batches for e in batch.evidence_ids]
+        n_rows = sum(len(batch.y_obs) for batch in ev.batches)
+        if evidence_ids != [f"ev_{ev.event_idx}_{i}" for i in range(n_rows)]:
+            raise AssertionError(f"Non-neutral or non-unique evidence IDs at event {ev.event_idx}")
         for b in ev.batches:
             chunks.append(b.domain_id)
             chunks.extend(b.feature_names)
             chunks.extend(b.evidence_ids)
-    for tpl in world.prior_package.templates:
+    pkg = world.prior_package
+    if pkg.regime != "unlabeled" or pkg.package_id != replace(pkg, package_id="").canonical_digest():
+        raise AssertionError("Prior package identity depends on metadata outside the public package")
+    for tpl in pkg.templates:
         chunks.append(tpl.template_id)
         chunks.append(tpl.expression)
         chunks.extend(tpl.input_roles)
         chunks.extend(tpl.parameter_names)
-    for rel in world.prior_package.relations:
+    for rel in pkg.relations:
+        if rel.role_permutation != (0, 1):
+            raise AssertionError(f"Non-neutral role permutation on {rel.relation_id}")
         chunks.append(rel.relation_id)
         chunks.append(rel.source_template_id)
         if rel.target_template_id:
@@ -1163,12 +1164,13 @@ def collect_sealed_u4_seeds() -> tuple[set[int], tuple[tuple[str, int, int], ...
     try:
         import u4_benchmark_worlds as u4bw  # type: ignore
 
-        for _, cfg in u4bw.U4_SUITE_CONFIGS.items():
+        for suite, cfg in u4bw.U4_SUITE_CONFIGS.items():
             base = int(cfg["base_seed"])
             stride = int(cfg["stride"])
             max_n = int(cfg["max_n"])
-            for i in range(max_n):
-                u4_seeds.add(base + stride * i)
+            offsets = (0, 5000, 10000, 15000) if suite == "scale" else (0,)
+            for offset in offsets:
+                u4_seeds.update(base + offset + stride * i for i in range(max_n))
         for name, lo, hi in u4bw.LEGACY_RESERVED_SEED_RANGES:
             legacy_ranges.append((str(name), int(lo), int(hi)))
     except Exception as exc:
@@ -1181,7 +1183,7 @@ def verify_u5_seed_and_digest_disjointness(
     *,
     regime: str = "P1_ValidAbstractPrior",
 ) -> dict[str, Any]:
-    """Programmatically verify G0 seed & lineage-digest disjointness against all U4 and legacy suites."""
+    """Check U5 seeds against the U4 and legacy reservations and verify unique U5 lineage digests."""
     u4_seeds, reserved_ranges = collect_sealed_u4_seeds()
 
     u5_seeds_by_suite: dict[str, set[int]] = {}

@@ -14,24 +14,38 @@ Covers all 9 mandatory G0 engine & protocol checks (`U5_FROZEN_SPEC_v2` + R2 ame
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import asdict, replace
+import json
+import re
 from pathlib import Path
 import numpy as np
 import pytest
 
 from hegel_machine.cognition.m11_contracts import EvaluationProbe, WorldObservation
-from hegel_machine.u5.u5_adaptive_flat import AdaptiveFlatEngine
+from hegel_machine.u5.u5_adaptive_flat import (
+    AdaptiveFlatEngine,
+    branch_prior_key,
+    registry_record_promotion,
+)
 from hegel_machine.u5.u5_benchmark_worlds import (
     U5PublicDomainBatch,
     U5PublicEvent,
     U5SealedProbe,
+    assert_public_stream_clean,
     build_u5_lineage_world,
     compute_bounded_utility,
 )
-from hegel_machine.u5.u5_coding_and_eb import decode_model_state, encode_model_state, model_code_length_bits
+from hegel_machine.u5.u5_coding_and_eb import (
+    decode_model_state,
+    encode_model_state,
+    huber_bin_nll_bits,
+    model_code_length_bits,
+)
 from hegel_machine.u5.u5_manifest import (
     DEFAULT_U5_BUDGET,
+    NOISE_SCALE_TO_TOL_RATIO,
     PriorHeritagePackage,
+    PriorRelationIR,
     PriorTemplateIR,
     U5_PRIMARY_ARMS,
     U5BudgetConfig,
@@ -39,22 +53,31 @@ from hegel_machine.u5.u5_manifest import (
 )
 from hegel_machine.u5.u5_prior_quarantine import PriorInstanceKey, compute_scope_guard_digest
 from hegel_machine.u5.u5_shared_proposer import (
+    ProposerResult,
     U5ProposerProtocolError,
+    _build_candidate_spec,
+    build_canonical_active_model_ir,
     build_common_candidate_bank,
     combine_additive_terms,
+    deterministic_assessment_split,
+    enumerate_generic_grammar_skeletons,
+    evaluate_grammar_ast,
     make_binary,
     make_const,
     make_macro_call,
     make_param,
     make_unary,
     make_var,
+    predict_decoded_domain,
     propose,
+    validate_public_prefix_zero_leakage,
     verify_u5_grammar_representability,
 )
 from hegel_machine.u5.u5_tree_engine import (
     ConceptNode,
     TheoryNode,
     U5TreeEngine,
+    WormholeEdge,
     coerce_to_world_observation,
 )
 
@@ -679,3 +702,557 @@ def test_g0_end_to_end_single_lineage_smoke_all_arms() -> None:
     flat_ma.process_event(ev1, common_banks_by_batch=[common_bank], common_bank_ledger=bank_led)
     assert tree_ma.ledger.solve_count >= bank_led.solve_count
     assert flat_ma.ledger.solve_count >= bank_led.solve_count
+
+
+@pytest.mark.parametrize("regime", ("P1_ValidAbstractPrior", "P2_OutdatedPartialPrior", "P3_AdversarialGarbagePrior", "P4_PairedContamination"))
+def test_proposer_payload_keeps_only_public_prior_and_neutral_evidence(regime):
+    world = build_u5_lineage_world(suite="dev", lineage_idx=3, regime=regime)
+    pkg = world.prior_package
+    assert_public_stream_clean(world)
+    observations = [
+        coerce_to_world_observation(batch, event.event_idx)
+        for event in world.public_stream()
+        for batch in event.batches
+    ]
+    validate_public_prefix_zero_leakage(observations, None, pkg)
+    payload = json.dumps([asdict(pkg), [obs.to_dict() for obs in observations]]).lower()
+    for hidden in (regime.lower(), str(world.seed), "u5_prior_dev", "var_perm", "e12_a1", "e12_b1", "decoy", "false_analogy"):
+        assert hidden not in payload
+    assert re.fullmatch(r"[0-9a-f]{64}", pkg.package_id)
+    assert all(relation.role_permutation == (0, 1) for relation in pkg.relations)
+    terminal_ids = [eid for obs in observations if obs.step_index == 12 for eid in obs.observable_context["row_evidence_ids"]]
+    assert terminal_ids == [f"ev_12_{idx}" for idx in range(24)]
+
+    bad_template = replace(pkg.templates[0], metadata={"generator_seed": world.seed})
+    with pytest.raises(U5ProposerProtocolError, match="generator_seed"):
+        validate_public_prefix_zero_leakage(observations, None, replace(pkg, templates=(bad_template,)))
+    with pytest.raises(U5ProposerProtocolError, match="lineage metadata"):
+        validate_public_prefix_zero_leakage(observations, None, replace(pkg, package_id="u5_prior_dev_03"))
+    bad_obs = replace(observations[0], observable_context={"row_evidence_ids": ["ev_e12_a1_d_01_r0"]})
+    with pytest.raises(U5ProposerProtocolError, match="private generator slot"):
+        validate_public_prefix_zero_leakage([bad_obs], None, pkg)
+
+
+def _indexed_batch(step=1, *, y=None):
+    x = tuple((float(i + 1), float(i % 3 - 1)) for i in range(16))
+    return WorldObservation(
+        f"sample_{step}", step, "d_01", ("x0", "x1"), x,
+        tuple(1.0 for _ in x) if y is None else tuple(y), 0.12,
+        observable_context={"row_evidence_ids": [f"ev_{step}_{i}" for i in range(len(x))]},
+    )
+
+
+def test_mode_a_bank_and_split_ignore_assessment_responses():
+    obs = _indexed_batch()
+    train, x_assess, _ = deterministic_assessment_split(obs)
+    y_bad = [1.0 if row in train.x_rows else 1000.0 for row in obs.x_rows]
+    perturbed = replace(obs, y_values=tuple(y_bad))
+    train_bad, x_assess_bad, y_assess_bad = deterministic_assessment_split(perturbed)
+    assert train == train_bad
+    np.testing.assert_array_equal(x_assess, x_assess_bad)
+    np.testing.assert_array_equal(y_assess_bad, [1000.0] * 4)
+    assert len(train.observable_context["row_evidence_ids"]) == 12
+
+    base_ledger, changed_ledger = U5ResourceLedger(), U5ResourceLedger()
+    base_bank = build_common_candidate_bank([obs], None, ledger=base_ledger)
+    changed_bank = build_common_candidate_bank([perturbed], None, ledger=changed_ledger)
+    assert base_bank.candidates and base_bank == changed_bank
+    assert base_ledger.solve_count == changed_ledger.solve_count
+    assert base_ledger.candidate_eval_count == changed_ledger.candidate_eval_count
+
+
+def test_fresh_fragment_limit_counts_undeclared_ast_coordinates():
+    fragment = combine_additive_terms([
+        make_binary("mul", make_param(f"p{i}"), make_param(f"p{i + 1}")) for i in range(0, 6, 2)
+    ] + [make_param("p6")])
+    with pytest.raises(U5ProposerProtocolError, match="New fragment param count 7"):
+        _build_candidate_spec(
+            candidate_id="seven", proposal_source="grammar_fresh", domain="d_01",
+            feature_names=("x0", "x1"), role_map={}, fragment_ast=fragment, shared_defs={},
+            new_param_names=(),
+        )
+
+
+def _donor_concept(*, template_id=None, template_version=None):
+    ast = make_binary("mul", make_param("p"), make_var("v0"))
+    return ConceptNode(
+        concept_id="donor", version=1, status="active", limiting_case_of=None, template_id=template_id,
+        input_roles=("v0", "v1"), body_ast=ast, expression="p*v0",
+        param_names=("p",), params={"p": 1.0}, param_bounds={"p": (-5.0, 5.0)},
+        prior_mean={"p": 1.0}, prior_precision_sqrt=np.eye(1),
+        provenance_evidence_ids={"ancestor", "immediate_source"}, anchor_domain="d_source",
+        verified_non_prior=template_id is None, template_version=template_version,
+    )
+
+
+def test_shared_wire_executes_gauge_role_residual_and_precedence():
+    concept = _donor_concept()
+    gauge = make_binary("mul", make_param("loc_s"), make_unary("pos_part", make_var("x1")))
+    residual = make_binary("mul", make_param("r"), make_var("x0"))
+    body = combine_additive_terms([
+        make_binary("mul", make_param("loc_a"), make_binary("mul", make_param("p"), gauge)),
+        residual,
+        make_param("loc_c"),
+    ])
+    first = {
+        "role_map": {"v0": "x1", "v1": "x0"}, "expanded_ast": body,
+        "local_residual_ast": residual, "shared_id": "donor",
+        "params": {"loc_s": 0.9, "loc_a": 2.0, "loc_c": -0.25, "r": 0.4, "p": 1.25},
+        "scope_guard": ({"field": "x0", "op": ">=", "value": 1.0},),
+    }
+    second = {
+        "expanded_ast": make_var("x0"), "params": {},
+        "scope_guard": ({"field": "x0", "op": "<=", "value": 2.0},),
+    }
+    shared = {"donor": concept.to_shared_def_dict()}
+    domain = {"feature_names": ("x0", "x1"), "branches": [first, second]}
+    x = np.array([[1.0, 5.0], [2.0, 2.0], [3.0, 4.0]])
+    env = dict(zip(domain["feature_names"], x.T))
+    expected = evaluate_grammar_ast(body, env, first["params"], n_rows=len(x))
+
+    def decode(branches):
+        ir = build_canonical_active_model_ir(shared, {"d_01": {**domain, "branches": branches}})
+        stream = encode_model_state(ir, None)
+        return stream, decode_model_state(stream, None)
+
+    stream, decoded = decode([first, second])
+    assert decoded["domain_bindings"][0]["local_ast"] is not None
+    assert decoded["domain_bindings"][0]["role_perm"] == (1, 0)
+    assert decoded["domain_bindings"][0]["shared_param_overrides"] == ((0, 1.25),)
+    np.testing.assert_array_equal(predict_decoded_domain(decoded, 0, x, None), [1.0, 2.0, expected[-1]])
+    reversed_stream, reversed_model = decode([second, first])
+    assert reversed_stream != stream
+    np.testing.assert_array_equal(predict_decoded_domain(reversed_model, 0, x, None), expected)
+    gauge_stream, gauge_model = decode([{**first, "params": {**first["params"], "loc_s": 1.2}}, second])
+    assert gauge_stream != stream
+    assert predict_decoded_domain(gauge_model, 0, x, None)[-1] != expected[-1]
+
+
+def _constant_prior_fixture():
+    template = PriorTemplateIR(
+        "tpl_constant", 2, ("v0", "v1"), ("param", "p"), "p", ("p",), {"p": (-5.0, 5.0)}
+    )
+    old = replace(template, version=1, body_ast=("var", "v0"), expression="v0")
+    pkg = PriorHeritagePackage("fixture", "unlabeled", (old, template), ())
+    candidate = _build_candidate_spec(
+        candidate_id="constant_v2", proposal_source="prior_template", domain="d_01",
+        feature_names=("x0", "x1"), role_map={"v0": "x0", "v1": "x1"},
+        fragment_ast=make_param("p"), shared_defs={}, template_id=template.template_id,
+        template_version=template.version, new_param_names=("p",), param_bounds=template.parameter_bounds,
+    )
+    return pkg, replace(candidate, fitted_params={"p": 1.0}, train_rmse=0.0)
+
+
+def test_proposer_exact_version_retirement_keeps_other_version_available():
+    pkg, _ = _constant_prior_fixture()
+    obs = _indexed_batch()
+    candidates = enumerate_generic_grammar_skeletons(
+        obs.domain, obs.feature_names, np.asarray(obs.x_rows), np.asarray(obs.y_values),
+        neutral_state={"retired_template_keys": [("tpl_constant", 1)]}, prior_ir=pkg,
+    )
+    proposals = [c for c in candidates if c.template_id == "tpl_constant"]
+    assert len(proposals) == 1
+    assert proposals[0].template_version == 2
+    assert proposals[0].expanded_ast == make_param("p")
+
+
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (U5TreeEngine, "U5_Tree_WithPrior"), (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior"),
+])
+def test_prior_incumbent_requires_assessment_on_exact_live_version(engine_cls, arm):
+    pkg, candidate = _constant_prior_fixture()
+    obs = _indexed_batch()
+    bank = ProposerResult(obs.domain, obs.feature_names, (candidate,), False, None)
+    train, _, _ = deterministic_assessment_split(obs)
+    corrupted = replace(obs, y_values=tuple(1.0 if row in train.x_rows else 5.0 for row in obs.x_rows))
+    failed = engine_cls(arm=arm, prior_pkg=pkg, eval_mode="mode_a_common_candidate")
+    failed.step(corrupted, common_bank=bank)
+    assert not failed.active_domains()
+
+    supported = engine_cls(arm=arm, prior_pkg=pkg, eval_mode="mode_a_common_candidate")
+    supported.step(obs, common_bank=bank)
+    det = supported.predict_domain_detailed(obs.domain, obs.feature_names, [(1.0, 3.0)])
+    assert det["status"] == "valid"
+    key = PriorInstanceKey(candidate.template_id, 2, compute_scope_guard_digest(None), obs.domain)
+    assert supported.prior_registry.has_closure_authority(key)
+    assert not supported.prior_registry.has_incumbent_authority(replace(key, version=1))
+
+
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (U5TreeEngine, "U5_Tree_NoPrior"), (AdaptiveFlatEngine, "AdaptiveFlat_NoPrior"),
+])
+def test_incumbent_cache_decision_ignores_assessment_rows(engine_cls, arm):
+    _, cand = _constant_prior_fixture()
+    obs1, obs2 = _indexed_batch(), _indexed_batch(2)
+    cand = replace(cand, template_id=None, template_version=None, proposal_source="grammar_fresh")
+    bank = ProposerResult(obs1.domain, obs1.feature_names, (cand,), False, None)
+    engines = [engine_cls(arm=arm, eval_mode="mode_a_common_candidate") for _ in range(2)]
+    for engine in engines:
+        engine.step(obs1, common_bank=bank)
+        assert obs1.domain in engine.active_domains()
+
+    train2, _, _ = deterministic_assessment_split(obs2)
+    mutated = replace(obs2, y_values=tuple(1.0 if row in train2.x_rows else 50.0 for row in obs2.x_rows))
+    retained = [engine.step(obs) for engine, obs in zip(engines, (obs2, mutated))]
+    assert retained[0] == retained[1]
+    assert retained[0]["action"] == "cache_reuse"
+
+
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (U5TreeEngine, "U5_Tree_NoPrior"), (AdaptiveFlatEngine, "AdaptiveFlat_NoPrior"),
+])
+def test_exhausted_proposal_abstains_without_scoring_fresh_model(engine_cls, arm, monkeypatch):
+    obs = _indexed_batch()
+    budget = replace(DEFAULT_U5_BUDGET, max_candidate_evals_per_event=1, max_nfev_per_solve=200)
+    engine = engine_cls(arm=arm, budget=budget)
+
+    def unexpected_score(*args, **kwargs):
+        pytest.fail("An exhausted proposal triggered an additional full-MDL score")
+
+    monkeypatch.setattr(engine, "_score_candidate_full_mdl", unexpected_score)
+    result = engine.step(obs)
+    assert result["action"] == "abstain"
+    assert result["budget_exhausted"]
+    assert engine.ledger.candidate_eval_count <= 1
+    assert engine.active_domains() == ()
+
+
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (U5TreeEngine, "U5_Tree_NoPrior"), (AdaptiveFlatEngine, "AdaptiveFlat_NoPrior"),
+])
+def test_exhaustion_keeps_valid_incumbent_without_scoring_replacement(engine_cls, arm, monkeypatch):
+    _, candidate = _constant_prior_fixture()
+    candidate = replace(candidate, template_id=None, template_version=None, proposal_source="grammar_fresh")
+    obs = _indexed_batch()
+    bank = ProposerResult(obs.domain, obs.feature_names, (candidate,), False, None)
+    engine = engine_cls(arm=arm, eval_mode="mode_a_common_candidate")
+    engine.step(obs, common_bank=bank)
+    original = encode_model_state(engine.to_canonical_model_ir(), None)
+    engine.budget = replace(DEFAULT_U5_BUDGET, max_candidate_evals_per_event=1)
+
+    def unexpected_score(*args, **kwargs):
+        pytest.fail("The exhausted evaluation budget allowed another full-MDL score")
+
+    monkeypatch.setattr(engine, "_score_candidate_full_mdl", unexpected_score)
+    result = engine.step(_indexed_batch(2, y=[5.0] * 16))
+    assert result["action"] == "incumbent_keep"
+    assert result["budget_exhausted"]
+    assert result["ledger"]["candidate_eval_count"] == 1
+    assert encode_model_state(engine.to_canonical_model_ir(), None) == original
+
+
+def _install_donor(engine, donor):
+    if isinstance(engine, U5TreeEngine):
+        engine.concepts[donor.concept_id] = donor
+    else:
+        engine.shared_models[donor.concept_id] = donor.to_shared_def_dict()
+
+
+def _upgrade_candidate(donor, kind):
+    roles = donor.input_roles
+    defs = {donor.concept_id: (roles, donor.body_ast)}
+    added = make_binary("mul", make_param("q"), make_var("v1"))
+    if kind == "residual":
+        core_args = (
+            make_binary("mul", make_param("loc_s"), make_unary("pos_part", make_var("v0"))),
+            make_var("v1"),
+        )
+        fragment = combine_additive_terms([
+            make_binary("mul", make_param("loc_a"), make_macro_call(donor.concept_id, *core_args)),
+            added, make_param("loc_c"),
+        ])
+        params = {"p": 1.0, "q": 2.0, "loc_s": 1.0, "loc_a": 1.0, "loc_c": 0.0}
+        concept_fields = {}
+    else:
+        fragment = make_binary("add", donor.body_ast, added)
+        params = {"p": 1.0, "q": 2.0}
+        concept_fields = {
+            "proposed_concept_id": "donor_upgrade",
+            "proposed_concept_roles": roles,
+            "proposed_concept_ast": fragment,
+            "proposed_concept_params": ("p", "q"),
+        }
+    candidate = _build_candidate_spec(
+        candidate_id=kind, proposal_source="residual_extension", domain="d_01",
+        feature_names=("x0", "x1"), role_map={"v0": "x0", "v1": "x1"},
+        fragment_ast=fragment, shared_defs=defs, shared_id=donor.concept_id,
+        template_id=donor.template_id, template_version=donor.template_version,
+        shared_param_names=("p",), param_bounds={name: (-5.0, 5.0) for name in params},
+        **concept_fields,
+    )
+    return replace(candidate, fitted_params=params, train_rmse=0.0)
+
+
+def test_flat_materializes_and_charges_true_shared_residual_like_tree():
+    donor = _donor_concept()
+    flat, tree = AdaptiveFlatEngine(arm="AdaptiveFlat_NoPrior"), U5TreeEngine(arm="U5_Tree_NoPrior")
+    for engine in (flat, tree):
+        _install_donor(engine, donor)
+        engine.domain_first_seen_order["d_01"] = 0
+    candidate = _upgrade_candidate(donor, "residual")
+    x = np.asarray(_indexed_batch().x_rows)
+    y = x[:, 0] + 2.0 * x[:, 1]
+    target_ids = frozenset({"target"})
+    fl = flat._materialize_proposer_candidate("d_01", candidate, x, y, 0.024, target_ids, U5ResourceLedger())
+    tr = tree._materialize_proposer_candidate("d_01", candidate, x, y, 0.024, target_ids, U5ResourceLedger(), None)
+    assert fl["branch"]["local_residual_ast"] == tr["branches"][0]["local_residual_ast"] == (
+        "mul", ("param", "q"), ("var", "x1"),
+    )
+    assert fl["rmse"] == tr["rmse"] == 0.0
+    assert fl["model_bits"] == tr["model_bits"]
+    ir = flat._candidate_model_ir("d_01", fl["branch"])
+    decoded = decode_model_state(encode_model_state(ir, None), None)
+    assert decoded["domain_bindings"][0]["local_ast"] is not None
+    np.testing.assert_array_equal(predict_decoded_domain(decoded, 0, x, None), y)
+
+
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (U5TreeEngine, "U5_Tree_WithPrior"), (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior"),
+])
+def test_upgraded_donor_keeps_transitive_registry_and_live_provenance(engine_cls, arm):
+    donor = _donor_concept(template_id="tpl_linear", template_version=2)
+    template = PriorTemplateIR(
+        "tpl_linear", 2, donor.input_roles, donor.body_ast, donor.expression, donor.param_names, donor.param_bounds,
+    )
+    pkg = PriorHeritagePackage("fixture", "unlabeled", (template,), ())
+    engine = engine_cls(arm=arm, prior_pkg=pkg, eval_mode="mode_a_common_candidate")
+    guard = compute_scope_guard_digest(None)
+    donor.prior_key = PriorInstanceKey("tpl_linear", 2, guard, "d_source")
+    registry_record_promotion(
+        engine.prior_registry, template_id="tpl_linear", template_version=2, guard_digest=guard,
+        domain="d_source", evidence_ids=("source_assessment",), frozen_params=donor.params,
+        assessed_n=4, assessment_rmse=0.0, tolerance=0.12, n_target=8, k_free=1,
+        provenance_ids=frozenset(donor.provenance_evidence_ids),
+        posterior_mean=(1.0,), posterior_prec_sqrt=np.eye(1),
+    )
+    donor.prior_receipt_sha256 = engine.prior_registry.get_instance(donor.prior_key).assessment_receipt.evidence_receipt_sha256
+    _install_donor(engine, donor)
+    candidate = _upgrade_candidate(donor, "upgrade")
+    x = np.asarray(_indexed_batch().x_rows)
+    obs = _indexed_batch(y=x[:, 0] + 2.0 * x[:, 1])
+    bank = ProposerResult(obs.domain, obs.feature_names, (candidate,), False, None)
+    engine.step(obs, common_bank=bank)
+    key = PriorInstanceKey("tpl_linear", 2, guard, obs.domain)
+    record = engine.prior_registry.get_instance(key)
+    assert engine.prior_registry.has_donor_authority(key)
+    expected = donor.provenance_evidence_ids | {obs.evidence_id}
+    assert expected <= set(record.source_provenance_ids)
+    if isinstance(engine, U5TreeEngine):
+        upgraded = next(c for c in engine.concepts.values() if c.concept_id != donor.concept_id)
+        assert expected <= upgraded.provenance_evidence_ids
+        transfer = engine._try_concept_and_limiting_transfer
+    else:
+        upgraded = next(s for sid, s in engine.shared_models.items() if sid != donor.concept_id)
+        assert expected <= set(upgraded["provenance_evidence_ids"])
+        transfer = engine._try_shared_and_archived_transfer
+    ledger = U5ResourceLedger()
+    assert transfer("d_03", obs.feature_names, x, np.asarray(obs.y_values), 0.12, 0.024,
+                    frozenset({"ancestor"}), ledger) == []
+    assert ledger.solve_count == ledger.candidate_eval_count == 0
+
+
+@pytest.mark.parametrize(("engine_cls", "arm", "module"), [
+    (U5TreeEngine, "U5_Tree_WithPrior", "u5_tree_engine"),
+    (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior", "u5_adaptive_flat"),
+])
+def test_live_gauge_and_eb_preserve_relation_and_require_donor_authority(engine_cls, arm, module, monkeypatch):
+    donor = _donor_concept(template_id="tpl_linear", template_version=2)
+    template = PriorTemplateIR(
+        "tpl_linear", 2, donor.input_roles, donor.body_ast, donor.expression, donor.param_names, donor.param_bounds,
+    )
+    relation = PriorRelationIR("rel_01", "tpl_linear", "tpl_linear", "d_01", "affine_gauge")
+    engine = engine_cls(arm=arm, prior_pkg=PriorHeritagePackage("fixture", "unlabeled", (template,), (relation,)))
+    obs = _indexed_batch()
+    engine.domain_first_seen_order[obs.domain] = 0
+    x = np.asarray(obs.x_rows)
+    guard = compute_scope_guard_digest(None)
+    donor.prior_key = PriorInstanceKey("tpl_linear", 2, guard, "d_source")
+    _install_donor(engine, donor)
+    transfer = (engine._try_concept_and_limiting_transfer if isinstance(engine, U5TreeEngine)
+                else engine._try_shared_and_archived_transfer)
+
+    def run_transfers():
+        ledger = U5ResourceLedger()
+        results = transfer(obs.domain, obs.feature_names, x, x[:, 0], 0.12, 0.024, frozenset({"target"}), ledger)
+        return results, ledger
+
+    rejected, ledger = run_transfers()
+    assert rejected == [] and ledger.solve_count == 0
+    registry_record_promotion(
+        engine.prior_registry, template_id="tpl_linear", template_version=2, guard_digest=guard,
+        domain="d_source", evidence_ids=("source_assessment",), frozen_params=donor.params,
+        assessed_n=4, assessment_rmse=0.0, tolerance=0.12, n_target=8, k_free=1,
+        provenance_ids=frozenset(donor.provenance_evidence_ids),
+        posterior_mean=(1.0,), posterior_prec_sqrt=np.eye(1),
+    )
+    donor.prior_receipt_sha256 = engine.prior_registry.get_instance(donor.prior_key).assessment_receipt.evidence_receipt_sha256
+    _install_donor(engine, replace(donor, template_version=1))
+    mismatched, ledger = run_transfers()
+    assert mismatched == [] and ledger.solve_count == 0
+    _install_donor(engine, donor)
+    monkeypatch.setattr(
+        f"hegel_machine.u5.{module}.run_eb_rho_selection",
+        lambda **_: (0.5, {"p": 1.0, "loc_a": 1.0, "loc_c": 0.0}, True),
+    )
+    results, _ = run_transfers()
+    assert results
+    gauge_results, eb_results = [], []
+    for result in results:
+        if isinstance(engine, U5TreeEngine):
+            branch = result["branches"][0]
+            ir = engine._candidate_model_ir(obs.domain, result["branches"])
+        else:
+            branch = result["branch"]
+            ir = engine._candidate_model_ir(obs.domain, branch)
+        assert branch["relation_id"] == relation.relation_id
+        assert branch_prior_key(branch, obs.domain, obs.feature_names).version == 2
+        assert result["model_bits"] == model_code_length_bits(ir, engine.effective_prior_pkg)
+        (gauge_results if branch["shared_id"] else eb_results).append(branch)
+    assert gauge_results and eb_results
+    assert eb_results[0]["rho_value"] == 0.5
+
+
+def test_flat_validates_and_restores_an_archived_domain_on_return():
+    flat = AdaptiveFlatEngine(arm="AdaptiveFlat_NoPrior")
+    obs = _indexed_batch()
+
+    def model(value):
+        return {
+            "domain": obs.domain, "feature_names": obs.feature_names, "version": 1,
+            "expanded_ast": make_param("p"), "expanded_param_names": ("p",), "params": {"p": value},
+        }
+
+    flat.domain_first_seen_order[obs.domain] = 0
+    flat.domain_models[obs.domain] = model(7.0)
+    flat.archived_models.extend([
+        {"kind": "domain", **model(1.0)},
+        {"kind": "domain", **model(3.0)},
+    ])
+    result = flat.step(obs)
+    assert result["action"] == "archived_reemergence_reuse"
+    assert result["ledger"]["retrieval_count"] == result["ledger"]["verify_count"] == 2
+    assert result["ledger"]["solve_count"] == 0
+    det = flat.predict_domain_detailed(obs.domain, obs.feature_names, obs.x_rows)
+    np.testing.assert_array_equal(det["predictions"], obs.y_values)
+
+
+def test_event4_sibling_upgrade_preserves_public_gauge_coordinates() -> None:
+    tree = U5TreeEngine(arm="U5_Tree_NoPrior")
+    source, sibling = "d_01", "d_02"
+    features = ("distractor", "driver")
+    roles = ("v0", "v1")
+    role_map = dict(zip(roles, reversed(features)))
+    tree.domain_first_seen_order = {source: 0, sibling: 1}
+    shared_x = make_var("v0")
+    old = ConceptNode(
+        concept_id="c_base", version=1, status="limiting_case", limiting_case_of=None,
+        template_id=None, input_roles=roles, body_ast=shared_x, expression="v0",
+        param_names=(), params={}, param_bounds={}, prior_mean={}, prior_precision_sqrt=None,
+        provenance_evidence_ids={"ev_1_0"}, anchor_domain=source,
+        dependent_domain_ids={source, sibling}, verified_non_prior=True,
+    )
+    hinge = make_unary("square", make_unary(
+        "pos_part", make_binary("add", shared_x, make_param("threshold")),
+    ))
+    new_shape_parameters = {"linear": 0.75, "threshold": -2.0, "gain": 0.8}
+    upgraded = replace(
+        old, concept_id="c_upgrade", status="active", limiting_case_of=old.concept_id,
+        body_ast=make_binary("add", make_binary("mul", make_param("linear"), shared_x),
+                             make_binary("mul", make_param("gain"), hinge)),
+        param_names=tuple(new_shape_parameters), params=new_shape_parameters,
+        param_bounds={"linear": (0.0, 2.0), "threshold": (-4.0, -0.5), "gain": (-4.0, 4.0)},
+        prior_mean=new_shape_parameters.copy(),
+        provenance_evidence_ids={"ev_1_0", "ev_4_0"}, dependent_domain_ids={source},
+    )
+    tree.concepts.update({old.concept_id: old, upgraded.concept_id: upgraded})
+    gauge = {"loc_s": 1.5, "loc_a": 2.0, "loc_c": -0.4}
+    scaled_x = make_binary("mul", make_param("loc_s"), make_unary("pos_part", make_var("driver")))
+    old_ast = make_binary("add", make_binary("mul", make_param("loc_a"), scaled_x), make_param("loc_c"))
+    incumbent = TheoryNode(
+        node_id="tn_sibling", domain=sibling, feature_names=features, version=1, status="active",
+        parent_node_ids=(), child_node_ids=[], limiting_case_of=None, scope_guard=(),
+        concept_id=old.concept_id, template_id=None, relation_id=None, wormhole_id="wh_public",
+        role_map=role_map.copy(), fragment_ast=old_ast, expanded_ast=old_ast, local_residual_ast=None,
+        expression="old gauge", expanded_expression="old gauge", local_param_names=tuple(gauge),
+        expanded_param_names=tuple(gauge), params=gauge.copy(),
+        param_bounds={"loc_s": (0.35, 2.5), "loc_a": (-15.0, 15.0), "loc_c": (-10.0, 10.0)},
+    )
+    tree.theory_nodes[incumbent.node_id] = incumbent
+    tree.active_domain_node_ids[sibling] = [incumbent.node_id]
+    edge = WormholeEdge(
+        "wh_public", source, sibling, old.concept_id, None, "affine_gauge", role_map.copy(), gauge.copy()
+    )
+    tree.wormholes[edge.wormhole_id] = edge
+    x_low = np.column_stack([np.linspace(4.0, 20.0, 20) ** 1.2, np.linspace(0.1, 0.8, 20)])
+    y_low = gauge["loc_a"] * gauge["loc_s"] * x_low[:, 1] + gauge["loc_c"]
+    observation = WorldObservation(
+        "ev_2_0", 2, sibling, features, tuple(map(tuple, x_low)), tuple(y_low), 0.003
+    )
+    train, _, _ = deterministic_assessment_split(observation)
+    tree.domain_train_observations[sibling] = [train]
+    tree.domain_observations[sibling] = [observation]
+    ledger = U5ResourceLedger()
+    source_roles = {"v0": "source_driver", "v1": "source_aux"}
+    old_source = {"role_map": source_roles, "params": {"loc_s": 1.2, "loc_a": 1.0, "loc_c": 0.0}}
+    new_source = {"role_map": source_roles, "params": {"loc_s": 1.6, "loc_a": 1.0, "loc_c": 0.0}}
+    records = tree._propagate_sublated_concept_across_blanket(
+        source, old, upgraded, {source, sibling}, ledger,
+        old_source_branch=old_source, new_source_branch=new_source,
+    )
+    assert len(records) == 1
+    assert edge.role_map == role_map
+    expected_gauge = {**gauge, "loc_s": 2.0}
+    assert edge.gauge_params == pytest.approx(expected_gauge, abs=1e-3)
+    new_node = tree.theory_nodes[tree.active_domain_node_ids[sibling][0]]
+    assert new_node.concept_id == upgraded.concept_id
+    assert new_node.params["threshold"] == upgraded.params["threshold"]
+    x_probe = np.array([[31.0, 0.9], [33.0, 1.0], [41.0, 1.1], [55.0, 1.4]])
+    canonical_x = expected_gauge["loc_s"] * x_probe[:, 1]
+    expected = gauge["loc_a"] * (0.75 * canonical_x + 0.8 * np.maximum(canonical_x - 2.0, 0) ** 2) + gauge["loc_c"]
+    prediction = tree.predict_domain_detailed(sibling, features, x_probe)
+    assert prediction["status"] == "valid"
+    np.testing.assert_allclose(prediction["predictions"], expected, rtol=0, atol=0.003)
+    ledger.assert_invariants(tree.budget, per_event=True)
+
+
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (U5TreeEngine, "U5_Tree_WithPrior"), (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior"),
+])
+def test_engine_prediction_mdl_and_assessment_use_decoded_roles(engine_cls, arm, monkeypatch) -> None:
+    from hegel_machine.u5 import u5_adaptive_flat
+
+    obs = _indexed_batch()
+    x = np.asarray(obs.x_rows)
+    obs = replace(obs, y_values=tuple(x[:, 1]))
+    template = PriorTemplateIR("tpl_wire", 2, ("v0", "v1"), make_var("v0"), "v0", (), {})
+    package = PriorHeritagePackage("fixture", "unlabeled", (template,), ())
+    candidate = _build_candidate_spec(
+        candidate_id="wire_role_v2", proposal_source="prior_template", domain=obs.domain,
+        feature_names=obs.feature_names, role_map=dict(zip(template.input_roles, obs.feature_names)),
+        fragment_ast=template.body_ast, shared_defs={}, template_id=template.template_id,
+        template_version=template.version,
+    )
+    bank = ProposerResult(obs.domain, obs.feature_names, (replace(candidate, train_rmse=0.0),), False, None)
+    engine = engine_cls(arm=arm, prior_pkg=package, eval_mode="mode_a_common_candidate")
+
+    def decode_with_changed_role(stream, prior_pkg):
+        model = decode_model_state(stream, prior_pkg)
+        for binding in model["domain_bindings"]:
+            assert binding["role_perm"] == (0, 1)
+            binding["role_perm"] = (1, 0)
+        return model
+
+    monkeypatch.setattr(u5_adaptive_flat, "decode_model_state", decode_with_changed_role)
+    result = engine.step(obs, common_bank=bank)
+    assert result["action"] == "updated"
+    assert result["rmse"] == 0.0
+    train, _, _ = deterministic_assessment_split(obs)
+    expected_data_bits = huber_bin_nll_bits(
+        train.y_values, train.y_values, NOISE_SCALE_TO_TOL_RATIO * obs.tolerance,
+    )
+    assert result["total_bits"] == pytest.approx(engine.current_code_length_bits() + expected_data_bits)
+    key = PriorInstanceKey(template.template_id, template.version, compute_scope_guard_digest(None), obs.domain)
+    assert engine.prior_registry.has_closure_authority(key)
+    deployed = engine.predict_domain_detailed(obs.domain, obs.feature_names, x)
+    assert deployed["status"] == "valid"
+    np.testing.assert_array_equal(deployed["predictions"], x[:, 1])

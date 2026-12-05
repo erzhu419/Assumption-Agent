@@ -18,15 +18,14 @@ from __future__ import annotations
 import ast
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 import hashlib
 import json
 import math
-import time
-from typing import Any, Callable
+import re
+from typing import Any
 
 import numpy as np
-from scipy.optimize import least_squares
 
 from hegel_machine.cognition.m11_contracts import (
     EvaluationProbe,
@@ -35,7 +34,6 @@ from hegel_machine.cognition.m11_contracts import (
 )
 
 from .u5_manifest import (
-    BASELINE_PRIOR_SIGMA0,
     DATA_BIN_WIDTH,
     DEFAULT_U5_BUDGET,
     GRAMMAR_MAX_EXPANDED_PARAMS,
@@ -51,9 +49,9 @@ from .u5_manifest import (
     PARAM_DEFAULT_BOX,
     PARAM_GRID_STEP,
     PriorHeritagePackage,
-    PriorRelationIR,
     PriorTemplateIR,
     U5_GENERATOR_RANGES,
+    U5_STRESS_REGIMES,
     U5BudgetConfig,
     U5ResourceLedger,
 )
@@ -86,6 +84,11 @@ _EXTRA_FORBIDDEN_LEAK_TOKENS: tuple[str, ...] = (
     "expected_action",
     "hidden_regime",
     "hidden_family",
+    "private_metadata",
+    "generator_seed",
+    "lineage_seed",
+    "true_permutation",
+    "column_permutation",
 )
 
 
@@ -448,6 +451,8 @@ def check_fragment_and_expanded_limits(
     expanded_ast: tuple[Any, ...],
     new_param_names: Sequence[str],
     expanded_param_names: Sequence[str],
+    *,
+    fixed_or_inherited: set[str] | None = None,
 ) -> dict[str, int]:
     """Enforce R2-P1-04 grammar fragment bounds AND non-hidden expanded parameter caps."""
     terms = decompose_additive_terms(fragment_ast)
@@ -461,9 +466,10 @@ def check_fragment_and_expanded_limits(
         raise U5ProposerProtocolError(
             f"Max fragment term depth {max_t_depth} exceeds GRAMMAR_MAX_FRAGMENT_DEPTH={GRAMMAR_MAX_FRAGMENT_DEPTH}"
         )
-    if len(new_param_names) > GRAMMAR_MAX_NEW_PARAMS:
+    actual_new = (set(collect_ast_params(fragment_ast)) | set(new_param_names)) - (fixed_or_inherited or set())
+    if len(actual_new) > GRAMMAR_MAX_NEW_PARAMS:
         raise U5ProposerProtocolError(
-            f"New fragment param count {len(new_param_names)} exceeds GRAMMAR_MAX_NEW_PARAMS={GRAMMAR_MAX_NEW_PARAMS}"
+            f"New fragment param count {len(actual_new)} exceeds GRAMMAR_MAX_NEW_PARAMS={GRAMMAR_MAX_NEW_PARAMS}"
         )
     actual_exp_params = collect_ast_params(expanded_ast)
     declared_exp_set = set(str(p) for p in expanded_param_names)
@@ -497,7 +503,7 @@ def check_fragment_and_expanded_limits(
         "fragment_max_term_depth": int(max_t_depth),
         "expanded_term_count": int(len(exp_terms)),
         "expanded_max_term_depth": int(max(ast_depth(t) for t in exp_terms)),
-        "new_param_count": int(len(new_param_names)),
+        "new_param_count": len(actual_new),
         "expanded_param_count": int(len(expanded_param_names)),
     }
 
@@ -594,6 +600,9 @@ def validate_public_prefix_zero_leakage(
     max_step = obs_list[-1].step_index
     prev_step = -1
     for obs in obs_list:
+        evidence_ids = (obs.evidence_id, *(obs.observable_context.get("row_evidence_ids") or ()))
+        if any(re.fullmatch(r"ev_e\d+_[a-z][a-z_0-9]*_d_\d+_r\d+", str(eid)) for eid in evidence_ids):
+            raise U5ProposerProtocolError("Legacy evidence ID contains a private generator slot")
         if obs.step_index < prev_step:
             raise U5ProposerProtocolError(
                 f"Non-monotonic step_index {obs.step_index} < {prev_step} in public_prefix"
@@ -610,27 +619,15 @@ def validate_public_prefix_zero_leakage(
             raise U5ProposerProtocolError("Illegal private_truth attribute on neutral_state")
         _scan_payload_for_leaks(dict(neutral_state), label="neutral_state")
     if prior_ir is not None:
+        if re.match(r"u5_prior_(?:dev|confirmation)_\d+", prior_ir.package_id, flags=re.IGNORECASE):
+            raise U5ProposerProtocolError("Legacy prior package ID contains generator lineage metadata")
+        if (prior_ir.templates or prior_ir.relations) and prior_ir.regime in U5_STRESS_REGIMES:
+            raise U5ProposerProtocolError("Prior package exposes the private stress regime")
         _scan_payload_for_leaks(
             {
                 "package_id": prior_ir.package_id,
-                "templates": [
-                    {
-                        "template_id": t.template_id,
-                        "input_roles": list(t.input_roles),
-                        "expression": t.expression,
-                        "parameter_names": list(t.parameter_names),
-                    }
-                    for t in prior_ir.templates
-                ],
-                "relations": [
-                    {
-                        "relation_id": r.relation_id,
-                        "source_template_id": r.source_template_id,
-                        "target_domain_hint": r.target_domain_hint,
-                        "morphism_kind": r.morphism_kind,
-                    }
-                    for r in prior_ir.relations
-                ],
+                "templates": [asdict(t) for t in prior_ir.templates],
+                "relations": [asdict(r) for r in prior_ir.relations],
             },
             label="prior_ir",
         )
@@ -724,6 +721,7 @@ class CandidateProposalIR:
     train_nll_bits: float = float("inf")
     code_length_bits: float = float("inf")
     two_part_score_bits: float = float("inf")
+    template_version: int | None = None
 
     @property
     def total_fitted_dof(self) -> int:
@@ -742,78 +740,6 @@ class ProposerResult:
     fallback_action: str | None
 
 
-def _default_quantize_param(val: float, bounds: tuple[float, float], step: float = PARAM_GRID_STEP) -> float:
-    lo, hi = float(bounds[0]), float(bounds[1])
-    clipped = min(max(float(val), lo), hi)
-    n_bins = max(1, int(math.ceil((hi - lo) / step)))
-    idx = min(max(int(round((clipped - lo) / step)), 0), n_bins)
-    return round(min(lo + idx * step, hi), 8)
-
-
-def _resolve_core_hooks() -> tuple[Callable[..., Any] | None, Callable[..., Any] | None, Callable[..., Any] | None]:
-    """Dynamically bind `u5_coding_and_eb` helpers when available, preserving standalone testability."""
-    try:
-        from . import u5_coding_and_eb as core_eb  # type: ignore
-
-        fit_fn = getattr(core_eb, "u5_robust_fit", None)
-        quant_fn = getattr(core_eb, "quantize_and_decode_params", None)
-        nll_fn = getattr(core_eb, "huber_bin_nll_bits", None)
-        return fit_fn, quant_fn, nll_fn
-    except ImportError:
-        return None, None, None
-
-
-def _exact_huber_bin_nll_fallback(
-    y_obs: np.ndarray,
-    y_pred: np.ndarray,
-    s_o: float,
-    delta: float = HUBER_DELTA,
-    bin_width: float = DATA_BIN_WIDTH,
-) -> float:
-    from scipy.special import erf
-
-    z_norm = math.sqrt(2.0 * math.pi) * erf(delta / math.sqrt(2.0)) + 2.0 * math.exp(-0.5 * delta * delta) / delta
-
-    def _cdf(z: np.ndarray) -> np.ndarray:
-        out = np.empty_like(z, dtype=float)
-        neg = z < -delta
-        pos = z > delta
-        mid = ~(neg | pos)
-        if np.any(neg):
-            out[neg] = (math.exp(delta * float(0.0)) * np.exp(delta * z[neg] + 0.5 * delta * delta) / delta) / z_norm
-        if np.any(mid):
-            cdf_mid = (
-                math.exp(-0.5 * delta * delta) / delta
-                + 0.5 * math.sqrt(2.0 * math.pi) * (erf(z[mid] / math.sqrt(2.0)) + erf(delta / math.sqrt(2.0)))
-            ) / z_norm
-            out[mid] = cdf_mid
-        if np.any(pos):
-            tail = (np.exp(-delta * z[pos] + 0.5 * delta * delta) / delta) / z_norm
-            out[pos] = 1.0 - tail
-        return out
-
-    half = 0.5 * bin_width
-    z_hi = (y_obs + half - y_pred) / s_o
-    z_lo = (y_obs - half - y_pred) / s_o
-    probs = np.maximum(_cdf(z_hi) - _cdf(z_lo), 1e-300)
-    # Tail-safe log probability when z_hi and z_lo saturate float64 near 0 or 1
-    tiny = probs <= 1e-13
-    nll_bits = np.where(
-        tiny,
-        (
-            np.where(
-                np.abs((y_obs - y_pred) / s_o) <= delta,
-                0.5 * ((y_obs - y_pred) / s_o) ** 2,
-                delta * np.abs((y_obs - y_pred) / s_o) - 0.5 * delta * delta,
-            )
-            / math.log(2.0)
-            + math.log2(max(s_o * z_norm / bin_width, 1e-30))
-        ),
-        -np.log2(probs),
-    )
-    return float(np.sum(nll_bits))
-
-
 def fit_and_score_proposal_candidate(
     cand: CandidateProposalIR,
     x_mat: np.ndarray,
@@ -824,142 +750,66 @@ def fit_and_score_proposal_candidate(
     ledger: U5ResourceLedger,
     is_refit: bool = False,
 ) -> CandidateProposalIR | None:
-    """Fit free parameters using shared Huber robust solver + quantized decode execution (`R2-P1-01`)."""
-    if ledger.solve_count >= budget.max_solves_per_event:
-        return None
-    if is_refit and ledger.refit_count >= budget.max_refits_per_event:
-        return None
+    """Fit free coordinates with the shared solver and rank the decoded candidate."""
+    from .u5_coding_and_eb import (
+        decode_model_state,
+        encode_model_state,
+        huber_bin_nll_bits,
+        u5_robust_fit,
+    )
+
     if ledger.candidate_eval_count >= budget.max_candidate_evals_per_event:
         return None
-
-    fit_fn, quant_fn, nll_fn = _resolve_core_hooks()
-    f_env = {fname: x_mat[:, idx] for idx, fname in enumerate(cand.feature_names)}
-    n_rows = int(y_vec.shape[0])
-    s_o = max(NOISE_SCALE_TO_TOL_RATIO * max(float(tolerance), 1e-6), 1e-6)
     free_names = tuple(p for p in cand.expanded_param_names if p not in cand.frozen_params)
+    s_o = max(NOISE_SCALE_TO_TOL_RATIO * max(float(tolerance), 1e-6), 1e-6)
+    params = dict(cand.frozen_params)
+    if free_names:
+        if ledger.solve_count >= budget.max_solves_per_event:
+            return None
+        if is_refit and ledger.refit_count >= budget.max_refits_per_event:
+            return None
 
-    full_bounds: dict[str, tuple[float, float]] = {
-        p: tuple(cand.param_bounds.get(p, PARAM_DEFAULT_BOX))  # type: ignore[misc]
-        for p in cand.expanded_param_names
-    }
+        def evaluate(x_in: np.ndarray, free_params: Mapping[str, float]) -> np.ndarray:
+            env = {name: x_in[:, i] for i, name in enumerate(cand.feature_names)}
+            return evaluate_grammar_ast(cand.expanded_ast, env, {**params, **free_params}, n_rows=len(x_in))
 
-    if not free_names:
-        raw_params = {p: float(cand.frozen_params[p]) for p in cand.expanded_param_names}
-    else:
-        lo_arr = np.array([full_bounds[p][0] for p in free_names], dtype=float)
-        hi_arr = np.array([full_bounds[p][1] for p in free_names], dtype=float)
-        x0_arr = np.array(
-            [
-                min(max(float(cand.param_init.get(p, 0.5 * (full_bounds[p][0] + full_bounds[p][1]))), full_bounds[p][0]), full_bounds[p][1])
-                for p in free_names
-            ],
-            dtype=float,
+        fit = u5_robust_fit(
+            evaluate, x_mat, y_vec, s_o, free_names, cand.param_bounds, cand.param_init,
+            None, None, 0.0, ledger, budget, is_refit=is_refit,
         )
+        if fit.budget_exhausted:
+            return None
+        params.update(fit.params_decoded)
 
-        def _pred_vec(theta_vec: np.ndarray) -> np.ndarray:
-            p_map = dict(cand.frozen_params)
-            for k_i, pname in enumerate(free_names):
-                p_map[pname] = float(theta_vec[k_i])
-            return evaluate_grammar_ast(cand.expanded_ast, f_env, p_map, n_rows=n_rows)
-
-        used_core_fit = False
-        raw_params = {}
-        if fit_fn is not None:
-            def _eval_fn_core(x_in: np.ndarray, p_dict: Mapping[str, float]) -> np.ndarray:
-                env_c = {fname: x_in[:, idx] for idx, fname in enumerate(cand.feature_names)}
-                merged = {**cand.frozen_params, **{k: float(v) for k, v in p_dict.items()}}
-                return evaluate_grammar_ast(cand.expanded_ast, env_c, merged, n_rows=int(x_in.shape[0]))
-
-            init_free = {p: float(x0_arr[i]) for i, p in enumerate(free_names)}
-            free_bounds = {p: full_bounds[p] for p in free_names}
-            try:
-                res_core = fit_fn(
-                    _eval_fn_core,
-                    x_mat,
-                    y_vec,
-                    s_o,
-                    free_names,
-                    free_bounds,
-                    init_free,
-                    None,
-                    None,
-                    0.0,
-                    ledger,
-                    budget,
-                    is_refit=is_refit,
-                )
-                if hasattr(res_core, "params_decoded"):
-                    raw_params = {**cand.frozen_params, **{k: float(v) for k, v in res_core.params_decoded.items()}}
-                    used_core_fit = True
-                elif isinstance(res_core, Mapping) and "params" in res_core:
-                    raw_params = {**cand.frozen_params, **{k: float(v) for k, v in res_core["params"].items()}}
-                    used_core_fit = True
-                elif isinstance(res_core, Mapping):
-                    raw_params = {**cand.frozen_params, **{k: float(res_core[k]) for k in free_names if k in res_core}}
-                    used_core_fit = len(raw_params) == len(cand.expanded_param_names)
-            except TypeError:
-                used_core_fit = False
-
-        if not used_core_fit:
-            t0 = time.perf_counter()
-            reg_scale = 1.0 / max(BASELINE_PRIOR_SIGMA0, 1e-6)
-
-            def _residuals(theta_vec: np.ndarray) -> np.ndarray:
-                preds = _pred_vec(theta_vec)
-                if not np.all(np.isfinite(preds)):
-                    return np.full(n_rows + len(free_names), 1e6, dtype=float)
-                data_r = (preds - y_vec) / s_o
-                prior_r = reg_scale * theta_vec
-                return np.concatenate([data_r, prior_r])
-
-            opt = least_squares(
-                _residuals,
-                x0_arr,
-                bounds=(lo_arr, hi_arr),
-                loss="huber",
-                f_scale=HUBER_DELTA,
-                max_nfev=int(budget.max_nfev_per_solve),
-            )
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            ledger.record_solve(nfev=int(opt.nfev), is_refit=is_refit, cpu_ms=elapsed_ms)
-            raw_params = dict(cand.frozen_params)
-            for k_i, pname in enumerate(free_names):
-                raw_params[pname] = float(opt.x[k_i])
-
-    if quant_fn is not None:
-        try:
-            q_raw = quant_fn(raw_params, full_bounds)
-            quant_params = {k: float(v) for k, v in q_raw.items()}
-        except TypeError:
-            quant_params = {p: _default_quantize_param(raw_params[p], full_bounds[p]) for p in cand.expanded_param_names}
-    else:
-        quant_params = {p: _default_quantize_param(raw_params[p], full_bounds[p]) for p in cand.expanded_param_names}
-
-    # Frozen donor parameters retain their already-quantized values identically
-    for fp_k, fp_v in cand.frozen_params.items():
-        quant_params[fp_k] = _default_quantize_param(fp_v, full_bounds[fp_k])
-
+    # Rank the same quantized execution that can be recovered from the wire.
+    ir = build_canonical_active_model_ir(
+        {},
+        {cand.domain: {
+            "feature_names": cand.feature_names,
+            "expanded_ast": cand.expanded_ast,
+            "expanded_param_names": cand.expanded_param_names,
+            "role_map": cand.role_map,
+            "params": params,
+        }},
+    )
+    stream = encode_model_state(ir, None)
+    decoded = decode_model_state(stream, None)
     ledger.candidate_eval_count += 1
-    y_tilde = evaluate_grammar_ast(cand.expanded_ast, f_env, quant_params, n_rows=n_rows)
+    y_tilde = predict_decoded_domain(decoded, 0, x_mat, None)
     if not np.all(np.isfinite(y_tilde)):
         return None
-    rmse = float(np.sqrt(np.mean((y_tilde - y_vec) ** 2))) if n_rows > 0 else 0.0
-    if nll_fn is not None:
-        try:
-            nll_bits = float(nll_fn(y_vec, y_tilde, s_o, delta=HUBER_DELTA, bin_width=DATA_BIN_WIDTH))
-        except TypeError:
-            nll_bits = float(nll_fn(y_vec, y_tilde, s_o))
-    else:
-        nll_bits = _exact_huber_bin_nll_fallback(y_vec, y_tilde, s_o)
-
-    approx_param_bits = sum(
-        math.ceil(math.log2(max(2, int(math.ceil((full_bounds[p][1] - full_bounds[p][0]) / PARAM_GRID_STEP)) + 1)))
+    rmse = float(np.sqrt(np.mean((y_tilde - y_vec) ** 2))) if len(y_vec) else 0.0
+    nll_bits = huber_bin_nll_bits(y_vec, y_tilde, s_o, delta=HUBER_DELTA, bin_width=DATA_BIN_WIDTH)
+    # The engine separately charges the full model code, including any sharing.
+    code_bits = float(8 + 4 * cand.additive_term_count + sum(
+        math.ceil(math.log2(max(2, int(math.ceil(
+            (cand.param_bounds[p][1] - cand.param_bounds[p][0]) / PARAM_GRID_STEP
+        )) + 1)))
         for p in free_names
-    )
-    code_bits = float(8 + 4 * cand.additive_term_count + approx_param_bits)
+    ))
     return replace(
         cand,
-        fitted_params=quant_params,
+        fitted_params=dict(zip(cand.expanded_param_names, decoded["domain_bindings"][0]["params"])),
         train_rmse=rmse,
         train_nll_bits=nll_bits,
         code_length_bits=code_bits,
@@ -999,6 +849,7 @@ def _build_candidate_spec(
     shared_defs: Mapping[str, tuple[tuple[str, ...], tuple[Any, ...]]],
     shared_id: str | None = None,
     template_id: str | None = None,
+    template_version: int | None = None,
     relation_id: str | None = None,
     shared_param_names: Sequence[str] = (),
     new_param_names: Sequence[str] = (),
@@ -1016,10 +867,15 @@ def _build_candidate_spec(
     expanded_ast = expand_macro_ast(dom_fragment_ast, shared_defs)
     actual_exp_params = collect_ast_params(expanded_ast)
     declared_order = list(dict.fromkeys([*shared_param_names, *new_param_names, *actual_exp_params]))
-    new_u = tuple(p for p in new_param_names if p in actual_exp_params)
-    sh_u = tuple(p for p in shared_param_names if p in actual_exp_params and p not in new_u)
+    inherited = set(collect_ast_params(shared_defs[shared_id][1])) if shared_id in shared_defs else set()
+    fixed = set(frozen_params or {})
+    new_coords = set(actual_exp_params) - inherited - fixed
+    new_u = tuple(p for p in declared_order if p in new_coords)
+    sh_u = tuple(p for p in declared_order if p in inherited and p in actual_exp_params)
     exp_u = tuple(p for p in declared_order if p in actual_exp_params)
-    stats = check_fragment_and_expanded_limits(dom_fragment_ast, expanded_ast, new_u, exp_u)
+    stats = check_fragment_and_expanded_limits(
+        dom_fragment_ast, expanded_ast, new_u, exp_u, fixed_or_inherited=inherited | fixed,
+    )
     b_map = {p: tuple((param_bounds or {}).get(p, PARAM_DEFAULT_BOX)) for p in exp_u}  # type: ignore[misc]
     i_map = {p: float((param_init or {}).get(p, 0.0)) for p in exp_u}
     f_map = {p: float(v) for p, v in (frozen_params or {}).items() if p in exp_u}
@@ -1035,6 +891,7 @@ def _build_candidate_spec(
         expanded_expression=ast_to_expression(expanded_ast),
         shared_id=shared_id,
         template_id=template_id,
+        template_version=template_version,
         relation_id=relation_id,
         shared_param_names=sh_u,
         new_param_names=new_u,
@@ -1067,7 +924,8 @@ def enumerate_generic_grammar_skeletons(
     n_rows = int(y_vec.shape[0])
     proposals: list[CandidateProposalIR] = []
 
-    retired_templates: set[str] = set((neutral_state or {}).get("retired_template_ids") or ())
+    retired_templates = set((neutral_state or {}).get("retired_template_ids") or ())
+    retired_keys = {tuple(key) for key in (neutral_state or {}).get("retired_template_keys", ())}
     revoked_relations: set[str] = set((neutral_state or {}).get("revoked_relation_ids") or ())
     active_shared: Mapping[str, Mapping[str, Any]] = (neutral_state or {}).get("active_shared_models") or {}
 
@@ -1083,19 +941,6 @@ def enumerate_generic_grammar_skeletons(
         )
         shared_defs[str(sid)] = (s_roles, s_ast)
 
-    if prior_ir is not None:
-        for tmpl in prior_ir.templates:
-            if tmpl.template_id in retired_templates:
-                continue
-            t_roles = tuple(str(r) for r in tmpl.input_roles)
-            t_params = tuple(str(p) for p in tmpl.parameter_names)
-            t_ast = (
-                normalize_ast_tuple(tmpl.body_ast, t_roles, t_params)
-                if tmpl.body_ast
-                else expression_to_grammar_ast(tmpl.expression, t_roles, t_params)
-            )
-            shared_defs[tmpl.template_id] = (t_roles, t_ast)
-
     # Role maps ordered strictly by data-intrinsic column ranking
     role_pair_orders: list[dict[str, str]] = []
     if n_cols >= 2:
@@ -1109,6 +954,7 @@ def enumerate_generic_grammar_skeletons(
     # 1. Active shared concepts from neutral_state (transfer / gauge / residual extension)
     for sid in sorted(active_shared.keys()):
         sdata = active_shared[sid]
+        structure_only = bool(sdata.get("structure_only"))
         s_roles, s_ast = shared_defs[sid]
         if len(s_roles) > n_cols and n_cols > 1:
             continue
@@ -1117,6 +963,10 @@ def enumerate_generic_grammar_skeletons(
         sh_bounds = {
             str(k): (float(v[0]), float(v[1]))
             for k, v in (sdata.get("param_bounds") or {}).items()
+        }
+        source_template = {
+            "template_id": sdata.get("template_id"),
+            "template_version": sdata.get("template_version"),
         }
         rmap_s = {s_roles[i]: ranked_cols[min(i, n_cols - 1)][1] for i in range(len(s_roles))}
         call_args = [
@@ -1131,7 +981,7 @@ def enumerate_generic_grammar_skeletons(
             make_param("loc_c"),
         )
         # 1a. Frozen-shape affine-gauge transfer (3 local DoF, or 2 local DoF with loc_s=1 on 4-shot!)
-        if sh_pvals and all(p in sh_pvals for p in sh_pnames):
+        if not structure_only and sh_pvals and all(p in sh_pvals for p in sh_pnames):
             proposals.append(
                 _build_candidate_spec(
                     candidate_id=f"shared_scale2_{sid}",
@@ -1142,6 +992,7 @@ def enumerate_generic_grammar_skeletons(
                     fragment_ast=wrap_ast,
                     shared_defs=shared_defs,
                     shared_id=sid,
+                    **source_template,
                     shared_param_names=sh_pnames,
                     new_param_names=("loc_a", "loc_c"),
                     param_bounds={**sh_bounds, "loc_s": (0.35, 2.5), "loc_a": (-15.0, 15.0), "loc_c": (-10.0, 10.0)},
@@ -1160,6 +1011,7 @@ def enumerate_generic_grammar_skeletons(
                         fragment_ast=wrap_ast,
                         shared_defs=shared_defs,
                         shared_id=sid,
+                        **source_template,
                         shared_param_names=sh_pnames,
                         new_param_names=("loc_s", "loc_a", "loc_c"),
                         param_bounds={**sh_bounds, "loc_s": (0.35, 2.5), "loc_a": (-15.0, 15.0), "loc_c": (-10.0, 10.0)},
@@ -1176,53 +1028,55 @@ def enumerate_generic_grammar_skeletons(
             u_med = float(q_u[len(q_u) // 2])
             z_med = float(q_z[len(q_z) // 2])
             # Coupled covariate-hinge local exception over shared concept
-            exc_term = make_binary(
-                "mul",
-                make_param("loc_d"),
-                make_binary(
+            if not structure_only:
+                exc_term = make_binary(
                     "mul",
-                    make_unary("pos_part", make_binary("add", make_var(s_roles[1]), make_param("loc_z0"))),
-                    make_unary("square", make_unary("pos_part", make_var(s_roles[0]))),
-                ),
-            )
-            exc_ast = combine_additive_terms(
-                [
-                    make_binary("mul", make_param("loc_a"), make_macro_call(sid, *call_args)),
-                    exc_term,
-                    make_param("loc_c"),
-                ]
-            )
-            proposals.append(
-                _build_candidate_spec(
-                    candidate_id=f"shared_exc_{sid}",
-                    proposal_source="residual_extension",
-                    domain=domain,
-                    feature_names=feature_names,
-                    role_map=rmap_s,
-                    fragment_ast=exc_ast,
-                    shared_defs=shared_defs,
-                    shared_id=sid,
-                    shared_param_names=sh_pnames,
-                    new_param_names=("loc_s", "loc_a", "loc_c", "loc_d", "loc_z0"),
-                    param_bounds={
-                        **sh_bounds,
-                        "loc_s": (0.35, 2.5),
-                        "loc_a": (-15.0, 15.0),
-                        "loc_c": (-10.0, 10.0),
-                        "loc_d": (-12.0, 12.0),
-                        "loc_z0": (-1.2, 1.2),
-                    },
-                    param_init={
-                        **sh_pvals,
-                        "loc_s": 1.0,
-                        "loc_a": 1.0,
-                        "loc_c": 0.0,
-                        "loc_d": 0.5,
-                        "loc_z0": -z_med,
-                    },
-                    frozen_params=sh_pvals if sh_pvals else {},
+                    make_param("loc_d"),
+                    make_binary(
+                        "mul",
+                        make_unary("pos_part", make_binary("add", make_var(s_roles[1]), make_param("loc_z0"))),
+                        make_unary("square", make_unary("pos_part", make_var(s_roles[0]))),
+                    ),
                 )
-            )
+                exc_ast = combine_additive_terms(
+                    [
+                        make_binary("mul", make_param("loc_a"), make_macro_call(sid, *call_args)),
+                        exc_term,
+                        make_param("loc_c"),
+                    ]
+                )
+                proposals.append(
+                    _build_candidate_spec(
+                        candidate_id=f"shared_exc_{sid}",
+                        proposal_source="residual_extension",
+                        domain=domain,
+                        feature_names=feature_names,
+                        role_map=rmap_s,
+                        fragment_ast=exc_ast,
+                        shared_defs=shared_defs,
+                        shared_id=sid,
+                        **source_template,
+                        shared_param_names=sh_pnames,
+                        new_param_names=("loc_s", "loc_a", "loc_c", "loc_d", "loc_z0"),
+                        param_bounds={
+                            **sh_bounds,
+                            "loc_s": (0.35, 2.5),
+                            "loc_a": (-15.0, 15.0),
+                            "loc_c": (-10.0, 10.0),
+                            "loc_d": (-12.0, 12.0),
+                            "loc_z0": (-1.2, 1.2),
+                        },
+                        param_init={
+                            **sh_pvals,
+                            "loc_s": 1.0,
+                            "loc_a": 1.0,
+                            "loc_c": 0.0,
+                            "loc_d": 0.5,
+                            "loc_z0": -z_med,
+                        },
+                        frozen_params=sh_pvals if sh_pvals else {},
+                    )
+                )
             # Concept-level high-field quadratic hinge sublation (creates upgraded concept AST)
             if len(sh_pnames) <= 4 and "k_g" not in sh_pnames and "p_g" not in sh_pnames:
                 hinge_sub = make_binary(
@@ -1252,6 +1106,7 @@ def enumerate_generic_grammar_skeletons(
                             fragment_ast=up_c_ast if len(up_c_params) + 2 > GRAMMAR_MAX_NEW_PARAMS else up_wrap,
                             shared_defs=up_defs,
                             shared_id=sid,
+                            **source_template,
                             shared_param_names=(),
                             new_param_names=up_c_params if len(up_c_params) + 2 > GRAMMAR_MAX_NEW_PARAMS else (*up_c_params, "loc_a", "loc_c"),
                             param_bounds={
@@ -1286,11 +1141,15 @@ def enumerate_generic_grammar_skeletons(
                 hinted_templates[t_id] = rel.relation_id
 
         ordered_tmpls = sorted(
-            (t for t in prior_ir.templates if t.template_id not in retired_templates),
-            key=lambda t: (0 if t.template_id in hinted_templates else 1, t.template_id),
+            (
+                t for t in prior_ir.templates
+                if t.template_id not in retired_templates and (t.template_id, t.version) not in retired_keys
+            ),
+            key=lambda t: (0 if t.template_id in hinted_templates else 1, t.template_id, t.version),
         )
         for tmpl in ordered_tmpls:
-            t_roles, t_ast = shared_defs[tmpl.template_id]
+            t_roles = tuple(tmpl.input_roles)
+            t_ast = _prior_template_ast(tmpl)
             if len(t_roles) > n_cols and n_cols > 1:
                 continue
             t_params = tuple(str(p) for p in tmpl.parameter_names)
@@ -1310,7 +1169,7 @@ def enumerate_generic_grammar_skeletons(
             try:
                 proposals.append(
                     _build_candidate_spec(
-                        candidate_id=f"prior_tmpl_{tmpl.template_id}",
+                        candidate_id=f"prior_tmpl_{tmpl.template_id}_v{tmpl.version}",
                         proposal_source="prior_template",
                         domain=domain,
                         feature_names=feature_names,
@@ -1319,6 +1178,7 @@ def enumerate_generic_grammar_skeletons(
                         shared_defs=shared_defs,
                         shared_id=None,
                         template_id=tmpl.template_id,
+                        template_version=tmpl.version,
                         relation_id=hinted_templates.get(tmpl.template_id),
                         shared_param_names=(),
                         new_param_names=t_params,
@@ -1346,6 +1206,8 @@ def enumerate_generic_grammar_skeletons(
                 }
                 for sid in sorted(active_shared.keys()):
                     sdata = active_shared[sid]
+                    if sdata.get("structure_only"):
+                        continue
                     s_roles, s_ast_cur = shared_defs[sid]
                     sh_pnames = tuple(str(p) for p in (sdata.get("param_names") or collect_ast_params(s_ast_cur)))
                     sh_pvals = {str(k): float(v) for k, v in (sdata.get("params") or {}).items()}
@@ -1361,7 +1223,7 @@ def enumerate_generic_grammar_skeletons(
                     try:
                         proposals.append(
                             _build_candidate_spec(
-                                candidate_id=f"prior_mod_{sid}_{tmpl.template_id}",
+                                candidate_id=f"prior_mod_{sid}_{tmpl.template_id}_v{tmpl.version}",
                                 proposal_source="residual_extension",
                                 domain=domain,
                                 feature_names=feature_names,
@@ -1370,6 +1232,7 @@ def enumerate_generic_grammar_skeletons(
                                 shared_defs=shared_defs,
                                 shared_id=sid,
                                 template_id=tmpl.template_id,
+                                template_version=tmpl.version,
                                 relation_id=hinted_templates.get(tmpl.template_id),
                                 shared_param_names=sh_pnames,
                                 new_param_names=(*mod_pnames, "loc_a", "loc_c"),
@@ -1815,6 +1678,7 @@ def propose(
 
     fitted: list[CandidateProposalIR] = []
     exhausted = False
+    has_nonprior_candidate = False
     for skel in skeletons:
         if (
             active_ledger.solve_count >= budget.max_solves_per_event
@@ -1833,16 +1697,15 @@ def propose(
         )
         if res is not None:
             fitted.append(res)
+            has_nonprior_candidate |= res.template_id is None
             # Early stopping once a parsimonious candidate fits cleanly well inside public noise scale
             if (
                 len(fitted) >= 3
+                and has_nonprior_candidate
                 and res.train_rmse <= 0.32 * tol
                 and res.proposal_source in {"shared_concept", "prior_template"}
             ):
                 break
-        else:
-            exhausted = True
-            break
 
     fitted.sort(key=lambda c: (round(c.two_part_score_bits, 6), round(c.train_rmse, 8), c.candidate_id))
     return ProposerResult(
@@ -1860,9 +1723,18 @@ def build_common_candidate_bank(
     budget: U5BudgetConfig = DEFAULT_U5_BUDGET,
     ledger: U5ResourceLedger | None = None,
 ) -> ProposerResult:
-    """Mode A: Construct a neutral architecture-independent candidate IR bank, charging all work in `ledger`."""
+    """Fit the common bank on each public batch's training partition."""
+    obs_tuple = validate_public_prefix_zero_leakage(public_prefix, None, prior_ir)
+    train_prefix = [
+        deterministic_assessment_split(
+            obs,
+            min_batch_rows=budget.assessment_min_batch_rows,
+            holdout_frac=budget.assessment_holdout_frac,
+        )[0]
+        for obs in obs_tuple
+    ]
     return propose(
-        public_prefix=public_prefix,
+        public_prefix=train_prefix,
         neutral_state=None,
         prior_ir=prior_ir,
         budget=budget,
@@ -2121,7 +1993,9 @@ def quantize_guard_threshold(
     step: float = GUARD_GRID_STEP,
 ) -> float:
     """Decode-based quantized guard threshold on finite grid `Delta_g` (`R2-P1-01`)."""
-    return _default_quantize_param(val, bounds, step=step)
+    from .u5_coding_and_eb import quantize_param
+
+    return round(quantize_param(val, bounds, step=step)[1], 8)
 
 
 def scope_guard_digest(clauses: Sequence[Mapping[str, Any]] | None) -> str:
@@ -2141,39 +2015,54 @@ def scope_guard_digest(clauses: Sequence[Mapping[str, Any]] | None) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
 
 
+def canonical_scope_guard_clauses(
+    clauses: Sequence[Mapping[str, Any]] | None,
+    feature_names: Sequence[str],
+    role_map: Mapping[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Resolve guard fields into physical public columns and quantized thresholds."""
+    f_index = {str(name): i for i, name in enumerate(feature_names)}
+    role_map = role_map or {}
+    guards = []
+    for clause in clauses or ():
+        field = str(clause.get("field") or clause.get("col_slot") or "")
+        col_idx = f_index.get(role_map.get(field, field), int(clause.get("col_idx", clause.get("feature_idx", 0))))
+        op = str(clause.get("op", ">"))
+        if op not in (">", ">=", "<", "<="):
+            raise U5ProposerProtocolError(f"Unsupported guard operator: {op!r}")
+        guards.append({
+            "feature_idx": col_idx,
+            "op": op,
+            "threshold": quantize_guard_threshold(float(clause.get("value", clause.get("threshold", 0.0)))),
+        })
+    return guards
+
+
+def _decoded_guard_mask(guards: Sequence[Mapping[str, Any]], x_mat: np.ndarray) -> np.ndarray:
+    mask = np.ones(len(x_mat), dtype=bool)
+    for guard in guards:
+        col = x_mat[:, guard["feature_idx"]]
+        threshold = guard["threshold"]
+        op = guard["op"]
+        if op == ">":
+            mask &= col > threshold
+        elif op == ">=":
+            mask &= col >= threshold
+        elif op == "<":
+            mask &= col < threshold
+        else:
+            mask &= col <= threshold
+    return mask
+
+
 def evaluate_scope_guard_clauses(
     clauses: Sequence[Mapping[str, Any]] | None,
     feature_names: Sequence[str],
     x_mat: np.ndarray,
     role_map: Mapping[str, str] | None = None,
 ) -> np.ndarray:
-    """Evaluate quantized scope guard clauses identically across Tree and Flat (`R2-P1-01`)."""
-    n_rows = int(x_mat.shape[0])
-    if not clauses or n_rows == 0:
-        return np.ones(n_rows, dtype=bool)
-    f_index = {str(f): idx for idx, f in enumerate(feature_names)}
-    mask = np.ones(n_rows, dtype=bool)
-    for cl in clauses:
-        raw_field = str(cl.get("field") or cl.get("col_slot") or "")
-        col_name = str(role_map[raw_field]) if (role_map and raw_field in role_map) else raw_field
-        if col_name not in f_index:
-            col_idx = int(cl.get("col_idx", 0))
-        else:
-            col_idx = f_index[col_name]
-        col = x_mat[:, col_idx]
-        op = str(cl.get("op", ">"))
-        thr = quantize_guard_threshold(float(cl.get("value", 0.0)))
-        if op == ">":
-            mask &= col > thr
-        elif op == ">=":
-            mask &= col >= thr
-        elif op == "<":
-            mask &= col < thr
-        elif op == "<=":
-            mask &= col <= thr
-        else:
-            raise U5ProposerProtocolError(f"Unsupported guard operator: {op!r}")
-    return mask
+    """Evaluate quantized scope guard clauses identically across Tree and Flat."""
+    return _decoded_guard_mask(canonical_scope_guard_clauses(clauses, feature_names, role_map), x_mat)
 
 
 def deterministic_assessment_split(
@@ -2182,33 +2071,19 @@ def deterministic_assessment_split(
     min_batch_rows: int = DEFAULT_U5_BUDGET.assessment_min_batch_rows,
     holdout_frac: float = DEFAULT_U5_BUDGET.assessment_holdout_frac,
 ) -> tuple[WorldObservation, np.ndarray, np.ndarray]:
-    """Equivariant internal train/assessment split (`R2-P1-03` — zero access to evaluation probes!).
-
-    Orders rows by intrinsic primary covariate values so the split is 100% invariant under
-    domain/variable renaming and column permutation.
-    """
+    """Split by public row position before observing any response values."""
     n_rows = len(obs.x_rows)
-    if n_rows < int(min_batch_rows) or holdout_frac <= 0.0:
-        return (
-            obs,
-            np.zeros((0, len(obs.feature_names)), dtype=float),
-            np.zeros(0, dtype=float),
-        )
-    x_mat = np.asarray(obs.x_rows, dtype=float)
-    y_vec = np.asarray(obs.y_values, dtype=float)
-    ranked_cols = rank_domain_features_equivariant(x_mat, y_vec, obs.feature_names)
-    prim_col_idx = ranked_cols[0][0]
-    sec_col_idx = ranked_cols[1][0] if len(ranked_cols) > 1 else prim_col_idx
-    row_keys = [
-        (round(float(x_mat[i, prim_col_idx]), 8), round(float(x_mat[i, sec_col_idx]), 8), round(float(y_vec[i]), 8), i)
-        for i in range(n_rows)
-    ]
-    sorted_indices = [rk[3] for rk in sorted(row_keys)]
-    n_hold = max(2, int(round(n_rows * float(holdout_frac))))
-    stride = max(2, n_rows // n_hold)
-    hold_pos = set(sorted_indices[stride - 1 :: stride][:n_hold])
-    train_idx = [i for i in range(n_rows) if i not in hold_pos]
-    assess_idx = [i for i in range(n_rows) if i in hold_pos]
+    if n_rows < max(2, int(min_batch_rows)) or holdout_frac <= 0.0:
+        return obs, np.zeros((0, len(obs.feature_names)), dtype=float), np.zeros(0, dtype=float)
+
+    n_hold = min(n_rows - 1, max(2, int(round(n_rows * float(holdout_frac)))))
+    assess_idx = [((i + 1) * n_rows // n_hold) - 1 for i in range(n_hold)]
+    held = set(assess_idx)
+    train_idx = [i for i in range(n_rows) if i not in held]
+    context = dict(obs.observable_context)
+    row_ids = context.get("row_evidence_ids")
+    if row_ids is not None and len(row_ids) == n_rows:
+        context["row_evidence_ids"] = tuple(row_ids[i] for i in train_idx)
     train_obs = WorldObservation(
         evidence_id=obs.evidence_id,
         step_index=obs.step_index,
@@ -2220,9 +2095,9 @@ def deterministic_assessment_split(
         is_interventional=obs.is_interventional,
         intervened_var=obs.intervened_var,
         noise_std_hint=None,
-        observable_context=obs.observable_context,
+        observable_context=context,
     )
-    return train_obs, x_mat[assess_idx], y_vec[assess_idx]
+    return train_obs, np.asarray(obs.x_rows, dtype=float)[assess_idx], np.asarray(obs.y_values, dtype=float)[assess_idx]
 
 
 def normalize_prior_package(prior_pkg: PriorHeritagePackage | None) -> PriorHeritagePackage | None:
@@ -2240,19 +2115,19 @@ def named_ast_to_indexed_ast(
     param_order: Sequence[str],
 ) -> tuple[Any, ...]:
     """Convert named `('var', name)` / `('param', name)` AST into integer-indexed codec AST."""
-    v_idx = {str(v): i for i, v in enumerate(var_order)}
+    v_idx = {str(v): i for i, v in reversed(tuple(enumerate(var_order)))}
     p_idx = {str(p): j for j, p in enumerate(param_order)}
 
     def _conv(cur: tuple[Any, ...]) -> tuple[Any, ...]:
         tag = str(cur[0])
         if tag == "var":
             vn = str(cur[1])
-            return ("var", v_idx.get(vn, 0))
+            return ("var", v_idx[vn])
         if tag == "param":
             pn = str(cur[1])
             return ("param", p_idx[pn])
         if tag == "const":
-            return ("const", int(round(float(cur[1]))))
+            return make_const(float(cur[1]))
         if tag in _UNARY_SET:
             return (tag, _conv(cur[1]))
         if tag in _BINARY_SET:
@@ -2262,6 +2137,57 @@ def named_ast_to_indexed_ast(
     return _conv(node)
 
 
+def _prior_template_ast(template: PriorTemplateIR) -> tuple[Any, ...]:
+    if template.body_ast:
+        return normalize_ast_tuple(template.body_ast, template.input_roles, template.parameter_names)
+    return expression_to_grammar_ast(template.expression, template.input_roles, template.parameter_names)
+
+
+def _bind_shared_body(
+    branch: Mapping[str, Any],
+    shared: Mapping[str, Any],
+    domain_vars: tuple[str, ...],
+) -> dict[str, Any] | None:
+    """Describe a shared branch only when its complete AST matches the shared execution."""
+    roles = tuple(shared.get("input_roles") or ("v0", "v1"))
+    role_map = branch.get("role_map") or {}
+    role_vars = tuple(str(role_map.get(role, domain_vars[min(i, len(domain_vars) - 1)])) for i, role in enumerate(roles))
+    if any(name not in domain_vars for name in role_vars):
+        return None
+    actual = branch["expanded_ast"]
+    params = branch["params"]
+    residual = branch.get("local_residual_ast")
+    primary = make_var(role_vars[0])
+    base_args = {role: make_var(name) for role, name in zip(roles, role_vars)}
+    if {"loc_a", "loc_c"} <= params.keys():
+        first_inputs = {
+            "positive": make_binary("mul", make_param("loc_s"), make_unary("pos_part", primary)),
+            "raw": make_binary("mul", make_param("loc_s"), primary),
+            "identity": primary,
+        }
+        for kind, first in first_inputs.items():
+            if kind != "identity" and "loc_s" not in params:
+                continue
+            body = substitute_ast_vars(shared["body_ast"], {**base_args, roles[0]: first})
+            scaled = make_binary("mul", make_param("loc_a"), body)
+            offset = make_param("loc_c")
+            with_offset = make_binary("add", scaled, offset)
+            residual_after = actual == make_binary("add", with_offset, residual) if residual is not None else False
+            residual_before = actual == make_binary("add", make_binary("add", scaled, residual), offset) if residual is not None else False
+            if actual == with_offset or residual_after or residual_before:
+                return {
+                    "role_vars": role_vars,
+                    "gauge_kind": kind,
+                    "gauge_params": (float(params.get("loc_s", 1.0)), float(params["loc_a"]), float(params["loc_c"])),
+                    "local_ast": residual if residual_after or residual_before else None,
+                    "offset_after_residual": residual_before,
+                }
+    body = substitute_ast_vars(shared["body_ast"], base_args)
+    if actual == body or (residual is not None and actual == make_binary("add", body, residual)):
+        return {"role_vars": role_vars, "local_ast": residual if actual != body else None}
+    return None
+
+
 def build_canonical_active_model_ir(
     shared_defs: Mapping[str, Mapping[str, Any]],
     domain_roots: Mapping[str, Mapping[str, Any]],
@@ -2269,170 +2195,167 @@ def build_canonical_active_model_ir(
     domain_order_map: Mapping[str, int] | None = None,
     prior_pkg: PriorHeritagePackage | None = None,
 ) -> dict[str, Any]:
-    """Construct the exact `u5_coding_and_eb` canonical IR (`G0 Test 4`: Tree == Flat).
-
-    - Uses canonical arrival `domain_index` (invariant under domain-ID renaming) and
-      canonical slot `feature_idx` (invariant under variable renaming & column permutation).
-    - Emits ONLY active shared definitions referenced by at least one active domain binding.
-    - Guarantees bit-for-bit identical `encode_model_state` & `model_code_length_bits`
-      between semantically equivalent Tree and Flat states.
-    """
-    eff_prior = normalize_prior_package(prior_pkg)
-    prior_tpl_map = {t.template_id: t for t in eff_prior.templates} if eff_prior is not None else {}
-
-    max_n_vars = 2
-    for d_entry in domain_roots.values():
-        max_n_vars = max(max_n_vars, len(d_entry.get("feature_names") or ()))
-    for s_entry in shared_defs.values():
-        max_n_vars = max(max_n_vars, len(s_entry.get("input_roles") or ()))
-
-    used_shared_ids: set[str] = set()
-    for d_entry in domain_roots.values():
-        for br in (d_entry.get("branches") or [d_entry]):
-            sid = br.get("shared_id")
-            if sid is not None and str(sid) in shared_defs:
-                used_shared_ids.add(str(sid))
-
-    max_depth_needed = GRAMMAR_MAX_FRAGMENT_DEPTH
-
-    canonical_shared: list[dict[str, Any]] = []
-    for sid in sorted(used_shared_ids):
-        s_entry = shared_defs[sid]
-        s_roles = tuple(str(r) for r in (s_entry.get("input_roles") or ("v0", "v1")))
-        padded_roles = (*s_roles, *(f"__pad_{i}" for i in range(len(s_roles), max_n_vars)))[:max_n_vars]
-        s_pnames = tuple(str(p) for p in (s_entry.get("param_names") or ()))
-        s_pvals = {str(k): float(v) for k, v in (s_entry.get("params") or {}).items()}
-        tid = s_entry.get("template_id")
-        rho_val = float(s_entry.get("rho_value") if s_entry.get("rho_value") is not None else 0.0)
-        if tid is not None and str(tid) in prior_tpl_map and tuple(prior_tpl_map[str(tid)].parameter_names) == s_pnames:
-            tpl = prior_tpl_map[str(tid)]
-            canonical_shared.append(
-                {
-                    "id": str(sid),
-                    "source": "prior",
-                    "template_id": str(tid),
-                    "role_perm": tuple(range(max_n_vars)),
-                    "rho": rho_val,
-                    "params": [float(s_pvals[p]) for p in tpl.parameter_names],
-                }
-            )
-        else:
-            idx_ast = named_ast_to_indexed_ast(s_entry["body_ast"], padded_roles, s_pnames)
-            max_depth_needed = max(max_depth_needed, ast_depth(idx_ast))
-            canonical_shared.append(
-                {
-                    "id": str(sid),
-                    "source": "fresh",
-                    "n_params": len(s_pnames),
-                    "body_ast": idx_ast,
-                    "rho": rho_val,
-                    "params": [float(s_pvals[p]) for p in s_pnames],
-                }
-            )
-
-    sorted_doms = sorted(
-        domain_roots.keys(),
-        key=lambda d: (int(domain_order_map[d]) if (domain_order_map and d in domain_order_map) else 0, str(d)),
+    """Build executable wire IR from either arm's active model state."""
+    prior_pkg = normalize_prior_package(prior_pkg)
+    templates = {
+        (t.template_id, t.version): t for t in (prior_pkg.templates if prior_pkg is not None else ())
+    }
+    n_vars = max(
+        [2]
+        + [len(entry["feature_names"]) for entry in domain_roots.values()]
+        + [len(entry.get("input_roles") or ()) for entry in shared_defs.values()]
     )
-    dom_idx_lookup = {
-        dom: (int(domain_order_map[dom]) if (domain_order_map and dom in domain_order_map) else i)
-        for i, dom in enumerate(sorted_doms)
-    }
+    max_depth = GRAMMAR_MAX_FRAGMENT_DEPTH
 
-    domain_bindings: list[dict[str, Any]] = []
-    for dom in sorted_doms:
-        d_entry = domain_roots[dom]
-        d_idx = dom_idx_lookup[dom]
-        fnames = tuple(str(f) for f in d_entry["feature_names"])
-        raw_branches = list(d_entry.get("branches") or [d_entry])
-        for br in raw_branches:
-            rmap = dict(br.get("role_map") or {})
-            slot_vars = [rmap.get(f"v{i}") for i in range(len(rmap))]
-            ordered_dom_vars: list[str] = [v for v in slot_vars if v in fnames]
-            for fn in fnames:
-                if fn not in ordered_dom_vars:
-                    ordered_dom_vars.append(fn)
-            while len(ordered_dom_vars) < max_n_vars:
-                ordered_dom_vars.append(f"__pad_{len(ordered_dom_vars)}")
-            ordered_dom_vars = ordered_dom_vars[:max_n_vars]
-            var_to_slot = {vn: idx for idx, vn in enumerate(ordered_dom_vars)}
+    def operator(
+        record: Mapping[str, Any],
+        ast: tuple[Any, ...],
+        var_names: tuple[str, ...],
+        param_names: tuple[str, ...],
+    ) -> dict[str, Any]:
+        nonlocal max_depth
+        body = named_ast_to_indexed_ast(ast, var_names, param_names)
+        params = [float(record["params"][p]) for p in param_names]
+        rho = float(record.get("rho_value") or 0.0)
+        template_id = record.get("template_id")
+        version = record.get("template_version")
+        template = templates.get((template_id, version))
+        if version is None and template_id is not None:
+            matches = [t for (tid, _), t in templates.items() if tid == template_id]
+            if len(matches) == 1:
+                template = matches[0]
+        if template is not None and param_names == template.parameter_names:
+            prior_body = named_ast_to_indexed_ast(
+                _prior_template_ast(template), template.input_roles, template.parameter_names,
+            )
+            if body == prior_body:
+                return {"source": "prior", "template_id": template.template_id,
+                        "template_version": template.version, "params": params, "rho": rho}
+        max_depth = max(max_depth, ast_depth(body))
+        return {"source": "fresh", "n_params": len(params), "body_ast": body, "params": params, "rho": rho}
 
-            guards_codec: list[dict[str, Any]] = []
-            for g in (br.get("scope_guard") or ()):
-                g_field = str(g.get("field") or g.get("col_slot") or ordered_dom_vars[0])
-                mapped_f = str(rmap.get(g_field, g_field))
-                f_slot = var_to_slot.get(mapped_f, int(g.get("feature_idx", 0)))
-                raw_op = str(g.get("op", ">"))
-                op_c = ">" if raw_op in {">", ">="} else "<="
-                guards_codec.append(
-                    {
-                        "feature_idx": int(min(max(f_slot, 0), max_n_vars - 1)),
-                        "op": op_c,
-                        "threshold": quantize_guard_threshold(float(g.get("value", g.get("threshold", 0.0)))),
-                    }
-                )
+    def role_perm(var_names: tuple[str, ...], features: tuple[str, ...]) -> tuple[int, ...]:
+        indices = tuple(features.index(var) for var in var_names)
+        return indices + (0,) * (n_vars - len(indices))
 
-            sid = br.get("shared_id")
-            p_vals = {str(k): float(v) for k, v in (br.get("params") or {}).items()}
-            rho_b = float(br.get("rho_value") if br.get("rho_value") is not None else 0.0)
-            if sid is not None and str(sid) in used_shared_ids:
-                loc_pnames = tuple(str(p) for p in (br.get("local_param_names") or ()))
-                local_ast_raw = br.get("local_residual_ast")
-                local_ast_idx = None
-                if local_ast_raw is not None:
-                    local_ast_idx = named_ast_to_indexed_ast(local_ast_raw, ordered_dom_vars, loc_pnames)
-                    max_depth_needed = max(max_depth_needed, ast_depth(local_ast_idx))
-                domain_bindings.append(
-                    {
-                        "domain_index": d_idx,
-                        "guards": guards_codec,
-                        "kind": "shared_ref",
-                        "shared_id": str(sid),
-                        "local_params": [float(p_vals[p]) for p in loc_pnames if p in p_vals],
-                        "local_ast": local_ast_idx,
-                    }
-                )
+    shared: dict[str, dict[str, Any]] = {}
+    bindings: list[dict[str, Any]] = []
+    domain_order = domain_order_map or {}
+    sorted_domains = sorted(domain_roots, key=lambda dom: (domain_order.get(dom, 0), dom))
+    for i, domain in enumerate(sorted_domains):
+        entry = domain_roots[domain]
+        features = tuple(entry["feature_names"])
+        for branch in entry.get("branches") or (entry,):
+            rmap = branch.get("role_map") or {}
+            domain_vars = tuple(dict.fromkeys((
+                *(rmap[role] for role in sorted(rmap) if rmap[role] in features), *features,
+            )))
+            guards = canonical_scope_guard_clauses(branch.get("scope_guard"), features, rmap)
+            binding = {"domain_index": int(domain_order.get(domain, i)), "guards": guards}
+            sid = branch.get("shared_id")
+            concept = shared_defs.get(sid)
+            matched = _bind_shared_body(branch, concept, domain_vars) if concept is not None else None
+            if matched is not None:
+                concept_params = tuple(concept.get("param_names") or ())
+                if sid not in shared:
+                    roles = tuple(concept.get("input_roles") or ("v0", "v1"))
+                    shared[sid] = {"id": sid, **operator(concept, concept["body_ast"], roles, concept_params)}
+                # Shared body roles lead; the residual may also use other public inputs.
+                role_vars = matched.pop("role_vars")
+                vars_in_order = (*role_vars, *(name for name in features if name not in role_vars))
+                # The shared role map may alias a single observed column.
+                vars_in_order = vars_in_order[:n_vars]
+                residual = matched.pop("local_ast")
+                residual_params = collect_ast_params(residual) if residual is not None else ()
+                local_ast = named_ast_to_indexed_ast(residual, vars_in_order, residual_params) if residual is not None else None
+                if local_ast is not None:
+                    max_depth = max(max_depth, ast_depth(local_ast))
+                p_vals = branch["params"]
+                bindings.append({
+                    **binding, **matched,
+                    "kind": "shared_ref",
+                    "shared_id": sid,
+                    "role_perm": role_perm(vars_in_order, features),
+                    "rho": float(branch.get("rho_value") or 0.0),
+                    "local_ast": local_ast,
+                    "local_params": [float(p_vals[name]) for name in residual_params],
+                    "shared_param_overrides": tuple(
+                        (j, float(p_vals[name])) for j, name in enumerate(concept_params)
+                        if name in p_vals and float(p_vals[name]) != float(concept["params"][name])
+                    ),
+                })
             else:
-                tid = br.get("template_id")
-                exp_pnames = tuple(str(p) for p in (br.get("expanded_param_names") or tuple(p_vals.keys())))
-                if (
-                    tid is not None
-                    and str(tid) in prior_tpl_map
-                    and tuple(prior_tpl_map[str(tid)].parameter_names) == exp_pnames
-                ):
-                    tpl = prior_tpl_map[str(tid)]
-                    domain_bindings.append(
-                        {
-                            "domain_index": d_idx,
-                            "guards": guards_codec,
-                            "kind": "direct",
-                            "source": "prior",
-                            "template_id": str(tid),
-                            "role_perm": tuple(range(max_n_vars)),
-                            "rho": rho_b,
-                            "params": [float(p_vals[p]) for p in tpl.parameter_names],
-                        }
-                    )
-                else:
-                    idx_exp = named_ast_to_indexed_ast(br["expanded_ast"], ordered_dom_vars, exp_pnames)
-                    max_depth_needed = max(max_depth_needed, ast_depth(idx_exp))
-                    domain_bindings.append(
-                        {
-                            "domain_index": d_idx,
-                            "guards": guards_codec,
-                            "kind": "direct",
-                            "source": "fresh",
-                            "n_params": len(exp_pnames),
-                            "body_ast": idx_exp,
-                            "rho": rho_b,
-                            "params": [float(p_vals[p]) for p in exp_pnames],
-                        }
-                    )
-
+                p_names = tuple(branch.get("expanded_param_names") or branch["params"])
+                bindings.append({
+                    **binding,
+                    "kind": "direct",
+                    "role_perm": role_perm(domain_vars, features),
+                    **operator(branch, branch["expanded_ast"], domain_vars, p_names),
+                })
     return {
-        "n_vars": int(max_n_vars),
-        "max_ast_depth": int(max_depth_needed),
-        "shared_defs": canonical_shared,
-        "domain_bindings": domain_bindings,
+        "n_vars": n_vars,
+        "max_ast_depth": max_depth,
+        "shared_defs": list(shared.values()),
+        "domain_bindings": bindings,
     }
 
+
+def predict_decoded_domain(
+    decoded_ir: Mapping[str, Any],
+    domain_index: int,
+    x_mat: np.ndarray,
+    prior_pkg: PriorHeritagePackage | None,
+) -> np.ndarray:
+    """Execute the decoded stream on columns in the domain's public schema order."""
+    templates = {
+        (t.template_id, t.version): t for t in (prior_pkg.templates if prior_pkg is not None else ())
+    }
+
+    def body_ast(operator: Mapping[str, Any]) -> tuple[Any, ...]:
+        if operator["source"] == "fresh":
+            return operator["body_ast"]
+        t = templates[(operator["template_id"], operator["template_version"])]
+        return named_ast_to_indexed_ast(_prior_template_ast(t), t.input_roles, t.parameter_names)
+
+    y_pred = np.full(len(x_mat), np.nan, dtype=float)
+    available = np.ones(len(x_mat), dtype=bool)
+    for binding in reversed(decoded_ir["domain_bindings"]):
+        if binding["domain_index"] != domain_index:
+            continue
+        mask = available & _decoded_guard_mask(binding["guards"], x_mat)
+        if not np.any(mask):
+            continue
+        cols = x_mat[mask]
+        env = {str(i): cols[:, j] for i, j in enumerate(binding["role_perm"])}
+        operator = binding
+        if binding["kind"] == "shared_ref":
+            operator = decoded_ir["shared_defs"][binding["shared_index"]]
+        params = {str(i): v for i, v in enumerate(operator["params"])}
+        for i, val in binding.get("shared_param_overrides", ()):
+            params[str(i)] = val
+
+        gauge = binding.get("gauge_params")
+        body_env = env
+        if gauge:
+            loc_s, loc_a, loc_c = gauge
+            kind = binding["gauge_kind"]
+            if kind != "identity":
+                primary = np.maximum(env["0"], 0.0) if kind == "positive" else env["0"]
+                body_env = {**env, "0": np.clip(loc_s * primary, -_VALUE_CLIP, _VALUE_CLIP)}
+        if binding["kind"] == "shared_ref":
+            body_env = {str(i): body_env[str(j)] for i, j in enumerate(operator["role_perm"])}
+        vals = evaluate_grammar_ast(body_ast(operator), body_env, params, n_rows=len(cols))
+        if gauge:
+            vals = np.clip(loc_a * vals, -_VALUE_CLIP, _VALUE_CLIP)
+            if not binding.get("offset_after_residual"):
+                vals = np.clip(vals + loc_c, -_VALUE_CLIP, _VALUE_CLIP)
+        residual = binding.get("local_ast")
+        if residual is not None:
+            local_params = {str(i): v for i, v in enumerate(binding["local_params"])}
+            local_vals = evaluate_grammar_ast(residual, env, local_params, n_rows=len(cols))
+            vals = np.clip(vals + local_vals, -_VALUE_CLIP, _VALUE_CLIP)
+        if gauge and binding.get("offset_after_residual"):
+            vals = np.clip(vals + loc_c, -_VALUE_CLIP, _VALUE_CLIP)
+        y_pred[mask] = vals
+        available[mask] = False
+    return y_pred

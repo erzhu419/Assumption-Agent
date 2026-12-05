@@ -16,6 +16,7 @@ Covers all 4 foundational modules:
 
 from __future__ import annotations
 
+from dataclasses import replace
 import math
 
 import numpy as np
@@ -42,10 +43,12 @@ from hegel_machine.u5.u5_coding_and_eb import (
     encode_model_state_bits,
     encode_param,
     eval_ast,
+    estimate_posterior_prec_sqrt,
     gamma_bit_length,
     huber_bin_log_prob_nats,
     huber_bin_nll_bits,
     huber_cdf,
+    huber_normalizer,
     model_code_length_bits,
     quantize_and_decode_params,
     quantize_param,
@@ -83,12 +86,12 @@ from hegel_machine.u5.u5_manifest import (
     U5ResourceLedger,
     U5_GENERATOR_RANGES,
     U5_STRESS_REGIMES,
+    U5_SUITE_SEEDS,
 )
 from hegel_machine.u5.u5_prior_quarantine import (
     AssessmentReceipt,
     PriorHeritageRegistry,
     PriorInstanceKey,
-    compute_evidence_receipt_sha256,
     compute_scope_guard_digest,
 )
 
@@ -330,6 +333,86 @@ def test_full_model_framing_concatenation_malformed_and_tree_flat_equivalence() 
         )
 
 
+def test_wire_preserves_roles_gauge_residual_frozen_values_and_precedence() -> None:
+    off_grid = math.nextafter(0.9, 1.0)
+    shared = {
+        "id": "shared",
+        "body_ast": ("mul", ("param", 0), ("var", 0)),
+        "params": (2.0,),
+    }
+    wrapped = {
+        "domain_index": 0,
+        "kind": "shared_ref",
+        "shared_id": "shared",
+        "role_perm": (1, 0),
+        "guards": [{"feature_idx": 0, "op": ">=", "threshold": off_grid}],
+        "gauge_params": (off_grid, 1.75, -0.23),
+        "gauge_kind": "raw",
+        "shared_param_overrides": ((0, math.nextafter(2.0, 3.0)),),
+        "local_params": (0.35, -0.55),
+        "local_ast": ("add", ("param", 1), ("mul", ("param", 0), ("var", 1))),
+        "offset_after_residual": True,
+        "rho": 0.75,
+    }
+    direct = {
+        "domain_index": 0,
+        "kind": "direct",
+        "body_ast": ("var", 0),
+        "role_perm": (0, 1),
+    }
+    ir = {"n_vars": 2, "shared_defs": [shared], "domain_bindings": [wrapped, direct]}
+    encoded = encode_model_state(ir)
+    decoded = decode_model_state(encoded)
+    assert encode_model_state(decoded) == encoded
+    assert [binding["kind"] for binding in decoded["domain_bindings"]] == ["shared_ref", "direct"]
+    decoded_wrapped, decoded_direct = decoded["domain_bindings"]
+    for key in (
+        "role_perm", "gauge_params", "gauge_kind", "shared_param_overrides",
+        "local_params", "local_ast", "offset_after_residual", "rho",
+    ):
+        assert decoded_wrapped[key] == wrapped[key]
+    assert decoded_wrapped["guards"][0]["op"] == ">="
+    assert decoded_wrapped["guards"][0]["threshold"] == off_grid
+    assert decoded_direct["role_perm"] == (0, 1)
+    assert encode_model_state({**ir, "domain_bindings": [direct, wrapped]}) != encoded
+    assert encode_model_state({
+        **ir, "domain_bindings": [wrapped, {**direct, "role_perm": (1, 0)}],
+    }) != encoded
+
+
+def test_wire_shared_definition_ties_and_exact_prior_versions() -> None:
+    world = build_u5_lineage_world(suite="dev", lineage_idx=0, regime="P1_ValidAbstractPrior")
+    template_v1 = world.prior_package.templates[0]
+    template_v2 = replace(template_v1, version=template_v1.version + 1)
+    package = replace(world.prior_package, templates=(template_v2, template_v1))
+    param_values = tuple(bounds[0] for bounds in template_v1.parameter_bounds.values())
+    defs = [
+        {
+            "id": f"definition_{i}",
+            "source": "prior",
+            "template_id": template_v1.template_id,
+            "template_version": version,
+            "params": param_values,
+        }
+        for i, version in enumerate((template_v2.version, template_v1.version, template_v2.version))
+    ]
+    bindings = [
+        {"domain_index": i, "kind": "shared_ref", "shared_id": defs[i]["id"]}
+        for i in (2, 0, 1)
+    ]
+    ir = {"shared_defs": defs, "domain_bindings": bindings}
+    encoded = encode_model_state(ir, package)
+    assert encoded == encode_model_state({**ir, "shared_defs": list(reversed(defs))}, package)
+    decoded = decode_model_state(encoded, package)
+    assert [
+        decoded["shared_defs"][binding["shared_index"]]["template_version"]
+        for binding in decoded["domain_bindings"]
+    ] == [template_v2.version, template_v1.version, template_v2.version]
+    ambiguous = {key: value for key, value in defs[0].items() if key != "template_version"}
+    with pytest.raises(ValueError, match="Expected one prior template"):
+        encode_model_state({**ir, "shared_defs": [ambiguous, *defs[1:]]}, package)
+
+
 # =====================================================================
 # 2. u5_coding_and_eb.py — R2-P1-01 Huber Bin CDF & R2-P1-02 Laplace EB
 # =====================================================================
@@ -358,6 +441,23 @@ def test_huber_cdf_bin_normalization_and_extreme_tail_stability() -> None:
     nll_1000 = huber_bin_nll_bits([1000.0], [0.0], s_o=1.0, delta=HUBER_DELTA, bin_width=DATA_BIN_WIDTH)
     nll_500 = huber_bin_nll_bits([500.0], [0.0], s_o=1.0, delta=HUBER_DELTA, bin_width=DATA_BIN_WIDTH)
     assert (nll_1000 - nll_500) == pytest.approx(HUBER_DELTA * 500.0 / math.log(2.0), rel=1e-4)
+
+
+def test_huber_tail_keeps_exact_log_mass_when_the_endpoints_coincide() -> None:
+    assert huber_cdf(-math.inf) == 0.0
+    assert huber_cdf(math.inf) == 1.0
+    values = np.array([-1e306, -1e12, 1e12, 1e306])
+    half_width = DATA_BIN_WIDTH / 2.0
+    delta = HUBER_DELTA
+    tail_constant = delta**2 / 2.0 - math.log(delta * huber_normalizer())
+    expected = -delta * np.abs(values) + math.log(2.0 * math.sinh(delta * half_width)) + tail_constant
+    actual = huber_bin_log_prob_nats(values, np.zeros_like(values), s_o=1.0)
+    assert np.all(np.isfinite(actual))
+    np.testing.assert_allclose(actual, expected, rtol=0.0, atol=0.00025)
+    width = 1e-25
+    for value in (10.0, -10.0):
+        exact = -delta * abs(value) + math.log(2.0 * math.sinh(delta * width / 2.0)) + tail_constant
+        assert huber_bin_log_prob_nats([value], [0.0], s_o=1.0, bin_width=width)[0] == pytest.approx(exact)
 
 
 def test_robust_fit_decode_execution_and_budget_enforcement() -> None:
@@ -389,6 +489,60 @@ def test_robust_fit_decode_execution_and_budget_enforcement() -> None:
     fit2 = u5_robust_fit(eval_fn, x, y, 0.024, ("a", "b"), bounds, ledger=ledger, budget=tight_budget)
     assert fit2.budget_exhausted
     assert ledger.solve_count == 1
+
+
+def test_objective_hard_cap_stops_an_optimizer_overrun(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hegel_machine.u5 import u5_coding_and_eb
+
+    nfev = 0
+
+    def eval_fn(x: np.ndarray, params: dict[str, float]) -> np.ndarray:
+        nonlocal nfev
+        nfev += 1
+        return x[:, 0] * params["a"]
+
+    def overrun(objective, start, **kwargs):
+        for _ in range(252):
+            objective(start)
+        pytest.fail("The optimizer exceeded the objective cap")
+
+    monkeypatch.setattr(u5_coding_and_eb, "minimize", overrun)
+    x = np.arange(4.0).reshape(-1, 1)
+    ledger = U5ResourceLedger()
+    fit = u5_robust_fit(eval_fn, x, x[:, 0], 1.0, ("a",), {"a": (-5.0, 5.0)}, ledger=ledger)
+    assert fit.budget_exhausted and not fit.success
+    assert nfev == fit.nfev == ledger.optimizer_nfev_total == DEFAULT_U5_BUDGET.max_nfev_per_solve
+    assert ledger.solve_count == 1
+
+
+def test_eb_rejects_failed_modes_and_retains_exact_prior_hessian() -> None:
+    x = np.arange(4.0).reshape(-1, 1)
+    bounds = {"a": (-5.0, 5.0), "b": (-5.0, 5.0)}
+    names = ("a", "b")
+    prior_root = np.array([[1.25, 0.5], [0.0, 2.25]])
+    mode = dict.fromkeys(names, 0.0)
+
+    def affine(z: np.ndarray, params: dict[str, float]) -> np.ndarray:
+        return z[:, 0] * params["a"] + params["b"]
+
+    ledger = U5ResourceLedger()
+    eb = select_empirical_bayes_rho(
+        affine, x, x[:, 0], 1.0, names, bounds, [0.0, 0.0], prior_root,
+        {"source"}, {"target"}, ledger, budget=U5BudgetConfig(max_nfev_per_solve=1),
+    )
+    assert eb.selected_rho == 0.0 and not eb.laplace_valid and not eb.fit_success
+    assert all(value is None for value in eb.log_evidences.values())
+    assert all(item["reason"] == "budget_exhausted" for item in eb.diagnostics.values())
+    assert ledger.optimizer_nfev_total == ledger.solve_count == len(RHO_GRID)
+
+    rho = 0.75
+    root, diagnostics = estimate_posterior_prec_sqrt(
+        affine, x, np.full(4, 1e100), 1.0, names, bounds, mode,
+        prior_mean=[0.0, 0.0], prior_prec_sqrt=prior_root, rho=rho,
+    )
+    assert diagnostics["valid"]
+    assert root is not None
+    np.testing.assert_allclose(root.T @ root, (1.0 / 25.0) * np.eye(2) + rho * (prior_root.T @ prior_root))
 
 
 def test_laplace_eb_rho_selection_boundary_fallback_and_provenance_guard() -> None:
@@ -521,17 +675,15 @@ def test_prior_quarantine_zero_premature_authority_and_scope_version_isolation()
     assert not reg.has_incumbent_authority(low_key)
     assert not reg.has_donor_authority(low_key)
 
-    ev_hash = compute_evidence_receipt_sha256({"ev_e01_assess"}, {"p0": 2.0, "p1": 1.0, "p2": 0.4, "p3": 0.0})
-    good_receipt = AssessmentReceipt(
-        template_id="tpl_sat_rational_core",
-        version=1,
-        scope_guard_digest=low_scope,
-        evidence_receipt_sha256=ev_hash,
-        domain_set=frozenset({"d_01"}),
+    good_receipt = AssessmentReceipt.for_assessment(
+        low_key,
+        evidence_ids={"ev_e01_assess"},
+        frozen_params_decoded={"p0": 2.0, "p1": 1.0, "p2": 0.4, "p3": 0.0},
         assessed_n=6,
         assessment_rmse=0.03,
         tolerance=PUBLIC_TOLERANCE_BASE,
-        passed=True,
+        n_target=8,
+        k_free=4,
     )
     reg.promote_to_verified(low_key, good_receipt)
     assert reg.has_incumbent_authority(low_key)
@@ -604,6 +756,54 @@ def test_prior_quarantine_zero_premature_authority_and_scope_version_isolation()
     assert reg.false_relation_revocation_count == 1
 
 
+def test_quarantine_receipt_binds_exact_decoded_parameters_and_closure_support() -> None:
+    world = build_u5_lineage_world(suite="dev", lineage_idx=0, regime="P2_OutdatedPartialPrior")
+    registry = PriorHeritageRegistry(world.prior_package)
+    key = PriorInstanceKey("tpl_sat_rational_core", 1, compute_scope_guard_digest(None), "d_01")
+    original = {"p": 1.0}
+    receipt = AssessmentReceipt.for_assessment(
+        key,
+        evidence_ids={"ev_1_2"},
+        frozen_params_decoded=original,
+        assessed_n=2,
+        assessment_rmse=0.03,
+        tolerance=PUBLIC_TOLERANCE_BASE,
+        n_target=4,
+        k_free=3,
+    )
+    for p in (9.0, math.nextafter(1.0, 2.0), original["p"]):
+        registry.ground_trial(
+            template_id=key.template_id,
+            version=key.version,
+            scope_guard_digest=key.scope_guard_digest,
+            domain_id=key.domain_id,
+            frozen_params_decoded={"p": p},
+            source_provenance_ids={"ev_1_0", "ev_1_1"},
+        )
+        if p != original["p"]:
+            with pytest.raises(ValueError, match="frozen parameter digest mismatch"):
+                registry.promote_to_verified(key, receipt)
+            assert not registry.has_incumbent_authority(key)
+
+    registry.promote_to_verified(key, receipt)
+    assert registry.has_incumbent_authority(key)
+    assert not registry.has_closure_authority(key)
+    with pytest.raises(ValueError, match="frozen parameter digest mismatch"):
+        registry.promote_to_verified(key, replace(receipt, n_target=5))
+    supported = AssessmentReceipt.for_assessment(
+        key,
+        evidence_ids={"ev_1_2", "ev_2_0"},
+        frozen_params_decoded=original,
+        assessed_n=2,
+        assessment_rmse=0.03,
+        tolerance=PUBLIC_TOLERANCE_BASE,
+        n_target=5,
+        k_free=3,
+    )
+    registry.promote_to_verified(key, supported)
+    assert registry.has_closure_authority(key)
+
+
 # =====================================================================
 # 4. u5_benchmark_worlds.py — 12-Event Stream, P2/P4 Pairing, Oracle & Seeds
 # =====================================================================
@@ -631,8 +831,7 @@ def test_benchmark_worlds_12_events_balanced_orderings_and_p2_p4_pairing() -> No
         assert w_p2.seed == w_p4.seed
         assert w_p2.ordering_code == w_p4.ordering_code
         assert w_p2.physics.params == w_p4.physics.params
-        assert w_p2.prior_package.templates == w_p4.prior_package.templates
-        assert w_p2.prior_package.relations == w_p4.prior_package.relations
+        assert w_p2.prior_package == w_p4.prior_package
 
         total_diff_rows = 0
         for ev2, ev4 in zip(w_p2.public_events, w_p4.public_events):
@@ -691,13 +890,17 @@ def test_active_query_oracle_hard_caps() -> None:
         oracle.query(dom, np.ones((1, 3)))
 
 
-def test_programmatic_u5_seed_and_digest_disjointness_against_u4() -> None:
+def test_programmatic_u5_seed_and_digest_disjointness_against_u4(monkeypatch: pytest.MonkeyPatch) -> None:
     report = verify_u5_seed_and_digest_disjointness()
     assert report["disjoint"] is True
-    assert report["u4_seed_count_checked"] >= 88
+    assert report["u4_seed_count_checked"] == 164
     assert report["u5_dev_count"] == 16
     assert report["u5_confirmation_count"] == 32
     assert report["unique_digest_count"] == 48
+    # The first medium-scale U4 seed appears only after expanding its scale offset.
+    monkeypatch.setitem(U5_SUITE_SEEDS["dev"], "base_seed", 20485100)
+    with pytest.raises(AssertionError, match="collides with sealed U4 suite seed"):
+        verify_u5_seed_and_digest_disjointness()
 
 
 # =====================================================================
@@ -893,6 +1096,87 @@ def test_gate_evaluator_primitives_and_pass_fail_inconclusive_fixtures() -> None
     assert compute_bounded_utility(12.0 * PUBLIC_TOLERANCE_BASE, PUBLIC_TOLERANCE_BASE) == 0.0
 
 
+def test_gate_evaluator_rejects_incomplete_fixed_cohorts() -> None:
+    records = _make_synthetic_records()
+    for incomplete, reason in (
+        ([r for r in records if r.lineage_idx < 31], "missing lineages [31]"),
+        ([r for r in records if r.arm != ARM_FLAT_NOPRIOR], ARM_FLAT_NOPRIOR),
+        ([replace(r, lineage_idx=32) if r.lineage_idx == 31 else r for r in records], "unexpected lineages [32]"),
+        (
+            [
+                replace(r, event4_sibling_utility=None)
+                if (r.regime, r.arm, r.lineage_idx) == ("P2_OutdatedPartialPrior", ARM_FLAT_PRIOR, 0)
+                else r
+                for r in records
+            ],
+            "missing or nonfinite event4_sibling_utility",
+        ),
+    ):
+        report = evaluate_u5_gates(incomplete, g0_passed=True, bootstrap_resamples=100)
+        assert report["verdict"] == "FAIL"
+        assert report["gates"]["G1"]["status"] == "INVALID_COHORT"
+        assert any(reason in error for error in report["hard_failure_reasons"])
+
+    assert evaluate_u5_gates(_make_synthetic_records(n=16), suite="dev", g0_passed=True)["verdict"] == "PASS"
+    clean_eight = _make_synthetic_records(n=8, noise_sd=0.0)
+    assert evaluate_u5_gates(clean_eight, expected_n=8, g0_passed=True)["verdict"] == "PASS"
+    report = evaluate_u5_gates(_make_synthetic_records(n=2), expected_n=2, g0_passed=True)
+    assert report["verdict"] == "FAIL"
+    assert "expected_n must be an integer >= 8" in report["hard_failure_reasons"][0]
+
+
+@pytest.mark.parametrize(
+    ("count_field", "total_field", "rate_field", "check_name"),
+    [
+        ("false_relation_revoked", "false_relation_total", "false_wormhole_revocation_rate", "false_wormhole_revocation"),
+        ("valid_prior_destroyed", "valid_prior_total", "valid_prior_destruction_rate", "valid_prior_destruction"),
+    ],
+)
+def test_gate_evaluator_rejects_invalid_g2_denominators(
+    count_field: str, total_field: str, rate_field: str, check_name: str
+) -> None:
+    records = [
+        replace(r, **{count_field: 0, total_field: 0})
+        if (r.regime, r.arm) == ("P2_OutdatedPartialPrior", ARM_TREE_PRIOR)
+        else r
+        for r in _make_synthetic_records()
+    ]
+    report = evaluate_u5_gates(records, g0_passed=True, bootstrap_resamples=100)
+    assert report["verdict"] == "FAIL"
+    assert not report["gates"]["G2"]["passed"]
+    assert report["gates"]["G2"][rate_field] is None
+    assert f"G2_INVALID_DENOMINATOR_{check_name}" in report["hard_failure_reasons"]
+
+    # These impossible per-lineage counts cancel in the aggregate.
+    records = [
+        replace(r, **{count_field: getattr(r, count_field) + (1 if r.lineage_idx == 0 else -1)})
+        if (r.regime, r.arm) == ("P2_OutdatedPartialPrior", ARM_TREE_PRIOR) and r.lineage_idx < 2
+        else r
+        for r in _make_synthetic_records()
+    ]
+    report = evaluate_u5_gates(records, g0_passed=True, bootstrap_resamples=100)
+    assert report["verdict"] == "FAIL"
+    assert f"G2_INVALID_DENOMINATOR_{check_name}" in report["hard_failure_reasons"]
+
+
+def test_g3_exact_115_percent_boundary_for_solves_and_evals() -> None:
+    for prior_total in (115, 116):
+        records = []
+        for record in _make_synthetic_records(n=8, noise_sd=0.0):
+            if record.regime == "P3_AdversarialGarbagePrior":
+                resource = 0
+                if record.lineage_idx == 0:
+                    resource = prior_total if record.arm == ARM_TREE_PRIOR else 100
+                record = replace(record, solve_count=resource, candidate_eval_count=resource)
+            records.append(record)
+        report = evaluate_u5_gates(records, g0_passed=True, expected_n=8, bootstrap_resamples=100)
+        gate = report["gates"]["G3"]
+        legal = prior_total == 115
+        assert gate["solves_within_115x"] is legal
+        assert gate["evals_within_115x"] is legal
+        assert gate["passed"] is legal
+
+
 def test_malformed_bitstream_rejection_and_eval_ast_safety() -> None:
     # 1. Raw bitstream with unused 3-bit rho codeword (7 >= 6) must raise ValueError on decode
     w = BitWriter()
@@ -904,6 +1188,7 @@ def test_malformed_bitstream_rejection_and_eval_ast_safety() -> None:
     encode_gamma(1, w)  # n_guards=0
     w.write_bit(1)      # kind=direct
     w.write_bit(1)      # source=fresh
+    w.write_bits(1, 2)  # role_perm=(0,1)
     encode_gamma(1, w)  # n_params=0
     encode_ast(("const", 0), 2, 2, 0, w)
     w.write_bits(7, 3)  # INVALID unused rho codeword!
@@ -912,7 +1197,7 @@ def test_malformed_bitstream_rejection_and_eval_ast_safety() -> None:
 
     # 2. Non-zero trailing byte-alignment padding bit must raise ValueError
     valid_ir = {
-        "n_vars": 2,
+        "n_vars": 3,
         "max_ast_depth": 1,
         "shared_defs": [],
         "domain_bindings": [

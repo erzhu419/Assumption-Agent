@@ -39,7 +39,6 @@ from .u5_manifest import (
     REGIONAL_MEDIAN_TOL_MULT,
     REGIONAL_MIN_POINTS,
     RHO_GRID,
-    RHO_GRID_CODE_BITS,
     U5BudgetConfig,
     U5ResourceLedger,
 )
@@ -49,8 +48,10 @@ from .u5_shared_proposer import (
     U5ProposerProtocolError,
     ast_to_expression,
     build_canonical_active_model_ir,
+    canonical_scope_guard_clauses,
     collect_ast_params,
     combine_additive_terms,
+    decompose_additive_terms,
     deterministic_assessment_split,
     evaluate_grammar_ast,
     evaluate_scope_guard_clauses,
@@ -64,6 +65,7 @@ from .u5_shared_proposer import (
     make_var,
     normalize_ast_tuple,
     normalize_prior_package,
+    predict_decoded_domain,
     propose,
     quantize_guard_threshold,
     rank_domain_features_equivariant,
@@ -79,6 +81,8 @@ _MAX_FLAT_ARCHIVE_LEN: int = 48
 # 1. Core Module Integration Bridges (`u5_coding_and_eb` & `u5_prior_quarantine`)
 # =====================================================================
 from .u5_coding_and_eb import (
+    decode_model_state,
+    encode_model_state,
     huber_bin_nll_bits,
     model_code_length_bits,
     quantize_and_decode_params,
@@ -101,29 +105,19 @@ def create_isolated_prior_registry(prior_pkg: PriorHeritagePackage | None) -> Pr
 def _clauses_to_quarantine_guards(
     clauses: Sequence[Mapping[str, Any]] | None,
     feature_names: Sequence[str] = (),
+    role_map: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
-    if not clauses:
-        return []
-    f_map = {str(fn): idx for idx, fn in enumerate(feature_names)}
-    out: list[dict[str, Any]] = []
-    for cl in clauses:
-        fld = str(cl.get("field") or cl.get("col_slot") or "")
-        f_idx = f_map.get(fld, int(cl.get("feature_idx", 0)))
-        raw_op = str(cl.get("op", ">"))
-        op_q = ">" if raw_op in {">", ">="} else "<="
-        thr_q = quantize_guard_threshold(float(cl.get("value", cl.get("threshold", 0.0))))
-        out.append({"feature_idx": int(f_idx), "op": op_q, "threshold": thr_q})
-    return out
+    return canonical_scope_guard_clauses(clauses, feature_names, role_map)
 
 
 def registry_retired_templates_for_domain(
     registry: PriorHeritageRegistry | None,
     domain: str,
-) -> tuple[str, ...]:
+) -> tuple[tuple[str, int], ...]:
     if registry is None:
         return ()
     g_dig = compute_scope_guard_digest(None)
-    retired: list[str] = []
+    retired: list[tuple[str, int]] = []
     for tpl in registry.list_templates():
         key = PriorInstanceKey(
             template_id=tpl.template_id,
@@ -132,7 +126,7 @@ def registry_retired_templates_for_domain(
             domain_id=str(domain),
         )
         if registry.is_retired(key):
-            retired.append(tpl.template_id)
+            retired.append((tpl.template_id, tpl.version))
     return tuple(sorted(set(retired)))
 
 
@@ -148,49 +142,40 @@ def registry_revoked_relations(registry: PriorHeritageRegistry | None) -> tuple[
     )
 
 
-def _template_version(registry: PriorHeritageRegistry, template_id: str) -> int:
-    for tpl in registry.list_templates():
-        if tpl.template_id == template_id:
-            return int(tpl.version)
-    return 1
-
-
-def registry_record_trial(
-    registry: PriorHeritageRegistry | None,
-    *,
-    template_id: str,
-    guard_digest: str,
-    domain: str,
-    frozen_params: Mapping[str, float],
-    provenance_ids: frozenset[str],
-    posterior_mean: Sequence[float] | None = None,
-    posterior_prec_sqrt: np.ndarray | None = None,
-    rho_value: float = 0.0,
+def branch_prior_key(
+    branch: Mapping[str, Any], domain: str, feature_names: Sequence[str]
 ) -> PriorInstanceKey | None:
-    if registry is None:
+    template_id = branch.get("template_id")
+    if template_id is None:
         return None
-    ver = _template_version(registry, template_id)
-    key = PriorInstanceKey(
-        template_id=template_id,
-        version=ver,
-        scope_guard_digest=guard_digest,
-        domain_id=domain,
+    guards = _clauses_to_quarantine_guards(branch.get("scope_guard"), feature_names, branch.get("role_map"))
+    return PriorInstanceKey(
+        str(template_id), int(branch.get("template_version") or 1),
+        compute_scope_guard_digest(guards), domain,
     )
-    if registry.is_retired(key):
-        return None
-    rho_use = float(rho_value) if float(rho_value) in RHO_GRID else 0.0
-    registry.ground_trial(
-        template_id=template_id,
-        version=ver,
-        scope_guard_digest=guard_digest,
-        domain_id=domain,
-        frozen_params_decoded={str(k): float(v) for k, v in frozen_params.items()},
-        source_provenance_ids=provenance_ids,
-        posterior_mean=posterior_mean,
-        posterior_prec_sqrt=posterior_prec_sqrt,
-        rho_c=rho_use,
-    )
-    return key
+
+
+def branch_execution_digest(branch: Mapping[str, Any]) -> str:
+    execution = {
+        key: branch.get(key) for key in ("feature_names", "role_map", "expanded_ast", "params", "scope_guard")
+    }
+    return hashlib.sha256(json.dumps(execution, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def prior_branch_has_authority(
+    registry: PriorHeritageRegistry, branch: Mapping[str, Any], domain: str, *, closure: bool = False
+) -> bool:
+    key = branch_prior_key(branch, domain, branch["feature_names"])
+    if key is None:
+        return True
+    record = registry.get_instance(key)
+    if (
+        record is None or record.frozen_params_decoded != branch["params"] or record.assessment_receipt is None
+        or branch.get("prior_receipt_sha256") != record.assessment_receipt.evidence_receipt_sha256
+        or branch.get("prior_execution_sha256") != branch_execution_digest(branch)
+    ):
+        return False
+    return registry.has_closure_authority(key) if closure else registry.has_incumbent_authority(key)
 
 
 def registry_record_promotion(
@@ -205,68 +190,37 @@ def registry_record_promotion(
     assessment_rmse: float,
     tolerance: float,
     rho_value: float = 0.0,
-) -> None:
+    template_version: int = 1,
+    n_target: int | None = None,
+    k_free: int = 0,
+    provenance_ids: frozenset[str] | None = None,
+    posterior_mean: Sequence[float] | None = None,
+    posterior_prec_sqrt: np.ndarray | None = None,
+) -> bool:
     if registry is None:
-        return
-    ver = _template_version(registry, template_id)
-    key = PriorInstanceKey(
+        return False
+    key = PriorInstanceKey(template_id, template_version, guard_digest, domain)
+    if registry.is_retired(key):
+        return False
+    rho = float(rho_value) if float(rho_value) in RHO_GRID else 0.0
+    registry.ground_trial(
         template_id=template_id,
-        version=ver,
+        version=template_version,
         scope_guard_digest=guard_digest,
         domain_id=domain,
+        frozen_params_decoded=dict(frozen_params),
+        source_provenance_ids=evidence_ids if provenance_ids is None else provenance_ids,
+        posterior_mean=posterior_mean,
+        posterior_prec_sqrt=posterior_prec_sqrt,
+        rho_c=rho,
     )
-    rec = registry.get_instance(key)
-    if rec is None:
-        registry_record_trial(
-            registry,
-            template_id=template_id,
-            guard_digest=guard_digest,
-            domain=domain,
-            frozen_params=frozen_params,
-            provenance_ids=frozenset(evidence_ids),
-            rho_value=rho_value,
-        )
-    elif rec.s_c == "retired":
-        return
-    rcpt_sha = compute_evidence_receipt_sha256(
-        evidence_ids,
-        {str(k): float(v) for k, v in frozen_params.items()},
-        {"assessed_n": int(assessed_n), "rmse": round(float(assessment_rmse), 8)},
+    receipt = AssessmentReceipt.for_assessment(
+        key, evidence_ids=evidence_ids, frozen_params_decoded=dict(frozen_params),
+        assessed_n=assessed_n, assessment_rmse=assessment_rmse, tolerance=tolerance,
+        n_target=assessed_n if n_target is None else n_target, k_free=k_free,
     )
-    receipt = AssessmentReceipt(
-        template_id=template_id,
-        version=ver,
-        scope_guard_digest=guard_digest,
-        evidence_receipt_sha256=rcpt_sha,
-        domain_set=frozenset({domain}),
-        assessed_n=int(assessed_n),
-        assessment_rmse=float(assessment_rmse),
-        tolerance=float(tolerance),
-        passed=True,
-    )
-    rho_use = float(rho_value) if float(rho_value) in RHO_GRID else 0.0
-    registry.promote_to_verified(key, receipt, rho_c=rho_use)
-
-
-def registry_record_unsupported(
-    registry: PriorHeritageRegistry | None,
-    *,
-    template_id: str,
-    guard_digest: str,
-    domain: str,
-    reason: str = "insufficient_assessment_sample",
-) -> None:
-    if registry is None:
-        return
-    ver = _template_version(registry, template_id)
-    key = PriorInstanceKey(
-        template_id=template_id,
-        version=ver,
-        scope_guard_digest=guard_digest,
-        domain_id=domain,
-    )
-    if not registry.is_retired(key):
-        registry.mark_unsupported(key, reason)
+    registry.promote_to_verified(key, receipt, rho_c=rho)
+    return registry.has_incumbent_authority(key)
 
 
 def registry_record_retirement(
@@ -278,22 +232,222 @@ def registry_record_retirement(
     evidence_ids: Sequence[str] | frozenset[str],
     params: Mapping[str, float],
     reason: str,
+    template_version: int = 1,
 ) -> None:
     if registry is None:
         return
-    ver = _template_version(registry, template_id)
-    key = PriorInstanceKey(
-        template_id=template_id,
-        version=ver,
-        scope_guard_digest=guard_digest,
-        domain_id=domain,
-    )
+    key = PriorInstanceKey(template_id, template_version, guard_digest, domain)
     rcpt_sha = compute_evidence_receipt_sha256(
         evidence_ids,
         {str(k): float(v) for k, v in params.items()},
         {"retired_reason": reason},
     )
     registry.retire_instance(key, reason, rcpt_sha)
+
+
+def donor_has_authority(
+    registry: PriorHeritageRegistry, template_id: str | None,
+    key: PriorInstanceKey | None, verified_non_prior: bool, receipt_sha256: str | None = None,
+    *, template_version: int | None = None,
+) -> bool:
+    if template_id is None:
+        return verified_non_prior
+    if (
+        key is None or (key.template_id, key.version) != (template_id, template_version or 1)
+        or not registry.has_donor_authority(key)
+    ):
+        return False
+    record = registry.get_instance(key)
+    return record.assessment_receipt.evidence_receipt_sha256 == receipt_sha256
+
+
+def donor_relations_for_domain(
+    registry: PriorHeritageRegistry, domain: str, *, include_revoked: bool = False
+) -> dict[str, str]:
+    relations: dict[str, str] = {}
+    for relation in registry.list_relations():
+        if relation.target_domain_hint != domain:
+            continue
+        if not include_revoked and registry.is_relation_revoked(relation.relation_id):
+            continue
+        for template_id in (relation.source_template_id, relation.target_template_id):
+            if template_id is not None:
+                relations[template_id] = relation.relation_id
+    return relations
+
+
+def candidate_evals_available(ledger: U5ResourceLedger, budget: U5BudgetConfig, count: int = 1) -> bool:
+    return ledger.candidate_eval_count + count <= budget.max_candidate_evals_per_event
+
+
+def record_zero_work_reuse(ledger: U5ResourceLedger) -> None:
+    ledger.no_external_proposal_events += 1
+    ledger.no_symbolic_search_events += 1
+    ledger.no_numerical_refit_events += 1
+    ledger.no_active_query_events += 1
+
+
+def budget_fallback(
+    domain: str, ledger: U5ResourceLedger, has_incumbent: bool, rmse: float = math.inf,
+    invoked_proposer: bool = False, used_active_query: bool = False, *, exhausted: bool = True,
+) -> dict[str, Any]:
+    if not invoked_proposer:
+        ledger.no_external_proposal_events += 1
+    ledger.no_symbolic_search_events += 1
+    if ledger.solve_count == 0:
+        ledger.no_numerical_refit_events += 1
+    if not used_active_query:
+        ledger.no_active_query_events += 1
+    return {
+        "domain": domain, "action": "incumbent_keep" if has_incumbent else "abstain",
+        "rmse": rmse if has_incumbent and math.isfinite(rmse) else None, "budget_exhausted": exhausted,
+    }
+
+
+def domain_wire_index(domain: str, order: Mapping[str, int]) -> int:
+    return order[domain] if domain in order else max(order.values(), default=-1) + 1
+
+
+def wire_domain_prediction(
+    ir: dict[str, Any], prior_pkg: PriorHeritagePackage | None, domain_index: int, x_mat: np.ndarray
+) -> np.ndarray:
+    return predict_decoded_domain(decode_model_state(encode_model_state(ir, prior_pkg), prior_pkg), domain_index, x_mat, prior_pkg)
+
+
+def predict_active_wire(
+    ir: dict[str, Any], prior_pkg: PriorHeritagePackage | None, domain_index: int,
+    feature_names: Sequence[str], x_rows: Any, certified_closure: bool,
+) -> dict[str, Any]:
+    result = {"status": "engine_contract_error", "predictions": None, "certified_closure": False}
+    try:
+        x_mat = np.asarray(x_rows, dtype=float)
+        if x_mat.ndim == 1:
+            x_mat = x_mat.reshape(-1, len(feature_names))
+        if x_mat.ndim != 2 or x_mat.shape[1] != len(feature_names) or not np.all(np.isfinite(x_mat)):
+            return {**result, "error_message": "Invalid input coordinate matrix"}
+        y_pred = wire_domain_prediction(ir, prior_pkg, domain_index, x_mat)
+        if np.isnan(y_pred).any():
+            return {**result, "status": "abstained", "error_message": "OUT_OF_SCOPE"}
+        if not np.all(np.isfinite(y_pred)):
+            return {**result, "error_message": "Non-finite prediction"}
+        return {"status": "valid", "predictions": y_pred, "certified_closure": certified_closure, "error_message": ""}
+    except Exception as exc:  # noqa: BLE001
+        return {**result, "error_message": str(exc)}
+
+
+def score_wire_candidate(
+    ir: dict[str, Any], prior_pkg: PriorHeritagePackage | None, domain_index: int,
+    x_mat: np.ndarray, y_vec: np.ndarray, s_o: float,
+) -> tuple[float, float, float, float]:
+    prediction = wire_domain_prediction(ir, prior_pkg, domain_index, x_mat)
+    if not np.all(np.isfinite(prediction)):
+        return (float("inf"),) * 4
+    m_bits = compute_exact_model_bits(ir, prior_pkg)
+    d_bits = compute_exact_data_nll_bits(y_vec, prediction, s_o)
+    rmse = float(np.sqrt(np.mean((prediction - y_vec) ** 2)))
+    return m_bits + d_bits, m_bits, d_bits, rmse
+
+
+def scoped_branch_masks(
+    branches: Sequence[Mapping[str, Any]], x_mat: np.ndarray,
+) -> list[np.ndarray]:
+    assigned = np.zeros(len(x_mat), dtype=bool)
+    masks = []
+    for branch in reversed(branches):
+        mask = ~assigned & evaluate_scope_guard_clauses(
+            branch.get("scope_guard"), branch["feature_names"], x_mat, branch.get("role_map")
+        )
+        assigned |= mask
+        masks.append(mask)
+    return list(reversed(masks))
+
+
+def authorize_prior_candidate(
+    registry: PriorHeritageRegistry, domain: str, branches: Sequence[dict[str, Any]],
+    predict: Any, assessment_x: np.ndarray, assessment_y: np.ndarray, target_x: np.ndarray,
+    evidence_ids: Sequence[str], target_provenance: frozenset[str], tolerance: float,
+    ledger: U5ResourceLedger, budget: U5BudgetConfig, k_free: int,
+) -> bool:
+    pending = [
+        (idx, branch, key) for idx, branch in enumerate(branches)
+        if (key := branch_prior_key(branch, domain, branch["feature_names"])) is not None
+        and not prior_branch_has_authority(registry, branch, domain)
+    ]
+    if not pending:
+        return True
+    if any(registry.is_retired(key) for _, _, key in pending):
+        return False
+    if len(assessment_y) < 2 or ledger.verify_count >= budget.max_verifies_per_event:
+        return False
+    ledger.verify_count += 1
+    y_assess = predict(assessment_x)
+    assessed_masks = scoped_branch_masks(branches, assessment_x)
+    support_masks = scoped_branch_masks(branches, target_x)
+    receipts = []
+    for idx, branch, key in pending:
+        mask = assessed_masks[idx]
+        n_assessed = int(mask.sum())
+        rmse = float(np.sqrt(np.mean((y_assess[mask] - assessment_y[mask]) ** 2))) if n_assessed else math.inf
+        if n_assessed < 2 or not math.isfinite(rmse) or rmse > 1.35 * tolerance:
+            return False
+        receipts.append((idx, branch, key, n_assessed, rmse))
+    for idx, branch, key, n_assessed, rmse in receipts:
+        registry_record_promotion(
+            registry, template_id=key.template_id, template_version=key.version,
+            guard_digest=key.scope_guard_digest, domain=domain,
+            evidence_ids=evidence_ids, frozen_params=branch["params"],
+            assessed_n=n_assessed, assessment_rmse=rmse, tolerance=tolerance,
+            n_target=int(support_masks[idx].sum()), k_free=int(branch.get("k_free", k_free)),
+            provenance_ids=target_provenance | frozenset(evidence_ids) | frozenset(branch.get("source_provenance_ids") or ()),
+            posterior_mean=branch.get("posterior_mean"),
+            posterior_prec_sqrt=branch.get("posterior_prec_sqrt"),
+            rho_value=float(branch.get("rho_value") or 0.0),
+        )
+        receipt = registry.get_instance(key).assessment_receipt
+        branch["prior_receipt_sha256"] = receipt.evidence_receipt_sha256
+        branch["prior_execution_sha256"] = branch_execution_digest(branch)
+    return all(prior_branch_has_authority(registry, branch, domain) for branch in branches)
+
+
+def assessment_evidence_ids(observation: WorldObservation, train_observation: WorldObservation) -> tuple[str, ...]:
+    source_rows = observation.observable_context.get("row_evidence_ids") or ()
+    used_rows = frozenset(train_observation.observable_context.get("row_evidence_ids") or ())
+    return tuple(row_id for row_id in source_rows if row_id not in used_rows) or (observation.evidence_id,)
+
+
+def closure_authorized(
+    registry: PriorHeritageRegistry, domain: str, branches: Sequence[Mapping[str, Any]],
+    x_target: np.ndarray, *, established_non_prior: bool, k_free: int = 0,
+) -> bool:
+    return all(
+        int(mask.sum()) >= max(int(branch.get("k_free", k_free)) + 2, CERTIFIED_CLOSURE_MIN_BASE)
+        and (
+            prior_branch_has_authority(registry, branch, domain, closure=True)
+            if branch.get("template_id") else established_non_prior
+        )
+        for branch, mask in zip(branches, scoped_branch_masks(branches, x_target))
+    )
+
+
+def resolve_shared_residual(
+    candidate: CandidateProposalIR, shared_id: str | None,
+) -> tuple[str | None, tuple[Any, ...] | None]:
+    """Recover the additive local residual from the shared macro's actual fragment."""
+    if shared_id is None or candidate.proposal_source != "residual_extension":
+        return shared_id, None
+    donor_call_found = False
+    residual_terms = []
+    for term in decompose_additive_terms(candidate.fragment_ast):
+        if term[0] == "mul":
+            left, right = term[1:]
+            if left == make_param("loc_a") and right[:2] == ("call", shared_id):
+                donor_call_found = True
+                continue
+        if term != make_param("loc_c"):
+            residual_terms.append(term)
+    if not donor_call_found:
+        return None, None
+    return shared_id, combine_additive_terms(residual_terms) if residual_terms else None
 
 
 def registry_revoke_relation(
@@ -390,7 +544,7 @@ def run_eb_rho_selection(
         budget=budget,
         init_params=dict(init_params),
     )
-    return float(eb_res.selected_rho), dict(eb_res.params_decoded), eb_res.fallback_reason
+    return float(eb_res.selected_rho), dict(eb_res.params_decoded) if eb_res.fit_success else {}, eb_res.fallback_reason
 
 
 def estimate_source_precision_sqrt(
@@ -460,7 +614,7 @@ class AdaptiveFlatEngine:
         self.domain_observations: dict[str, list[WorldObservation]] = {}
         self.domain_train_observations: dict[str, list[WorldObservation]] = {}
         self.domain_first_seen_order: dict[str, int] = {}
-        self.verified_template_domains: set[tuple[str, str]] = set()
+        self.verified_template_domains: set[tuple[str, int, str]] = set()
         self._shared_mint_counter: int = 0
         self.version: int = 0
 
@@ -526,67 +680,16 @@ class AdaptiveFlatEngine:
         entry = self.domain_models[dom]
         if tuple(entry["feature_names"]) != f_names:
             return {"status": "abstained", "predictions": None, "certified_closure": False, "error_message": ""}
-        try:
-            x_mat = np.asarray(x_rows, dtype=float)
-            if x_mat.ndim == 1:
-                x_mat = x_mat.reshape(-1, len(f_names))
-            if x_mat.ndim != 2 or x_mat.shape[1] != len(f_names) or (x_mat.size > 0 and not np.all(np.isfinite(x_mat))):
-                return {
-                    "status": "engine_contract_error",
-                    "predictions": None,
-                    "certified_closure": False,
-                    "error_message": "Invalid input coordinate matrix",
-                }
-            n_rows = int(x_mat.shape[0])
-            if n_rows == 0:
-                return {
-                    "status": "valid",
-                    "predictions": np.empty(0, dtype=float),
-                    "certified_closure": bool(entry.get("certified_closure", False)),
-                    "error_message": "",
-                }
-            branches = list(entry.get("branches") or [entry])
-            y_pred = np.full(n_rows, np.nan, dtype=float)
-            assigned = np.zeros(n_rows, dtype=bool)
-            for br in reversed(branches):
-                rem = np.flatnonzero(~assigned)
-                if rem.size == 0:
-                    break
-                guards = br.get("scope_guard") or ()
-                mask = evaluate_scope_guard_clauses(guards, f_names, x_mat[rem], br.get("role_map"))
-                hit_rows = rem[mask]
-                if hit_rows.size > 0:
-                    f_env = {fname: x_mat[hit_rows, idx] for idx, fname in enumerate(f_names)}
-                    vals = evaluate_grammar_ast(br["expanded_ast"], f_env, br["params"], n_rows=int(hit_rows.size))
-                    y_pred[hit_rows] = vals
-                    assigned[hit_rows] = True
-            if not assigned.all():
-                return {
-                    "status": "abstained",
-                    "predictions": None,
-                    "certified_closure": False,
-                    "error_message": "OUT_OF_SCOPE",
-                }
-            if not np.all(np.isfinite(y_pred)):
-                return {
-                    "status": "engine_contract_error",
-                    "predictions": None,
-                    "certified_closure": False,
-                    "error_message": "Non-finite prediction",
-                }
-            return {
-                "status": "valid",
-                "predictions": y_pred,
-                "certified_closure": bool(entry.get("certified_closure", False)),
-                "error_message": "",
-            }
-        except Exception as exc:  # noqa: BLE001
-            return {
-                "status": "engine_contract_error",
-                "predictions": None,
-                "certified_closure": False,
-                "error_message": str(exc),
-            }
+        branches = entry.get("branches") or [entry]
+        if not all(prior_branch_has_authority(self.prior_registry, branch, dom) for branch in branches):
+            return {"status": "abstained", "predictions": None, "certified_closure": False, "error_message": ""}
+        cert = bool(entry.get("certified_closure")) and all(
+            prior_branch_has_authority(self.prior_registry, branch, dom, closure=True) for branch in branches
+        )
+        return predict_active_wire(
+            self.to_canonical_model_ir(), self.effective_prior_pkg, self.domain_first_seen_order.get(dom, 0),
+            f_names, x_rows, cert,
+        )
 
     def predict_probe(self, probe: EvaluationProbe) -> dict[str, Any]:
         """Read-only prediction on a sealed `EvaluationProbe` (zero state mutation!)."""
@@ -598,53 +701,89 @@ class AdaptiveFlatEngine:
             fnames = tuple(self.domain_models[str(probe.domain_id)]["feature_names"])
         return self.predict_domain_detailed(probe.domain_id, fnames, probe.x_probe)
 
-    def _score_candidate_full_mdl(
-        self,
-        dom: str,
-        branch_dict: dict[str, Any],
-        x_train: np.ndarray,
-        y_train: np.ndarray,
-        s_o: float,
-        *,
+    def _candidate_model_ir(
+        self, dom: str, branch_dict: dict[str, Any],
         shared_override: tuple[str, dict[str, Any]] | None = None,
-        extra_rho_bits: int = 0,
-    ) -> tuple[float, float, float]:
+    ) -> dict[str, Any]:
         temp_shared = dict(self.shared_models)
         if shared_override is not None:
             temp_shared[shared_override[0]] = shared_override[1]
         temp_domains = dict(self.domain_models)
-        temp_domains[dom] = {
-            "domain": dom,
-            "feature_names": branch_dict["feature_names"],
-            "branches": branch_dict.get("branches") or [branch_dict],
-        }
-        c_ir = build_canonical_active_model_ir(
-            temp_shared,
-            temp_domains,
-            domain_order_map=self.domain_first_seen_order,
+        temp_domains[dom] = branch_dict
+        return build_canonical_active_model_ir(
+            temp_shared, temp_domains,
+            domain_order_map={**self.domain_first_seen_order, dom: domain_wire_index(dom, self.domain_first_seen_order)},
             prior_pkg=self.effective_prior_pkg,
         )
-        m_bits = compute_exact_model_bits(c_ir, self.effective_prior_pkg) + float(extra_rho_bits)
 
-        f_names = branch_dict["feature_names"]
-        branches = branch_dict.get("branches") or [branch_dict]
-        n_rows = int(x_train.shape[0])
-        y_pred = np.zeros(n_rows, dtype=float)
-        assigned = np.zeros(n_rows, dtype=bool)
-        for br in reversed(branches):
-            rem = np.flatnonzero(~assigned)
-            if rem.size == 0:
+    def _candidate_prediction(self, dom: str, branch: dict[str, Any], x_mat: np.ndarray, shared_override=None) -> np.ndarray:
+        return wire_domain_prediction(
+            self._candidate_model_ir(dom, branch, shared_override), self.effective_prior_pkg,
+            domain_wire_index(dom, self.domain_first_seen_order), x_mat,
+        )
+
+    def _score_candidate_full_mdl(
+        self, dom: str, branch_dict: dict[str, Any], x_train: np.ndarray, y_train: np.ndarray, s_o: float,
+        ledger: U5ResourceLedger, *, shared_override: tuple[str, dict[str, Any]] | None = None,
+    ) -> tuple[float, float, float, float]:
+        if not candidate_evals_available(ledger, self.budget):
+            return (math.inf,) * 4
+        ledger.candidate_eval_count += 1
+        return score_wire_candidate(
+            self._candidate_model_ir(dom, branch_dict, shared_override), self.effective_prior_pkg,
+            domain_wire_index(dom, self.domain_first_seen_order), x_train, y_train, s_o,
+        )
+
+    def _try_archived_domain_reuse(
+        self, dom: str, fnames: tuple[str, ...], x_batch: np.ndarray, y_batch: np.ndarray,
+        tolerance: float, ledger: U5ResourceLedger,
+        *,
+        assessment_x: np.ndarray, assessment_y: np.ndarray, evidence_ids: Sequence[str],
+        training_ids: frozenset[str],
+    ) -> dict[str, Any] | None:
+        """Validate an archived domain against the arriving training rows before restoration."""
+        if not len(y_batch):
+            return None
+        for archived in reversed(self.archived_models):
+            if ledger.verify_count >= self.budget.max_verifies_per_event or not candidate_evals_available(ledger, self.budget):
                 break
-            mask = evaluate_scope_guard_clauses(br.get("scope_guard"), f_names, x_train[rem], br.get("role_map"))
-            hit = rem[mask]
-            if hit.size > 0:
-                f_env = {fname: x_train[hit, idx] for idx, fname in enumerate(f_names)}
-                y_pred[hit] = evaluate_grammar_ast(br["expanded_ast"], f_env, br["params"], n_rows=int(hit.size))
-                assigned[hit] = True
-        if not assigned.all() or not np.all(np.isfinite(y_pred)):
-            return float("inf"), float("inf"), float("inf")
-        d_bits = compute_exact_data_nll_bits(y_train, y_pred, s_o)
-        return m_bits + d_bits, m_bits, d_bits
+            if archived.get("kind") != "domain" or archived.get("domain") != dom or tuple(archived["feature_names"]) != fnames:
+                continue
+            trial = {key: deepcopy(value) for key, value in archived.items() if key != "kind"}
+            branches = trial.get("branches") or [trial]
+            ledger.retrieval_count += 1
+            ledger.verify_count += 1
+            ledger.candidate_eval_count += 1
+            y_pred = self._candidate_prediction(dom, archived, x_batch)
+            rmse = float(np.sqrt(np.mean((y_pred - y_batch) ** 2)))
+            if not math.isfinite(rmse) or rmse > tolerance:
+                continue
+            if check_regional_coherence_equivariant(x_batch, y_batch, y_batch - y_pred, fnames, tolerance).get("triggered"):
+                continue
+            target_x = np.vstack((x_batch, assessment_x))
+            if not authorize_prior_candidate(
+                self.prior_registry, dom, branches, lambda x: self._candidate_prediction(dom, trial, x),
+                assessment_x, assessment_y, target_x, evidence_ids, training_ids, tolerance,
+                ledger, self.budget, max(int(branch.get("k_free", 0)) for branch in branches),
+            ):
+                continue
+            original = self.domain_models.get(dom)
+            if original is not None:
+                self.archived_models = [
+                    *self.archived_models, {"kind": "domain", **deepcopy(original)}
+                ][-_MAX_FLAT_ARCHIVE_LEN:]
+            trial["version"] = int((original or {}).get("version", 0)) + 1
+            trial["certified_closure"] = closure_authorized(
+                self.prior_registry, dom, branches, target_x, established_non_prior=True
+            )
+            self.domain_models[dom] = trial
+            self.version += 1
+            record_zero_work_reuse(ledger)
+            return {
+                "domain": dom, "action": "archived_reemergence_reuse", "rmse": rmse,
+                "certified_closure": trial["certified_closure"],
+            }
+        return None
 
     def _try_shared_and_archived_transfer(
         self,
@@ -663,11 +802,23 @@ class AdaptiveFlatEngine:
         ranked_cols = rank_domain_features_equivariant(x_train, y_train, fnames)
         results: list[dict[str, Any]] = []
 
+        rel_for_dom = donor_relations_for_domain(self.prior_registry, dom)
+
         # 1. Active shared models (with EB shrinkage rho_C over RHO_GRID + affine gauge)
         for sid in self._ordered_shared_ids():
-            if ev_ledger.solve_count >= self.budget.max_solves_per_event:
+            if ev_ledger.solve_count >= self.budget.max_solves_per_event or not candidate_evals_available(ev_ledger, self.budget, 2):
                 break
             s_entry = self.shared_models[sid]
+            if not donor_has_authority(
+                self.prior_registry, s_entry.get("template_id"), s_entry.get("prior_key"),
+                bool(s_entry.get("verified_non_prior")), s_entry.get("prior_receipt_sha256"),
+                template_version=s_entry.get("template_version"),
+            ):
+                continue
+            source_ids = frozenset(s_entry.get("provenance_evidence_ids") or ())
+            if source_ids & target_ev_ids:
+                continue
+            matched_rel_id = rel_for_dom.get(s_entry.get("template_id"))
             s_roles = tuple(s_entry["input_roles"])
             if len(s_roles) > n_cols and n_cols > 1:
                 continue
@@ -698,7 +849,7 @@ class AdaptiveFlatEngine:
             ):
                 if gauge_mode == "frozen_3dof" and n_rows < 4:
                     continue
-                if ev_ledger.solve_count >= self.budget.max_solves_per_event:
+                if ev_ledger.solve_count >= self.budget.max_solves_per_event or not candidate_evals_available(ev_ledger, self.budget, 2):
                     break
                 cand_g = CandidateProposalIR(
                     candidate_id=f"flat_{gauge_mode}_{sid}",
@@ -712,7 +863,8 @@ class AdaptiveFlatEngine:
                     expanded_expression=ast_to_expression(exp_ast),
                     shared_id=sid,
                     template_id=s_entry.get("template_id"),
-                    relation_id=None,
+                    template_version=s_entry.get("template_version"),
+                    relation_id=matched_rel_id,
                     shared_param_names=sh_pnames,
                     new_param_names=loc_free,
                     expanded_param_names=(*sh_pnames, "loc_s", "loc_a", "loc_c"),
@@ -741,6 +893,11 @@ class AdaptiveFlatEngine:
                         "expanded_expression": fitted_g.expanded_expression,
                         "shared_id": sid,
                         "template_id": s_entry.get("template_id"),
+                        "template_version": s_entry.get("template_version"),
+                        "relation_id": matched_rel_id,
+                        "source_provenance_ids": source_ids,
+                        "posterior_mean": tuple(s_entry["prior_mean"][p] for p in sh_pnames),
+                        "posterior_prec_sqrt": s_entry.get("prior_precision_sqrt"),
                         "local_param_names": loc_free,
                         "expanded_param_names": fitted_g.expanded_param_names,
                         "params": fitted_g.fitted_params,
@@ -748,11 +905,11 @@ class AdaptiveFlatEngine:
                         "rho_value": 1.0,
                         "scope_guard": (),
                     }
-                    j_tot, m_b, d_b = self._score_candidate_full_mdl(dom, br_g, x_train, y_train, s_o)
+                    j_tot, m_b, d_b, rmse = self._score_candidate_full_mdl(dom, br_g, x_train, y_train, s_o, ev_ledger)
                     results.append(
                         {
                             "branch": br_g,
-                            "rmse": fitted_g.train_rmse,
+                            "rmse": rmse,
                             "total_bits": j_tot,
                             "model_bits": m_b,
                             "data_bits": d_b,
@@ -766,6 +923,7 @@ class AdaptiveFlatEngine:
             if (
                 s_entry.get("prior_precision_sqrt") is not None
                 and n_rows >= 6
+                and candidate_evals_available(ev_ledger, self.budget)
                 and ev_ledger.solve_count + len(RHO_GRID) <= self.budget.max_solves_per_event
                 and len(sh_pnames) + 2 <= GRAMMAR_MAX_EXPANDED_PARAMS
             ):
@@ -794,58 +952,71 @@ class AdaptiveFlatEngine:
                     init_params=eb_init,
                     prior_mean=p_mean_full,
                     prior_prec_sqrt=r_full,
-                    source_provenance_ids=frozenset(s_entry.get("provenance_evidence_ids") or ()),
+                    source_provenance_ids=source_ids,
                     target_evidence_ids=target_ev_ids,
                     ledger=ev_ledger,
                     budget=self.budget,
                 )
+                if not q_eb_params:
+                    continue
                 q_eb_full = {
                     **q_eb_params,
                     "loc_s": quantize_decoded_params({"loc_s": 1.0}, {"loc_s": (0.35, 2.5)})["loc_s"],
                 }
-                ev_ledger.candidate_eval_count += 1
-                f_env_tr = {fn: x_train[:, idx] for idx, fn in enumerate(fnames)}
-                y_eb = evaluate_grammar_ast(exp_ast, f_env_tr, q_eb_full, n_rows=n_rows)
-                if np.all(np.isfinite(y_eb)):
-                    rmse_eb = float(np.sqrt(np.mean((y_eb - y_train) ** 2)))
-                    br_eb = {
-                        "feature_names": fnames,
-                        "role_map": rmap,
-                        "fragment_ast": dom_frag,
-                        "expanded_ast": exp_ast,
-                        "expression": ast_to_expression(dom_frag),
-                        "expanded_expression": ast_to_expression(exp_ast),
-                        "shared_id": None,  # domain carries its own shrunk parameter vector
-                        "template_id": s_entry.get("template_id"),
-                        "local_param_names": eb_pnames,
-                        "expanded_param_names": (*eb_pnames, "loc_s"),
-                        "params": q_eb_full,
-                        "param_bounds": {**eb_bounds, "loc_s": (0.35, 2.5)},
-                        "rho_value": rho_sel,
-                        "scope_guard": (),
+                br_eb = {
+                    "feature_names": fnames,
+                    "role_map": rmap,
+                    "fragment_ast": dom_frag,
+                    "expanded_ast": exp_ast,
+                    "expression": ast_to_expression(dom_frag),
+                    "expanded_expression": ast_to_expression(exp_ast),
+                    "shared_id": None,  # domain carries its own shrunk parameter vector
+                    "template_id": s_entry.get("template_id"),
+                    "template_version": s_entry.get("template_version"),
+                    "relation_id": matched_rel_id,
+                    "source_provenance_ids": source_ids,
+                    "posterior_mean": tuple(q_eb_full[p] for p in eb_pnames),
+                    "posterior_prec_sqrt": estimate_source_precision_sqrt(_eb_eval, x_train, q_eb_params, eb_pnames, s_o),
+                    "local_param_names": eb_pnames,
+                    "expanded_param_names": (*eb_pnames, "loc_s"),
+                    "params": q_eb_full,
+                    "param_bounds": {**eb_bounds, "loc_s": (0.35, 2.5)},
+                    "rho_value": rho_sel,
+                    "scope_guard": (),
+                }
+                j_tot, m_b, d_b, rmse_eb = self._score_candidate_full_mdl(dom, br_eb, x_train, y_train, s_o, ev_ledger)
+                results.append(
+                    {
+                        "branch": br_eb,
+                        "rmse": rmse_eb,
+                        "total_bits": j_tot,
+                        "model_bits": m_b,
+                        "data_bits": d_b,
+                        "used_symbolic_search": False,
+                        "k_free": len(eb_pnames),
+                        "shared_override": None,
                     }
-                    j_tot, m_b, d_b = self._score_candidate_full_mdl(
-                        dom, br_eb, x_train, y_train, s_o, extra_rho_bits=RHO_GRID_CODE_BITS
-                    )
-                    results.append(
-                        {
-                            "branch": br_eb,
-                            "rmse": rmse_eb,
-                            "total_bits": j_tot,
-                            "model_bits": m_b,
-                            "data_bits": d_b,
-                            "used_symbolic_search": False,
-                            "k_free": len(eb_pnames),
-                            "shared_override": None,
-                        }
-                    )
+                )
 
         # 2. Archived shared/domain models (flat FIFO retrieval on re-emerging episodes)
         for arch_idx, arch in enumerate(reversed(self.archived_models)):
-            if ev_ledger.solve_count >= self.budget.max_solves_per_event or arch_idx >= 4:
+            if (
+                ev_ledger.solve_count >= self.budget.max_solves_per_event
+                or not candidate_evals_available(ev_ledger, self.budget, 2)
+                or arch_idx >= 4
+            ):
                 break
-            ev_ledger.retrieval_count += 1
             if arch.get("kind") == "shared":
+                if not donor_has_authority(
+                    self.prior_registry, arch.get("template_id"), arch.get("prior_key"),
+                    bool(arch.get("verified_non_prior")), arch.get("prior_receipt_sha256"),
+                    template_version=arch.get("template_version"),
+                ):
+                    continue
+                source_ids = frozenset(arch.get("provenance_evidence_ids") or ())
+                if source_ids & target_ev_ids:
+                    continue
+                ev_ledger.retrieval_count += 1
                 a_roles = tuple(arch.get("input_roles") or ("v0", "v1"))
                 if len(a_roles) > n_cols and n_cols > 1:
                     continue
@@ -884,7 +1055,8 @@ class AdaptiveFlatEngine:
                     expanded_expression=ast_to_expression(exp_ast_a),
                     shared_id=None,
                     template_id=arch.get("template_id"),
-                    relation_id=None,
+                    template_version=arch.get("template_version"),
+                    relation_id=rel_for_dom.get(arch.get("template_id")),
                     shared_param_names=a_pnames,
                     new_param_names=loc_free_a,
                     expanded_param_names=(*a_pnames, "loc_s", "loc_a", "loc_c"),
@@ -913,6 +1085,9 @@ class AdaptiveFlatEngine:
                         "expanded_expression": fitted_a.expanded_expression,
                         "shared_id": None,
                         "template_id": arch.get("template_id"),
+                        "template_version": arch.get("template_version"),
+                        "relation_id": rel_for_dom.get(arch.get("template_id")),
+                        "source_provenance_ids": source_ids,
                         "local_param_names": (*a_pnames, *loc_free_a),
                         "expanded_param_names": fitted_a.expanded_param_names,
                         "params": fitted_a.fitted_params,
@@ -920,11 +1095,11 @@ class AdaptiveFlatEngine:
                         "rho_value": None,
                         "scope_guard": (),
                     }
-                    j_tot, m_b, d_b = self._score_candidate_full_mdl(dom, br_a, x_train, y_train, s_o)
+                    j_tot, m_b, d_b, rmse = self._score_candidate_full_mdl(dom, br_a, x_train, y_train, s_o, ev_ledger)
                     results.append(
                         {
                             "branch": br_a,
-                            "rmse": fitted_a.train_rmse,
+                            "rmse": rmse,
                             "total_bits": j_tot,
                             "model_bits": m_b,
                             "data_bits": d_b,
@@ -946,6 +1121,7 @@ class AdaptiveFlatEngine:
         tol: float,
         s_o: float,
         ev_ledger: U5ResourceLedger,
+        train_ev_ids: frozenset[str],
     ) -> dict[str, Any] | None:
         """Carve a scoped branch when `regional_coherence_check` flags a contiguous anomaly (`P1-06`)."""
         coh = check_regional_coherence_equivariant(x_train, y_train, residuals, fnames, tol)
@@ -976,23 +1152,32 @@ class AdaptiveFlatEngine:
         )
         prop_sub = propose(
             public_prefix=[sub_obs],
-            neutral_state=self._build_neutral_proposer_state(dom),
+            neutral_state=self._build_neutral_proposer_state(dom, train_ev_ids),
             prior_ir=self.effective_prior_pkg,
             budget=self.budget,
             ledger=ev_ledger,
         )
+        if prop_sub.budget_exhausted:
+            return {"budget_exhausted": True}
         if not prop_sub.candidates:
             return None
         best_sub = prop_sub.candidates[0]
+        shared_id, local_residual = resolve_shared_residual(best_sub, best_sub.shared_id)
+        if not candidate_evals_available(ev_ledger, self.budget, 2):
+            return None
         sub_br = {
+            "local_residual_ast": local_residual,
             "feature_names": fnames,
             "role_map": best_sub.role_map,
             "fragment_ast": best_sub.fragment_ast,
             "expanded_ast": best_sub.expanded_ast,
             "expression": best_sub.expression,
             "expanded_expression": best_sub.expanded_expression,
-            "shared_id": best_sub.shared_id if best_sub.shared_id in self.shared_models else None,
+            "shared_id": shared_id,
             "template_id": best_sub.template_id,
+            "template_version": best_sub.template_version,
+            "relation_id": best_sub.relation_id,
+            "k_free": best_sub.total_fitted_dof,
             "local_param_names": best_sub.new_param_names,
             "expanded_param_names": best_sub.expanded_param_names,
             "params": best_sub.fitted_params,
@@ -1006,11 +1191,9 @@ class AdaptiveFlatEngine:
             "feature_names": fnames,
             "branches": [*old_branches, sub_br],
         }
-        j_base, _, _ = self._score_candidate_full_mdl(dom, incumbent_entry, x_train, y_train, s_o)
-        j_split, m_sp, d_sp = self._score_candidate_full_mdl(dom, combined_entry, x_train, y_train, s_o)
+        j_base, _, _, _ = self._score_candidate_full_mdl(dom, incumbent_entry, x_train, y_train, s_o, ev_ledger)
+        j_split, m_sp, d_sp, full_rmse = self._score_candidate_full_mdl(dom, combined_entry, x_train, y_train, s_o, ev_ledger)
         if j_split < j_base:
-            full_sq_err = float(np.sum(residuals[~mask] ** 2)) + float((best_sub.train_rmse ** 2) * int(np.sum(mask)))
-            full_rmse = float(np.sqrt(full_sq_err / max(1, len(y_train))))
             return {
                 "branch": combined_entry,
                 "rmse": full_rmse,
@@ -1023,20 +1206,28 @@ class AdaptiveFlatEngine:
             }
         return None
 
-    def _build_neutral_proposer_state(self, domain: str) -> dict[str, Any]:
+    def _build_neutral_proposer_state(self, domain: str, target_ids: frozenset[str] = frozenset()) -> dict[str, Any]:
+        active = {}
+        for sid, shared in sorted(self.shared_models.items()):
+            if not donor_has_authority(
+                self.prior_registry, shared.get("template_id"), shared.get("prior_key"),
+                bool(shared.get("verified_non_prior")), shared.get("prior_receipt_sha256"),
+                template_version=shared.get("template_version"),
+            ):
+                continue
+            overlaps = bool(frozenset(shared.get("provenance_evidence_ids") or ()) & target_ids)
+            if overlaps and shared.get("anchor_domain") != domain:
+                continue
+            active[sid] = {
+                "input_roles": list(shared["input_roles"]), "body_ast": shared["body_ast"],
+                "expression": shared["expression"], "param_names": list(shared["param_names"]),
+                "params": dict(shared["params"]), "param_bounds": {k: list(v) for k, v in shared["param_bounds"].items()},
+                "template_id": shared.get("template_id"), "template_version": shared.get("template_version"),
+                "structure_only": overlaps,
+            }
         return {
-            "active_shared_models": {
-                sid: {
-                    "input_roles": list(s["input_roles"]),
-                    "body_ast": s["body_ast"],
-                    "expression": s["expression"],
-                    "param_names": list(s["param_names"]),
-                    "params": dict(s["params"]),
-                    "param_bounds": {k: list(v) for k, v in s["param_bounds"].items()},
-                }
-                for sid, s in sorted(self.shared_models.items())
-            },
-            "retired_template_ids": list(registry_retired_templates_for_domain(self.prior_registry, domain)),
+            "active_shared_models": active,
+            "retired_template_keys": list(registry_retired_templates_for_domain(self.prior_registry, domain)),
             "revoked_relation_ids": list(registry_revoked_relations(self.prior_registry)),
         }
 
@@ -1048,19 +1239,21 @@ class AdaptiveFlatEngine:
         y_train: np.ndarray,
         s_o: float,
         train_ev_ids: frozenset[str],
+        ev_ledger: U5ResourceLedger,
     ) -> dict[str, Any]:
         """Convert a fitted `CandidateProposalIR` into a scored flat entry (+ optional minted shared model)."""
         shared_override: tuple[str, dict[str, Any]] | None = None
         use_shared_id: str | None = cand.shared_id if (cand.shared_id in self.shared_models) else None
+        donor = self.shared_models.get(cand.shared_id) or {}
+        source_ids = frozenset(donor.get("provenance_evidence_ids") or ())
         frag_ast = cand.fragment_ast
         loc_pnames = cand.new_param_names
         params_q = dict(cand.fitted_params)
         bounds_q = dict(cand.param_bounds)
 
-        # If a standalone fresh/prior proposal defines a reusable concept and n_train >= 10, mint/update shared entry
+        # A fitted extension can define a reusable concept as well as a standalone proposal.
         if (
-            use_shared_id is None
-            and cand.proposed_concept_ast is not None
+            cand.proposed_concept_ast is not None
             and len(x_train) >= 10
             and len(cand.proposed_concept_params) > 0
         ):
@@ -1109,7 +1302,7 @@ class AdaptiveFlatEngine:
 
             if can_factor:
                 loc_q = quantize_decoded_params(
-                    {"loc_s": 1.0, "loc_a": loc_a_val, "loc_c": loc_c_val},
+                    {"loc_s": float(params_q.get("loc_s", 1.0)), "loc_a": loc_a_val, "loc_c": loc_c_val},
                     {"loc_s": (0.35, 2.5), "loc_a": (-15.0, 15.0), "loc_c": (-10.0, 10.0)},
                 )
                 call_args = [
@@ -1125,74 +1318,74 @@ class AdaptiveFlatEngine:
                 )
                 dom_frag_m = substitute_ast_vars(wrap_slot, {slot: make_var(fn) for slot, fn in cand.role_map.items()})
                 exp_ast_m = expand_macro_ast(dom_frag_m, {mint_id: (c_roles, c_ast)})
-                f_env = {fn: x_train[:, idx] for idx, fn in enumerate(cand.feature_names)}
                 merged_m = {**c_params, **loc_q}
-                y_m = evaluate_grammar_ast(exp_ast_m, f_env, merged_m, n_rows=len(y_train))
-                if np.all(np.isfinite(y_m)):
-                    rmse_m = float(np.sqrt(np.mean((y_m - y_train) ** 2)))
-                    if rmse_m <= cand.train_rmse * 1.05 + 1e-4:
-                        def _c_eval(x_in: np.ndarray, p_c: Mapping[str, float]) -> np.ndarray:
-                            env_c = {fn: x_in[:, idx] for idx, fn in enumerate(cand.feature_names)}
-                            return evaluate_grammar_ast(exp_ast_m, env_c, {**p_c, **loc_q}, n_rows=int(x_in.shape[0]))
+                def _c_eval(x_in: np.ndarray, p_c: Mapping[str, float]) -> np.ndarray:
+                    env_c = {fn: x_in[:, idx] for idx, fn in enumerate(cand.feature_names)}
+                    return evaluate_grammar_ast(exp_ast_m, env_c, {**p_c, **loc_q}, n_rows=int(x_in.shape[0]))
 
-                        r_c = estimate_source_precision_sqrt(_c_eval, x_train, c_params, c_pnames, s_o)
-                        shared_override = (
-                            mint_id,
-                            {
-                                "concept_id": mint_id,
-                                "template_id": cand.template_id,
-                                "input_roles": c_roles,
-                                "body_ast": c_ast,
-                                "expression": ast_to_expression(c_ast),
-                                "param_names": c_pnames,
-                                "params": c_params,
-                                "param_bounds": c_bounds,
-                                "prior_mean": dict(c_params),
-                                "prior_precision_sqrt": r_c,
-                                "provenance_evidence_ids": set(train_ev_ids),
-                                "member_domains": [dom],
-                                "mint_seq": self._shared_mint_counter,
-                                "version": 1,
-                            },
-                        )
-                        use_shared_id = mint_id
-                        frag_ast = dom_frag_m
-                        exp_ast_use = exp_ast_m
-                        params_q = merged_m
-                        bounds_q = {**c_bounds, "loc_s": (0.35, 2.5), "loc_a": (-15.0, 15.0), "loc_c": (-10.0, 10.0)}
-                        loc_pnames = ("loc_s", "loc_a", "loc_c")
-                        br_m = {
-                            "feature_names": cand.feature_names,
-                            "role_map": cand.role_map,
-                            "fragment_ast": frag_ast,
-                            "expanded_ast": exp_ast_use,
-                            "expression": ast_to_expression(frag_ast),
-                            "expanded_expression": ast_to_expression(exp_ast_use),
-                            "shared_id": use_shared_id,
-                            "template_id": cand.template_id,
-                            "relation_id": cand.relation_id,
-                            "local_param_names": loc_pnames,
-                            "expanded_param_names": (*c_pnames, *loc_pnames),
-                            "params": params_q,
-                            "param_bounds": bounds_q,
-                            "rho_value": None,
-                            "scope_guard": cand.scope_guard,
-                        }
-                        j_tot, m_b, d_b = self._score_candidate_full_mdl(
-                            dom, br_m, x_train, y_train, s_o, shared_override=shared_override
-                        )
-                        return {
-                            "branch": br_m,
-                            "rmse": rmse_m,
-                            "total_bits": j_tot,
-                            "model_bits": m_b,
-                            "data_bits": d_b,
-                            "used_symbolic_search": (cand.proposal_source == "grammar_fresh"),
-                            "k_free": cand.total_fitted_dof,
-                            "shared_override": shared_override,
-                        }
+                r_c = estimate_source_precision_sqrt(_c_eval, x_train, c_params, c_pnames, s_o)
+                shared_override = (
+                    mint_id,
+                    {
+                        "concept_id": mint_id,
+                        "template_id": cand.template_id,
+                        "template_version": cand.template_version,
+                        "anchor_domain": dom,
+                        "input_roles": c_roles,
+                        "body_ast": c_ast,
+                        "expression": ast_to_expression(c_ast),
+                        "param_names": c_pnames,
+                        "params": c_params,
+                        "param_bounds": c_bounds,
+                        "prior_mean": dict(c_params),
+                        "prior_precision_sqrt": r_c,
+                        "provenance_evidence_ids": set(source_ids | train_ev_ids),
+                        "member_domains": [dom],
+                        "mint_seq": self._shared_mint_counter,
+                        "version": 1,
+                    },
+                )
+                mint_pnames = ("loc_s", "loc_a", "loc_c")
+                mint_bounds = {**c_bounds, "loc_s": (0.35, 2.5), "loc_a": (-15.0, 15.0), "loc_c": (-10.0, 10.0)}
+                br_m = {
+                    "feature_names": cand.feature_names,
+                    "role_map": cand.role_map,
+                    "fragment_ast": dom_frag_m,
+                    "expanded_ast": exp_ast_m,
+                    "expression": ast_to_expression(dom_frag_m),
+                    "expanded_expression": ast_to_expression(exp_ast_m),
+                    "shared_id": mint_id,
+                    "template_id": cand.template_id,
+                    "template_version": cand.template_version,
+                    "source_provenance_ids": source_ids,
+                    "posterior_mean": tuple(c_params[p] for p in c_pnames),
+                    "posterior_prec_sqrt": r_c,
+                    "relation_id": cand.relation_id,
+                    "local_param_names": mint_pnames,
+                    "expanded_param_names": (*c_pnames, *mint_pnames),
+                    "params": merged_m,
+                    "param_bounds": mint_bounds,
+                    "rho_value": None,
+                    "scope_guard": cand.scope_guard,
+                }
+                j_tot, m_b, d_b, rmse_m = self._score_candidate_full_mdl(
+                    dom, br_m, x_train, y_train, s_o, ev_ledger, shared_override=shared_override
+                )
+                if rmse_m <= cand.train_rmse * 1.05 + 1e-4:
+                    return {
+                        "branch": br_m,
+                        "rmse": rmse_m,
+                        "total_bits": j_tot,
+                        "model_bits": m_b,
+                        "data_bits": d_b,
+                        "used_symbolic_search": (cand.proposal_source == "grammar_fresh"),
+                        "k_free": cand.total_fitted_dof,
+                        "shared_override": shared_override,
+                    }
 
+        use_shared_id, local_residual = resolve_shared_residual(cand, use_shared_id)
         br = {
+            "local_residual_ast": local_residual,
             "feature_names": cand.feature_names,
             "role_map": cand.role_map,
             "fragment_ast": frag_ast,
@@ -1201,6 +1394,8 @@ class AdaptiveFlatEngine:
             "expanded_expression": cand.expanded_expression,
             "shared_id": use_shared_id,
             "template_id": cand.template_id,
+            "template_version": cand.template_version,
+            "source_provenance_ids": source_ids,
             "relation_id": cand.relation_id,
             "local_param_names": loc_pnames,
             "expanded_param_names": cand.expanded_param_names,
@@ -1209,10 +1404,10 @@ class AdaptiveFlatEngine:
             "rho_value": None,
             "scope_guard": cand.scope_guard,
         }
-        j_tot, m_b, d_b = self._score_candidate_full_mdl(dom, br, x_train, y_train, s_o)
+        j_tot, m_b, d_b, rmse = self._score_candidate_full_mdl(dom, br, x_train, y_train, s_o, ev_ledger)
         return {
             "branch": br,
-            "rmse": cand.train_rmse,
+            "rmse": rmse,
             "total_bits": j_tot,
             "model_bits": m_b,
             "data_bits": d_b,
@@ -1237,64 +1432,54 @@ class AdaptiveFlatEngine:
         fnames = obs.feature_names
         tol = float(obs.tolerance)
         s_o = max(NOISE_SCALE_TO_TOL_RATIO * max(tol, 1e-6), 1e-6)
-        x_batch = np.asarray(obs.x_rows, dtype=float)
-        y_batch = np.asarray(obs.y_values, dtype=float)
+        train_obs, assess_x, assess_y = deterministic_assessment_split(
+            obs, min_batch_rows=self.budget.assessment_min_batch_rows,
+            holdout_frac=self.budget.assessment_holdout_frac,
+        )
+        x_batch = np.asarray(train_obs.x_rows, dtype=float)
+        y_batch = np.asarray(train_obs.y_values, dtype=float)
+        evidence_ids = assessment_evidence_ids(obs, train_obs)
 
         if dom not in self.domain_first_seen_order:
             self.domain_first_seen_order[dom] = len(self.domain_first_seen_order)
 
-        # 1. Post-freeze assessment & return-episode cache check BEFORE mutating predictor!
         incumbent = self.domain_models.get(dom)
-        if incumbent is not None and tuple(incumbent["feature_names"]) == fnames and len(y_batch) > 0:
-            ev_ledger.candidate_eval_count += 1
-            pred_inc = self.predict_domain_detailed(dom, fnames, x_batch)
-            if pred_inc["status"] == "valid" and pred_inc["predictions"] is not None:
-                y_inc = np.asarray(pred_inc["predictions"], dtype=float)
-                inc_rmse = float(np.sqrt(np.mean((y_inc - y_batch) ** 2)))
-                inc_residuals = y_batch - y_inc
-                # Post-freeze verification for previously trial_grounded template on this domain
-                if incumbent.get("template_id") and ev_ledger.verify_count < self.budget.max_verifies_per_event:
-                    ev_ledger.verify_count += 1
-                    g_dig = compute_scope_guard_digest(
-                        _clauses_to_quarantine_guards(incumbent.get("scope_guard"), fnames)
-                    )
-                    if inc_rmse <= 1.25 * tol:
-                        registry_record_promotion(
-                            self.prior_registry,
-                            template_id=str(incumbent["template_id"]),
-                            guard_digest=g_dig,
-                            domain=dom,
-                            evidence_ids=(obs.evidence_id,),
-                            frozen_params=incumbent.get("params") or {},
-                            assessed_n=len(y_batch),
-                            assessment_rmse=inc_rmse,
-                            tolerance=tol,
-                        )
-                        self.verified_template_domains.add((str(incumbent["template_id"]), dom))
-                coh_batch = check_regional_coherence_equivariant(x_batch, y_batch, inc_residuals, fnames, tol)
-                has_coh = bool(coh_batch.get("triggered"))
-                if inc_rmse <= 0.85 * tol and not has_coh and common_bank is None:
-                    self.public_history.append(obs)
-                    self.domain_observations.setdefault(dom, []).append(obs)
-                    train_part, _, _ = deterministic_assessment_split(obs, min_batch_rows=self.budget.assessment_min_batch_rows, holdout_frac=self.budget.assessment_holdout_frac)
-                    self.train_history.append(train_part)
-                    self.domain_train_observations.setdefault(dom, []).append(train_part)
-                    ev_ledger.no_external_proposal_events += 1
-                    ev_ledger.no_symbolic_search_events += 1
-                    ev_ledger.no_numerical_refit_events += 1
-                    ev_ledger.no_active_query_events += 1
-                    return {"domain": dom, "action": "cache_reuse", "rmse": inc_rmse}
-
-        # 2. Internal Train / Assessment Split (R2-P1-03: assessment strictly hidden from fitting/proposer!)
-        train_obs, assess_x, assess_y = deterministic_assessment_split(
-            obs,
-            min_batch_rows=self.budget.assessment_min_batch_rows,
-            holdout_frac=self.budget.assessment_holdout_frac,
+        inc_branches = list(incumbent.get("branches") or [incumbent]) if incumbent else []
+        has_incumbent = bool(
+            inc_branches and tuple(inc_branches[0]["feature_names"]) == fnames
+            and all(prior_branch_has_authority(self.prior_registry, branch, dom) for branch in inc_branches)
         )
+
         self.public_history.append(obs)
         self.domain_observations.setdefault(dom, []).append(obs)
         self.train_history.append(train_obs)
         self.domain_train_observations.setdefault(dom, []).append(train_obs)
+
+        if not candidate_evals_available(ev_ledger, self.budget):
+            return budget_fallback(dom, ev_ledger, has_incumbent)
+        if has_incumbent and len(y_batch) and common_bank is None:
+            ev_ledger.candidate_eval_count += 1
+            pred_inc = self.predict_domain_detailed(dom, fnames, x_batch)
+            if pred_inc["status"] == "valid":
+                residuals = y_batch - pred_inc["predictions"]
+                inc_rmse = float(np.sqrt(np.mean(residuals ** 2)))
+                coherence = check_regional_coherence_equivariant(x_batch, y_batch, residuals, fnames, tol)
+                if inc_rmse <= 0.85 * tol and not coherence.get("triggered"):
+                    certified = closure_authorized(
+                        self.prior_registry, dom, inc_branches, np.vstack((x_batch, assess_x)),
+                        established_non_prior=True,
+                    )
+                    incumbent["certified_closure"] = certified
+                    record_zero_work_reuse(ev_ledger)
+                    return {"domain": dom, "action": "cache_reuse", "rmse": inc_rmse, "certified_closure": certified}
+        if common_bank is None:
+            archive_train_ids = frozenset((train_obs.evidence_id, *(train_obs.observable_context.get("row_evidence_ids") or ())))
+            archived = self._try_archived_domain_reuse(
+                dom, fnames, x_batch, y_batch, tol, ev_ledger, assessment_x=assess_x, assessment_y=assess_y,
+                evidence_ids=evidence_ids, training_ids=archive_train_ids,
+            )
+            if archived is not None:
+                return archived
 
         dom_train_list = [o for o in self.domain_train_observations[dom] if o.feature_names == fnames]
         x_train = np.vstack([np.asarray(o.x_rows, dtype=float) for o in dom_train_list])
@@ -1305,30 +1490,28 @@ class AdaptiveFlatEngine:
             for rid in (o.observable_context.get("row_evidence_ids") or ()):
                 row_ev_ids.add(str(rid))
         train_ev_ids = frozenset(row_ev_ids)
-        n_total_dom = sum(len(o.y_values) for o in self.domain_observations[dom] if o.feature_names == fnames)
+        target_x = np.vstack((x_train, assess_x))
 
         scored_pool: list[dict[str, Any]] = []
         inc_residuals_tr: np.ndarray | None = None
         rmse_inc_tr: float = float("inf")
 
-        # Retain incumbent score as fallback anchor
-        if incumbent is not None and tuple(incumbent["feature_names"]) == fnames:
-            j_inc, m_inc, d_inc = self._score_candidate_full_mdl(dom, incumbent, x_train, y_train, s_o)
-            pred_tr = self.predict_domain_detailed(dom, fnames, x_train)
-            if pred_tr["status"] == "valid" and pred_tr["predictions"] is not None:
-                y_tr_inc = np.asarray(pred_tr["predictions"], dtype=float)
-                inc_residuals_tr = y_train - y_tr_inc
-                rmse_inc_tr = float(np.sqrt(np.mean(inc_residuals_tr ** 2)))
+        # Retain a valid incumbent as the only eligible exhaustion fallback.
+        if has_incumbent and candidate_evals_available(ev_ledger, self.budget):
+            j_inc, m_inc, d_inc, rmse_inc_tr = self._score_candidate_full_mdl(dom, incumbent, x_train, y_train, s_o, ev_ledger)
+            if math.isfinite(j_inc):
+                inc_residuals_tr = y_train - self._candidate_prediction(dom, incumbent, x_train)
                 scored_pool.append(
                     {
                         "branch": incumbent,
+                        "shared_override": None,
                         "rmse": rmse_inc_tr,
                         "total_bits": j_inc,
                         "model_bits": m_inc,
                         "data_bits": d_inc,
                         "used_symbolic_search": False,
-                        "k_free": 0,
-                        "shared_override": None,
+                        "k_free": max(int(branch.get("k_free", 0)) for branch in inc_branches),
+                        "is_incumbent": True,
                     }
                 )
 
@@ -1338,32 +1521,50 @@ class AdaptiveFlatEngine:
         )
         scored_pool.extend(transfer_cands)
 
-        best_transfer_rmse = min((c["rmse"] for c in scored_pool), default=float("inf"))
+        can_assess_prior = len(assess_y) >= 2 and ev_ledger.verify_count < self.budget.max_verifies_per_event
+        best_transfer_rmse = min(
+            (c["rmse"] for c in scored_pool if can_assess_prior or all(
+                prior_branch_has_authority(self.prior_registry, branch, dom)
+                for branch in (c["branch"].get("branches") or [c["branch"]])
+            )),
+            default=math.inf,
+        )
 
         # 4. Shared Proposer (Mode A common bank or Mode B online search) when needed
         invoked_proposer = False
         prop_candidates: Sequence[CandidateProposalIR] = ()
         if common_bank is not None:
+            if common_bank.budget_exhausted:
+                return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True)
             invoked_proposer = True
             prop_candidates = common_bank.candidates
-        elif best_transfer_rmse > 0.72 * tol and ev_ledger.solve_count < self.budget.max_solves_per_event:
+        elif best_transfer_rmse > 0.72 * tol:
+            if ev_ledger.solve_count >= self.budget.max_solves_per_event or not candidate_evals_available(ev_ledger, self.budget):
+                return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr)
             invoked_proposer = True
             prop_res = propose(
                 public_prefix=self.train_history,
-                neutral_state=self._build_neutral_proposer_state(dom),
+                neutral_state=self._build_neutral_proposer_state(dom, train_ev_ids),
                 prior_ir=self.effective_prior_pkg,
                 budget=self.budget,
                 ledger=ev_ledger,
             )
+            if prop_res.budget_exhausted:
+                return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True)
             prop_candidates = prop_res.candidates
 
         for pc in prop_candidates:
-            mat_c = self._materialize_proposer_candidate(dom, pc, x_train, y_train, s_o, train_ev_ids)
+            if not candidate_evals_available(ev_ledger, self.budget):
+                return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=invoked_proposer)
+            mat_c = self._materialize_proposer_candidate(dom, pc, x_train, y_train, s_o, train_ev_ids, ev_ledger)
             scored_pool.append(mat_c)
 
         # 4b. Scoped Branch Carving when unified 1-branch models still leave a regional anomaly (`Event 5` / `Event 10`)
         best_unified_rmse = min((c["rmse"] for c in scored_pool), default=float("inf"))
-        if best_unified_rmse > 0.85 * tol and ev_ledger.solve_count < self.budget.max_solves_per_event:
+        if (
+            best_unified_rmse > 0.85 * tol and ev_ledger.solve_count < self.budget.max_solves_per_event
+            and candidate_evals_available(ev_ledger, self.budget, 3)
+        ):
             base_for_split: dict[str, Any] | None = None
             res_for_split: np.ndarray | None = None
             if incumbent is not None and inc_residuals_tr is not None:
@@ -1372,14 +1573,15 @@ class AdaptiveFlatEngine:
             elif transfer_cands:
                 best_tc = min(transfer_cands, key=lambda c: c["total_bits"])
                 base_for_split = best_tc["branch"]
-                f_env_tc = {fn: x_train[:, idx] for idx, fn in enumerate(fnames)}
-                y_tc = evaluate_grammar_ast(base_for_split["expanded_ast"], f_env_tc, base_for_split["params"], n_rows=len(y_train))
+                y_tc = self._candidate_prediction(dom, base_for_split, x_train)
                 res_for_split = y_train - y_tc
             if base_for_split is not None and res_for_split is not None:
                 split_cand = self._try_regional_scoped_split(
-                    dom, base_for_split, fnames, x_train, y_train, res_for_split, tol, s_o, ev_ledger
+                    dom, base_for_split, fnames, x_train, y_train, res_for_split, tol, s_o, ev_ledger, train_ev_ids
                 )
                 if split_cand is not None:
+                    if split_cand.get("budget_exhausted"):
+                        return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True)
                     scored_pool.append(split_cand)
 
         # Optional Active Query Disambiguation on scarce underdetermined episodes
@@ -1389,6 +1591,7 @@ class AdaptiveFlatEngine:
             and self.oracle is not None
             and len(scored_pool) >= 2
             and ev_ledger.solve_count + 2 <= self.budget.max_solves_per_event
+            and candidate_evals_available(ev_ledger, self.budget, 2 + len(scored_pool))
         ):
             rem_calls = (
                 self.oracle.remaining_calls
@@ -1408,11 +1611,11 @@ class AdaptiveFlatEngine:
                         x_min = np.min(x_train, axis=0)
                         x_max = np.max(x_train, axis=0)
                         q_mat = np.vstack([x_min + (0.35 + 0.30 * qi) * (x_max - x_min) for qi in range(n_q)])
-                        f_env_q = {fn: q_mat[:, idx] for idx, fn in enumerate(fnames)}
-                        b0 = (top2[0]["branch"].get("branches") or [top2[0]["branch"]])[-1]
-                        b1 = (top2[1]["branch"].get("branches") or [top2[1]["branch"]])[-1]
-                        p0_q = evaluate_grammar_ast(b0["expanded_ast"], f_env_q, b0["params"], n_rows=n_q)
-                        p1_q = evaluate_grammar_ast(b1["expanded_ast"], f_env_q, b1["params"], n_rows=n_q)
+                        ev_ledger.candidate_eval_count += 2
+                        p0_q, p1_q = (
+                            self._candidate_prediction(dom, item["branch"], q_mat, item["shared_override"])
+                            for item in top2
+                        )
                         if float(np.max(np.abs(p0_q - p1_q))) > 1.5 * tol:
                             if hasattr(self.oracle, "query"):
                                 pre_c = self.ledger.active_query_calls
@@ -1440,128 +1643,94 @@ class AdaptiveFlatEngine:
                             self.domain_train_observations[dom].append(q_obs)
                             x_train = np.vstack([x_train, q_mat])
                             y_train = np.concatenate([y_train, np.asarray(y_q, dtype=float)])
-                            n_total_dom += n_q
+                            target_x = np.vstack((target_x, q_mat))
+                            train_ev_ids |= {q_obs.evidence_id}
                             for item in scored_pool:
-                                j_new, m_new, d_new = self._score_candidate_full_mdl(
-                                    dom, item["branch"], x_train, y_train, s_o, shared_override=item["shared_override"]
+                                j_new, m_new, d_new, rmse_new = self._score_candidate_full_mdl(
+                                    dom, item["branch"], x_train, y_train, s_o, ev_ledger, shared_override=item["shared_override"]
                                 )
-                                item["total_bits"], item["model_bits"], item["data_bits"] = j_new, m_new, d_new
+                                item["total_bits"], item["model_bits"], item["data_bits"], item["rmse"] = j_new, m_new, d_new, rmse_new
                     except Exception:  # noqa: BLE001
                         pass
 
-        # 5. Select Winner Under Normalized Two-Part Prefix Score + Exhaustion Fallback
-        valid_pool = [c for c in scored_pool if math.isfinite(c["total_bits"])]
-        if not valid_pool:
-            if not invoked_proposer:
-                ev_ledger.no_external_proposal_events += 1
-                ev_ledger.no_symbolic_search_events += 1
-            if not used_active_query:
-                ev_ledger.no_active_query_events += 1
-            return {"domain": dom, "action": "abstain", "rmse": None}
+        # Assess a frozen prior candidate from its wire representation before installing it.
+        winner = None
+        for candidate in sorted(scored_pool, key=lambda c: (round(c["total_bits"], 6), round(c["rmse"], 8))):
+            if not math.isfinite(candidate["total_bits"]):
+                continue
+            branches = candidate["branch"].get("branches") or [candidate["branch"]]
+            if authorize_prior_candidate(
+                self.prior_registry, dom, branches,
+                lambda x: self._candidate_prediction(dom, candidate["branch"], x, candidate["shared_override"]),
+                assess_x, assess_y, target_x, evidence_ids, train_ev_ids, tol, ev_ledger,
+                self.budget, int(candidate["k_free"]),
+            ):
+                winner = candidate
+                break
+        if winner is None:
+            return budget_fallback(
+                dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer, used_active_query,
+                exhausted=not candidate_evals_available(ev_ledger, self.budget),
+            )
 
-        valid_pool.sort(key=lambda c: (round(c["total_bits"], 6), round(c["rmse"], 8)))
-        winner = valid_pool[0]
-
-        # Commit shared model override if minted
-        if winner["shared_override"] is not None:
-            m_id, m_entry = winner["shared_override"]
-            if m_id in self.shared_models:
-                self.archived_models = [*self.archived_models, {"kind": "shared", **deepcopy(self.shared_models[m_id])}][-_MAX_FLAT_ARCHIVE_LEN:]
-            self.shared_models[m_id] = m_entry
-            self._shared_mint_counter += 1
-
-        # Archive old domain model & commit winning domain model
-        if dom in self.domain_models and winner["branch"] is not incumbent:
-            self.archived_models = [*self.archived_models, {"kind": "domain", **deepcopy(self.domain_models[dom])}][-_MAX_FLAT_ARCHIVE_LEN:]
-
-        win_br = deepcopy(winner["branch"])
-        k_free = int(winner["k_free"])
-        certified_closure = bool(
-            (not winner["used_symbolic_search"])
-            and (not invoked_proposer)
-            and n_total_dom >= max(k_free + 2, CERTIFIED_CLOSURE_MIN_BASE)
-            and winner["rmse"] <= tol
-        )
-        if "branches" in win_br:
-            dom_record = {
-                "domain": dom,
-                "feature_names": fnames,
-                "branches": win_br["branches"],
-                "certified_closure": certified_closure,
-                "version": int((incumbent or {}).get("version", 0)) + 1,
-            }
-        else:
-            dom_record = {
-                "domain": dom,
-                "feature_names": fnames,
-                **win_br,
-                "branches": [win_br],
-                "certified_closure": certified_closure,
-                "version": int((incumbent or {}).get("version", 0)) + 1,
-            }
-        self.domain_models[dom] = dom_record
-        self.version += 1
-
-        # 6. Post-Freeze Internal Holdout Assessment & Prior Quarantine Lifecycle Updates (P0-06 & R2-P1-03)
-        top_leaf = dom_record["branches"][-1]
+        top_leaf = branches[-1]
         win_tmpl = top_leaf.get("template_id")
-        win_g_dig = compute_scope_guard_digest(
-            _clauses_to_quarantine_guards(top_leaf.get("scope_guard"), fnames)
+        for branch in branches:
+            if (key := branch_prior_key(branch, dom, fnames)) is not None:
+                self.verified_template_domains.add((key.template_id, key.version, dom))
+        established = bool(winner.get("is_incumbent"))
+        certified_closure = bool(
+            not winner["used_symbolic_search"] and not invoked_proposer
+            and winner["rmse"] <= tol and closure_authorized(
+                self.prior_registry, dom, branches, target_x,
+                established_non_prior=established, k_free=int(winner["k_free"]),
+            )
         )
-        if win_tmpl:
-            sh_m = self.shared_models.get(str(top_leaf.get("shared_id") or ""))
-            p_mean_seq = (
-                [float(sh_m["prior_mean"][p]) for p in sh_m["param_names"]]
-                if (sh_m and sh_m.get("prior_mean"))
-                else None
-            )
-            p_prec_mat = sh_m.get("prior_precision_sqrt") if sh_m else None
-            registry_record_trial(
-                self.prior_registry,
-                template_id=str(win_tmpl),
-                guard_digest=win_g_dig,
-                domain=dom,
-                frozen_params=top_leaf.get("params") or {},
-                provenance_ids=train_ev_ids,
-                posterior_mean=p_mean_seq,
-                posterior_prec_sqrt=p_prec_mat,
-                rho_value=float(top_leaf.get("rho_value") or 0.0),
-            )
-            if assess_x.shape[0] >= 2 and ev_ledger.verify_count < self.budget.max_verifies_per_event:
-                ev_ledger.verify_count += 1
-                pred_ass = self.predict_domain_detailed(dom, fnames, assess_x)
-                if pred_ass["status"] == "valid" and pred_ass["predictions"] is not None:
-                    ass_rmse = float(np.sqrt(np.mean((np.asarray(pred_ass["predictions"], dtype=float) - assess_y) ** 2)))
-                    if ass_rmse <= 1.35 * tol:
-                        registry_record_promotion(
-                            self.prior_registry,
-                            template_id=str(win_tmpl),
-                            guard_digest=win_g_dig,
-                            domain=dom,
-                            evidence_ids=(obs.evidence_id,),
-                            frozen_params=top_leaf.get("params") or {},
-                            assessed_n=int(assess_x.shape[0]),
-                            assessment_rmse=ass_rmse,
-                            tolerance=tol,
-                            rho_value=float(top_leaf.get("rho_value") or 0.0),
-                        )
-                        self.verified_template_domains.add((str(win_tmpl), dom))
-                    elif ass_rmse <= 2.2 * tol:
-                        registry_record_unsupported(
-                            self.prior_registry,
-                            template_id=str(win_tmpl),
-                            guard_digest=win_g_dig,
-                            domain=dom,
-                            reason="indistinguishable_on_holdout",
-                        )
-            elif n_total_dom < self.budget.assessment_min_batch_rows:
-                registry_record_unsupported(
-                    self.prior_registry,
-                    template_id=str(win_tmpl),
-                    guard_digest=win_g_dig,
-                    domain=dom,
-                    reason="scarce_sample_below_assessment_floor",
-                )
+        if established:
+            incumbent["certified_closure"] = certified_closure
+        else:
+            # Commit shared model override if minted
+            if winner["shared_override"] is not None:
+                m_id, m_entry = winner["shared_override"]
+                if m_id in self.shared_models:
+                    self.archived_models = [*self.archived_models, {"kind": "shared", **deepcopy(self.shared_models[m_id])}][-_MAX_FLAT_ARCHIVE_LEN:]
+                m_entry["prior_key"] = branch_prior_key(top_leaf, dom, fnames)
+                m_entry["prior_receipt_sha256"] = top_leaf.get("prior_receipt_sha256")
+                if m_entry["prior_key"] is not None:
+                    m_entry["provenance_evidence_ids"].update(
+                        self.prior_registry.get_instance(m_entry["prior_key"]).source_provenance_ids
+                    )
+                m_entry["verified_non_prior"] = m_entry["prior_key"] is None and winner["rmse"] <= tol
+                self.shared_models[m_id] = m_entry
+                self._shared_mint_counter += 1
+
+            # Archive old domain model & commit winning domain model
+            if dom in self.domain_models and winner["branch"] is not incumbent:
+                self.archived_models = [*self.archived_models, {"kind": "domain", **deepcopy(self.domain_models[dom])}][-_MAX_FLAT_ARCHIVE_LEN:]
+
+            win_br = deepcopy(winner["branch"])
+            for branch in win_br.get("branches") or [win_br]:
+                branch.setdefault("k_free", int(winner["k_free"]))
+                branch["source_provenance_ids"] = train_ev_ids | frozenset(branch.get("source_provenance_ids") or ())
+            if "branches" in win_br:
+                dom_record = {
+                    "domain": dom,
+                    "feature_names": fnames,
+                    "branches": win_br["branches"],
+                    "certified_closure": certified_closure,
+                    "version": int((incumbent or {}).get("version", 0)) + 1,
+                }
+            else:
+                dom_record = {
+                    "domain": dom,
+                    "feature_names": fnames,
+                    **win_br,
+                    "branches": [win_br],
+                    "certified_closure": certified_closure,
+                    "version": int((incumbent or {}).get("version", 0)) + 1,
+                }
+            self.domain_models[dom] = dom_record
+            self.version += 1
 
         # Equal prior rejection & false-relation revocation on abundant domain data (P0-02 fairness!)
         if self.effective_prior_pkg is not None and len(y_train) >= 12 and winner["rmse"] <= 1.25 * tol:
@@ -1598,12 +1767,13 @@ class AdaptiveFlatEngine:
 
             for pc in prop_candidates:
                 if pc.proposal_source == "prior_template" and pc.template_id and pc.train_rmse > 2.5 * tol:
-                    if (pc.template_id, dom) in self.verified_template_domains:
+                    if (pc.template_id, pc.template_version or 1, dom) in self.verified_template_domains:
                         high_u_guard = [{"feature_idx": 0, "op": ">", "threshold": float(np.median(x_train[:, 0]))}]
                         high_dig = compute_scope_guard_digest(high_u_guard)
                         registry_record_retirement(
                             self.prior_registry,
                             template_id=pc.template_id,
+                            template_version=pc.template_version or 1,
                             guard_digest=high_dig,
                             domain=dom,
                             evidence_ids=train_ev_ids,
@@ -1612,11 +1782,12 @@ class AdaptiveFlatEngine:
                         )
                     elif not pc.relation_id:
                         pc_g_dig = compute_scope_guard_digest(
-                            _clauses_to_quarantine_guards(pc.scope_guard, fnames)
+                            _clauses_to_quarantine_guards(pc.scope_guard, fnames, pc.role_map)
                         )
                         registry_record_retirement(
                             self.prior_registry,
                             template_id=pc.template_id,
+                            template_version=pc.template_version or 1,
                             guard_digest=pc_g_dig,
                             domain=dom,
                             evidence_ids=train_ev_ids,
@@ -1635,7 +1806,7 @@ class AdaptiveFlatEngine:
 
         return {
             "domain": dom,
-            "action": "updated",
+            "action": "incumbent_keep" if established else "updated",
             "rmse": winner["rmse"],
             "total_bits": winner["total_bits"],
             "certified_closure": certified_closure,
