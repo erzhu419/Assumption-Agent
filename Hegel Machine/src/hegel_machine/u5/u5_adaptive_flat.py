@@ -170,7 +170,10 @@ def branch_execution_digest(branch: Mapping[str, Any]) -> str:
 
 
 def robust_residual_scale(residuals: np.ndarray) -> float:
-    """Outlier-resistant residual scale: exact L2 RMSE for n < 4, 20% upper-trimmed RMSE for n >= 4."""
+    """Outlier-resistant residual scale: exact L2 RMSE for n < 4, upper-trimmed RMSE for n >= 4.
+
+    Drops `max(1, floor(0.2 * n))` largest absolute residuals (1 row = 25% at n=4, ~20% for larger n).
+    """
     r = np.asarray(residuals, dtype=float).reshape(-1)
     if r.size == 0 or not np.all(np.isfinite(r)):
         return float("inf")
@@ -180,6 +183,24 @@ def robust_residual_scale(residuals: np.ndarray) -> float:
     trim = max(1, int(math.floor(0.2 * r.size)))
     keep = max(2, r.size - trim)
     return float(np.sqrt(np.mean(abs_sorted[:keep] ** 2)))
+
+
+def evaluate_candidate_robust_train_error(
+    x_train: np.ndarray,
+    y_train: np.ndarray,
+    feature_names: Sequence[str],
+    expanded_ast: tuple[Any, ...],
+    params: Mapping[str, float],
+    ledger: U5ResourceLedger | None = None,
+) -> float:
+    """Evaluate a candidate AST on aligned `(x_train, y_train)` under `robust_residual_scale` and meter the eval."""
+    if len(x_train) == 0 or len(y_train) != len(x_train):
+        return float("inf")
+    if ledger is not None:
+        ledger.auxiliary_eval_count += 1
+    env = {name: x_train[:, idx] for idx, name in enumerate(feature_names)}
+    y_pred = evaluate_grammar_ast(expanded_ast, env, params, n_rows=len(x_train))
+    return robust_residual_scale(y_train - y_pred)
 
 
 def prior_branch_has_authority(
@@ -472,6 +493,7 @@ def record_zero_work_reuse(ledger: U5ResourceLedger) -> None:
 def budget_fallback(
     domain: str, ledger: U5ResourceLedger, has_incumbent: bool, rmse: float = math.inf,
     invoked_proposer: bool = False, used_active_query: bool = False, *, exhausted: bool = True,
+    search_truncated: bool = False, unvisited_skeleton_count: int = 0,
 ) -> dict[str, Any]:
     if not invoked_proposer:
         ledger.no_external_proposal_events += 1
@@ -483,6 +505,8 @@ def budget_fallback(
     return {
         "domain": domain, "action": "incumbent_keep" if has_incumbent else "abstain",
         "rmse": rmse if has_incumbent and math.isfinite(rmse) else None, "budget_exhausted": exhausted,
+        "search_truncated_by_budget": bool(search_truncated or exhausted),
+        "unvisited_skeleton_count": int(unvisited_skeleton_count),
     }
 
 
@@ -1664,13 +1688,17 @@ class AdaptiveFlatEngine:
             budget=self.budget,
             ledger=ev_ledger,
         )
-        if prop_sub.budget_exhausted:
-            return {"budget_exhausted": True}
+        sub_truncated = bool(prop_sub.budget_exhausted)
+        sub_unvisited = int(prop_sub.unvisited_skeleton_count)
         if not prop_sub.candidates:
+            if sub_truncated:
+                return {"budget_exhausted": True, "unvisited_skeleton_count": sub_unvisited}
             return None
         best_sub = prop_sub.candidates[0]
         shared_id, local_residual = resolve_shared_residual(best_sub, best_sub.shared_id)
         if not candidate_evals_available(ev_ledger, self.budget, 2):
+            if sub_truncated:
+                return {"budget_exhausted": True, "unvisited_skeleton_count": sub_unvisited}
             return None
         sub_br = {
             "local_residual_ast": local_residual,
@@ -1710,7 +1738,11 @@ class AdaptiveFlatEngine:
                 "used_symbolic_search": True,
                 "k_free": len(best_sub.new_param_names),
                 "shared_override": None,
+                "sub_search_truncated": sub_truncated,
+                "sub_unvisited_skeleton_count": sub_unvisited,
             }
+        if sub_truncated:
+            return {"budget_exhausted": True, "unvisited_skeleton_count": sub_unvisited}
         return None
 
     def _build_neutral_proposer_state(self, domain: str, target_ids: frozenset[str] = frozenset()) -> dict[str, Any]:
@@ -2144,11 +2176,19 @@ class AdaptiveFlatEngine:
 
         # 4. Shared Proposer (Mode A common bank or Mode B online search) when needed
         invoked_proposer = False
+        proposer_truncated = False
+        proposer_unvisited = 0
         prop_candidates: Sequence[CandidateProposalIR] = ()
         if common_bank is not None:
-            if common_bank.budget_exhausted:
-                return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True)
             invoked_proposer = True
+            if common_bank.budget_exhausted:
+                proposer_truncated = True
+                proposer_unvisited = int(common_bank.unvisited_skeleton_count)
+                if not common_bank.candidates or not candidate_evals_available(ev_ledger, self.budget):
+                    return budget_fallback(
+                        dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True,
+                        search_truncated=True, unvisited_skeleton_count=proposer_unvisited,
+                    )
             prop_candidates = common_bank.candidates
         elif best_transfer_rmse > 0.72 * tol:
             if ev_ledger.solve_count >= self.budget.max_solves_per_event or not candidate_evals_available(ev_ledger, self.budget):
@@ -2162,12 +2202,25 @@ class AdaptiveFlatEngine:
                 ledger=ev_ledger,
             )
             if prop_res.budget_exhausted:
-                return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True)
+                proposer_truncated = True
+                proposer_unvisited = int(prop_res.unvisited_skeleton_count)
+                if not prop_res.candidates or not candidate_evals_available(ev_ledger, self.budget):
+                    return budget_fallback(
+                        dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True,
+                        search_truncated=True, unvisited_skeleton_count=proposer_unvisited,
+                    )
             prop_candidates = prop_res.candidates
 
-        for pc in prop_candidates:
+        for idx_pc, pc in enumerate(prop_candidates):
             if not candidate_evals_available(ev_ledger, self.budget):
-                return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=invoked_proposer)
+                proposer_truncated = True
+                proposer_unvisited += len(prop_candidates) - idx_pc
+                if scored_pool:
+                    break
+                return budget_fallback(
+                    dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=invoked_proposer,
+                    search_truncated=True, unvisited_skeleton_count=proposer_unvisited,
+                )
             mat_c = self._materialize_proposer_candidate(dom, pc, x_train, y_train, s_o, target_ev_ids, ev_ledger)
             scored_pool.append(mat_c)
 
@@ -2193,8 +2246,18 @@ class AdaptiveFlatEngine:
                 )
                 if split_cand is not None:
                     if split_cand.get("budget_exhausted"):
-                        return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True)
-                    scored_pool.append(split_cand)
+                        proposer_truncated = True
+                        proposer_unvisited += int(split_cand.get("unvisited_skeleton_count", 0))
+                        if not scored_pool:
+                            return budget_fallback(
+                                dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True,
+                                search_truncated=True, unvisited_skeleton_count=proposer_unvisited,
+                            )
+                    else:
+                        if split_cand.get("sub_search_truncated"):
+                            proposer_truncated = True
+                            proposer_unvisited += int(split_cand.get("sub_unvisited_skeleton_count", 0))
+                        scored_pool.append(split_cand)
 
         # Optional Active Query Disambiguation on scarce underdetermined episodes
         used_active_query = False
@@ -2297,10 +2360,13 @@ class AdaptiveFlatEngine:
             return budget_fallback(
                 dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer, used_active_query,
                 exhausted=(
-                    bool(solve_capped)
+                    bool(proposer_truncated)
+                    or bool(solve_capped)
                     or ev_ledger.solve_count >= self.budget.max_solves_per_event
                     or not candidate_evals_available(ev_ledger, self.budget)
                 ),
+                search_truncated=proposer_truncated,
+                unvisited_skeleton_count=proposer_unvisited,
             )
 
         top_leaf = branches[-1]
@@ -2380,31 +2446,58 @@ class AdaptiveFlatEngine:
             self.version += 1
 
         # Equal prior rejection & false-relation revocation on abundant domain data (P0-02 fairness!)
+        # All compared predictors (winner, incumbent, proposed priors, transfers) use aligned `(x_train, y_train)`
+        # under the exact same `robust_residual_scale` statistic so identical predictors can never falsify each other.
         if self.effective_prior_pkg is not None and len(y_train) >= 12 and winner_rob_err <= 1.25 * tol:
+            inc_rob_err_cache: float | None = None
+            pc_rob_err_cache: dict[str, float] = {}
+            tc_rob_err_cache: dict[int, float] = {}
             for rel in self.effective_prior_pkg.relations:
                 if rel.target_domain_hint != dom or self.prior_registry.is_relation_revoked(rel.relation_id):
                     continue
                 rel_tids = {rel.source_template_id, *([rel.target_template_id] if rel.target_template_id else [])}
                 if str(win_tmpl or "") not in rel_tids:
-                    fail_cut = max(1.10 * tol, winner_rob_err + 0.30 * tol)
+                    fail_cut = max(0.65 * tol, winner_rob_err + 0.35 * tol)
                     inc_leaves = incumbent.get("branches") or [incumbent] if incumbent is not None else []
-                    inc_used_rel = bool(
-                        inc_leaves
-                        and (
-                            inc_leaves[-1].get("relation_id") == rel.relation_id
-                            or inc_leaves[-1].get("template_id") in rel_tids
-                        )
-                        and rmse_inc_tr > fail_cut
-                    )
-                    rel_failed = (
-                        inc_used_rel
-                        or any((pc.template_id in rel_tids and pc.train_rmse > fail_cut) for pc in prop_candidates)
-                        or any(
-                            (tc["branch"].get("template_id") in rel_tids and tc["rmse"] > fail_cut)
-                            for tc in transfer_cands
-                        )
-                    )
-                    if rel_failed:
+                    inc_used_rel = False
+                    if inc_leaves and (
+                        inc_leaves[-1].get("relation_id") == rel.relation_id
+                        or inc_leaves[-1].get("template_id") in rel_tids
+                    ):
+                        if inc_rob_err_cache is None:
+                            y_inc_tr = self._candidate_prediction(dom, incumbent, x_train, None, ledger=ev_ledger, for_residuals=True)
+                            inc_rob_err_cache = robust_residual_scale(y_train - y_inc_tr) if np.all(np.isfinite(y_inc_tr)) else float("inf")
+                        inc_used_rel = inc_rob_err_cache > fail_cut
+
+                    prop_rel_failed = False
+                    for pc in prop_candidates:
+                        if pc.template_id not in rel_tids:
+                            continue
+                        if pc.candidate_id not in pc_rob_err_cache:
+                            pc_rob_err_cache[pc.candidate_id] = evaluate_candidate_robust_train_error(
+                                x_train, y_train, pc.feature_names, pc.expanded_ast, pc.fitted_params, ledger=ev_ledger,
+                            )
+                        if pc_rob_err_cache[pc.candidate_id] > fail_cut:
+                            prop_rel_failed = True
+                            break
+
+                    transfer_rel_failed = False
+                    if not (inc_used_rel or prop_rel_failed):
+                        for tc_idx, tc in enumerate(transfer_cands):
+                            if tc["branch"].get("template_id") not in rel_tids:
+                                continue
+                            if tc_idx not in tc_rob_err_cache:
+                                y_tc_tr = self._candidate_prediction(
+                                    dom, tc["branch"], x_train, tc["shared_override"], ledger=ev_ledger, for_residuals=True,
+                                )
+                                tc_rob_err_cache[tc_idx] = (
+                                    robust_residual_scale(y_train - y_tc_tr) if np.all(np.isfinite(y_tc_tr)) else float("inf")
+                                )
+                            if tc_rob_err_cache[tc_idx] > fail_cut:
+                                transfer_rel_failed = True
+                                break
+
+                    if inc_used_rel or prop_rel_failed or transfer_rel_failed:
                         registry_revoke_relation(
                             self.prior_registry,
                             rel.relation_id,
@@ -2433,6 +2526,9 @@ class AdaptiveFlatEngine:
             "rmse": winner["rmse"],
             "total_bits": winner["total_bits"],
             "certified_closure": certified_closure,
+            "budget_exhausted": bool(proposer_truncated),
+            "search_truncated_by_budget": bool(proposer_truncated),
+            "unvisited_skeleton_count": int(proposer_unvisited),
         }
 
     def step(

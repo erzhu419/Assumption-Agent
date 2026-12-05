@@ -2823,6 +2823,205 @@ def test_round6_cache_reuse_does_not_bypass_unrevoked_abundant_relation(engine_c
     assert res["engine_contract_errors"] == 0
 
 
+def test_r6_p1_01_nonprior_retro_zero_incorrect_closure_and_p4_b1_protected() -> None:
+    from hegel_machine.u5 import u5_runner
+
+    # P1 lin=0 Tree_NoPrior: retroactive non-prior propagation must not falsely certify closure
+    w_p1 = build_u5_lineage_world(suite="dev", lineage_idx=0, regime="P1_ValidAbstractPrior")
+    res_p1 = u5_runner.run_single_lineage_arm(w_p1, "U5_Tree_NoPrior")
+    assert len(res_p1["retroactive_propagations"]) >= 1
+    assert all(p["certified_closure"] is False for p in res_p1["retroactive_propagations"])
+    assert res_p1["record"].incorrect_closure_count == 0
+    assert res_p1["record"].sibling_b_noninterference_violations == 0
+
+    # P4 lin=6 Tree_NoPrior: abundant protected sibling B1 must not be overwritten by a worse sublation
+    w_p4 = build_u5_lineage_world(suite="dev", lineage_idx=6, regime="P4_PairedContamination")
+    res_p4 = u5_runner.run_single_lineage_arm(w_p4, "U5_Tree_NoPrior")
+    assert res_p4["record"].sibling_b_noninterference_violations == 0
+    assert res_p4["record"].incorrect_closure_count == 0
+
+
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (U5TreeEngine, "U5_Tree_WithPrior"),
+    (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior"),
+])
+def test_r6_p1_02_aligned_revocation_negative_and_positive_controls(engine_cls, arm) -> None:
+    from hegel_machine.u5.u5_manifest import PriorHeritagePackage, PriorRelationIR, PriorTemplateIR
+    from hegel_machine.u5.u5_shared_proposer import CandidateProposalIR
+
+    # Exact R6-P1-02 counterexample: tau=1.0, 16 rows (12 train + 4 assess) where train has 11 zeros + one 10.0 outlier.
+    # Identical predictors (y_pred == 0) have trimmed error 0.0 and raw L2 RMSE = sqrt(100/12) = 2.887 > 1.10.
+    tpl = PriorTemplateIR(
+        "tpl_const_rel", 1, ("v0",), ("param", 0), "p0", ("p0",), {"p0": (-5.0, 5.0)},
+    )
+    rel = PriorRelationIR("rel_test", "tpl_const_rel", "tpl_const_rel", "d_contam", "analogous")
+    pkg = PriorHeritagePackage("r6_p1_02", "unlabeled", (tpl,), (rel,))
+
+    x_rows = tuple((float(i + 1) * 0.25, 0.0) for i in range(16))
+    # Assessment split holds out 4 indices; put the single 10.0 outlier cleanly on train index 0.
+    y_vals = [0.0] * 16
+    y_vals[0] = 10.0
+    obs = WorldObservation(
+        "ev_contam", 1, "d_contam", ("x0", "x1"), x_rows, tuple(y_vals), 1.0,
+        observable_context={"row_evidence_ids": [f"row_{i}" for i in range(16)]},
+    )
+    const_ast = make_param("p0")
+
+    def _cand(cid: str, val: float, *, is_prior: bool, raw_rmse: float, score: float) -> CandidateProposalIR:
+        return CandidateProposalIR(
+            candidate_id=cid,
+            proposal_source="prior_template" if is_prior else "grammar_fresh",
+            domain="d_contam",
+            feature_names=("x0", "x1"),
+            role_map={"v0": "x0"},
+            fragment_ast=const_ast,
+            expanded_ast=const_ast,
+            expression="p0",
+            expanded_expression="p0",
+            shared_id=None,
+            template_id="tpl_const_rel" if is_prior else None,
+            template_version=1 if is_prior else None,
+            relation_id="rel_test" if is_prior else None,
+            shared_param_names=(),
+            new_param_names=("p0",),
+            expanded_param_names=("p0",),
+            param_bounds={"p0": (-5.0, 5.0)},
+            param_init={"p0": val},
+            frozen_params={},
+            fitted_params={"p0": val},
+            additive_term_count=1,
+            max_term_depth=1,
+            train_rmse=raw_rmse,
+            train_nll_bits=score,
+            code_length_bits=10.0 if not is_prior else 20.0,
+            two_part_score_bits=score + (10.0 if not is_prior else 20.0),
+        )
+
+    # Negative control: non-prior winner (p0=0.0) and relation prior (p0=0.0) are IDENTICAL predictors -> MUST NOT revoke!
+    eng_neg = engine_cls(arm=arm, prior_pkg=pkg, eval_mode="mode_a_common_candidate")
+    c_win_neg = _cand("fresh_zero", 0.0, is_prior=False, raw_rmse=2.887, score=10.0)
+    c_rel_neg = _cand("prior_zero_identical", 0.0, is_prior=True, raw_rmse=2.887, score=50.0)
+    bank_neg = ProposerResult("d_contam", ("x0", "x1"), (c_win_neg, c_rel_neg), False, None)
+    out_neg = eng_neg.step(obs, common_bank=bank_neg)
+    assert out_neg["action"] == "updated"
+    assert eng_neg.prior_registry.is_relation_revoked("rel_test") is False
+
+    # Positive control: non-prior winner (p0=0.0) fits clean rows while relation prior (p0=3.5) truly fails -> MUST revoke!
+    eng_pos = engine_cls(arm=arm, prior_pkg=pkg, eval_mode="mode_a_common_candidate")
+    c_rel_bad = _cand("prior_bad_3p5", 3.5, is_prior=True, raw_rmse=4.0, score=200.0)
+    bank_pos = ProposerResult("d_contam", ("x0", "x1"), (c_win_neg, c_rel_bad), False, None)
+    out_pos = eng_pos.step(obs, common_bank=bank_pos)
+    assert out_pos["action"] == "updated"
+    assert eng_pos.prior_registry.is_relation_revoked("rel_test") is True
+
+
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (U5TreeEngine, "U5_Tree_WithPrior"),
+    (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior"),
+])
+def test_r6_p1_03_proposer_cap_with_fitted_and_unvisited_skeleton_truthful_anytime(engine_cls, arm, monkeypatch) -> None:
+    from hegel_machine.u5 import u5_shared_proposer
+    from hegel_machine.u5.u5_manifest import PriorHeritagePackage, PriorTemplateIR
+    from hegel_machine.u5.u5_shared_proposer import CandidateProposalIR
+
+    obs = _indexed_batch()
+    cap_budget = replace(DEFAULT_U5_BUDGET, max_solves_per_event=1, max_candidate_evals_per_event=24)
+
+    # 1. Direct proposer contract: 1 fitted skeleton + >=1 unvisited skeleton at max_solves_per_event=1
+    led = U5ResourceLedger()
+    pres = u5_shared_proposer.propose([obs], None, None, budget=cap_budget, ledger=led)
+    assert len(pres.candidates) == 1
+    assert led.solve_count == 1
+    assert pres.budget_exhausted is True
+    assert pres.truncated_by_budget is True
+    assert pres.unvisited_skeleton_count >= 1
+    assert pres.fallback_action == cap_budget.exhaustion_fallback
+
+    # 2. Engine consumer Case A: 1 authorized non-prior fitted candidate + unvisited skeletons -> deploys cleanly
+    #    under zero additional solves while truthfully reporting cap truncation.
+    eng_ok = engine_cls(arm=arm, prior_pkg=None, budget=cap_budget)
+    out_ok = eng_ok.step(obs)
+    assert out_ok["action"] == "updated"
+    assert out_ok["certified_closure"] is False
+    assert out_ok["budget_exhausted"] is True
+    assert out_ok["search_truncated_by_budget"] is True
+    assert out_ok["unvisited_skeleton_count"] >= 1
+    assert out_ok["ledger"]["solve_count"] == 1
+    assert eng_ok.ledger.solve_count == 1
+
+    # 3. Engine consumer Case B: 1 UNAUTHORIZED prior candidate on scarce 4-row batch + unvisited skeleton ->
+    #    fails deployment eligibility and invokes frozen abstain fallback truthfully.
+    tpl = PriorTemplateIR("tpl_unauth", 1, ("v0",), ("param", 0), "p0", ("p0",), {"p0": (-5.0, 5.0)})
+    pkg = PriorHeritagePackage("r6_p1_03", "unlabeled", (tpl,), ())
+    scarce_obs = replace(obs, x_rows=obs.x_rows[:4], y_values=obs.y_values[:4], observable_context={})
+    bad_prior_cand = CandidateProposalIR(
+        candidate_id="prior_unauth",
+        proposal_source="prior_template",
+        domain=scarce_obs.domain,
+        feature_names=scarce_obs.feature_names,
+        role_map={"v0": "x0"},
+        fragment_ast=make_param("p0"),
+        expanded_ast=make_param("p0"),
+        expression="p0",
+        expanded_expression="p0",
+        shared_id=None,
+        template_id="tpl_unauth",
+        template_version=1,
+        relation_id=None,
+        shared_param_names=(),
+        new_param_names=("p0",),
+        expanded_param_names=("p0",),
+        param_bounds={"p0": (-5.0, 5.0)},
+        param_init={"p0": 1.0},
+        frozen_params={},
+        fitted_params={"p0": 1.0},
+        additive_term_count=1,
+        max_term_depth=1,
+        train_rmse=0.01,
+        train_nll_bits=10.0,
+        code_length_bits=10.0,
+        two_part_score_bits=20.0,
+    )
+    trunc_bank = ProposerResult(
+        scarce_obs.domain, scarce_obs.feature_names, (bad_prior_cand,),
+        budget_exhausted=True, fallback_action=cap_budget.exhaustion_fallback,
+        truncated_by_budget=True, unvisited_skeleton_count=1,
+    )
+    eng_fail = engine_cls(arm=arm, prior_pkg=pkg, budget=cap_budget, eval_mode="mode_a_common_candidate")
+    out_fail = eng_fail.step(scarce_obs, common_bank=trunc_bank)
+    assert out_fail["action"] == "abstain"
+    assert out_fail["budget_exhausted"] is True
+    assert eng_fail.predict_domain_detailed(scarce_obs.domain, scarce_obs.feature_names, scarce_obs.x_rows)["status"] == "abstained"
+
+
+def test_r6_p1_04_dev_sweep_provenance_no_stale_audited_commit() -> None:
+    import run_u5_dev_sweep
+
+    src = Path(run_u5_dev_sweep.__file__).read_text(encoding="utf-8")
+    assert "802ee8feff9aefae2219233ceefbd35f97c9d1a2" not in src
+
+
+def test_r6_p1_03_scoped_carving_truncation_preserves_scored_pool() -> None:
+    """When optional step 4b scoped-carving sub-proposer hits max_solves_per_event,
+    already-scored valid candidates in scored_pool must not be discarded for abstain."""
+    from hegel_machine.u5.u5_benchmark_worlds import build_u5_lineage_world
+    from hegel_machine.u5.u5_runner import run_single_lineage_arm
+
+    world = build_u5_lineage_world(suite="dev", lineage_idx=13, regime="P4_PairedContamination")
+    for arm in ("U5_Tree_WithPrior", "AdaptiveFlat_WithPrior"):
+        res = run_single_lineage_arm(world, arm, record_traces=True)
+        e05 = next(e for e in res["event_traces"] if e["event_idx"] == 5)
+        b0 = e05["batches"][0]
+        assert b0["action"] != "abstain", f"{arm} unexpectedly abstained on P4 lin=13 E05"
+        assert e05["utility"] > 0.80, f"{arm} utility dropped on P4 lin=13 E05: {e05['utility']}"
+        if e05["ledger"]["solve_count"] >= DEFAULT_U5_BUDGET.max_solves_per_event:
+            assert b0["budget_exhausted"] is True
+            assert b0["search_truncated_by_budget"] is True
+            assert int(b0["unvisited_skeleton_count"]) >= 1
+
+
+
+
 
 
 

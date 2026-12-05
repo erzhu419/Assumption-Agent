@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Execute the Authorized Frozen 16-Lineage `u5dev` Diagnostic Sweep (256 Primary Runs).
+"""Execute the 16-Lineage `u5dev` Diagnostic Sweep (256 Primary Runs) Against a Matching G0 Receipt.
 
-Strictly uses the audited, unmodified `hegel_machine.u5` modules pinned at commit
-`802ee8feff9aefae2219233ceefbd35f97c9d1a2` (`GO_U5DEV`).
-NEVER executes the 32-lineage `u5conf` confirmation suite.
+Verifies that all 9 `hegel_machine.u5` module SHA-256 hashes and `manifest_sha256` match the
+supplied execution-time G0 receipt before running `suite="dev"`.
+This driver only instantiates `suite="dev"` worlds (never `suite="confirmation"`).
 """
 
 from __future__ import annotations
@@ -60,10 +60,11 @@ def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _verify_audited_code_pin(receipt_path: Path) -> dict[str, Any]:
-    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+def _verify_code_pin(receipt_path: Path, audited_commit: str | None = None) -> dict[str, Any]:
+    resolved_receipt = receipt_path.resolve()
+    receipt = json.loads(resolved_receipt.read_text(encoding="utf-8"))
     if not receipt.get("g0_overall_passed"):
-        raise RuntimeError(f"G0 receipt {receipt_path} is not passed!")
+        raise RuntimeError(f"G0 receipt {resolved_receipt} is not passed!")
     cur_manifest = manifest_sha256()
     if cur_manifest != receipt["manifest_sha256"]:
         raise RuntimeError(
@@ -76,17 +77,35 @@ def _verify_audited_code_pin(receipt_path: Path) -> dict[str, Any]:
         actual_hashes[mod_name] = actual_sha
         if actual_sha != expected_sha:
             raise RuntimeError(
-                f"Audited U5 module {mod_name} drifted: current={actual_sha} vs receipt={expected_sha}"
+                f"U5 module {mod_name} drifted: current={actual_sha} vs receipt={expected_sha}"
             )
     git_head = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=str(REPO_ROOT), text=True
     ).strip()
+    dirty_u5 = bool(
+        subprocess.check_output(
+            ["git", "status", "--porcelain", "--", "src/hegel_machine/u5"],
+            cwd=str(REPO_ROOT),
+            text=True,
+        ).strip()
+    )
+    rel_receipt = (
+        str(resolved_receipt.relative_to(REPO_ROOT))
+        if resolved_receipt.is_relative_to(REPO_ROOT)
+        else str(resolved_receipt)
+    )
     return {
         "git_head": git_head,
-        "audited_code_commit": "802ee8feff9aefae2219233ceefbd35f97c9d1a2",
+        "git_u5_dirty": dirty_u5,
+        "audited_code_commit": audited_commit,
+        "audit_status": (
+            "tier1_audited_exact_pin" if audited_commit == git_head and not dirty_u5
+            else "pending_exact_pin_tier1_audit"
+        ),
         "manifest_sha256": cur_manifest,
-        "g0_receipt_path": str(receipt_path.relative_to(REPO_ROOT)),
-        "g0_receipt_sha256": _sha256_file(receipt_path),
+        "g0_receipt_path": rel_receipt,
+        "g0_receipt_sha256": _sha256_file(resolved_receipt),
+        "g0_receipt_generated_at_utc": receipt.get("generated_at_utc"),
         "u5_module_sha256": actual_hashes,
         "python_version": platform.python_version(),
         "numpy_version": np.__version__,
@@ -209,17 +228,28 @@ def _build_diagnostic_summary(
             },
         }
 
+    global_safety_totals = {
+        "total_runs": len(results),
+        "engine_contract_errors_sum": int(sum(it["engine_contract_errors"] for it in results)),
+        "sibling_b_noninterference_violations_sum": int(sum(it["record"]["sibling_b_noninterference_violations"] for it in results)),
+        "incorrect_closure_count_sum": int(sum(it["record"]["incorrect_closure_count"] for it in results)),
+        "incorrect_closure_affected_runs": int(sum(it["record"]["incorrect_closure_count"] > 0 for it in results)),
+        "scope_errors_sum": int(sum(it["record"]["scope_errors"] for it in results)),
+        "false_branch_count_sum": int(sum(it["record"]["false_branch_count"] for it in results)),
+    }
+
     return {
         "suite": "dev",
+        "driver_requested_suite": "dev",
         "eval_mode": PRIMARY_EVAL_MODE,
         "n_lineages": U5_SUITE_SEEDS["dev"]["n_lineages"],
         "n_runs": len(results),
-        "confirmation_suite_untouched": True,
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "elapsed_seconds": round(elapsed_sec, 3),
         "workers": workers,
         "provenance": provenance,
-        "engine_contract_errors": int(sum(it["engine_contract_errors"] for it in results)),
+        "engine_contract_errors": global_safety_totals["engine_contract_errors_sum"],
+        "global_safety_totals": global_safety_totals,
         "gates": gates,
         "overall_by_arm": overall_arm_table,
         "by_regime_and_arm": regime_arm_table,
@@ -231,14 +261,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers", type=int, default=12, help="Parallel worker processes (default: 12)")
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR, help="Output directory")
-    parser.add_argument("--g0-receipt", type=Path, default=PINNED_G0_RECEIPT, help="Pinned G0 receipt JSON")
+    parser.add_argument("--g0-receipt", type=Path, default=PINNED_G0_RECEIPT, help="Execution-time G0 receipt JSON")
+    parser.add_argument("--audited-commit", type=str, default=None, help="Optional exact Tier-1 audited commit SHA")
     args = parser.parse_args()
 
     os.environ["OMP_NUM_THREADS"] = "1"
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
     os.environ["MKL_NUM_THREADS"] = "1"
 
-    provenance = _verify_audited_code_pin(args.g0_receipt)
+    provenance = _verify_code_pin(args.g0_receipt, audited_commit=args.audited_commit)
     n_lineages = U5_SUITE_SEEDS["dev"]["n_lineages"]
     assert n_lineages == 16, f"Expected locked dev n_lineages=16, got {n_lineages}"
 
@@ -287,19 +318,21 @@ def main() -> None:
     summary_path = args.out_dir / "u5dev_summary.json"
     full_path = args.out_dir / "u5dev_results_full.json"
 
-    summary_path.write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     full_payload = {
         "suite": "dev",
+        "driver_requested_suite": "dev",
         "eval_mode": PRIMARY_EVAL_MODE,
-        "confirmation_suite_untouched": True,
         "generated_at_utc": summary["generated_at_utc"],
         "elapsed_seconds": summary["elapsed_seconds"],
         "provenance": provenance,
         "engine_contract_errors": contract_errors,
+        "global_safety_totals": summary["global_safety_totals"],
         "gates": gates,
         "results": ordered_results,
     }
     full_path.write_text(json.dumps(full_payload, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    summary["full_results_sha256"] = _sha256_file(full_path)
+    summary_path.write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
     print(f"[u5dev] DONE in {elapsed:.1f}s | contract_errors={contract_errors} | gate_verdict={gates['verdict']}", flush=True)
     print(f"[u5dev] Summary: {summary_path}", flush=True)

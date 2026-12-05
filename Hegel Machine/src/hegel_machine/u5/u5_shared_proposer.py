@@ -740,6 +740,8 @@ class ProposerResult:
     candidates: tuple[CandidateProposalIR, ...]
     budget_exhausted: bool
     fallback_action: str | None
+    truncated_by_budget: bool = False
+    unvisited_skeleton_count: int = 0
 
 
 def fit_and_score_proposal_candidate(
@@ -1760,17 +1762,18 @@ def propose(
                 hinted_tids.add(rel.target_template_id or rel.source_template_id)
 
     fitted: list[CandidateProposalIR] = []
-    exhausted = False
+    truncated = False
+    unvisited_count = 0
     solve_capped: list[bool] = []
     has_nonprior_candidate = False
     tested_tids: set[str] = set()
-    for skel in skeletons:
+    for idx, skel in enumerate(skeletons):
         if (
             active_ledger.solve_count >= budget.max_solves_per_event
             or active_ledger.candidate_eval_count >= budget.max_candidate_evals_per_event
         ):
-            if not fitted:
-                exhausted = True
+            truncated = True
+            unvisited_count = len(skeletons) - idx
             break
         res = fit_and_score_proposal_candidate(
             skel,
@@ -1800,8 +1803,7 @@ def propose(
                 )
             ):
                 break
-    if not fitted and solve_capped:
-        exhausted = True
+    exhausted = bool(truncated or (not fitted and solve_capped))
 
     fitted.sort(key=lambda c: (round(c.two_part_score_bits, 6), round(c.train_rmse, 8), c.candidate_id))
     return ProposerResult(
@@ -1810,6 +1812,8 @@ def propose(
         candidates=tuple(fitted),
         budget_exhausted=exhausted,
         fallback_action=(budget.exhaustion_fallback if exhausted else None),
+        truncated_by_budget=truncated,
+        unvisited_skeleton_count=unvisited_count,
     )
 
 

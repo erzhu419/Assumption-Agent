@@ -58,6 +58,7 @@ from .u5_adaptive_flat import (
     compute_exact_model_bits,
     create_isolated_prior_registry,
     estimate_conditional_robust_source_prec_sqrt,
+    evaluate_candidate_robust_train_error,
     precision_metadata,
     quantize_decoded_params,
     registry_retired_templates_for_domain,
@@ -1065,13 +1066,17 @@ class U5TreeEngine:
             budget=self.budget,
             ledger=ev_ledger,
         )
-        if prop_sub.budget_exhausted:
-            return {"budget_exhausted": True}
+        sub_truncated = bool(prop_sub.budget_exhausted)
+        sub_unvisited = int(prop_sub.unvisited_skeleton_count)
         if not prop_sub.candidates:
+            if sub_truncated:
+                return {"budget_exhausted": True, "unvisited_skeleton_count": sub_unvisited}
             return None
         best_sub = prop_sub.candidates[0]
         shared_id, local_residual = resolve_shared_residual(best_sub, best_sub.shared_id)
         if not candidate_evals_available(ev_ledger, self.budget, 2):
+            if sub_truncated:
+                return {"budget_exhausted": True, "unvisited_skeleton_count": sub_unvisited}
             return None
         child_br = {
             "feature_names": fnames,
@@ -1110,7 +1115,11 @@ class U5TreeEngine:
                 "wormhole_concept_id": None,
                 "wormhole_morphism": "scoped_child_branch",
                 "carved_scoped_child": True,
+                "sub_search_truncated": sub_truncated,
+                "sub_unvisited_skeleton_count": sub_unvisited,
             }
+        if sub_truncated:
+            return {"budget_exhausted": True, "unvisited_skeleton_count": sub_unvisited}
         return None
 
     def _materialize_proposer_candidate(
@@ -1568,14 +1577,25 @@ class U5TreeEngine:
                     fitted_sib, best_branch, best_rmse = cand_fit, branch, sibling_rmse
 
             sib_rob_err = best_rmse
-            if fitted_sib is not None and best_branch is not None and best_rmse > 1.25 * tol_sib and n_sib >= 4:
+            if fitted_sib is not None and best_branch is not None and n_sib >= 4:
                 y_sib_p = self._candidate_prediction(
                     sib_dom, [best_branch], x_sib, ledger=ev_ledger, for_residuals=True,
                 )
                 if np.all(np.isfinite(y_sib_p)):
                     sib_rob_err = robust_residual_scale(y_sib - y_sib_p)
 
-            if fitted_sib is not None and sib_rob_err <= 1.25 * tol_sib:
+            abundant_sib_ok = True
+            if fitted_sib is not None and sib_rob_err <= 1.25 * tol_sib and n_sib >= 10:
+                y_old_sib = self._candidate_prediction(
+                    sib_dom, [sib_node.to_branch_dict()], x_sib, ledger=ev_ledger, for_residuals=True,
+                )
+                old_sib_rob = robust_residual_scale(y_sib - y_old_sib) if np.all(np.isfinite(y_old_sib)) else float("inf")
+                abundant_sib_ok = bool(
+                    sib_rob_err <= old_sib_rob - 0.05 * tol_sib
+                    or (old_sib_rob <= 0.5 * tol_sib and sib_rob_err <= old_sib_rob + 1e-6)
+                )
+
+            if fitted_sib is not None and sib_rob_err <= 1.25 * tol_sib and abundant_sib_ok:
                 best_ir = self._candidate_model_ir(sib_dom, [best_branch])
                 wire_idx = domain_wire_index(sib_dom, self.domain_first_seen_order)
                 if best_branch["template_id"]:
@@ -1592,7 +1612,7 @@ class U5TreeEngine:
                 certified = bool(
                     not trial_link and best_rmse <= tol_sib and closure_authorized(
                         self.prior_registry, sib_dom, [best_branch], best_ir, self.effective_prior_pkg,
-                        wire_idx, support_x, established_non_prior=not best_branch["template_id"],
+                        wire_idx, support_x, established_non_prior=False,
                         k_free=best_branch["k_free"], ledger=ev_ledger,
                     )
                 )
@@ -1852,11 +1872,19 @@ class U5TreeEngine:
 
         # 4. Shared Proposer (Mode A common bank or Mode B online search)
         invoked_proposer = False
+        proposer_truncated = False
+        proposer_unvisited = 0
         prop_candidates: Sequence[CandidateProposalIR] = ()
         if common_bank is not None:
-            if common_bank.budget_exhausted:
-                return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True)
             invoked_proposer = True
+            if common_bank.budget_exhausted:
+                proposer_truncated = True
+                proposer_unvisited = int(common_bank.unvisited_skeleton_count)
+                if not common_bank.candidates or not candidate_evals_available(ev_ledger, self.budget):
+                    return budget_fallback(
+                        dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True,
+                        search_truncated=True, unvisited_skeleton_count=proposer_unvisited,
+                    )
             prop_candidates = common_bank.candidates
         elif best_transfer_rmse > 0.72 * tol:
             if ev_ledger.solve_count >= self.budget.max_solves_per_event or not candidate_evals_available(ev_ledger, self.budget):
@@ -1870,12 +1898,25 @@ class U5TreeEngine:
                 ledger=ev_ledger,
             )
             if prop_res.budget_exhausted:
-                return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True)
+                proposer_truncated = True
+                proposer_unvisited = int(prop_res.unvisited_skeleton_count)
+                if not prop_res.candidates or not candidate_evals_available(ev_ledger, self.budget):
+                    return budget_fallback(
+                        dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True,
+                        search_truncated=True, unvisited_skeleton_count=proposer_unvisited,
+                    )
             prop_candidates = prop_res.candidates
 
-        for pc in prop_candidates:
+        for idx_pc, pc in enumerate(prop_candidates):
             if not candidate_evals_available(ev_ledger, self.budget):
-                return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=invoked_proposer)
+                proposer_truncated = True
+                proposer_unvisited += len(prop_candidates) - idx_pc
+                if scored_pool:
+                    break
+                return budget_fallback(
+                    dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=invoked_proposer,
+                    search_truncated=True, unvisited_skeleton_count=proposer_unvisited,
+                )
             if self.is_rigid_topdown and self.effective_prior_pkg is not None and pc.proposal_source != "prior_template":
                 has_prior_pc = any(p.proposal_source == "prior_template" for p in prop_candidates)
                 if has_prior_pc:
@@ -1907,8 +1948,18 @@ class U5TreeEngine:
                 )
                 if child_cand is not None:
                     if child_cand.get("budget_exhausted"):
-                        return budget_fallback(dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True)
-                    scored_pool.append(child_cand)
+                        proposer_truncated = True
+                        proposer_unvisited += int(child_cand.get("unvisited_skeleton_count", 0))
+                        if not scored_pool:
+                            return budget_fallback(
+                                dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer=True,
+                                search_truncated=True, unvisited_skeleton_count=proposer_unvisited,
+                            )
+                    else:
+                        if child_cand.get("sub_search_truncated"):
+                            proposer_truncated = True
+                            proposer_unvisited += int(child_cand.get("sub_unvisited_skeleton_count", 0))
+                        scored_pool.append(child_cand)
 
         # Optional Active Query Disambiguation on scarce underdetermined episodes
         used_active_query = False
@@ -2012,10 +2063,13 @@ class U5TreeEngine:
             return budget_fallback(
                 dom, ev_ledger, has_incumbent, rmse_inc_tr, invoked_proposer, used_active_query,
                 exhausted=(
-                    bool(solve_capped)
+                    bool(proposer_truncated)
+                    or bool(solve_capped)
                     or ev_ledger.solve_count >= self.budget.max_solves_per_event
                     or not candidate_evals_available(ev_ledger, self.budget)
                 ),
+                search_truncated=proposer_truncated,
+                unvisited_skeleton_count=proposer_unvisited,
             )
 
         top_leaf = branches[-1]
@@ -2121,7 +2175,11 @@ class U5TreeEngine:
                             "loc_a": float(br["params"].get("loc_a", 1.0)),
                             "loc_c": float(br["params"].get("loc_c", 0.0)),
                         },
-                        status="trial_link" if br["permission_state"] == "trial_grounded" else "validated",
+                        status=(
+                            "trial_link"
+                            if br["permission_state"] == "trial_grounded"
+                            else ("validated" if winner_rob_err <= 1.25 * tol else "candidate")
+                        ),
                     )
 
                 tn_new = TheoryNode(
@@ -2195,36 +2253,63 @@ class U5TreeEngine:
                     )
 
         # Falsification of false relations & garbage priors on abundant domain data (preserving valid limiting priors!)
+        # All compared predictors (winner, incumbent, proposed priors, transfers) use aligned `(x_train, y_train)`
+        # under the exact same `robust_residual_scale` statistic so identical predictors can never falsify each other.
         if (
             self.effective_prior_pkg is not None
             and (not self.is_rigid_topdown)
             and len(y_train) >= 12
             and winner_rob_err <= 1.25 * tol
         ):
+            inc_rob_err_cache: float | None = None
+            pc_rob_err_cache: dict[str, float] = {}
+            tc_rob_err_cache: dict[int, float] = {}
             # Check relation records explicitly targeting `dom`
             for rel in self.effective_prior_pkg.relations:
                 if rel.target_domain_hint != dom or self.prior_registry.is_relation_revoked(rel.relation_id):
                     continue
                 rel_tids = {rel.source_template_id, *([rel.target_template_id] if rel.target_template_id else [])}
                 if str(win_tmpl or "") not in rel_tids:
-                    fail_cut = max(1.10 * tol, winner_rob_err + 0.30 * tol)
-                    inc_used_rel = bool(
-                        inc_branches
-                        and (
-                            inc_branches[-1].get("relation_id") == rel.relation_id
-                            or inc_branches[-1].get("template_id") in rel_tids
-                        )
-                        and rmse_inc_tr > fail_cut
-                    )
-                    rel_failed = (
-                        inc_used_rel
-                        or any((pc.template_id in rel_tids and pc.train_rmse > fail_cut) for pc in prop_candidates)
-                        or any(
-                            (tc["branches"][-1].get("template_id") in rel_tids and tc["rmse"] > fail_cut)
-                            for tc in transfer_cands
-                        )
-                    )
-                    if rel_failed:
+                    fail_cut = max(0.65 * tol, winner_rob_err + 0.35 * tol)
+                    inc_used_rel = False
+                    if inc_branches and (
+                        inc_branches[-1].get("relation_id") == rel.relation_id
+                        or inc_branches[-1].get("template_id") in rel_tids
+                    ):
+                        if inc_rob_err_cache is None:
+                            y_inc_tr = self._candidate_prediction(dom, inc_branches, x_train, None, ledger=ev_ledger, for_residuals=True)
+                            inc_rob_err_cache = robust_residual_scale(y_train - y_inc_tr) if np.all(np.isfinite(y_inc_tr)) else float("inf")
+                        inc_used_rel = inc_rob_err_cache > fail_cut
+
+                    prop_rel_failed = False
+                    for pc in prop_candidates:
+                        if pc.template_id not in rel_tids:
+                            continue
+                        if pc.candidate_id not in pc_rob_err_cache:
+                            pc_rob_err_cache[pc.candidate_id] = evaluate_candidate_robust_train_error(
+                                x_train, y_train, pc.feature_names, pc.expanded_ast, pc.fitted_params, ledger=ev_ledger,
+                            )
+                        if pc_rob_err_cache[pc.candidate_id] > fail_cut:
+                            prop_rel_failed = True
+                            break
+
+                    transfer_rel_failed = False
+                    if not (inc_used_rel or prop_rel_failed):
+                        for tc_idx, tc in enumerate(transfer_cands):
+                            if tc["branches"][-1].get("template_id") not in rel_tids:
+                                continue
+                            if tc_idx not in tc_rob_err_cache:
+                                y_tc_tr = self._candidate_prediction(
+                                    dom, tc["branches"], x_train, tc["concept_override"], ledger=ev_ledger, for_residuals=True,
+                                )
+                                tc_rob_err_cache[tc_idx] = (
+                                    robust_residual_scale(y_train - y_tc_tr) if np.all(np.isfinite(y_tc_tr)) else float("inf")
+                                )
+                            if tc_rob_err_cache[tc_idx] > fail_cut:
+                                transfer_rel_failed = True
+                                break
+
+                    if inc_used_rel or prop_rel_failed or transfer_rel_failed:
                         registry_revoke_relation(
                             self.prior_registry,
                             rel.relation_id,
@@ -2256,6 +2341,9 @@ class U5TreeEngine:
             "rmse": winner["rmse"],
             "total_bits": winner["total_bits"],
             "certified_closure": certified_closure,
+            "budget_exhausted": bool(proposer_truncated),
+            "search_truncated_by_budget": bool(proposer_truncated),
+            "unvisited_skeleton_count": int(proposer_unvisited),
             "retroactive_propagations": propagated_siblings,
             "trial_propagations": self.trial_propagations[trial_propagations_before:],
         }
