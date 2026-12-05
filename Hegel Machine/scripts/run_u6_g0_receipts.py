@@ -495,6 +495,95 @@ def _check_5_empty_prior_recovers_noprior() -> Dict[str, Any]:
     return {"passed": True}
 
 
+def _check_repeated_assessment_binding() -> Dict[str, Any]:
+    x = (0.3, 0.4, 0.5, 0.6)
+    probe = np.array([x])
+    prior = PriorPackage(
+        "epoch_one",
+        templates=(PriorTemplateSpec("T15", "v1", 15, (0, 1), "D", "low", 1, 1),),
+        relations=(PriorRelationSpec("rel15", "T15", "T15", "D", "low", 1),),
+    ).to_public()
+    route_epochs = {}
+    failed_relation_status = {}
+    for engine_class, arm, prefix in (
+        (U6TreeEngine, "U6_Tree_WithPrior", "tree_c_"),
+        (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior", "flat_c_"),
+    ):
+        cid1, cid2, cid3 = (prefix + suffix for suffix in ("0001", "0002", "0003"))
+        for passes_assessment in (True, False):
+            live = engine_class(arm, use_prior=True, prior_package=prior)
+            if isinstance(live, U6TreeEngine):
+                routes, pool = live.routing_table, live.nodes
+            else:
+                routes, pool = live.domain_latest_concept_id, live.concepts
+            expected_routes = (cid1, cid2, cid2, cid3 if passes_assessment else cid2)
+            deployments = []
+            # Three identical zero-label batches, then enough new TRAIN labels to change
+            # the fitted constant on the same support, even with the old TRAIN rows retained.
+            for idx, (n, label) in enumerate(((27, 0.0), (27, 0.0), (27, 0.0), (135, 0.1))):
+                rows = [(f"{idx}_{i}", x, label) for i in range(n)]
+                if idx >= 2 and not passes_assessment:
+                    _, assess, _ = DomainEvidenceStore("split", 0).ingest_batch(rows, idx)
+                    assess_uids = {r.row_uid for r in assess}
+                    assert len(assess_uids) == n // 3
+                    rows = [(uid, cov, 100.0 if uid in assess_uids else y) for uid, cov, y in rows]
+                tel = live.observe_event(idx, f"repeat-{idx}", "D", rows, False)
+                store, dep = live.domain_stores["D"], live.deployed["D"]
+                deployments.append(dep)
+                certified = idx < 2 or passes_assessment
+                assert tel.receipt_issued and not tel.support_shifted
+                assert tel.receipt_certified == dep.certified_closure == certified
+                assert live.predict_domain("D", probe)[1] == certified
+                assert store.active_receipt is dep.active_receipt
+                assert (store.active_receipt is not None) == certified
+                assert store.domain_epoch_id == dep.domain_epoch_id == (0, 1, 1, 2)[idx]
+                cid = routes["D"]
+                assert cid == expected_routes[idx] and cid in pool
+                assert dep.routing_digest == live._routing_digest("D", cid)
+                assert dep.dependency_digests == (cid,)
+                assert dep.concept_id is None or dep.concept_id in pool
+                if certified:
+                    assert dep.concept_id == cid
+                    assert dep.active_receipt is store.receipt_history[-1]
+                if idx == 2:
+                    assert cid3 not in pool
+                    rec = live.prior_registry.revocation_records["rel15"]
+                    assert rec.event_idx == idx and rec.fit_status == "OK" and rec.status in ("KEPT", "REVOKED")
+                    assert tel.revocation_events == [vars(rec)]
+                    if not passes_assessment:
+                        failed_relation_status[arm] = rec.status
+                        continue
+                    if isinstance(live, U6TreeEngine):
+                        node = pool[cid]
+                        assert node.origin_receipt is dep.active_receipt
+                        node.origin_receipt = replace(dep.active_receipt)
+                        assert not live.predict_domain("D", probe)[1]
+                        node.origin_receipt = dep.active_receipt
+                    saved = pool.pop(cid)
+                    assert not live.predict_domain("D", probe)[1]
+                    pool[cid] = saved
+            first, second, third, fourth = deployments
+            assert first.model != second.model and second.model == third.model
+            assert third.model.primary_branch.params != fourth.model.primary_branch.params
+            if isinstance(live, AdaptiveFlatEngine):
+                assert second.wire_bits == third.wire_bits
+            route_epochs[arm] = [d.domain_epoch_id for d in deployments]
+
+    # Ordinary Flat also evicts a concept that a different scarce domain can still reference.
+    flat = AdaptiveFlatEngine("AdaptiveFlat_NoPrior", use_prior=False)
+    rows = [(f"a{i}", x, 0.0) for i in range(27)]
+    flat.observe_event(0, "origin", "A", rows, False)
+    old_cid = flat.domain_latest_concept_id["A"]
+    flat.observe_event(1, "borrow", "B", [(f"b{i}", x, 0.0) for i in range(6)], False)
+    assert flat.deployed["B"].concept_id == old_cid and flat.deployed["B"].dependency_digests == (old_cid,)
+    flat.observe_event(2, "replace", "A", [(f"next-{uid}", cov, y) for uid, cov, y in rows], False)
+    assert old_cid not in flat.concepts
+    borrowed = flat.deployed["B"]
+    assert borrowed.concept_id is None or borrowed.concept_id in flat.concepts
+    assert all(cid in flat.concepts for cid in borrowed.dependency_digests)
+    return {"route_change_epochs": route_epochs, "failed_assessment_relation_status": failed_relation_status}
+
+
 def _check_6_quarantine_epoch_and_anti_reuse() -> Dict[str, Any]:
     """Quarantine cold_trial_prediction ban, SPENT_ASSESS & duplicate-certification RuntimeError,
     live routing digest validation, epoch receipt clearing, registered-role revocation guard,
@@ -567,35 +656,7 @@ def _check_6_quarantine_epoch_and_anti_reuse() -> Dict[str, Any]:
         with np.testing.assert_raises(RuntimeError):
             s_stale.attempt_certification(m_c0, *old_block, "rd", (), True)
 
-    # Constant rows hold labels and support fixed while each certified deployment mints a new ID.
-    route_epochs = {}
-    for arm in ("U6_Tree_NoPrior", "AdaptiveFlat_NoPrior"):
-        live = make_u6_engine(arm, w)
-        receipts = []
-        for idx in range(3):
-            rows = [(f"{idx}_{i}", (0.3, 0.4, 0.5, 0.6), 0.0) for i in range(27)]
-            tel = live.observe_event(idx, f"repeat-{idx}", "D", rows, False)
-            assert tel.receipt_certified and not tel.support_shifted
-            receipts.append(live.deployed["D"].active_receipt)
-        epochs = [r.domain_epoch_id for r in receipts]
-        assert len({r.routing_digest for r in receipts}) == len({r.dependency_digests for r in receipts}) == 3
-        assert epochs[0] in (0, 1) and epochs == list(range(epochs[0], epochs[0] + 3)), (arm, epochs)
-        route_epochs[arm] = epochs
-
-        probe = np.array([rows[0][1]])
-        assert live.predict_domain("D", probe)[1]
-        if isinstance(live, U6TreeEngine):
-            cid = live.routing_table["D"]
-            pool = live.nodes
-            receipt = pool[cid].origin_receipt
-            pool[cid].origin_receipt = replace(receipt)
-            assert not live.predict_domain("D", probe)[1]
-            pool[cid].origin_receipt = receipt
-        else:
-            cid = live.domain_latest_concept_id["D"]
-            pool = live.concepts
-        del pool[cid]
-        assert not live.predict_domain("D", probe)[1], (arm, cid)
+    repeated_binding = _check_repeated_assessment_binding()
 
     # Pre-outcome attempt_m (Codex P0-6b): verify attempt_m >= 1 BEFORE evaluate_relation_revocation runs!
     observed_attempt_m: List[int] = []
@@ -685,7 +746,7 @@ def _check_6_quarantine_epoch_and_anti_reuse() -> Dict[str, Any]:
         "pre_outcome_attempt_m_verified": True,
         "live_routing_digest_verified": True,
         "epoch_shift_invalidated": True,
-        "route_change_epochs": route_epochs,
+        **repeated_binding,
         "registered_relation_guard_enforced": True,
         "post_transition_relation_status": expired,
     }

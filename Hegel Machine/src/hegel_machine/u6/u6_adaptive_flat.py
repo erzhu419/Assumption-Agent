@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -219,6 +219,19 @@ class AdaptiveFlatEngine:
             if old_cid is not None and old_cid in self.concepts:
                 del self.concepts[old_cid]
                 self.concept_role_hints.pop(old_cid, None)
+                # Other domains can still be running a decoded trial from this donor.
+                for dom_id, dep in self.deployed.items():
+                    if dom_id == domain_id or (old_cid != dep.concept_id and old_cid not in dep.dependency_digests):
+                        continue
+                    store = self.domain_stores[dom_id]
+                    store.increment_epoch(reset_train_window=False)
+                    self.deployed[dom_id] = replace(
+                        dep,
+                        domain_epoch_id=store.domain_epoch_id,
+                        concept_id=None if dep.concept_id == old_cid else dep.concept_id,
+                        dependency_digests=tuple(cid for cid in dep.dependency_digests if cid != old_cid),
+                        routing_digest=self._routing_digest(dom_id, self.domain_latest_concept_id.get(dom_id)),
+                    )
         # MatchedRevision retains ALL historical validated concepts!
         self.concepts[c_id] = entry
         self.concept_role_hints[c_id] = br.orbit[0].roles
@@ -434,8 +447,26 @@ class AdaptiveFlatEngine:
         )
         # Bind the deployment planned from TRAIN before any revocation or certification.
         authority_eligible = is_abundant and not win_model.has_unresolved_orbit
-        planned_cid = f"flat_c_{self._concept_mint_counter + 1:04d}" if authority_eligible else winner.concept_id
-        route_cid = planned_cid if is_abundant else self.domain_latest_concept_id.get(domain_id)
+        prev_route_cid = self.domain_latest_concept_id.get(domain_id)
+        can_reuse_existing_concept = (
+            authority_eligible and prev_dep is not None and not predictor_changed and not support_shifted
+            and prev_route_cid is not None and prev_route_cid in self.concepts
+        )
+        if can_reuse_existing_concept:
+            # A failed or scarce deployment can leave an older concept on the live route.
+            routed_receipt = prev_dep.active_receipt or next(
+                (r for r in reversed(store.receipt_history) if r.certified), None
+            )
+            can_reuse_existing_concept = routed_receipt is not None and routed_receipt.matches_deployment(
+                win_model, self._routing_digest(domain_id, prev_route_cid), (prev_route_cid,), store.domain_epoch_id
+            )
+        if can_reuse_existing_concept:
+            planned_cid = prev_route_cid
+        elif authority_eligible:
+            planned_cid = f"flat_c_{self._concept_mint_counter + 1:04d}"
+        else:
+            planned_cid = winner.concept_id
+        route_cid = planned_cid if is_abundant else prev_route_cid
         r_digest = self._routing_digest(domain_id, route_cid)
         dep_digests = (planned_cid,) if planned_cid else ()
         if prev_dep is not None and not support_shifted and (
@@ -493,7 +524,7 @@ class AdaptiveFlatEngine:
                     rec = self.prior_registry.mark_unassessed(rel_spec, event_idx, "budget_or_guard_untested")
                     rev_events.append(rec.__dict__.copy())
 
-            # Certification attempt on fixed winner W with exact planned post-mint routing digest
+            # Certification attempt on fixed winner W with its planned route.
             budget.charge_aux_eval(1)
             receipt, _ = store.attempt_certification(
                 model=win_model,
@@ -518,10 +549,14 @@ class AdaptiveFlatEngine:
             can_donor = bool(cert_closure and not win_model.has_unresolved_orbit)
             can_incumbent = bool(cert_closure and not win_model.has_unresolved_orbit)
             if can_donor:
-                minted_cid = self._mint_concept(domain_id, win_model)
+                minted_cid = prev_route_cid if can_reuse_existing_concept else self._mint_concept(domain_id, win_model)
                 assert minted_cid == planned_cid
             else:
+                store.active_receipt = None
                 minted_cid = winner.concept_id
+                actual_cid = prev_route_cid if prev_route_cid in self.concepts else minted_cid
+                r_digest = self._routing_digest(domain_id, actual_cid)
+                dep_digests = (actual_cid,) if actual_cid is not None else ()
 
         self.deployed[domain_id] = DeployedDomainModel(
             domain_id=domain_id,

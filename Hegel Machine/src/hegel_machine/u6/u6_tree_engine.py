@@ -415,7 +415,6 @@ class U6TreeEngine:
         query_callback: Optional[Callable[[str, np.ndarray, int], Sequence[Tuple[str, Tuple[float, float, float, float], float]]]] = None,
     ) -> EventStepTelemetry:
         store = self._get_or_create_store(domain_id)
-        prev_cid = self.routing_table.get(domain_id)
         _, new_assess, support_shifted = store.ingest_batch(raw_rows, event_idx=event_idx, is_active_query=False)
         is_abundant = len(new_assess) > 0
 
@@ -504,18 +503,41 @@ class U6TreeEngine:
         )
         # Bind the deployment planned from TRAIN before any revocation or certification.
         authority_eligible = is_abundant and not win_model.has_unresolved_orbit
-        planned_cid = f"tree_c_{self._concept_mint_counter + 1:04d}" if authority_eligible else winner.concept_id
+        prev_route_cid = self.routing_table.get(domain_id)
+        routed_node = self.nodes.get(prev_route_cid) if prev_route_cid is not None else None
+        # A retroactive route can belong to another domain. A failed shift can also
+        # leave a route in place after its origin epoch has ended.
+        can_reuse_existing_concept = (
+            authority_eligible
+            and prev_dep is not None
+            and not predictor_changed
+            and not support_shifted
+            and routed_node is not None
+            and routed_node.origin_domain_id == domain_id
+            and routed_node.origin_receipt.matches_deployment(
+                win_model,
+                self._routing_digest(domain_id, prev_route_cid),
+                (routed_node.concept_id,),
+                store.domain_epoch_id,
+            )
+        )
         sublated_anc = None
-        if authority_eligible:
-            if prev_cid in self.nodes and (support_shifted or predictor_changed):
-                sublated_anc = prev_cid
+        if authority_eligible and not can_reuse_existing_concept:
+            planned_cid = f"tree_c_{self._concept_mint_counter + 1:04d}"
+            if routed_node is not None and (
+                routed_node.origin_domain_id == domain_id or support_shifted or predictor_changed
+            ):
+                sublated_anc = prev_route_cid
             planned_sub = (sublated_anc,) if sublated_anc is not None else ()
-            r_digest = self._routing_digest_with_sublates(domain_id, planned_cid, planned_sub)
+            planned_r_digest = self._routing_digest_with_sublates(domain_id, planned_cid, planned_sub)
         else:
-            r_digest = self._routing_digest(domain_id, planned_cid)
-        dep_digests = (planned_cid,) if planned_cid else ()
+            planned_cid = prev_route_cid if can_reuse_existing_concept else winner.concept_id
+            planned_r_digest = self._routing_digest(domain_id, planned_cid)
+        planned_dep_digests = (planned_cid,) if planned_cid else ()
         if prev_dep is not None and not support_shifted and (
-            predictor_changed or r_digest != prev_dep.routing_digest or dep_digests != prev_dep.dependency_digests
+            predictor_changed
+            or planned_r_digest != prev_dep.routing_digest
+            or planned_dep_digests != prev_dep.dependency_digests
         ):
             store.increment_epoch(reset_train_window=False)
 
@@ -571,8 +593,8 @@ class U6TreeEngine:
                 X_val=X_val,
                 y_val=y_val,
                 val_uids=val_uids,
-                routing_digest=r_digest,
-                dependency_digests=dep_digests,
+                routing_digest=planned_r_digest,
+                dependency_digests=planned_dep_digests,
                 authority_eligible=authority_eligible,
             )
             self.distinct_receipts_issued += 1
@@ -589,7 +611,14 @@ class U6TreeEngine:
             can_donor = bool(cert_closure and not win_model.has_unresolved_orbit)
             can_incumbent = bool(cert_closure and not win_model.has_unresolved_orbit)
 
-            if can_donor:
+            if not receipt.certified:
+                store.active_receipt = None
+                minted_cid = winner.concept_id
+            elif can_reuse_existing_concept:
+                assert routed_node is not None
+                minted_cid = routed_node.concept_id
+                routed_node.origin_receipt = receipt
+            else:
                 # Non-destructive Aufhebung: mint planned_cid with sublates -> sublated_anc while
                 # KEEPING sublated_anc alive in self.nodes and matching receipt.routing_digest bit-for-bit!
                 minted_cid = self._mint_concept_non_destructive(
@@ -600,9 +629,10 @@ class U6TreeEngine:
                     sublated_ancestor_cid=sublated_anc,
                 )
                 assert minted_cid == planned_cid
-            else:
-                minted_cid = winner.concept_id
 
+        deployed_route_cid = minted_cid
+        if is_abundant and not cert_closure and routed_node is not None:
+            deployed_route_cid = prev_route_cid
         self.deployed[domain_id] = DeployedDomainModel(
             domain_id=domain_id,
             model=win_model,
@@ -615,8 +645,8 @@ class U6TreeEngine:
             can_be_incumbent_fallback=can_incumbent,
             latest_train_rob_err=winner.fit_result.train_rob_err,
             domain_epoch_id=store.domain_epoch_id,
-            routing_digest=r_digest,
-            dependency_digests=dep_digests,
+            routing_digest=self._routing_digest(domain_id, deployed_route_cid),
+            dependency_digests=(deployed_route_cid,) if deployed_route_cid else (),
             concept_id=minted_cid,
             active_receipt=active_receipt,
         )
