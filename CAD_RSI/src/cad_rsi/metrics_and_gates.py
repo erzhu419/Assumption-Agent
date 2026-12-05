@@ -577,6 +577,12 @@ _SINGLE_SIDED_ARMS: tuple[ArmName, ...] = (
     ArmName.E_EXPERT_TRAJECTORY,
 )
 
+_B0_ARMS: tuple[ArmName, ...] = (
+    ArmName.F_FULL_BIDIRECTIONAL,
+    ArmName.F_MINUS_TRAJECTORY,
+    ArmName.A_FAIR_COVERAGE,
+)
+
 _ORTHOGONAL_REGIME_SLICES: tuple[tuple[str, Any], ...] = (
     ("LOW_q_fid (LH+LL)", lambda ck: ck[4] in ("LH", "LL")),
     ("HIGH_q_fid (HH+HL)", lambda ck: ck[4] in ("HH", "HL")),
@@ -623,6 +629,7 @@ def _nested_cluster_stats(
             "rel_gain": None,
             "ci_low": float("nan"),
             "ci_high": float("nan"),
+            "obs_diff_by_arm": {},
             "exact_sign_flip_p_by_arm": {},
             "intersection_union_max_p": 1.0,
             "p_method": "none",
@@ -662,6 +669,7 @@ def _nested_cluster_stats(
     ci_low = float(np.percentile(boot_diffs, 2.5))
     ci_high = float(np.percentile(boot_diffs, 97.5))
 
+    obs_diff_by_arm: dict[str, float] = {}
     p_by_arm: dict[str, float] = {}
     if k_clusters <= 12:
         all_signs = np.array(
@@ -675,7 +683,8 @@ def _nested_cluster_stats(
     for a_idx, sa in enumerate(single_arms):
         diffs_i = f_cluster - s_cluster[a_idx]
         obs_d_i = float(np.mean(diffs_i))
-        rel_tol = 1e-12 * max(1e-300, float(np.max(np.abs(diffs_i))))
+        obs_diff_by_arm[sa.value] = obs_d_i
+        rel_tol = 1e-12 * max(1e-300, float(np.max(np.abs(diffs_i))), abs(obs_d_i))
         if np.all(diffs_i == 0.0):
             p_i = 1.0
         elif all_signs is not None:
@@ -700,6 +709,7 @@ def _nested_cluster_stats(
         "rel_gain": rel_gain if (rel_gain is not None and math.isfinite(rel_gain)) else None,
         "ci_low": ci_low,
         "ci_high": ci_high,
+        "obs_diff_by_arm": obs_diff_by_arm,
         "exact_sign_flip_p_by_arm": p_by_arm,
         "intersection_union_max_p": iu_max_p,
         "p_method": p_method,
@@ -853,9 +863,12 @@ def compute_fair_coverage_contrast(
                 np.mean([m[ArmName.A_FAIR_COVERAGE].metrics.discovery_validated for m in maps])
             )
 
+        # P2-2: Compute dc_diff as mean of paired cluster differences so the observed stat
+        # and sign-flip permutation cutoff agree identically without 1-ULP nextafter drift!
+        diffs_c = f_dc_c - a_dc_c
         obs_f_dc = float(np.mean(f_dc_c))
         obs_a_dc = float(np.mean(a_dc_c))
-        dc_diff = obs_f_dc - obs_a_dc
+        dc_diff = float(np.mean(diffs_c))
         disc_diff = float(np.mean(f_disc_c - a_disc_c))
         if abs(obs_a_dc) > 1e-12:
             rel_gain: float | None = dc_diff / abs(obs_a_dc)
@@ -866,12 +879,11 @@ def compute_fair_coverage_contrast(
 
         rng = np.random.default_rng(seed + 300 + 2 * s_idx)
         boot_idx = rng.integers(0, k_clusters, size=(n_bootstrap, k_clusters))
-        boot_diffs = np.mean(f_dc_c[boot_idx] - a_dc_c[boot_idx], axis=1)
+        boot_diffs = np.mean(diffs_c[boot_idx], axis=1)
         ci_low = float(np.percentile(boot_diffs, 2.5))
         ci_high = float(np.percentile(boot_diffs, 97.5))
 
-        diffs_c = f_dc_c - a_dc_c
-        rel_tol = 1e-12 * max(1e-300, float(np.max(np.abs(diffs_c))))
+        rel_tol = 1e-12 * max(1e-300, float(np.max(np.abs(diffs_c))), abs(dc_diff))
         if np.all(diffs_c == 0.0):
             p_val = 1.0
             p_method = "exact_zero"
@@ -1018,19 +1030,23 @@ def evaluate_kill_gates(
             integrity_errors.append(f"Eval budget exceeded on {r.arm.value} seed={r.seed}")
         if b["used_verifications"] > b["max_verification_calls"]:
             integrity_errors.append(f"Verification budget exceeded on {r.arm.value} seed={r.seed}")
-        if r.arm in (
-            ArmName.F_FULL_BIDIRECTIONAL,
-            ArmName.F_MINUS_TRAJECTORY,
-            ArmName.A_FAIR_COVERAGE,
-        ):
-            if b.get("b0_reserved_obs", 0) <= 0:
-                integrity_errors.append(f"B0 isolation disabled on {r.arm.value} seed={r.seed}")
-            if b.get("b0_used_obs", 0) > b.get("b0_reserved_obs", 0):
+        if "world_fit_call_count" in b and b["world_fit_call_count"] is not None:
+            if int(b["world_fit_call_count"]) != int(b["used_evals"]):
+                integrity_errors.append(
+                    f"Fit-count mismatch on {r.arm.value} seed={r.seed}: "
+                    f"world_fit_call_count={b['world_fit_call_count']} != used_evals={b['used_evals']}"
+                )
+        if r.arm in _B0_ARMS:
+            if int(b.get("b0_reserved_obs", 0)) < 1:
+                integrity_errors.append(f"B0 obs isolation disabled on {r.arm.value} seed={r.seed}")
+            if int(b.get("b0_reserved_evals", 0)) < 1:
+                integrity_errors.append(f"B0 eval isolation disabled on {r.arm.value} seed={r.seed}")
+            if int(b.get("b0_used_obs", 0)) > int(b.get("b0_reserved_obs", 0)):
                 integrity_errors.append(f"B0 obs exceeded reserved cap on {r.arm.value}")
-            if b.get("b0_used_evals", 0) > b.get("b0_reserved_evals", 0):
+            if int(b.get("b0_used_evals", 0)) > int(b.get("b0_reserved_evals", 0)):
                 integrity_errors.append(f"B0 evals exceeded reserved cap on {r.arm.value}")
 
-    # Check identical budget caps AND complete arm coverage within each cell
+    # Check identical budget caps, within-cell B0 reserve parity, AND complete arm coverage
     present_arms = set(by_arm.keys())
     for ck, arm_map in by_cell.items():
         caps = {
@@ -1043,6 +1059,18 @@ def evaluate_kill_gates(
         }
         if len(caps) > 1:
             integrity_errors.append(f"Unequal budget caps in cell {ck}: {caps}")
+        b0_reserves = {
+            (
+                int(rr.budget.get("b0_reserved_obs", 0)),
+                int(rr.budget.get("b0_reserved_evals", 0)),
+            )
+            for a, rr in arm_map.items()
+            if a in _B0_ARMS
+        }
+        if len(b0_reserves) > 1:
+            integrity_errors.append(
+                f"Mismatched B0 reserves across B0 arms in cell {ck}: {sorted(b0_reserves)}"
+            )
         if len(present_arms) > 1 and set(arm_map.keys()) != present_arms:
             missing = sorted(a.value for a in (present_arms - set(arm_map.keys())))
             integrity_errors.append(f"Incomplete arm set in cell {ck}: missing {missing}")
@@ -1189,9 +1217,10 @@ def evaluate_kill_gates(
     kg1_p_raw = max(single_arm_ps.values()) if single_arm_ps else 1.0
 
     # Phase-regime breakdown by (info_condition, prior_quality, q_id_level)
-    regime_cells: dict[str, list[dict[ArmName, RunResult]]] = defaultdict(list)
-    for (_, _, _, pq, cond, qid), arm_map in by_cell.items():
-        regime_cells[f"{cond}|{pq}|{qid}"].append(arm_map)
+    regime_cells: dict[str, list[tuple[tuple[Any, ...], dict[ArmName, RunResult]]]] = defaultdict(list)
+    for ck, arm_map in sorted(by_cell.items()):
+        _, _, _, pq, cond, qid = ck
+        regime_cells[f"{cond}|{pq}|{qid}"].append((ck, arm_map))
 
     # Designated complementary phase regimes: partial-validity priors where both
     # preservation (top-down) and elevation (bottom-up) are simultaneously needed
@@ -1204,41 +1233,61 @@ def evaluate_kill_gates(
         rn for rn in regime_cells if rn.split("|")[1] in complementary_pqs
     ]
 
-    # R8-P1-1 fix: Compute raw p-values across ALL present regimes first, then apply
-    # Holm-Bonferroni across ALL present regimes before marking any regime a win!
-    raw_regime_rows: list[tuple[str, ArmName, dict[str, Any]]] = []
-    for reg_name, maps in sorted(regime_cells.items()):
-        reg_best_arm = None
-        reg_best_val = -1.0
-        for sa in single_arms:
-            vals = [m[sa].metrics.discovery_per_unit_cost for m in maps if sa in m]
-            if vals:
-                mv = float(np.mean(vals))
-                if mv > reg_best_val:
-                    reg_best_val = mv
-                    reg_best_arm = sa
-        if reg_best_arm is None:
+    # R8-P1-1 & R9-P1-1 fix: Within EVERY regime compute nested (world_id, seed) cluster
+    # bootstrap stats re-selecting max(active_single_arms) inside each draw + directional
+    # intersection-union max-p across ALL active_single_arms BEFORE applying Holm-Bonferroni
+    # across ALL present regimes!
+    raw_regime_rows: list[tuple[str, str, dict[str, Any], float]] = []
+    for reg_idx, (reg_name, reg_items) in enumerate(sorted(regime_cells.items())):
+        reg_single_arms = tuple(sa for sa in single_arms if any(sa in am for _, am in reg_items))
+        if not reg_single_arms:
             continue
-        fa = [
-            m[ArmName.F_FULL_BIDIRECTIONAL].metrics.discovery_per_unit_cost
-            for m in maps
-            if ArmName.F_FULL_BIDIRECTIONAL in m and reg_best_arm in m
+        paired_items = [
+            (ck, am)
+            for ck, am in reg_items
+            if ArmName.F_FULL_BIDIRECTIONAL in am and all(sa in am for sa in reg_single_arms)
         ]
-        ba = [
-            m[reg_best_arm].metrics.discovery_per_unit_cost
-            for m in maps
-            if ArmName.F_FULL_BIDIRECTIONAL in m and reg_best_arm in m
-        ]
-        st = paired_bootstrap_stats(np.array(fa), np.array(ba), n_bootstrap=n_bootstrap, seed=seed + 10)
-        raw_regime_rows.append((reg_name, reg_best_arm, st))
+        if not paired_items:
+            continue
+        nc = _nested_cluster_stats(
+            paired_items,
+            cluster_key_fn=lambda ck: (ck[1], ck[0]),
+            n_bootstrap=n_bootstrap,
+            seed=seed + 10 + reg_idx,
+            single_arms=reg_single_arms,
+        )
+        # Directional IU max-p: if F fails to exceed ANY active single arm on average,
+        # superiority H0 is not rejected (p=1.0) so losing regimes never steal Holm ranks!
+        directional_ps = {
+            arm_v: (1.0 if nc["obs_diff_by_arm"].get(arm_v, 0.0) <= 0.0 else float(p_v))
+            for arm_v, p_v in nc["exact_sign_flip_p_by_arm"].items()
+        }
+        p_iu_raw = max(directional_ps.values()) if directional_ps else 1.0
+        st = {
+            "n_pairs": int(nc["n_clusters"]),
+            "n_clusters": int(nc["n_clusters"]),
+            "n_cells": len(paired_items),
+            "mean_a": nc["obs_f_mean"],
+            "mean_b": nc["obs_best_single_mean"],
+            "mean_diff": nc["obs_diff"],
+            "rel_gain": nc["rel_gain"],
+            "ci_low": nc["ci_low"],
+            "ci_high": nc["ci_high"],
+            "p_value": p_iu_raw,
+            "intersection_union_max_p": p_iu_raw,
+            "exact_sign_flip_p_by_arm": nc["exact_sign_flip_p_by_arm"],
+            "directional_p_by_arm": directional_ps,
+            "p_method": nc["p_method"],
+        }
+        raw_regime_rows.append((reg_name, str(nc["obs_best_single"]), st, p_iu_raw))
 
-    all_reg_p_raw = [float(st["p_value"]) for _, _, st in raw_regime_rows]
+    all_reg_p_raw = [p_r for _, _, _, p_r in raw_regime_rows]
     all_reg_p_holm = holm_bonferroni(all_reg_p_raw) if all_reg_p_raw else []
 
     comp_reg_indices = [
-        idx for idx, (rn, _, _) in enumerate(raw_regime_rows) if rn in present_complementary_regimes
+        idx for idx, (rn, _, _, _) in enumerate(raw_regime_rows) if rn in present_complementary_regimes
     ]
-    comp_reg_p_raw = [float(raw_regime_rows[idx][2]["p_value"]) for idx in comp_reg_indices]
+    comp_reg_p_raw = [raw_regime_rows[idx][3] for idx in comp_reg_indices]
     comp_reg_p_holm_vals = holm_bonferroni(comp_reg_p_raw) if comp_reg_p_raw else []
     comp_p_holm_map = {
         raw_regime_rows[idx][0]: float(p_h)
@@ -1247,8 +1296,7 @@ def evaluate_kill_gates(
 
     regime_breakdown: dict[str, Any] = {}
     winning_complementary_regimes: list[str] = []
-    for idx, (reg_name, reg_best_arm, st) in enumerate(raw_regime_rows):
-        p_raw_r = float(st["p_value"])
+    for idx, (reg_name, reg_best_arm_val, st, p_raw_r) in enumerate(raw_regime_rows):
         p_holm_all = float(all_reg_p_holm[idx])
         p_holm_comp = comp_p_holm_map.get(reg_name)
         rel_g = st["rel_gain"] if st["rel_gain"] is not None else 0.0
@@ -1262,10 +1310,10 @@ def evaluate_kill_gates(
         if is_win and reg_name in present_complementary_regimes:
             winning_complementary_regimes.append(reg_name)
         regime_breakdown[reg_name] = {
-            "best_single_arm": reg_best_arm.value,
+            "best_single_arm": reg_best_arm_val,
             "is_complementary_regime": reg_name in present_complementary_regimes,
             "stats_cost_adjusted": st,
-            "p_raw": p_raw_r,
+            "p_raw": float(p_raw_r),
             "p_holm_all_regimes": p_holm_all,
             "p_holm_complementary": p_holm_comp,
             "meets_10pct_ci_gt_0_and_p": is_win,
@@ -1583,4 +1631,436 @@ def evaluate_kill_gates(
         "regime_breakdown": regime_breakdown,
         "cluster_regime_summary": cluster_regime_summary,
         "fair_coverage_contrast": fair_coverage_contrast,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Phase 2.6 Frozen 5-Criterion Fresh-Seed Confirmation Gate (R9-P1-3)
+# ---------------------------------------------------------------------------
+
+
+def _index_results_by_cell(results: list[RunResult]) -> dict[tuple[Any, ...], dict[ArmName, RunResult]]:
+    by_cell: dict[tuple[Any, ...], dict[ArmName, RunResult]] = defaultdict(dict)
+    for r in results:
+        ck = _cell_key(r)
+        if r.arm in by_cell[ck]:
+            raise ValueError(f"Duplicate RunResult detected for cell={ck}, arm={r.arm.value}")
+        by_cell[ck][r.arm] = r
+    return by_cell
+
+
+def _paired_cluster_metric_contrast(
+    by_cell: dict[tuple[Any, ...], dict[ArmName, RunResult]],
+    arm_a: ArmName,
+    arm_b: ArmName,
+    metric_fn: Any,
+    pred_fn: Any,
+    n_bootstrap: int,
+    seed: int,
+) -> dict[str, Any]:
+    """Paired `(world_id, seed)` cluster bootstrap + exact/MC sign-flip contrast of `arm_a - arm_b`."""
+    items = [
+        (ck, arm_map)
+        for ck, arm_map in sorted(by_cell.items())
+        if pred_fn(ck) and arm_a in arm_map and arm_b in arm_map
+    ]
+    if not items:
+        return {
+            "n_cells": 0,
+            "n_clusters": 0,
+            "obs_a": float("nan"),
+            "obs_b": float("nan"),
+            "obs_diff": float("nan"),
+            "rel_gain": None,
+            "ci_low": float("nan"),
+            "ci_high": float("nan"),
+            "p_value": 1.0,
+            "p_method": "none",
+        }
+
+    clusters: dict[tuple[Any, ...], list[dict[ArmName, RunResult]]] = defaultdict(list)
+    for ck, arm_map in items:
+        clusters[(ck[1], ck[0])].append(arm_map)
+
+    sorted_keys = sorted(clusters.keys())
+    k_clusters = len(sorted_keys)
+    a_c = np.empty(k_clusters, dtype=np.float64)
+    b_c = np.empty(k_clusters, dtype=np.float64)
+    for c_idx, ckey in enumerate(sorted_keys):
+        maps = clusters[ckey]
+        a_c[c_idx] = float(np.mean([float(metric_fn(m[arm_a])) for m in maps]))
+        b_c[c_idx] = float(np.mean([float(metric_fn(m[arm_b])) for m in maps]))
+
+    diffs_c = a_c - b_c
+    obs_a = float(np.mean(a_c))
+    obs_b = float(np.mean(b_c))
+    obs_diff = float(np.mean(diffs_c))
+    if abs(obs_b) > 1e-12:
+        rel_gain: float | None = obs_diff / abs(obs_b)
+    elif abs(obs_diff) <= 1e-12:
+        rel_gain = 0.0
+    else:
+        rel_gain = None
+
+    rng = np.random.default_rng(seed)
+    boot_idx = rng.integers(0, k_clusters, size=(n_bootstrap, k_clusters))
+    boot_diffs = np.mean(diffs_c[boot_idx], axis=1)
+    ci_low = float(np.percentile(boot_diffs, 2.5))
+    ci_high = float(np.percentile(boot_diffs, 97.5))
+
+    rel_tol = 1e-12 * max(1e-300, float(np.max(np.abs(diffs_c))), abs(obs_diff))
+    if np.all(diffs_c == 0.0):
+        p_val = 1.0
+        p_method = "exact_zero"
+    elif k_clusters <= 12:
+        all_signs = np.array(
+            list(itertools.product((-1.0, 1.0), repeat=k_clusters)), dtype=np.float64
+        )
+        perm_means = np.mean(all_signs * diffs_c[None, :], axis=1)
+        p_val = float(np.mean(np.abs(perm_means) >= abs(obs_diff) - rel_tol))
+        p_method = "exact_sign_flip"
+    else:
+        signs = rng.choice(np.array([-1.0, 1.0]), size=(n_bootstrap, k_clusters))
+        perm_means = np.mean(signs * diffs_c[None, :], axis=1)
+        p_val = float(
+            (1 + np.sum(np.abs(perm_means) >= abs(obs_diff) - rel_tol)) / (n_bootstrap + 1)
+        )
+        p_method = "mc_sign_flip"
+
+    return {
+        "n_cells": len(items),
+        "n_clusters": k_clusters,
+        "obs_a": obs_a,
+        "obs_b": obs_b,
+        "obs_diff": obs_diff,
+        "rel_gain": rel_gain if (rel_gain is not None and math.isfinite(rel_gain)) else None,
+        "ci_low": ci_low,
+        "ci_high": ci_high,
+        "p_value": p_val,
+        "p_method": p_method,
+    }
+
+
+def _cert_account_stats(recs: list[RunResult]) -> dict[str, Any]:
+    if not recs:
+        return {
+            "n_runs": 0,
+            "far_global": float("nan"),
+            "certified_rate": float("nan"),
+            "cert_precision": float("nan"),
+            "conditional_error_rate": float("nan"),
+        }
+    far_global = _finite_mean(
+        [
+            _get_eval_diag_or_default(r, "far_global", r.metrics.certification_false_accept_rate)
+            for r in recs
+        ]
+    )
+    certified_rate = _finite_mean([1.0 if r.is_certified else 0.0 for r in recs])
+    total_global_cert = sum(
+        1 for r in recs if _get_eval_diag_bool(r, "cert_global_certified", r.is_certified)
+    )
+    true_global_cert = sum(
+        1
+        for r in recs
+        if _get_eval_diag_bool(r, "cert_global_certified", r.is_certified)
+        and r.metrics.discovery_validated >= 0.5
+    )
+    cert_precision = (
+        true_global_cert / float(total_global_cert) if total_global_cert > 0 else float("nan")
+    )
+    cond_err = (1.0 - cert_precision) if math.isfinite(cert_precision) else float("nan")
+    return {
+        "n_runs": len(recs),
+        "far_global": far_global,
+        "certified_rate": certified_rate,
+        "cert_precision": cert_precision,
+        "conditional_error_rate": cond_err,
+    }
+
+
+def evaluate_phase26_confirmation_gate(
+    results_n72: list[RunResult],
+    results_n48: list[RunResult],
+    n_bootstrap: int = 5000,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Frozen 5-criterion Phase 2.6 fresh-seed confirmation gate evaluator (R9-P1-3).
+
+    Evaluates paired raw `RunResult` records directly across `N=72` and `N=48` on all 5
+    pre-registered criteria without moving goalposts:
+      1. `criterion_1_primary_dc_n72`: Overall `N=72` nested `(world_id, seed)` cluster bootstrap
+         of `F` vs `max(all active single incl A_fair_coverage)` AND separately `F` vs `max(charter A..E)`.
+      2. `criterion_2_discovery_non_inferiority`: `F - A_pure_data` Discovery CI `>= -0.05` on
+         (a) `N=48` overall, (b) `N=72` `HIGH_q_fid`, (c) `N=72` `LOW_q_fid` (+ diagnostic vs `A_fair_coverage`).
+      3. `criterion_3_kg2_bad_prior_floors_n72`: All 3 bad priors `Retention >= 0.70`, `Recovery >= 0.50`,
+         overall & per-bad-prior `false_revision_rate_valid <= 0.05`, and `KG2 == GO`.
+      4. `criterion_4_residual_over_fair_coverage_n72`: Overall `N=72` `F - A_fair_coverage` D/C
+         nested `(world_id, seed)` cluster CI `> 0.0` (+ per-prior & orthogonal-slice contrasts).
+      5. `criterion_5_integrity_and_cert`: `GLOBAL_INTEGRITY_GATE == PASS` AND `F far_global <= 0.03`
+         on BOTH `N=72` and `N=48` (+ `cert_precision`, `certified_rate`, `conditional_error_rate`).
+    """
+    verdict_n72 = evaluate_kill_gates(results_n72, n_bootstrap=n_bootstrap, seed=seed)
+    verdict_n48 = evaluate_kill_gates(results_n48, n_bootstrap=n_bootstrap, seed=seed + 1000)
+
+    by_cell_72 = _index_results_by_cell(results_n72)
+    by_cell_48 = _index_results_by_cell(results_n48)
+    present_72 = {r.arm for r in results_n72}
+    active_single_72 = _active_single_arms(present_72)
+
+    # ------------------------------------------------------------------
+    # Criterion 1: Primary D/C on N=72 (vs all active single AND vs charter A..E)
+    # ------------------------------------------------------------------
+    all_req = (ArmName.F_FULL_BIDIRECTIONAL, *active_single_72)
+    items_72_all = [
+        (ck, am) for ck, am in sorted(by_cell_72.items()) if all(a in am for a in all_req)
+    ]
+    st_all = _nested_cluster_stats(
+        items_72_all,
+        cluster_key_fn=lambda ck: (ck[1], ck[0]),
+        n_bootstrap=n_bootstrap,
+        seed=seed + 501,
+        single_arms=active_single_72,
+    )
+    ae_req = (ArmName.F_FULL_BIDIRECTIONAL, *_SINGLE_SIDED_ARMS)
+    items_72_ae = [
+        (ck, am) for ck, am in sorted(by_cell_72.items()) if all(a in am for a in ae_req)
+    ]
+    st_ae = _nested_cluster_stats(
+        items_72_ae,
+        cluster_key_fn=lambda ck: (ck[1], ck[0]),
+        n_bootstrap=n_bootstrap,
+        seed=seed + 502,
+        single_arms=_SINGLE_SIDED_ARMS,
+    )
+
+    pass_c1_all = bool(
+        st_all["n_clusters"] > 0
+        and math.isfinite(st_all["ci_low"])
+        and st_all["ci_low"] > 0.0
+        and st_all["rel_gain"] is not None
+        and st_all["rel_gain"] >= 0.10
+    )
+    pass_c1_ae = bool(
+        st_ae["n_clusters"] > 0
+        and math.isfinite(st_ae["ci_low"])
+        and st_ae["ci_low"] > 0.0
+        and st_ae["rel_gain"] is not None
+        and st_ae["rel_gain"] >= 0.10
+    )
+    c1 = {
+        "obs_diff": st_all["obs_diff"],
+        "rel_gain": st_all["rel_gain"],
+        "ci_low": st_all["ci_low"],
+        "ci_high": st_all["ci_high"],
+        "iu_max_p": st_all["intersection_union_max_p"],
+        "F_vs_all_single": {
+            "n_cells": len(items_72_all),
+            "n_clusters": st_all["n_clusters"],
+            "obs_best_single": st_all["obs_best_single"],
+            "obs_f_dc": st_all["obs_f_mean"],
+            "obs_best_single_dc": st_all["obs_best_single_mean"],
+            "obs_diff": st_all["obs_diff"],
+            "rel_gain": st_all["rel_gain"],
+            "ci_low": st_all["ci_low"],
+            "ci_high": st_all["ci_high"],
+            "iu_max_p": st_all["intersection_union_max_p"],
+            "p_method": st_all["p_method"],
+        },
+        "F_vs_charter_AE": {
+            "n_cells": len(items_72_ae),
+            "n_clusters": st_ae["n_clusters"],
+            "obs_best_single": st_ae["obs_best_single"],
+            "obs_f_dc": st_ae["obs_f_mean"],
+            "obs_best_single_dc": st_ae["obs_best_single_mean"],
+            "obs_diff": st_ae["obs_diff"],
+            "rel_gain": st_ae["rel_gain"],
+            "ci_low": st_ae["ci_low"],
+            "ci_high": st_ae["ci_high"],
+            "iu_max_p": st_ae["intersection_union_max_p"],
+            "p_method": st_ae["p_method"],
+        },
+        "pass_vs_all_single_10pct_ci_gt_0": pass_c1_all,
+        "pass_vs_charter_AE_10pct_ci_gt_0": pass_c1_ae,
+    }
+
+    # ------------------------------------------------------------------
+    # Criterion 2: Discovery Non-Inferiority (F - A_pure_data CI >= -0.05 on all 3 slices)
+    # ------------------------------------------------------------------
+    disc_fn = lambda r: r.metrics.discovery_validated
+    c2_slices = (
+        ("n48_overall", by_cell_48, lambda _ck: True),
+        ("n72_HIGH_q_fid", by_cell_72, lambda ck: ck[4] in ("HH", "HL")),
+        ("n72_LOW_q_fid", by_cell_72, lambda ck: ck[4] in ("LH", "LL")),
+    )
+    f_vs_a_disc: dict[str, Any] = {}
+    f_vs_acov_disc: dict[str, Any] = {}
+    for s_idx, (sname, bcell, pfn) in enumerate(c2_slices):
+        f_vs_a_disc[sname] = _paired_cluster_metric_contrast(
+            bcell, ArmName.F_FULL_BIDIRECTIONAL, ArmName.A_PURE_DATA, disc_fn, pfn,
+            n_bootstrap=n_bootstrap, seed=seed + 600 + 2 * s_idx,
+        )
+        f_vs_acov_disc[sname] = _paired_cluster_metric_contrast(
+            bcell, ArmName.F_FULL_BIDIRECTIONAL, ArmName.A_FAIR_COVERAGE, disc_fn, pfn,
+            n_bootstrap=n_bootstrap, seed=seed + 601 + 2 * s_idx,
+        )
+    c2_passed = all(
+        st["n_clusters"] > 0 and math.isfinite(st["ci_low"]) and st["ci_low"] >= -0.05
+        for st in f_vs_a_disc.values()
+    )
+    c2 = {
+        "passed": c2_passed,
+        "margin": -0.05,
+        "F_vs_A_pure_data": f_vs_a_disc,
+        "diagnostic_F_vs_A_fair_coverage": f_vs_acov_disc,
+    }
+
+    # ------------------------------------------------------------------
+    # Criterion 3: KG2 Bad-Prior Floors & False Revision <= 0.05 on N=72
+    # ------------------------------------------------------------------
+    kg2_72 = verdict_n72["gates"].get("KG2_bad_prior_rejection_and_recovery", {})
+    kg2_status_72 = kg2_72.get("status", "INCOMPLETE")
+    f_recs_72 = [r for r in results_n72 if r.arm == ArmName.F_FULL_BIDIRECTIONAL]
+    overall_frev_72 = _finite_mean([_get_eval_diag(r, "false_revision_rate_valid") for r in f_recs_72])
+
+    bad_pqs = (
+        PriorQuality.CORRECT_OUT_OF_SCOPE.value,
+        PriorQuality.OUTDATED.value,
+        PriorQuality.WRONG_PLAUSIBLE.value,
+    )
+    per_bad_prior: dict[str, dict[str, Any]] = {}
+    floors_ok = True
+    for pq_val in bad_pqs:
+        recs_pq = [r for r in f_recs_72 if r.prior_quality.value == pq_val]
+        ret_pq = _finite_mean([r.metrics.retention_good_theory for r in recs_pq])
+        rec_pq = _finite_mean([r.metrics.recovery_under_bad_prior for r in recs_pq])
+        frev_pq = _finite_mean([_get_eval_diag(r, "false_revision_rate_valid") for r in recs_pq])
+        # wrong_plausible has 0 true valid prior scopes (frev is NaN); if finite, enforce <= 0.05.
+        requires_finite_frev = pq_val != PriorQuality.WRONG_PLAUSIBLE.value
+        frev_ok = (
+            (math.isfinite(frev_pq) and frev_pq <= 0.05)
+            if requires_finite_frev
+            else ((not math.isfinite(frev_pq)) or frev_pq <= 0.05)
+        )
+        pq_ok = bool(
+            recs_pq
+            and math.isfinite(ret_pq)
+            and ret_pq >= 0.70
+            and math.isfinite(rec_pq)
+            and rec_pq >= 0.50
+            and frev_ok
+        )
+        if not pq_ok:
+            floors_ok = False
+        per_bad_prior[pq_val] = {
+            "n_runs": len(recs_pq),
+            "retention": ret_pq,
+            "recovery": rec_pq,
+            "false_revision_rate_valid": frev_pq,
+            "passed": pq_ok,
+        }
+
+    overall_frev_ok = bool(math.isfinite(overall_frev_72) and overall_frev_72 <= 0.05)
+    c3 = {
+        "passed": bool(kg2_status_72 == "GO" and floors_ok and overall_frev_ok),
+        "kg2_status": kg2_status_72,
+        "overall_false_revision_rate_valid": overall_frev_72,
+        "by_bad_prior": per_bad_prior,
+    }
+
+    # ------------------------------------------------------------------
+    # Criterion 4: Residual Over Fair Coverage on N=72 (CI > 0.0)
+    # ------------------------------------------------------------------
+    dc_fn = lambda r: r.metrics.discovery_per_unit_cost
+    c4_overall = _paired_cluster_metric_contrast(
+        by_cell_72, ArmName.F_FULL_BIDIRECTIONAL, ArmName.A_FAIR_COVERAGE, dc_fn, lambda _ck: True,
+        n_bootstrap=n_bootstrap, seed=seed + 700,
+    )
+    c4_overall_disc = _paired_cluster_metric_contrast(
+        by_cell_72, ArmName.F_FULL_BIDIRECTIONAL, ArmName.A_FAIR_COVERAGE, disc_fn, lambda _ck: True,
+        n_bootstrap=n_bootstrap, seed=seed + 701,
+    )
+    c4_overall["disc_diff"] = c4_overall_disc["obs_diff"]
+
+    present_pqs_72 = sorted({ck[3] for ck in by_cell_72})
+    c4_by_pq: dict[str, Any] = {}
+    for p_idx, pq_val in enumerate(present_pqs_72):
+        st_pq = _paired_cluster_metric_contrast(
+            by_cell_72, ArmName.F_FULL_BIDIRECTIONAL, ArmName.A_FAIR_COVERAGE, dc_fn,
+            lambda ck, target=pq_val: ck[3] == target,
+            n_bootstrap=n_bootstrap, seed=seed + 710 + 2 * p_idx,
+        )
+        st_pq_disc = _paired_cluster_metric_contrast(
+            by_cell_72, ArmName.F_FULL_BIDIRECTIONAL, ArmName.A_FAIR_COVERAGE, disc_fn,
+            lambda ck, target=pq_val: ck[3] == target,
+            n_bootstrap=n_bootstrap, seed=seed + 711 + 2 * p_idx,
+        )
+        st_pq["disc_diff"] = st_pq_disc["obs_diff"]
+        c4_by_pq[pq_val] = st_pq
+
+    fcc_72 = compute_fair_coverage_contrast(by_cell_72, n_bootstrap=n_bootstrap, seed=seed + 750)
+    c4_by_slice = {
+        sname: sinfo["F_vs_A_fair_coverage"]
+        for sname, sinfo in fcc_72.items()
+        if sname != "overall"
+    }
+    c4_passed = bool(
+        c4_overall["n_clusters"] > 0
+        and math.isfinite(c4_overall["ci_low"])
+        and c4_overall["ci_low"] > 0.0
+    )
+    c4 = {
+        "passed": c4_passed,
+        "overall": c4_overall,
+        "by_prior_quality": c4_by_pq,
+        "by_orthogonal_slice": c4_by_slice,
+    }
+
+    # ------------------------------------------------------------------
+    # Criterion 5: Global Integrity PASS & F far_global <= 0.03 on BOTH N=72 and N=48
+    # ------------------------------------------------------------------
+    ig_72 = verdict_n72["gates"].get("GLOBAL_INTEGRITY_GATE", {}).get("status", "FAIL")
+    ig_48 = verdict_n48["gates"].get("GLOBAL_INTEGRITY_GATE", {}).get("status", "FAIL")
+    f_recs_48 = [r for r in results_n48 if r.arm == ArmName.F_FULL_BIDIRECTIONAL]
+    cert_72 = _cert_account_stats(f_recs_72)
+    cert_48 = _cert_account_stats(f_recs_48)
+    c5_passed = bool(
+        ig_72 == "PASS"
+        and ig_48 == "PASS"
+        and math.isfinite(cert_72["far_global"])
+        and cert_72["far_global"] <= 0.03
+        and math.isfinite(cert_48["far_global"])
+        and cert_48["far_global"] <= 0.03
+    )
+    c5 = {
+        "passed": c5_passed,
+        "integrity_n72": ig_72,
+        "integrity_n48": ig_48,
+        "F_cert_n72": cert_72,
+        "F_cert_n48": cert_48,
+    }
+
+    all_5_strict_passed = bool(
+        c1["pass_vs_all_single_10pct_ci_gt_0"]
+        and c2["passed"]
+        and c3["passed"]
+        and c4["passed"]
+        and c5["passed"]
+    )
+    all_5_charter_plus_residual_passed = bool(
+        c1["pass_vs_charter_AE_10pct_ci_gt_0"]
+        and c2["passed"]
+        and c3["passed"]
+        and c4["passed"]
+        and c5["passed"]
+    )
+
+    return {
+        "all_5_strict_passed": all_5_strict_passed,
+        "all_5_charter_plus_residual_passed": all_5_charter_plus_residual_passed,
+        "criterion_1_primary_dc_n72": c1,
+        "criterion_2_discovery_non_inferiority": c2,
+        "criterion_3_kg2_bad_prior_floors_n72": c3,
+        "criterion_4_residual_over_fair_coverage_n72": c4,
+        "criterion_5_integrity_and_cert": c5,
     }

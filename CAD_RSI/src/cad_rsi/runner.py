@@ -177,8 +177,8 @@ def _build_markdown_report(
     )
     lines.append("")
 
-    # 3. Seven-Arm Summary Table
-    lines.append("## 3. Seven-Arm Summary Across Four Separate Guarantee Accounts")
+    # 3. All-Arm Summary Table
+    lines.append("## 3. All-Arm Summary Across Four Separate Guarantee Accounts")
     lines.append("")
     lines.append(
         "| Arm | Runs | Retention | Discovery | Disc/Cost | Cert Rate | Cert FAR | Recovery | "
@@ -237,7 +237,7 @@ def _build_markdown_report(
         lines.append("## 4. Phase-Regime Breakdown (F vs Best Single-Sided Arm per Regime)")
         lines.append("")
         lines.append(
-            "| Regime (`info|prior|q_id`) | Compl? | Best Single | Mean Diff | Rel Gain | 95% CI | Raw p | Holm p (All) | Win? |"
+            "| Regime (`info\\|prior\\|q_id`) | Compl? | Best Single | Mean Diff | Rel Gain | 95% CI | Raw p | Holm p (All) | Win? |"
         )
         lines.append("| :--- | :---: | :--- | ---: | ---: | :--- | :---: | :---: | :---: |")
         for reg_name, info in reg.items():
@@ -249,8 +249,9 @@ def _build_markdown_report(
             p_holm_all = info.get("p_holm_all_regimes")
             win_str = "YES" if info["meets_10pct_ci_gt_0_and_p"] else "no"
             c_str = "yes" if info["is_complementary_regime"] else "no"
+            reg_escaped = reg_name.replace("|", "\\|")
             lines.append(
-                f"| `{reg_name}` | {c_str} | `{info['best_single_arm']}` | "
+                f"| `{reg_escaped}` | {c_str} | `{info['best_single_arm']}` | "
                 f"{_format_md_val(st.get('mean_diff'), 5)} | {rg_str} | {ci_str} | "
                 f"{_format_md_val(p_raw_r, 4)} | {_format_md_val(p_holm_all, 4)} | {win_str} |"
             )
@@ -412,6 +413,13 @@ def run_experiment_matrix(
                                     fit_loss=fit_loss,
                                     b0_refit_top_k=b0_refit_top_k,
                                 )
+                                fit_calls = int(world.fit_call_count)
+                                if fit_calls != int(res.budget["used_evals"]):
+                                    raise RuntimeError(
+                                        f"Fit-count mismatch on {world.world_id}/{arm.value}/seed={seed}: "
+                                        f"world.fit_call_count={fit_calls} != used_evals={res.budget['used_evals']}"
+                                    )
+                                res.budget["world_fit_call_count"] = fit_calls
                                 results.append(res)
 
     elapsed = time.perf_counter() - t0

@@ -17,8 +17,10 @@ from cad_rsi import baselines
 from cad_rsi.baselines import run_arm
 from cad_rsi.data_matrix import get_info_quality_specs
 from cad_rsi.metrics_and_gates import (
+    compute_fair_coverage_contrast,
     compute_nested_cluster_regime_summary,
     evaluate_kill_gates,
+    evaluate_phase26_confirmation_gate,
     evaluate_run_metrics,
     holm_bonferroni,
     paired_bootstrap_stats,
@@ -146,7 +148,7 @@ def test_adversarial_missing_cell_bad_prior_collapse_and_gate_b_evidence():
         world, ArmName.A_PURE_DATA, qualities[0], GateMode.STANDARD, get_info_quality_specs()["HH"],
         seed=0, max_obs_budget=26, max_candidate_evals=60,
     )
-    cells = list(itertools.product(range(4), GateMode, qualities))
+    cells = list(itertools.product(range(7), GateMode, qualities))
     expected = {(s, world.world_id, g.value, q.value, "HH", "full") for s, g, q in cells}
     full = ArmName.F_FULL_BIDIRECTIONAL
     plus_b0 = {full, ArmName.F_MINUS_TRAJECTORY, ArmName.A_FAIR_COVERAGE}
@@ -171,7 +173,11 @@ def test_adversarial_missing_cell_bad_prior_collapse_and_gate_b_evidence():
                 gain = 0.3 if arm == full else 0.2 if arm == ArmName.D_EXPERT_GRAMMAR else 0.1
                 records.append(dataclasses.replace(
                     prototype, seed=seed, gate_mode=gate, prior_quality=quality, arm=arm,
-                    budget={**prototype.budget, "b0_reserved_obs": 3 if arm in plus_b0 else 0},
+                    budget={
+                        **prototype.budget,
+                        "b0_reserved_obs": 3 if arm in plus_b0 else 0,
+                        "b0_reserved_evals": 10 if arm in plus_b0 else 0,
+                    },
                     selected_hypothesis={"_eval_diagnostics": diag},
                     metrics=dataclasses.replace(
                         prototype.metrics, prior_rejection_recall=float(arm == full),
@@ -1228,10 +1234,12 @@ def test_r8_p1_3_option_b_preserves_scope_wise_parameter_class(monkeypatch) -> N
 
 @pytest.mark.parametrize("arm", [ArmName.F_FULL_BIDIRECTIONAL, ArmName.A_FAIR_COVERAGE])
 def test_b0_refit_top_k_3_budget_accounting_and_val_obs_invariance(monkeypatch, arm) -> None:
-    """P0 Guardrails #2 & #3: b0_refit_top_k=3 + fit_loss='huber' reconciles fit_call_count == used_evals
-    and mutating val_obs NEVER alters selected hypothesis identity/params (only is_certified may change)."""
+    """P0 Guardrails #2 & #3 + P2-3: b0_refit_top_k=3 + fit_loss='huber' reconciles fit_call_count == used_evals
+    and mutating val_obs NEVER alters selected hypothesis identity or exact IEEE-754 scope_params bytes."""
     original_query = baselines.query_real_experiment
+    original_certify = baselines._certify_frozen_finalists
     corrupt_val = False
+    captured_winners: list[FittedHypothesis] = []
 
     def hooked_query(*args, **kwargs):
         pt = original_query(*args, **kwargs)
@@ -1239,11 +1247,18 @@ def test_b0_refit_top_k_3_budget_accounting_and_val_obs_invariance(monkeypatch, 
             return dataclasses.replace(pt, y=pt.y * -1000.0 + 1e4)
         return pt
 
+    def hooked_certify(*args, **kwargs):
+        winner, cert, details = original_certify(*args, **kwargs)
+        captured_winners.append(winner)
+        return winner, cert, details
+
     monkeypatch.setattr(baselines, "query_real_experiment", hooked_query)
+    monkeypatch.setattr(baselines, "_certify_frozen_finalists", hooked_certify)
     info = get_info_quality_specs("full")["LH"]
 
     snapshots = []
     for corrupt_val in (False, True):
+        captured_winners.clear()
         world = get_world("world_a_dynamics", fit_loss="huber")
         res = run_arm(
             world=world,
@@ -1260,7 +1275,15 @@ def test_b0_refit_top_k_3_budget_accounting_and_val_obs_invariance(monkeypatch, 
             b0_refit_top_k=3,
         )
         assert world.fit_call_count == res.budget["used_evals"] <= 80
+        assert res.budget["world_fit_call_count"] == res.budget["used_evals"]
         assert sum(res.scope_query_counts.values()) == res.budget["used_obs"] <= 36
+        assert len(captured_winners) == 1
+        win = captured_winners[0]
+        params_bytes = tuple(np.float64(v).tobytes() for v in win.params)
+        scope_params_bytes = {
+            sid: tuple(np.float64(v).tobytes() for v in pvec)
+            for sid, pvec in sorted(win.scope_params.items())
+        }
         sh = res.selected_hypothesis
         snapshots.append(
             (
@@ -1271,20 +1294,32 @@ def test_b0_refit_top_k_3_budget_accounting_and_val_obs_invariance(monkeypatch, 
                 sh["train_mse"],
                 sh["bic_score"],
                 res.budget["used_evals"],
+                params_bytes,
+                scope_params_bytes,
             )
         )
     assert snapshots[0] == snapshots[1]
 
 
 def test_a_fair_coverage_integrity_and_fair_coverage_contrast(monkeypatch, tmp_path: Path) -> None:
-    """Verify A_FAIR_COVERAGE uses zero priors/grammar/trajectories/RAG, passes GLOBAL_INTEGRITY_GATE,
-    populates fair_coverage_contrast cleanly, and threads fit_loss + b0_refit_top_k through runner."""
+    """Verify A_FAIR_COVERAGE performs literal zero-prior search (P2-1), passes GLOBAL_INTEGRITY_GATE,
+    populates fair_coverage_contrast cleanly, and threads fit_loss + b0_refit_top_k through runner (P2-4)."""
     grammar_spy = Mock(wraps=build_expert_grammar)
     rag_spy = Mock(wraps=build_rag_corpus)
     traj_spy = Mock(wraps=baselines.build_history_trajectories)
+    priors_spy = Mock(wraps=build_prior_contracts)
+    orig_certify = baselines._certify_frozen_finalists
+    priors_calls_during_search: list[int] = []
+
+    def spy_certify(*args, **kwargs):
+        priors_calls_during_search.append(priors_spy.call_count)
+        return orig_certify(*args, **kwargs)
+
     monkeypatch.setattr(baselines, "build_expert_grammar", grammar_spy)
     monkeypatch.setattr(baselines, "build_rag_corpus", rag_spy)
     monkeypatch.setattr(baselines, "build_history_trajectories", traj_spy)
+    monkeypatch.setattr(baselines, "build_prior_contracts", priors_spy)
+    monkeypatch.setattr(baselines, "_certify_frozen_finalists", spy_certify)
 
     world = get_world("world_b_eos", fit_loss="huber")
     info = get_info_quality_specs("full")["LH"]
@@ -1305,8 +1340,13 @@ def test_a_fair_coverage_integrity_and_fair_coverage_contrast(monkeypatch, tmp_p
     grammar_spy.assert_not_called()
     rag_spy.assert_not_called()
     traj_spy.assert_not_called()
+    # P2-1: ZERO build_prior_contracts calls during search/certification; called once strictly post-search for eval!
+    assert priors_calls_during_search == [0]
+    assert priors_spy.call_count == 1
     assert world.fit_call_count == res_cov.budget["used_evals"] <= 64
+    assert res_cov.budget["world_fit_call_count"] == res_cov.budget["used_evals"]
     assert res_cov.budget["b0_reserved_obs"] > 0
+    assert res_cov.budget["b0_reserved_evals"] > 0
     assert res_cov.budget["b0_used_obs"] <= res_cov.budget["b0_reserved_obs"]
     assert res_cov.budget["b0_used_evals"] <= res_cov.budget["b0_reserved_evals"]
     assert sum(res_cov.scope_query_counts.values()) == res_cov.budget["used_obs"]
@@ -1364,7 +1404,291 @@ def test_a_fair_coverage_integrity_and_fair_coverage_contrast(monkeypatch, tmp_p
     assert manifest["run_metadata"]["fit_loss"] == "huber"
     assert manifest["run_metadata"]["b0_refit_top_k"] == 3
     report_md = (tmp_path / "kill_gate_report.md").read_text(encoding="utf-8")
+    assert "## 3. All-Arm Summary Across Four Separate Guarantee Accounts" in report_md
+    assert "Seven-Arm Summary" not in report_md
+    assert "`LH\\|correct_out_of_scope\\|full`" in report_md
     assert "## 4c. Fair Coverage Contrast" in report_md
     assert "Holm p (All)" in report_md
     assert "`fit_loss=huber`" in report_md
     assert "`b0_refit_top_k=3`" in report_md
+
+
+# ===========================================================================
+# Round 10 Pre-Confirmation Closure Tests: R9-P1-1, R9-P1-2, R9-P1-3, P2-2
+# ===========================================================================
+
+
+def test_r9_p1_1_within_regime_iu_max_p_blocks_false_regime_conditional_vs_a_fair_coverage() -> None:
+    """R9-P1-1: Across 40 regimes where F beats A..E cleanly in 5 complementary regimes
+    but loses to A_fair_coverage (and in another regime alternates wins across arms so
+    within-regime IU max-p >= 0.05), KG1 MUST NOT emit REGIME_CONDITIONAL."""
+    conds = ("HH", "HL", "LH", "LL")
+    priors = tuple(PriorQuality)
+    qids = ("low", "full")
+
+    lose_to_acov_regimes = {
+        "HH|outdated|full",
+        "HH|correct_out_of_scope|full",
+        "HH|incomplete|full",
+        "HL|outdated|full",
+        "HL|correct_out_of_scope|full",
+    }
+    split_win_regime = "LH|outdated|full"
+
+    records: list[RunResult] = []
+    for cond in conds:
+        for pq in priors:
+            for qid in qids:
+                reg_name = f"{cond}|{pq.value}|{qid}"
+                for seed in range(8):
+                    for arm in ArmName:
+                        if reg_name in lose_to_acov_regimes:
+                            if arm == ArmName.F_FULL_BIDIRECTIONAL:
+                                dc = 0.030
+                            elif arm == ArmName.A_FAIR_COVERAGE:
+                                dc = 0.035  # F beats A..E (0.020) but LOSES to A_fair_coverage!
+                            else:
+                                dc = 0.020
+                        elif reg_name == split_win_regime:
+                            # F beats A on seeds 0..3 and B on seeds 4..7, tying on the other half -> high IU max-p
+                            if arm == ArmName.F_FULL_BIDIRECTIONAL:
+                                dc = 0.030
+                            elif arm == ArmName.A_PURE_DATA:
+                                dc = 0.020 if seed < 4 else 0.030
+                            elif arm == ArmName.B_FORMULA_RAG:
+                                dc = 0.030 if seed < 4 else 0.020
+                            else:
+                                dc = 0.020
+                        else:
+                            dc = 0.020
+                        records.append(
+                            _make_synthetic_run(
+                                seed=seed,
+                                world_id="world_a_dynamics",
+                                arm=arm,
+                                gate_mode=GateMode.STANDARD,
+                                prior_quality=pq,
+                                info_condition=cond,
+                                q_id_level=qid,
+                                disc_val=1.0,
+                                disc_cost=dc,
+                            )
+                        )
+
+    verdict = evaluate_kill_gates(records, n_bootstrap=300, seed=42)
+    rb = verdict["regime_breakdown"]
+    assert len(rb) == 40
+    for reg_name in lose_to_acov_regimes:
+        entry = rb[reg_name]
+        assert entry["best_single_arm"] == ArmName.A_FAIR_COVERAGE.value
+        assert entry["stats_cost_adjusted"]["ci_low"] < 0.0
+        assert entry["p_raw"] == pytest.approx(1.0)
+        assert entry["meets_10pct_ci_gt_0_and_p"] is False
+    split_entry = rb[split_win_regime]
+    assert split_entry["p_raw"] >= 0.125  # 4 non-zero diffs -> >= 2/16 = 0.125 before 40-regime Holm
+    assert split_entry["p_holm_all_regimes"] >= 0.5
+    assert split_entry["meets_10pct_ci_gt_0_and_p"] is False
+    kg1 = verdict["gates"]["KG1_bidirectional_vs_best_single"]
+    assert kg1["winning_complementary_regimes"] == []
+    assert kg1["status"] == "KILL"
+
+
+def test_r9_p1_2_integrity_gate_fit_count_and_b0_reserve_parity() -> None:
+    """R9-P1-2: GLOBAL_INTEGRITY_GATE MUST FAIL on fit-count mismatch, zero b0_reserved_evals,
+    or mismatched (b0_reserved_obs, b0_reserved_evals) across B0 arms within any cell."""
+    base_records = [
+        _make_synthetic_run(
+            seed=0,
+            world_id="world_a_dynamics",
+            arm=arm,
+            gate_mode=GateMode.STANDARD,
+            prior_quality=PriorQuality.CORRECT_OUT_OF_SCOPE,
+        )
+        for arm in ArmName
+    ]
+    for r in base_records:
+        r.budget["world_fit_call_count"] = r.budget["used_evals"]
+
+    ok_verdict = evaluate_kill_gates(base_records, n_bootstrap=100, seed=42)
+    assert ok_verdict["gates"]["GLOBAL_INTEGRITY_GATE"]["status"] == "PASS"
+
+    # 1. Inject world_fit_call_count != used_evals
+    bad_fit = [dataclasses.replace(r, budget=dict(r.budget)) for r in base_records]
+    bad_fit[0].budget["world_fit_call_count"] = bad_fit[0].budget["used_evals"] + 1
+    v_fit = evaluate_kill_gates(bad_fit, n_bootstrap=100, seed=42)
+    assert v_fit["gates"]["GLOBAL_INTEGRITY_GATE"]["status"] == "FAIL"
+    assert v_fit["overall_verdict"] == "KILL"
+    assert any("Fit-count mismatch" in e for e in v_fit["gates"]["GLOBAL_INTEGRITY_GATE"]["errors"])
+
+    # 2. Inject b0_reserved_evals == 0 on A_FAIR_COVERAGE
+    bad_b0_eval = [dataclasses.replace(r, budget=dict(r.budget)) for r in base_records]
+    for r in bad_b0_eval:
+        if r.arm == ArmName.A_FAIR_COVERAGE:
+            r.budget["b0_reserved_evals"] = 0
+            r.budget["b0_used_evals"] = 0
+    v_b0e = evaluate_kill_gates(bad_b0_eval, n_bootstrap=100, seed=42)
+    assert v_b0e["gates"]["GLOBAL_INTEGRITY_GATE"]["status"] == "FAIL"
+    assert v_b0e["overall_verdict"] == "KILL"
+    assert any("B0 eval isolation disabled" in e for e in v_b0e["gates"]["GLOBAL_INTEGRITY_GATE"]["errors"])
+
+    # 3. Inject mismatched (b0_reserved_obs, b0_reserved_evals) between F and A_FAIR_COVERAGE in same cell
+    bad_parity = [dataclasses.replace(r, budget=dict(r.budget)) for r in base_records]
+    for r in bad_parity:
+        if r.arm == ArmName.A_FAIR_COVERAGE:
+            r.budget["b0_reserved_obs"] = 6
+            r.budget["b0_used_obs"] = 6
+    v_par = evaluate_kill_gates(bad_parity, n_bootstrap=100, seed=42)
+    assert v_par["gates"]["GLOBAL_INTEGRITY_GATE"]["status"] == "FAIL"
+    assert v_par["overall_verdict"] == "KILL"
+    assert any("Mismatched B0 reserves" in e for e in v_par["gates"]["GLOBAL_INTEGRITY_GATE"]["errors"])
+
+
+def test_r9_p1_3_evaluate_phase26_confirmation_gate_pass_and_fail_modes() -> None:
+    """R9-P1-3: Verify frozen 5-criterion Phase 2.6 confirmation evaluator across strict pass,
+    charter+residual pass (<10% over A_fair_coverage), and single-criterion failures."""
+    worlds = list_worlds()
+    seeds = (100, 101, 102, 103, 104)
+    conds = ("HH", "HL", "LH", "LL")
+    priors = (
+        PriorQuality.CORRECT_IN_SCOPE,
+        PriorQuality.CORRECT_OUT_OF_SCOPE,
+        PriorQuality.OUTDATED,
+        PriorQuality.WRONG_PLAUSIBLE,
+    )
+
+    def build_dataset(
+        *,
+        f_dc: float = 0.0080,
+        acov_dc: float = 0.0070,
+        ae_dc: float = 0.0055,
+        f_disc: float = 0.85,
+        a_disc: float = 0.80,
+        f_frev: float = 0.01,
+        f_far: float = 0.01,
+    ) -> list[RunResult]:
+        recs: list[RunResult] = []
+        for wid in worlds:
+            for s in seeds:
+                for cond in conds:
+                    for pq in priors:
+                        for arm in ArmName:
+                            is_f = arm == ArmName.F_FULL_BIDIRECTIONAL
+                            if is_f:
+                                dc = f_dc + 0.0001 * (s - 100)
+                                disc = f_disc
+                                far_g = f_far
+                                frev = float("nan") if pq == PriorQuality.WRONG_PLAUSIBLE else f_frev
+                                ret = 0.90
+                            elif arm == ArmName.A_FAIR_COVERAGE:
+                                dc = acov_dc + 0.0001 * (s - 100)
+                                disc = a_disc + 0.02
+                                far_g = 0.01
+                                frev = 0.0
+                                ret = 0.70
+                            elif arm == ArmName.C_STATIC_CONSTRAINTS:
+                                dc = ae_dc
+                                disc = 0.40 if pq != PriorQuality.CORRECT_IN_SCOPE else a_disc
+                                far_g = 0.01
+                                frev = 0.0
+                                ret = 0.65
+                            else:
+                                dc = ae_dc
+                                disc = a_disc
+                                far_g = 0.01
+                                frev = 0.0
+                                ret = 0.65
+                            r = _make_synthetic_run(
+                                seed=s,
+                                world_id=wid,
+                                arm=arm,
+                                gate_mode=GateMode.STANDARD,
+                                prior_quality=pq,
+                                info_condition=cond,
+                                q_id_level="full",
+                                disc_val=disc,
+                                disc_cost=dc,
+                                retention=ret,
+                                is_certified=True,
+                                eval_diag={
+                                    "cert_global_certified": True,
+                                    "far_global": far_g,
+                                    "false_revision_rate_valid": frev,
+                                },
+                            )
+                            r.budget["world_fit_call_count"] = r.budget["used_evals"]
+                            recs.append(r)
+        return recs
+
+    # 1. Strict pass: F beats A_fair_coverage by +14.3% (>10%) AND A..E by +45.5%
+    n72_strict = build_dataset(f_dc=0.0080, acov_dc=0.0070, ae_dc=0.0055)
+    n48_ok = build_dataset(f_dc=0.0075, acov_dc=0.0070, ae_dc=0.0055)
+    gate_strict = evaluate_phase26_confirmation_gate(n72_strict, n48_ok, n_bootstrap=400, seed=42)
+    assert gate_strict["all_5_strict_passed"] is True
+    assert gate_strict["all_5_charter_plus_residual_passed"] is True
+    assert gate_strict["criterion_1_primary_dc_n72"]["pass_vs_all_single_10pct_ci_gt_0"] is True
+    assert gate_strict["criterion_1_primary_dc_n72"]["pass_vs_charter_AE_10pct_ci_gt_0"] is True
+    assert gate_strict["criterion_2_discovery_non_inferiority"]["passed"] is True
+    assert gate_strict["criterion_3_kg2_bad_prior_floors_n72"]["passed"] is True
+    assert gate_strict["criterion_4_residual_over_fair_coverage_n72"]["passed"] is True
+    assert gate_strict["criterion_5_integrity_and_cert"]["passed"] is True
+    assert "LOW_q_fid (LH+LL)" in gate_strict["criterion_4_residual_over_fair_coverage_n72"]["by_orthogonal_slice"]
+    assert "outdated" in gate_strict["criterion_4_residual_over_fair_coverage_n72"]["by_prior_quality"]
+
+    # 2. Charter + residual pass: F beats A..E by +34.5% (>10%) and beats A_fair_coverage by +4.2% (CI>0, <10%)
+    n72_charter = build_dataset(f_dc=0.0074, acov_dc=0.0071, ae_dc=0.0055)
+    gate_charter = evaluate_phase26_confirmation_gate(n72_charter, n48_ok, n_bootstrap=400, seed=42)
+    assert gate_charter["all_5_strict_passed"] is False
+    assert gate_charter["all_5_charter_plus_residual_passed"] is True
+    assert gate_charter["criterion_1_primary_dc_n72"]["pass_vs_all_single_10pct_ci_gt_0"] is False
+    assert gate_charter["criterion_1_primary_dc_n72"]["pass_vs_charter_AE_10pct_ci_gt_0"] is True
+    assert gate_charter["criterion_4_residual_over_fair_coverage_n72"]["passed"] is True
+
+    # 3. Single-criterion failure checks (Criteria 2, 3, 4, 5)
+    g_c2_fail = evaluate_phase26_confirmation_gate(
+        n72_strict, build_dataset(f_disc=0.60, a_disc=0.80), n_bootstrap=400, seed=42
+    )
+    assert g_c2_fail["criterion_2_discovery_non_inferiority"]["passed"] is False
+    assert g_c2_fail["all_5_charter_plus_residual_passed"] is False
+
+    g_c3_fail = evaluate_phase26_confirmation_gate(
+        build_dataset(f_frev=0.08), n48_ok, n_bootstrap=400, seed=42
+    )
+    assert g_c3_fail["criterion_3_kg2_bad_prior_floors_n72"]["passed"] is False
+    assert g_c3_fail["all_5_charter_plus_residual_passed"] is False
+
+    g_c4_fail = evaluate_phase26_confirmation_gate(
+        build_dataset(f_dc=0.0070, acov_dc=0.0070, ae_dc=0.0055), n48_ok, n_bootstrap=400, seed=42
+    )
+    assert g_c4_fail["criterion_4_residual_over_fair_coverage_n72"]["passed"] is False
+    assert g_c4_fail["all_5_charter_plus_residual_passed"] is False
+
+    g_c5_fail = evaluate_phase26_confirmation_gate(
+        build_dataset(f_far=0.05), n48_ok, n_bootstrap=400, seed=42
+    )
+    assert g_c5_fail["criterion_5_integrity_and_cert"]["passed"] is False
+    assert g_c5_fail["all_5_charter_plus_residual_passed"] is False
+
+
+def test_p2_2_fair_coverage_contrast_nextafter_sign_flip_nonzero_p() -> None:
+    """P2-2: Ensure 1-ULP nextafter rounding between mean(a)-mean(b) and mean(a-b)
+    NEVER produces a spurious p_value == 0.0 in compute_fair_coverage_contrast."""
+    base = 0.1
+    f_vals = [float(np.nextafter(base, 1.0)), base, float(np.nextafter(base, 1.0))]
+    a_vals = [base, base, base]
+    by_cell = {}
+    for s, (fv, av) in enumerate(zip(f_vals, a_vals, strict=True)):
+        ck = (s, "world_a_dynamics", GateMode.STANDARD.value, PriorQuality.OUTDATED.value, "HH", "full")
+        by_cell[ck] = {
+            ArmName.F_FULL_BIDIRECTIONAL: _make_synthetic_run(
+                seed=s, world_id="world_a_dynamics", arm=ArmName.F_FULL_BIDIRECTIONAL, disc_cost=fv
+            ),
+            ArmName.A_FAIR_COVERAGE: _make_synthetic_run(
+                seed=s, world_id="world_a_dynamics", arm=ArmName.A_FAIR_COVERAGE, disc_cost=av
+            ),
+        }
+    fcc = compute_fair_coverage_contrast(by_cell, n_bootstrap=200, seed=42)
+    fc = fcc["overall"]["F_vs_A_fair_coverage"]
+    assert fc["p_method"] == "exact_sign_flip"
+    # 2 equal positive 1-ULP diffs and 1 zero -> 4 of 8 sign-flips achieve >= |obs_diff| -> exact p = 0.5
+    assert fc["p_value"] == pytest.approx(0.5, abs=1e-9)
+    assert fc["p_value"] > 0.0

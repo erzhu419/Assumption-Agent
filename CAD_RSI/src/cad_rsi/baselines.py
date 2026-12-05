@@ -1043,6 +1043,7 @@ def run_arm(
     if int(b0_refit_top_k) < 1:
         raise ValueError(f"b0_refit_top_k must be >= 1, got {b0_refit_top_k!r}.")
     b0_refit_top_k = int(b0_refit_top_k)
+    start_fit_count = int(getattr(world, "fit_call_count", 0))
 
     # P0-4 & P0-5: Standard & Gate A share IDENTICAL exogenous RNG streams;
     # F_FULL_BIDIRECTIONAL & F_MINUS_TRAJECTORY share IDENTICAL exogenous RNG streams!
@@ -1146,7 +1147,12 @@ def run_arm(
     base_specs = world.base_candidate_library(gate_mode=gate_mode)
     spec_registry: dict[str, MechanismSpec] = {sp.mech_id: sp for sp in base_specs}
     # Strictly neutral learner-facing priors (ZERO oracle truth fields!)
-    priors = build_prior_contracts(world, prior_quality, gate_mode)
+    # P2-1: A_FAIR_COVERAGE must NOT build or inspect priors before search completes!
+    priors = (
+        []
+        if arm == ArmName.A_FAIR_COVERAGE
+        else build_prior_contracts(world, prior_quality, gate_mode)
+    )
     scope_ids = tuple(sc.scope_id for sc in world.scopes)
     base_prior = priors[0] if priors else None
     base_spec = (
@@ -2317,6 +2323,14 @@ def run_arm(
     }
 
     budget_summary = ledger.to_summary()
+    budget_summary["world_fit_call_count"] = (
+        int(getattr(world, "fit_call_count", start_fit_count)) - start_fit_count
+    )
+    if arm == ArmName.A_FAIR_COVERAGE:
+        # P2-1: Build priors strictly post-search solely for evaluator-side account scoring
+        priors = build_prior_contracts(world, prior_quality, gate_mode)
+        z_posteriors = {p.prior_id: {sid: 0.5 for sid in scope_ids} for p in priors}
+        tracker_states = {p.prior_id: {sid: ValidityState.UNKNOWN for sid in scope_ids} for p in priors}
     sel_scope_prims = _collect_scope_primitives(selected, spec_registry)
     eval_extra: dict[str, Any] = {}
     if "cert_details" in inspect.signature(evaluate_run_metrics).parameters:
