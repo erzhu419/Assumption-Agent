@@ -3,7 +3,7 @@
 > **Hard Isolation Guarantee**:
 > - **Paper-1 Sealed U4** (`m11_*`, `m12_*`, `u4_*`, `test_u4_*`) is **100% SEALED** (`0` edits ever).
 > - **Paper-2 Sealed U5** (`src/hegel_machine/u5/*`, `tests/test_u5_*`, `scripts/run_u5_*`, `workflow/03_diagnosis/batch_001..008/*` pinned at `a10cff195` / `274730ce7` on branch `paper2/hegel-u5-tree-duality`) is **100% SEALED** (`0` edits ever).
-> - **U6** is a prospectively registered, independent follow-up study on branch `paper2/hegel-u6-budgeted-aufhebung` in its own namespace (`src/hegel_machine/u6/`, `tests/test_u6_*`, `scripts/run_u6_*`) with provably disjoint seeds (`30550000+` dev, `30650000+` Track-A conf, `30750000+` Track-B physics conf).
+> - **U6** is a prospectively registered, independent follow-up study on branch `paper2/hegel-u6-budgeted-aufhebung` in its own namespace (`src/hegel_machine/u6/`, `tests/test_u6_*`, `scripts/run_u6_*`) with provably disjoint seeds (`30450000+` smoke/calib, `30550000+` Track-A dev, `30650000+` Track-A conf, `30750000+` Track-B physics conf).
 
 ---
 
@@ -21,16 +21,16 @@ Post-freeze read-only trace forensics yielded four working mechanism hypotheses 
 
 ## 2. U6 Core Scientific Thesis (Falsifiable & Scoped)
 
-> **Thesis**: Under a prospectively fixed compositional search distribution (`179` canonical $S_4$-symmetric skeletons vs identical `36`-solve budget) and common computational limits, we test whether (1) quarantined structural prior information improves prediction under budget constraints and pure 6-row passive cold-start shots, (2) non-destructive Aufhebung historical-model retention and blanket revision improve continual revision beyond both ordinary `AdaptiveFlat_WithPrior` and a capability-matched flat revision control (`AdaptiveFlat_WithPrior_MatchedRevision`), (3) an aligned robust MDL decision rule reliably revokes outdated relations without exceeding `5%` valid-prior destruction, and (4) an exact distribution-free holdout coverage certificate paired with an empirical trimmed-RMS screen controls erroneous certification at non-vacuous coverage.
+> **Thesis**: Under a prospectively fixed, strictly closed compositional catalog (`23` template types $\to$ `179` canonical $S_4$-symmetric skeletons vs identical `36`-solve budget) and common computational limits, we test whether (1) quarantined structural prior information improves prediction under budget constraints and pure 6-row passive cold-start shots, (2) non-destructive Aufhebung historical-model retention and blanket revision improve continual revision beyond both ordinary `AdaptiveFlat_WithPrior` and a capability-matched flat revision control (`AdaptiveFlat_WithPrior_MatchedRevision`), (3) an aligned robust MDL decision rule reliably revokes outdated relations without exceeding `5%` valid-prior destruction, and (4) an exact distribution-free holdout coverage certificate paired with an empirical trimmed-RMS screen controls erroneous certification at non-vacuous coverage.
 
 ---
 
 ## 3. Authoritative Specification & Execution Plan
 
-- **Authoritative Spec**: `workflow/01_plan/U6_FROZEN_SPEC_v2.md` (Appendices A–D closing all 17 Round-1 blueprint findings: `U6-R1-P0-01`, `U6-R1-P1-01..12`, `U6-R1-P2-01..04`).
+- **Authoritative Spec**: `workflow/01_plan/U6_FROZEN_SPEC_v3.md` (standalone complete freeze: `U6-R1-P0-01` verified CLOSED in Round 2, all 8 Round-2 implementation-contract findings `U6-R2-P1-01..08` + 4 nonblocking cleanups closed verbatim with machine-verified correspondence bounds and bit-level wire codec).
 - **Two Evaluation Tracks (Frozen Simultaneously Before Opening Either Confirmation Track)**:
-  - **Track A (`u6dev` $n=16$ diagnostic; `u6conf` $n=32$ primary confirmation)**: `512` primary runs (`2×2` factorial) + `128` 5th-arm `MatchedRevision` runs = `640` runs across 14-event compositional streams (including pure passive cold-start `E02`/`E07`, high-field Aufhebung `E05`, and limiting-case ancestor return `E13`).
-  - **Track B (`u6real_physics_suite`, $n=16$ secondary confirmatory generalization suite)**: Separately implemented, textbook-derived synthetic correspondence suite over 6 exact common-grammar physics witnesses (Hooke$\to$Duffing, Ideal Gas$\to$van der Waals, Newtonian$\to$Relativistic KE, Linear$\to$Inhibited Michaelis-Menten, Newton$\to$Radiative-Convective, Exponential$\to$Arrhenius-Logistic Rate), `192` primary + `48` 5th-arm = `240` runs.
+  - **Track A (`u6dev` $n=16$ diagnostic; `u6conf` $n=32$ primary confirmation)**: `512` primary runs (`2×2` factorial) + `128` 5th-arm `MatchedRevision` runs = `640` runs across complete 14-event compositional streams (`E01`–`E14`, coupled Aufhebung pairs `TA1`–`TA6`, pure 6-row passive cold-start `E02`/`E07`, high-field Aufhebung `E05`, revocation `E10`/`E12`, and limiting-case ancestor return `E13`).
+  - **Track B (`u6real_physics_suite`, $n=16$ secondary confirmatory generalization suite)**: Separately implemented, textbook-derived synthetic correspondence suite over 6 machine-verified common-grammar physics correspondences (`TB1`–`TB6`, $\sup_{S_{\text{low}}} \le 0.042$, $\inf \text{RMSE}_{S_{\text{high}}} \ge 0.30$), `192` primary + `48` 5th-arm = `240` runs across complete 12-event streams (`TB01`–`TB12`).
 - **Strict Workflow Governance (`research-relay-workflow`)**:
-  - Round 2: `U6_FROZEN_SPEC_v2.md` review by ChatGPT Web `6 Pro` Max -> **`GO_BUILD`**.
+  - Round 3 (`batch_011_r3_u6_frozen_spec_v3`): `U6_FROZEN_SPEC_v3.md` review by ChatGPT Web `6 Pro` Max -> **`GO_BUILD`**.
   - Build `src/hegel_machine/u6/` + `14/14` G0 checks -> Tier-1 Codex `read-only` audit + Tier-2 `6 Pro` audit -> `u6dev` diagnostic -> Exact-pin freeze (`0 P0, 0 P1`) + `GO_U6CONF` -> Single locked `u6conf` + `u6real` confirmation -> Honest final sign-off -> `paper-writing-relay`.
