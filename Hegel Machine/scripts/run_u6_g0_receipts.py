@@ -1795,6 +1795,36 @@ def _check_13_single_lineage_5arm_fair_budget_smoke() -> Dict[str, Any]:
         assert tel_optf.phase1_solves_used + tel_optf.prior_solves_used + tel_optf.phase3_solves_used == tel_optf.solves_used
         assert eng_optf.contract_errors == []
 
+    # Cap-boundary fallback (cand_evals == 144) MUST NOT score uncharged candidates or read labels!
+    bud_cap_1 = EventBudgetTracker(U6_MAX_SOLVES_PER_EVENT, U6_MAX_CANDIDATE_EVALS_PER_EVENT)
+    bud_cap_1.cand_evals_used = U6_MAX_CANDIDATE_EVALS_PER_EVENT
+    out_cap_1 = propose_for_domain("D_p2b", 0, X_p2b, y_p2b_lin, dic_p2b, reg_p2b, bud_cap_1)
+    bud_cap_2 = EventBudgetTracker(U6_MAX_SOLVES_PER_EVENT, U6_MAX_CANDIDATE_EVALS_PER_EVENT)
+    bud_cap_2.cand_evals_used = U6_MAX_CANDIDATE_EVALS_PER_EVENT
+    out_cap_2 = propose_for_domain("D_p2b", 0, X_p2b, y_p2b_lin + 5.0, dic_p2b, reg_p2b, bud_cap_2)
+    assert bud_cap_1.cand_evals_used == U6_MAX_CANDIDATE_EVALS_PER_EVENT
+    assert out_cap_1.winner.fit_result.status == "OPT_FAILED"
+    assert out_cap_1.winner.fit_result.candidate_evals_charged == 0
+    assert out_cap_1.winner.fit_result.wire_sha256 == out_cap_2.winner.fit_result.wire_sha256
+
+    # Same-scope multi-version templates MUST NOT overwrite tested_relations or bypass Phase-2 stop!
+    t_sv_g = PublicPriorTemplateSpec("T_sv", "v1", 1, (0,), "D_sv", "high", 0, None)
+    t_sv_b = PublicPriorTemplateSpec("T_sv", "v2", 8, (0, 1), "D_sv", "high", 0, None)
+    r_sv = PublicPriorRelationSpec("r_sv", "T_sv", "T_sv", "D_sv", "high", 0)
+    X_sv = np.random.default_rng(U6_UNIT_G0_SEEDS[0]).uniform(-1.0, 1.0, size=(27, 4))
+    y_sv = 2.0 * X_sv[:, 0] + 0.5
+    rows_sv = [(f"sv_{i:02d}", tuple(float(v) for v in X_sv[i]), float(y_sv[i])) for i in range(27)]
+    for ord_sv in ((t_sv_g, t_sv_b), (t_sv_b, t_sv_g)):
+        pkg_sv = PublicPriorPackage("sv_pkg", ord_sv, (r_sv,))
+        for eng_sv in (
+            U6TreeEngine("U6_Tree_WithPrior", use_prior=True, prior_package=pkg_sv),
+            AdaptiveFlatEngine("AdaptiveFlat_WithPrior", use_prior=True, prior_package=pkg_sv, matched_revision=False),
+            AdaptiveFlatEngine("AdaptiveFlat_WithPrior_MatchedRevision", use_prior=True, prior_package=pkg_sv, matched_revision=True),
+        ):
+            tel_sv = eng_sv.observe_event(0, "sv_ev", "D_sv", rows_sv, allow_active_queries=False)
+            assert tel_sv.prior_solves_used == 1 and "r_sv" not in eng_sv.prior_registry.revoked_relations
+            assert eng_sv.contract_errors == []
+
     return {
         "passed": True,
         "ordinary_flat_full_36_both_arms_verified": True,

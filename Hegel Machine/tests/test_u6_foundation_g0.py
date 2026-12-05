@@ -523,3 +523,54 @@ def test_scheduler_phase_quotas_and_phase2_screening_stop() -> None:
     out_t22 = propose_for_domain("D", 0, X, y_lin, dic_t22, reg_t22, bud_t22)
     assert any(r.relation_id == "r_t22" for r in out_t22.untested_relations)
     assert bud_t22.prior_solves_used == 1, "Phase 2 early-exited despite untested target relation r_t22!"
+
+    # 6. Cap-boundary fallback (cand_evals == 144) MUST NOT read labels, score uncharged candidates, or fake OPT_TRUNCATED!
+    bud_cap_a = EventBudgetTracker(36, 144)
+    bud_cap_a.cand_evals_used = 144
+    out_cap_a = propose_for_domain("D", 0, X, y_lin, dic, reg, bud_cap_a)
+    bud_cap_b = EventBudgetTracker(36, 144)
+    bud_cap_b.cand_evals_used = 144
+    out_cap_b = propose_for_domain("D", 0, X, y_lin + 7.5, dic, reg, bud_cap_b)
+    assert bud_cap_a.cand_evals_used == 144 and bud_cap_b.cand_evals_used == 144
+    assert out_cap_a.winner.fit_result.status == "OPT_FAILED"
+    assert out_cap_b.winner.fit_result.status == "OPT_FAILED"
+    assert out_cap_a.winner.fit_result.candidate_evals_charged == 0
+    assert out_cap_a.winner.fit_result.wire_sha256 == out_cap_b.winner.fit_result.wire_sha256
+
+    # 7. Same-scope multi-version templates MUST NOT overwrite tested_relations, bypass Phase-2 stop, or starve other edges!
+    t_sv_good = PublicPriorTemplateSpec("T_sv", "v1", 1, (0,), "D_sv", "high", 0, None)
+    t_sv_bad = PublicPriorTemplateSpec("T_sv", "v2", 8, (0, 1), "D_sv", "high", 0, None)
+    r_sv = PublicPriorRelationSpec("r_sv", "T_sv", "T_sv", "D_sv", "high", 0)
+    X_sv = np.random.default_rng(30450100).uniform(-1.0, 1.0, size=(27, 4))
+    y_sv = 2.0 * X_sv[:, 0] + 0.5
+    rows_sv = [(f"sv_{i:02d}", tuple(float(v) for v in X_sv[i]), float(y_sv[i])) for i in range(27)]
+    for ord_sv in ((t_sv_good, t_sv_bad), (t_sv_bad, t_sv_good)):
+        pkg_sv = PublicPriorPackage("sv_pkg", ord_sv, (r_sv,))
+        for eng_sv in (
+            U6TreeEngine("U6_Tree_WithPrior", use_prior=True, prior_package=pkg_sv),
+            AdaptiveFlatEngine("AdaptiveFlat_WithPrior", use_prior=True, prior_package=pkg_sv, matched_revision=False),
+            AdaptiveFlatEngine("AdaptiveFlat_WithPrior_MatchedRevision", use_prior=True, prior_package=pkg_sv, matched_revision=True),
+        ):
+            tel_sv = eng_sv.observe_event(0, "sv_ev", "D_sv", rows_sv, allow_active_queries=False)
+            assert tel_sv.prior_solves_used == 1, f"Worse version bypassed Phase-2 stop: {tel_sv.prior_solves_used}"
+            assert "r_sv" not in eng_sv.prior_registry.revoked_relations
+            assert eng_sv.contract_errors == []
+
+    # 6 versions of T in same scope + 1 distinct active target edge u MUST test BOTH r and u without starving u!
+    six_t = tuple(
+        PublicPriorTemplateSpec("T_many", f"v{i}", tid, (0, 1), "D_sv", "high", 0, None)
+        for i, tid in enumerate((8, 9, 10, 11, 12, 13))
+    )
+    t_u = PublicPriorTemplateSpec("U_edge", "v1", 18, (0, 1), "D_sv", "high", 0, None)
+    pkg_starve = PublicPriorPackage(
+        "starve_pkg",
+        templates=six_t + (t_u,),
+        relations=(
+            PublicPriorRelationSpec("r_many", "U_edge", "T_many", "D_sv", "high", 0),
+            PublicPriorRelationSpec("u_other", "T_many", "U_edge", "D_sv", "high", 0),
+        ),
+    )
+    reg_st = PriorQuarantineRegistry(pkg_starve)
+    dic_st = CodingDictionary.build(prior_templates=reg_st.prior_snapshot_entries)
+    out_st = propose_for_domain("D_sv", 0, X, y_lin, dic_st, reg_st, EventBudgetTracker(36, 144))
+    assert "r_many" in out_st.tested_relations and "u_other" in out_st.tested_relations

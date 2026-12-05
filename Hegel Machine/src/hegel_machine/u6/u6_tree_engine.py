@@ -484,7 +484,7 @@ class U6TreeEngine:
             queries_made = 1
             query_rows_added = len(q_rows)
             X_tr, y_tr, _ = store.get_train_arrays()
-            outcome = propose_for_domain(
+            cont_outcome = propose_for_domain(
                 domain_id=domain_id,
                 domain_epoch_id=store.domain_epoch_id,
                 X_tr=X_tr,
@@ -495,6 +495,10 @@ class U6TreeEngine:
                 active_concept_role_hints=self._concept_role_hints(),
                 preferred_concept_ids=pref_cids,
             )
+            # If every continuation fit failed or exhausted budget without producing a valid new
+            # candidate, retain the already-scored, already-paid pre-query winner honestly!
+            if cont_outcome.winner.fit_result.status in ("OK", "OPT_TRUNCATED"):
+                outcome = cont_outcome
 
         winner = outcome.winner
         win_model = winner.fit_result.model
@@ -507,7 +511,11 @@ class U6TreeEngine:
             or decoded_params_digest(prev_dep.model) != decoded_params_digest(win_model)
         )
         # Bind the deployment planned from TRAIN before any revocation or certification.
-        authority_eligible = is_abundant and not win_model.has_unresolved_orbit
+        authority_eligible = (
+            is_abundant
+            and not win_model.has_unresolved_orbit
+            and winner.fit_result.status in ("OK", "OPT_TRUNCATED")
+        )
         prev_route_cid = self.routing_table.get(domain_id)
         routed_node = self.nodes.get(prev_route_cid) if prev_route_cid is not None else None
         # A retroactive route can belong to another domain. A failed shift can also

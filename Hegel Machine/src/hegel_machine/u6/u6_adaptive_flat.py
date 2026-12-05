@@ -433,7 +433,7 @@ class AdaptiveFlatEngine:
             queries_made = 1
             query_rows_added = len(q_rows)
             X_tr, y_tr, _ = store.get_train_arrays()
-            outcome = propose_for_domain(
+            cont_outcome = propose_for_domain(
                 domain_id=domain_id,
                 domain_epoch_id=store.domain_epoch_id,
                 X_tr=X_tr,
@@ -443,6 +443,10 @@ class AdaptiveFlatEngine:
                 budget=budget,
                 active_concept_role_hints=self.concept_role_hints,
             )
+            # If every continuation fit failed or exhausted budget without producing a valid new
+            # candidate, retain the already-scored, already-paid pre-query winner honestly!
+            if cont_outcome.winner.fit_result.status in ("OK", "OPT_TRUNCATED"):
+                outcome = cont_outcome
 
         winner = outcome.winner
         win_model = winner.fit_result.model
@@ -456,7 +460,11 @@ class AdaptiveFlatEngine:
             or decoded_params_digest(prev_dep.model) != decoded_params_digest(win_model)
         )
         # Bind the deployment planned from TRAIN before any revocation or certification.
-        authority_eligible = is_abundant and not win_model.has_unresolved_orbit
+        authority_eligible = (
+            is_abundant
+            and not win_model.has_unresolved_orbit
+            and winner.fit_result.status in ("OK", "OPT_TRUNCATED")
+        )
         prev_route_cid = self.domain_latest_concept_id.get(domain_id)
         can_reuse_existing_concept = (
             authority_eligible and prev_dep is not None and not predictor_changed and not support_shifted
