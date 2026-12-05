@@ -95,6 +95,10 @@ from hegel_machine.u6.u6_manifest import (
     U6_MAX_SCREEN_EVALS_PER_EVENT,
     U6_MAX_SOLVES_PER_EVENT,
     U6_MAX_SURROGATE_FG_PER_SOLVE,
+    U6_PHASE1_ACTIVE_REFIT_CAP,
+    U6_PHASE1_SOLVE_CAP,
+    U6_PHASE1_TIER1_CAP,
+    U6_PHASE2_PRIOR_SOLVE_CAP,
     U6_PRIMARY_ARMS,
     U6_RETRO_RESERVE_AUX_EVALS,
     U6_RETRO_RESERVE_CAND_EVALS,
@@ -119,7 +123,10 @@ from hegel_machine.u6.u6_prior_quarantine import (
     PriorRelationSpec,
     PriorTemplateSpec,
     PublicPriorPackage,
+    PublicPriorRelationSpec,
+    PublicPriorTemplateSpec,
     evaluate_prior_ledger,
+    scope_guard_digest,
 )
 from hegel_machine.u6.u6_runner import make_u6_engine, run_single_lineage_arm
 from hegel_machine.u6.u6_shared_proposer import (
@@ -787,6 +794,76 @@ def _check_6_quarantine_epoch_and_anti_reuse() -> Dict[str, Any]:
     eng.observe_event(2, "C1_repeat_scarce", "C1", raw_c1_2, False)
     assert not eng.deployed["C1"].certified_closure
 
+    # Scoped template retirement persistence across epoch changes + strict scope/domain isolation (U6-R6-P1-01)
+    t_high = PublicPriorTemplateSpec("T_sc", "v1", 8, (0, 1), "D_sc", "high", 0, None)
+    t_low = PublicPriorTemplateSpec("T_sc", "v1", 8, (0, 1), "D_sc", "low", 0, None)
+    r_sc = PublicPriorRelationSpec("r_sc", "T_sc", "T_sc", "D_sc", "high", 0)
+    reg_sc = PriorQuarantineRegistry(PublicPriorPackage("fixture", (t_high,), (r_sc,)))
+    reg_sc.revoked_relations.add("r_sc")
+    reg_sc.retire_template_scoped("T_sc", "D_sc", "high")
+    for ep_check in (0, 1, 2, 3, 5):
+        assert reg_sc.is_template_retired("T_sc", "D_sc", "high")
+        assert not reg_sc.is_template_publicly_applicable(t_high, "D_sc", ep_check)
+        assert not reg_sc.is_relation_publicly_applicable(r_sc, "D_sc", ep_check)
+    # Different registered scope ('low') or different domain ('D_other') remains applicable (NOT a global ban!)
+    assert not reg_sc.is_template_retired("T_sc", "D_sc", "low")
+    assert reg_sc.is_template_publicly_applicable(t_low, "D_sc", 3)
+    assert not reg_sc.is_template_retired("T_sc", "D_other", "high")
+    assert reg_sc.is_template_publicly_applicable(t_high, "D_other", 3)
+    # Ledger matches retired scope strictly by (template_id, domain_id, scope_guard_digest(registered_scope))
+    truth_sc = PriorPackage(
+        "truth_sc",
+        templates=(
+            PriorTemplateSpec("T_sc", "v1", 8, (0, 1), "D_sc", "low", 0, 0, True, "limiting_scope"),
+            PriorTemplateSpec("T_sc_other", "v1", 8, (0, 1), "D_other", "high", 0, None, True, "exact"),
+        ),
+        relations=(),
+    )
+    assert evaluate_prior_ledger(reg_sc, truth_sc)["valid_prior_destroyed"] == 0
+    reg_sc.retire_template_scoped("T_sc", "D_sc", "low")
+    assert evaluate_prior_ledger(reg_sc, truth_sc)["valid_limiting_destroyed"] == 1
+
+    # Public smoke world 30450000 P3: G_0 retired on E05 (A1, 'high') stays retired at E06 (epoch 2),
+    # and G_1 retired on E04 (B1, 'high') stays retired at E14 (epoch >= 1), across all 3 WithPrior arms!
+    w_p3_smoke = build_track_a_lineage(U6_SMOKE_TRACK_A_SEED, "P3")
+    p3_retirement_persisted: Dict[str, Dict[str, Any]] = {}
+    for arm_p3 in ("U6_Tree_WithPrior", "AdaptiveFlat_WithPrior", "AdaptiveFlat_WithPrior_MatchedRevision"):
+        eng_p3 = make_u6_engine(arm_p3, w_p3_smoke)
+        g0_spec = eng_p3.prior_registry.templates_by_id["G_0"]
+        g1_spec = eng_p3.prior_registry.templates_by_id["G_1"]
+        a1_e05_ep = a1_e06_ep = b1_e04_ep = b1_e14_ep = -1
+        for ev in w_p3_smoke.events:
+            eng_p3.observe_event(
+                ev.event_idx, ev.spec.event_id, ev.spec.target_domain, ev.rows,
+                ev.spec.allow_active_queries, w_p3_smoke.query_oracle if ev.spec.allow_active_queries else None,
+            )
+            if ev.spec.event_id == "E04_B1_protected_abundant":
+                b1_e04_ep = eng_p3.domain_stores["B1"].domain_epoch_id
+                assert eng_p3.prior_registry.is_template_retired("G_1", "B1", "high")
+                assert not eng_p3.prior_registry.is_template_publicly_applicable(g1_spec, "B1", b1_e04_ep)
+            elif ev.spec.event_id == "E05_A1_high_aufhebung":
+                a1_e05_ep = eng_p3.domain_stores["A1"].domain_epoch_id
+                assert eng_p3.prior_registry.is_template_retired("G_0", "A1", "high")
+                assert not eng_p3.prior_registry.is_template_publicly_applicable(g0_spec, "A1", a1_e05_ep)
+            elif ev.spec.event_id == "E06_A1_high_confirm":
+                a1_e06_ep = eng_p3.domain_stores["A1"].domain_epoch_id
+                assert a1_e06_ep > a1_e05_ep, f"{arm_p3}: expected A1 epoch advance E05({a1_e05_ep}) -> E06({a1_e06_ep})"
+                assert eng_p3.prior_registry.is_template_retired("G_0", "A1", "high")
+                assert not eng_p3.prior_registry.is_template_publicly_applicable(g0_spec, "A1", a1_e06_ep)
+                assert eng_p3.prior_registry.is_template_publicly_applicable(g0_spec, "C1", a1_e06_ep)
+            elif ev.spec.event_id == "E14_B1_terminal":
+                b1_e14_ep = eng_p3.domain_stores["B1"].domain_epoch_id
+                assert b1_e14_ep > b1_e04_ep, f"{arm_p3}: expected B1 epoch advance E04({b1_e04_ep}) -> E14({b1_e14_ep})"
+                assert eng_p3.prior_registry.is_template_retired("G_1", "B1", "high")
+                assert not eng_p3.prior_registry.is_template_publicly_applicable(g1_spec, "B1", b1_e14_ep)
+                assert eng_p3.prior_registry.is_template_publicly_applicable(g1_spec, "C1", b1_e14_ep)
+        assert ("G_0", "A1", scope_guard_digest("high")) in eng_p3.prior_registry.retired_template_scopes
+        assert ("G_1", "B1", scope_guard_digest("high")) in eng_p3.prior_registry.retired_template_scopes
+        p3_retirement_persisted[arm_p3] = {
+            "A1_epochs": [a1_e05_ep, a1_e06_ep],
+            "B1_epochs": [b1_e04_ep, b1_e14_ep],
+        }
+
     return {
         "passed": True,
         "spent_assess_blocked": True,
@@ -798,6 +875,8 @@ def _check_6_quarantine_epoch_and_anti_reuse() -> Dict[str, Any]:
         **repeated_binding,
         "registered_relation_guard_enforced": True,
         "post_transition_relation_status": expired,
+        "scoped_retirement_persists_across_epochs": True,
+        "p3_smoke_retirement_persistence": p3_retirement_persisted,
     }
 
 
@@ -1462,6 +1541,12 @@ def _check_13_single_lineage_5arm_fair_budget_smoke() -> Dict[str, Any]:
                 assert tel["screen_evals_used"] <= U6_MAX_SCREEN_EVALS_PER_EVENT
                 assert tel["auxiliary_evals_used"] <= U6_MAX_AUXILIARY_EVALS_PER_EVENT
                 assert tel["surrogate_fg_evals_used"] <= U6_MAX_SURROGATE_FG_PER_SOLVE * tel["solves_used"]
+                assert tel["active_refit_solves_used"] <= U6_PHASE1_ACTIVE_REFIT_CAP
+                assert tel["tier1_solves_used"] <= U6_PHASE1_TIER1_CAP
+                assert tel["phase1_solves_used"] <= U6_PHASE1_SOLVE_CAP
+                assert tel["prior_solves_used"] <= U6_PHASE2_PRIOR_SOLVE_CAP
+                if "NoPrior" in arm:
+                    assert tel["prior_solves_used"] == 0
                 assert tel["retro_solves_used"] <= U6_RETRO_RESERVE_SOLVES
                 assert tel["retro_cand_evals_used"] <= U6_RETRO_RESERVE_CAND_EVALS
                 assert tel["retro_aux_evals_used"] <= U6_RETRO_RESERVE_AUX_EVALS
@@ -1564,11 +1649,98 @@ def _check_13_single_lineage_5arm_fair_budget_smoke() -> Dict[str, Any]:
         assert eng_nb.deployed["B1"].wire_sha256 == b1_sha_before, f"{eng_nb.arm_name} overwrote uncertified abundant B1!"
         assert eng_nb.domain_stores["B1"].domain_epoch_id == b1_ep_before
 
+    # Frozen main-event scheduler regressions (U6-R6-P1-02 Manifestations A & B):
+    # A. Active-query continuation MUST NOT reset event-level phase quotas (active_refit<=4, tier1<=10, phase1<=14, prior<=6)!
+    rng_aq = np.random.default_rng(U6_UNIT_G0_SEEDS[33])
+    X_aq6 = rng_aq.uniform(-1.5, 1.5, size=(6, 4))
+    y_aq6 = 0.35 * X_aq6[:, 0] * X_aq6[:, 1] + 0.15 * np.sin(1.8 * X_aq6[:, 2]) + rng_aq.normal(0.0, 0.08, size=6)
+    rows_aq6 = [(f"aq6_{i:02d}", tuple(float(v) for v in X_aq6[i]), float(y_aq6[i])) for i in range(6)]
+    X_aq4_y = rng_aq.normal(0.0, 0.5, size=4)
+
+    def _aq_cb(dom_id: str, X_q: np.ndarray, q_idx: int):
+        return [(f"aq_q{q_idx}_{i:02d}", tuple(float(v) for v in X_q[i]), float(X_aq4_y[i])) for i in range(len(X_q))]
+
+    # 7 distinct universal-guard priors + 1 active relation targeting D_aq (matches 6 Pro reproduction!)
+    aq_tmpls = tuple(
+        PublicPriorTemplateSpec(f"P_aq_{i}", "v1", tid, roles, "D_aq", "high", 0, None)
+        for i, (tid, roles) in enumerate(((8, (0, 1)), (9, (0, 1)), (10, (0, 1)), (11, (0, 1)), (12, (0, 1)), (13, (0, 1)), (18, (0, 1))))
+    )
+    aq_pkg = PublicPriorPackage(
+        "aq_quota_fixture",
+        templates=aq_tmpls,
+        relations=(PublicPriorRelationSpec("r_aq_0", "P_aq_1", "P_aq_0", "D_aq", "high", 0),),
+    )
+    # Also seed 1 certified active concept before the scarce active-query event to exercise active_refit too!
+    X_pre = rng_aq.uniform(-1.5, 1.5, size=(27, 4))
+    rows_pre = [(f"pre_{i:02d}", tuple(float(v) for v in X_pre[i]), float(1.5 * X_pre[i, 0] + 0.2)) for i in range(27)]
+    aq_telemetry: Dict[str, Dict[str, int]] = {}
+    for arm_aq, eng_aq in (
+        ("U6_Tree_WithPrior", U6TreeEngine("U6_Tree_WithPrior", use_prior=True, prior_package=aq_pkg)),
+        ("AdaptiveFlat_WithPrior", AdaptiveFlatEngine("AdaptiveFlat_WithPrior", use_prior=True, prior_package=aq_pkg, matched_revision=False)),
+        ("AdaptiveFlat_WithPrior_MatchedRevision", AdaptiveFlatEngine("AdaptiveFlat_WithPrior_MatchedRevision", use_prior=True, prior_package=aq_pkg, matched_revision=True)),
+    ):
+        eng_aq.observe_event(0, "pre_abundant", "D_pre", rows_pre, allow_active_queries=False)
+        tel_aq = eng_aq.observe_event(1, "scarce_aq", "D_aq", rows_aq6, allow_active_queries=True, query_callback=_aq_cb)
+        assert tel_aq.active_queries_made == 1 and tel_aq.active_query_rows_added == 4, (
+            f"{arm_aq}: active query did not trigger on scarce continuation fixture!"
+        )
+        assert tel_aq.active_refit_solves_used <= U6_PHASE1_ACTIVE_REFIT_CAP
+        assert tel_aq.tier1_solves_used == U6_PHASE1_TIER1_CAP
+        assert tel_aq.phase1_solves_used <= U6_PHASE1_SOLVE_CAP
+        assert tel_aq.prior_solves_used == U6_PHASE2_PRIOR_SOLVE_CAP
+        assert tel_aq.phase1_solves_used + tel_aq.prior_solves_used + tel_aq.phase3_solves_used == tel_aq.solves_used
+        assert tel_aq.solves_used <= U6_MAX_SOLVES_PER_EVENT
+        assert tel_aq.candidate_evals_used <= U6_MAX_CANDIDATE_EVALS_PER_EVENT
+        assert tel_aq.screen_evals_used <= U6_MAX_SCREEN_EVALS_PER_EVENT
+        assert eng_aq.contract_errors == [], f"{arm_aq}: unexpected contract errors {eng_aq.contract_errors}"
+        aq_telemetry[arm_aq] = {
+            "solves": tel_aq.solves_used,
+            "phase1": tel_aq.phase1_solves_used,
+            "active_refit": tel_aq.active_refit_solves_used,
+            "tier1": tel_aq.tier1_solves_used,
+            "prior": tel_aq.prior_solves_used,
+            "phase3": tel_aq.phase3_solves_used,
+        }
+
+    # B. Phase-2 early-exit MUST compare remaining prior s_screen against best baseline s_screen (exact 6 Pro fixture)!
+    X_p2b = np.random.default_rng(U6_UNIT_G0_SEEDS[0]).uniform(-1.0, 1.0, size=(18, 4))
+    y_p2b = 0.06 * X_p2b[:, 0] * X_p2b[:, 1]
+    bilin_pkg = PublicPriorPackage(
+        "p2_screen_fixture",
+        templates=(PublicPriorTemplateSpec("P_bilin", "v1", 8, (0, 1), "D_p2b", "high", 0, None),),
+        relations=(),
+    )
+    reg_p2b = PriorQuarantineRegistry(bilin_pkg)
+    dic_p2b = CodingDictionary.build(prior_templates=reg_p2b.prior_snapshot_entries)
+    bud_p2b = EventBudgetTracker(U6_MAX_SOLVES_PER_EVENT, U6_MAX_CANDIDATE_EVALS_PER_EVENT)
+    out_p2b = propose_for_domain("D_p2b", 0, X_p2b, y_p2b, dic_p2b, reg_p2b, bud_p2b)
+    assert bud_p2b.prior_solves_used == 1, f"Better-screened bilinear prior was skipped! prior_solves={bud_p2b.prior_solves_used}"
+    assert any(c.source_kind == "prior_template" and c.type_id == 8 for c in out_p2b.all_candidates)
+
+    # Also verify through all 3 WithPrior engine classes end-to-end
+    rows_p2b = [(f"p2b_{i:02d}", tuple(float(v) for v in X_p2b[i]), float(y_p2b[i])) for i in range(18)]
+    for eng_p2b in (
+        U6TreeEngine("U6_Tree_WithPrior", use_prior=True, prior_package=bilin_pkg),
+        AdaptiveFlatEngine("AdaptiveFlat_WithPrior", use_prior=True, prior_package=bilin_pkg, matched_revision=False),
+        AdaptiveFlatEngine("AdaptiveFlat_WithPrior_MatchedRevision", use_prior=True, prior_package=bilin_pkg, matched_revision=True),
+    ):
+        tel_p2b = eng_p2b.observe_event(0, "p2_better_prior", "D_p2b", rows_p2b, allow_active_queries=False)
+        assert tel_p2b.prior_solves_used == 1 and eng_p2b.contract_errors == []
+
+    # Negative control: worse-screened non-relation prior MUST early-exit with 0 prior solves!
+    y_p2b_lin = 2.0 * X_p2b[:, 0] + 0.5
+    bud_p2b_neg = EventBudgetTracker(U6_MAX_SOLVES_PER_EVENT, U6_MAX_CANDIDATE_EVALS_PER_EVENT)
+    propose_for_domain("D_p2b", 0, X_p2b, y_p2b_lin, dic_p2b, reg_p2b, bud_p2b_neg)
+    assert bud_p2b_neg.prior_solves_used == 0, f"Worse-screened non-relation prior was fitted! prior_solves={bud_p2b_neg.prior_solves_used}"
+
     return {
         "passed": True,
         "ordinary_flat_full_36_both_arms_verified": True,
         "ancestor_c_low_preserved": True,
         "uncertified_abundant_b1_protected": True,
+        "active_query_phase_quotas_preserved": aq_telemetry,
+        "phase2_better_screened_prior_fitted": True,
+        "phase2_worse_screened_prior_skipped": True,
         "smoke_summary": summary,
     }
 

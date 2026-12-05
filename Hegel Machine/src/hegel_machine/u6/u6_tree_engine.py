@@ -39,6 +39,10 @@ from .u6_manifest import (
     U6_MAX_CANDIDATE_EVALS_PER_EVENT,
     U6_MAX_SCREEN_EVALS_PER_EVENT,
     U6_MAX_SOLVES_PER_EVENT,
+    U6_PHASE1_ACTIVE_REFIT_CAP,
+    U6_PHASE1_SOLVE_CAP,
+    U6_PHASE1_TIER1_CAP,
+    U6_PHASE2_PRIOR_SOLVE_CAP,
     U6_RETRO_MAX_TARGETS,
     U6_RETRO_RESERVE_AUX_EVALS,
     U6_RETRO_RESERVE_CAND_EVALS,
@@ -470,6 +474,7 @@ class U6TreeEngine:
             and self.active_queries_used < U6_MAX_ACTIVE_QUERIES_PER_LINEAGE
             and self.active_query_rows_used + 4 <= U6_MAX_ACTIVE_QUERY_ROWS_PER_LINEAGE
             and budget.solves_used + 2 <= main_solve_cap
+            and budget.cand_evals_used + 4 <= main_cand_cap
         ):
             X_q = _symmetric_active_query_points(X_tr)
             q_rows = query_callback(domain_id, X_q, self.active_queries_used + 1)
@@ -675,6 +680,26 @@ class U6TreeEngine:
             self.contract_errors.append(f"E{event_idx}: screen_evals={budget.screen_evals_used} > {U6_MAX_SCREEN_EVALS_PER_EVENT}")
         if budget.aux_evals_used > U6_MAX_AUXILIARY_EVALS_PER_EVENT:
             self.contract_errors.append(f"E{event_idx}: aux_evals={budget.aux_evals_used} > {U6_MAX_AUXILIARY_EVALS_PER_EVENT}")
+        if budget.active_refit_solves_used > U6_PHASE1_ACTIVE_REFIT_CAP:
+            self.contract_errors.append(
+                f"E{event_idx}: active_refit_solves={budget.active_refit_solves_used} > {U6_PHASE1_ACTIVE_REFIT_CAP}"
+            )
+        if budget.tier1_solves_used > U6_PHASE1_TIER1_CAP:
+            self.contract_errors.append(
+                f"E{event_idx}: tier1_solves={budget.tier1_solves_used} > {U6_PHASE1_TIER1_CAP}"
+            )
+        if budget.phase1_solves_used > U6_PHASE1_SOLVE_CAP:
+            self.contract_errors.append(
+                f"E{event_idx}: phase1_solves={budget.phase1_solves_used} > {U6_PHASE1_SOLVE_CAP}"
+            )
+        if budget.prior_solves_used > U6_PHASE2_PRIOR_SOLVE_CAP:
+            self.contract_errors.append(
+                f"E{event_idx}: prior_solves={budget.prior_solves_used} > {U6_PHASE2_PRIOR_SOLVE_CAP}"
+            )
+        if not self.use_prior and budget.prior_solves_used > 0:
+            self.contract_errors.append(
+                f"E{event_idx}: prior_solves={budget.prior_solves_used} > 0 on NoPrior arm"
+            )
         if not self.is_dag_acyclic():
             self.contract_errors.append(f"E{event_idx}: sublates DAG acyclicity violated")
 
@@ -687,6 +712,11 @@ class U6TreeEngine:
             screen_evals_used=budget.screen_evals_used,
             auxiliary_evals_used=budget.aux_evals_used,
             surrogate_fg_evals_used=budget.surrogate_fg_evals_used,
+            phase1_solves_used=budget.phase1_solves_used,
+            active_refit_solves_used=budget.active_refit_solves_used,
+            tier1_solves_used=budget.tier1_solves_used,
+            prior_solves_used=budget.prior_solves_used,
+            phase3_solves_used=budget.phase3_solves_used,
             retro_solves_used=budget.retro_solves_used,
             retro_cand_evals_used=budget.retro_cand_evals_used,
             retro_aux_evals_used=budget.retro_aux_evals_used,

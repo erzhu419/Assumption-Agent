@@ -528,6 +528,20 @@ class RevocationRecord:
     fit_status: Optional[str] = None
 
 
+def scope_guard_digest(registered_scope: str) -> str:
+    """Canonical stable scope_guard_digest for a registered mathematical scope (Appendix B.2).
+
+    Strictly invariant to deployment domain_epoch_id, predictor/parameter changes,
+    routing/dependency changes, and repeated TRAIN-envelope sampling within the same
+    registered scope, while distinguishing genuinely different registered scopes
+    (e.g., 'low' vs 'high').
+    """
+    norm = str(registered_scope).strip()
+    if not norm:
+        raise ValueError("registered_scope must be non-empty")
+    return hashlib.sha256(f"u6_registered_scope_v5|{norm}".encode("utf-8")).hexdigest()[:16]
+
+
 class PriorQuarantineRegistry:
     """Enforces quarantine, domain-scoped template retirement, and aligned robust MDL revocation.
 
@@ -540,7 +554,7 @@ class PriorQuarantineRegistry:
         self.package: PublicPriorPackage = pub
         self.templates_by_id: Dict[str, PublicPriorTemplateSpec] = {t.template_id: t for t in pub.templates}
         self.relations_by_id: Dict[str, PublicPriorRelationSpec] = {r.relation_id: r for r in pub.relations}
-        # Scoped retirement keys: (template_id, domain_id, domain_epoch_scope_key)
+        # Scoped retirement keys: (template_id, domain_id, scope_guard_digest)
         self.retired_template_scopes: Set[Tuple[str, str, str]] = set()
         # Revoked directed relation edges: relation_id
         self.revoked_relations: Set[str] = set()
@@ -556,15 +570,15 @@ class PriorQuarantineRegistry:
             )
         )
 
-    def is_template_retired(self, template_id: str, domain_id: str, epoch_id: int) -> bool:
-        return (template_id, domain_id, f"epoch_{epoch_id}") in self.retired_template_scopes
+    def is_template_retired(self, template_id: str, domain_id: str, registered_scope: str) -> bool:
+        return (template_id, domain_id, scope_guard_digest(registered_scope)) in self.retired_template_scopes
 
-    def retire_template_scoped(self, template_id: str, domain_id: str, epoch_id: int) -> None:
-        """Retire template strictly for (domain_id, epoch_id) — NEVER globally!"""
-        self.retired_template_scopes.add((template_id, domain_id, f"epoch_{epoch_id}"))
+    def retire_template_scoped(self, template_id: str, domain_id: str, registered_scope: str) -> None:
+        """Retire template strictly for (template_id, domain_id, scope_guard_digest) — NEVER globally!"""
+        self.retired_template_scopes.add((template_id, domain_id, scope_guard_digest(registered_scope)))
 
     def is_template_publicly_applicable(self, tmpl: PublicPriorTemplateSpec, domain_id: str, epoch_id: int) -> bool:
-        if self.is_template_retired(tmpl.template_id, domain_id, epoch_id):
+        if self.is_template_retired(tmpl.template_id, domain_id, tmpl.registered_scope):
             return False
         if tmpl.target_domain_hint is not None and tmpl.target_domain_hint == domain_id:
             if epoch_id < tmpl.public_min_epoch:
@@ -581,6 +595,7 @@ class PriorQuarantineRegistry:
             relation.target_domain_hint == domain_id
             and domain_epoch_id >= relation.public_min_epoch
             and relation.relation_id not in self.revoked_relations
+            and not self.is_template_retired(relation.tgt_template_id, domain_id, relation.registered_scope)
             and target is not None
             and self.is_template_publicly_applicable(target, domain_id, domain_epoch_id)
         )
@@ -645,8 +660,8 @@ class PriorQuarantineRegistry:
 
         if delta_j_tr >= U6_TAU_MDL_BITS and delta_l_val > 1.0 and rel_ratio >= 1.50:
             self.revoked_relations.add(relation.relation_id)
-            # Scoped retirement of the failed target template ONLY on (domain, epoch_id)
-            self.retire_template_scoped(relation.tgt_template_id, relation.target_domain_hint, domain_epoch_id)
+            # Scoped retirement of the failed target template strictly on (template_id, domain_id, scope_guard_digest)
+            self.retire_template_scoped(relation.tgt_template_id, relation.target_domain_hint, relation.registered_scope)
             rec = RevocationRecord(
                 relation_id=relation.relation_id,
                 target_domain=relation.target_domain_hint,
@@ -735,16 +750,14 @@ def evaluate_prior_ledger(
     for t in truth_package.templates:
         if not t.truth_is_valid_on_registered_scope:
             continue
+        expected_sk = scope_guard_digest(t.registered_scope)
         destroyed = False
         for (tid, dom, sk) in registry.retired_template_scopes:
             if tid != t.template_id:
                 continue
             if t.target_domain_hint is not None and dom != t.target_domain_hint:
                 continue
-            ep_num = int(sk.split("_", 1)[1]) if sk.startswith("epoch_") else 0
-            if ep_num < t.public_min_epoch:
-                continue
-            if t.public_max_epoch is not None and ep_num > t.public_max_epoch:
+            if sk != expected_sk:
                 continue
             destroyed = True
             break

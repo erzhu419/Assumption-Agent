@@ -42,6 +42,8 @@ U6_MAX_CANDIDATE_EVALS_PER_EVENT = 144  # 36 * 4 (initializer + endpoint x up to
 U6_MAX_SCREEN_EVALS_PER_EVENT = 256
 U6_MAX_AUXILIARY_EVALS_PER_EVENT = 256
 U6_MAX_SURROGATE_FG_PER_SOLVE = 120
+U6_PHASE1_ACTIVE_REFIT_CAP = 4
+U6_PHASE1_TIER1_CAP = 10
 U6_PHASE1_SOLVE_CAP = 14
 U6_PHASE2_PRIOR_SOLVE_CAP = 6
 U6_RETRO_MAX_TARGETS = 4
@@ -1011,6 +1013,8 @@ def manifest_dict() -> Dict[str, object]:
             "max_screen_evals": U6_MAX_SCREEN_EVALS_PER_EVENT,
             "max_auxiliary_evals": U6_MAX_AUXILIARY_EVALS_PER_EVENT,
             "max_surrogate_fg_per_solve": U6_MAX_SURROGATE_FG_PER_SOLVE,
+            "phase1_active_refit_cap": U6_PHASE1_ACTIVE_REFIT_CAP,
+            "phase1_tier1_cap": U6_PHASE1_TIER1_CAP,
             "phase1_cap": U6_PHASE1_SOLVE_CAP,
             "phase2_prior_cap": U6_PHASE2_PRIOR_SOLVE_CAP,
             "retro_reserve": [U6_RETRO_RESERVE_SOLVES, U6_RETRO_RESERVE_CAND_EVALS, U6_RETRO_RESERVE_AUX_EVALS],

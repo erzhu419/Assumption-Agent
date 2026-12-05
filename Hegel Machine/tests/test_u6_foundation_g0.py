@@ -68,10 +68,16 @@ from hegel_machine.u6.u6_prior_quarantine import (
     PriorQuarantineRegistry,
     PriorRelationSpec,
     PriorTemplateSpec,
+    PublicPriorPackage,
+    PublicPriorRelationSpec,
+    PublicPriorTemplateSpec,
+    evaluate_prior_ledger,
+    scope_guard_digest,
 )
 from hegel_machine.u6.u6_shared_proposer import (
     EventBudgetTracker,
     build_screened_orbits,
+    propose_for_domain,
 )
 
 
@@ -325,3 +331,114 @@ def test_track_a_rejects_nonfrozen_sizes_and_impossible_counts() -> None:
                 assert any(reason.startswith("INVALID_COUNT_PAIR:") for reason in result["hard_fail_reasons"])
     for field in ("expected_n", "max_affected_runs_allowed", "primary_contract_errors", "p3_solves_ratio"):
         assert evaluate_track_a_gates({**payload, field: "bad"})["verdict"] == "FAIL"
+
+
+def test_scoped_retirement_persists_across_epochs_and_preserves_scope_isolation() -> None:
+    t_high = PublicPriorTemplateSpec("T", "v1", 8, (0, 1), "D", "high", 0, None)
+    t_low = PublicPriorTemplateSpec("T", "v1", 8, (0, 1), "D", "low", 0, None)
+    r_high = PublicPriorRelationSpec("r", "T", "T", "D", "high", 0)
+    reg = PriorQuarantineRegistry(PublicPriorPackage("fixture", (t_high,), (r_high,)))
+    reg.revoked_relations.add("r")
+    reg.retire_template_scoped("T", "D", "high")
+
+    assert ("T", "D", scope_guard_digest("high")) in reg.retired_template_scopes
+    for ep in (0, 1, 2, 3, 4):
+        assert reg.is_template_retired("T", "D", "high")
+        assert not reg.is_template_publicly_applicable(t_high, "D", ep)
+        assert not reg.is_relation_publicly_applicable(r_high, "D", ep)
+
+    # Different registered scope or different domain remains applicable
+    assert not reg.is_template_retired("T", "D", "low")
+    assert reg.is_template_publicly_applicable(t_low, "D", 3)
+    assert not reg.is_template_retired("T", "D_other", "high")
+    assert reg.is_template_publicly_applicable(t_high, "D_other", 3)
+
+    # Ledger destruction matches strictly on (template_id, domain_id, scope_guard_digest)
+    truth = PriorPackage(
+        "truth_fixture",
+        templates=(PriorTemplateSpec("T", "v1", 8, (0, 1), "D", "low", 0, 0, True, "limiting_scope"),),
+        relations=(),
+    )
+    assert evaluate_prior_ledger(reg, truth)["valid_prior_destroyed"] == 0
+    reg.retire_template_scoped("T", "D", "low")
+    assert evaluate_prior_ledger(reg, truth)["valid_limiting_destroyed"] == 1
+
+
+def test_scheduler_phase_quotas_and_phase2_screening_stop() -> None:
+    # 1. Exact 6 Pro better-screened bilinear prior fixture: MUST fit in Phase 2
+    X = np.random.default_rng(30450100).uniform(-1.0, 1.0, size=(18, 4))
+    y = 0.06 * X[:, 0] * X[:, 1]
+    pkg = PublicPriorPackage(
+        "bilin_fixture",
+        templates=(PublicPriorTemplateSpec("P_bilin", "v1", 8, (0, 1), "D", "high", 0, None),),
+        relations=(),
+    )
+    reg = PriorQuarantineRegistry(pkg)
+    dic = CodingDictionary.build(prior_templates=reg.prior_snapshot_entries)
+    bud = EventBudgetTracker(36, 144)
+    out = propose_for_domain("D", 0, X, y, dic, reg, bud)
+    assert bud.prior_solves_used == 1
+    assert any(c.source_kind == "prior_template" and c.type_id == 8 for c in out.all_candidates)
+
+    # 2. Negative control: worse-screened non-relation prior MUST early-exit with 0 prior solves
+    y_lin = 2.0 * X[:, 0] + 0.5
+    bud_neg = EventBudgetTracker(36, 144)
+    propose_for_domain("D", 0, X, y_lin, dic, reg, bud_neg)
+    assert bud_neg.prior_solves_used == 0
+
+    # 3. Persistent phase quotas across repeated propose_for_domain calls on the same EventBudgetTracker
+    rng = np.random.default_rng(30450133)
+    X6 = rng.uniform(-1.5, 1.5, size=(6, 4))
+    y6 = 0.35 * X6[:, 0] * X6[:, 1] + 0.15 * np.sin(1.8 * X6[:, 2]) + rng.normal(0.0, 0.08, size=6)
+    X10 = np.vstack([X6, rng.uniform(-1.5, 1.5, size=(4, 4))])
+    y10 = np.concatenate([y6, rng.normal(0.0, 0.5, size=4)])
+    many_tmpls = tuple(
+        PublicPriorTemplateSpec(f"P_{i}", "v1", tid, (0, 1), "D", "high", 0, None)
+        for i, tid in enumerate((8, 9, 10, 11, 12, 13, 18))
+    )
+    reg_many = PriorQuarantineRegistry(
+        PublicPriorPackage(
+            "many_priors",
+            templates=many_tmpls,
+            relations=(PublicPriorRelationSpec("r0", "P_1", "P_0", "D", "high", 0),),
+        )
+    )
+    # Include 5 active concepts so Phase-1 active_refit <= 4 is also saturated and bounded!
+    five_concepts = [
+        ConceptSnapshotEntry(f"c{i}", i + 1, tid, tuple(p.quantize_value(p.mid) for p in CATALOG_BY_ID[tid].params))
+        for i, tid in enumerate((1, 2, 3, 5, 6))
+    ]
+    dic_many = CodingDictionary.build(active_concepts=five_concepts, prior_templates=reg_many.prior_snapshot_entries)
+    bud_cont = EventBudgetTracker(36, 144)
+    propose_for_domain("D", 0, X6, y6, dic_many, reg_many, bud_cont)
+    assert bud_cont.solves_used + 2 <= 36
+    propose_for_domain("D", 0, X10, y10, dic_many, reg_many, bud_cont)
+    assert bud_cont.active_refit_solves_used == 4
+    assert bud_cont.tier1_solves_used == 10
+    assert bud_cont.phase1_solves_used == 14
+    assert 1 <= bud_cont.prior_solves_used <= 6
+    assert bud_cont.phase1_solves_used + bud_cont.prior_solves_used + bud_cont.phase3_solves_used == bud_cont.solves_used
+    assert bud_cont.solves_used <= 36
+    assert bud_cont.cand_evals_used <= 144
+    assert bud_cont.screen_evals_used <= 256
+
+    # Also verify exact prior_solves_used == 6 saturation across continuation (6 target relations)
+    reg_sat = PriorQuarantineRegistry(
+        PublicPriorPackage(
+            "sat_priors",
+            templates=many_tmpls,
+            relations=tuple(
+                PublicPriorRelationSpec(f"r{i}", "P_6", f"P_{i}", "D", "high", 0) for i in range(6)
+            ),
+        )
+    )
+    dic_pri_only = CodingDictionary.build(prior_templates=reg_sat.prior_snapshot_entries)
+    bud_pri = EventBudgetTracker(36, 144)
+    propose_for_domain("D", 0, X6, y6, dic_pri_only, reg_sat, bud_pri)
+    assert bud_pri.prior_solves_used == 6 and bud_pri.solves_used + 2 <= 36
+    propose_for_domain("D", 0, X10, y10, dic_pri_only, reg_sat, bud_pri)
+    assert bud_pri.tier1_solves_used == 10
+    assert bud_pri.prior_solves_used == 6
+    assert bud_pri.phase1_solves_used == 10
+    assert bud_pri.phase1_solves_used + bud_pri.prior_solves_used + bud_pri.phase3_solves_used == bud_pri.solves_used
+    assert bud_pri.solves_used <= 36

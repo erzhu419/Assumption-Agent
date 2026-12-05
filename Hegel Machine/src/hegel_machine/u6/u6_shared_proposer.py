@@ -33,7 +33,9 @@ from .u6_manifest import (
     U6_MAX_CANDIDATE_EVALS_PER_EVENT,
     U6_MAX_SCREEN_EVALS_PER_EVENT,
     U6_MAX_SOLVES_PER_EVENT,
+    U6_PHASE1_ACTIVE_REFIT_CAP,
     U6_PHASE1_SOLVE_CAP,
+    U6_PHASE1_TIER1_CAP,
     U6_PHASE2_PRIOR_SOLVE_CAP,
     U6_RIDGE_LAMBDA0,
     U6_TOL,
@@ -60,6 +62,10 @@ class EventBudgetTracker:
     total_cand_eval_cap: int = U6_MAX_CANDIDATE_EVALS_PER_EVENT
     screen_eval_cap: int = U6_MAX_SCREEN_EVALS_PER_EVENT
     aux_eval_cap: int = U6_MAX_AUXILIARY_EVALS_PER_EVENT
+    phase1_active_refit_cap: int = U6_PHASE1_ACTIVE_REFIT_CAP
+    phase1_tier1_cap: int = U6_PHASE1_TIER1_CAP
+    phase1_solve_cap: int = U6_PHASE1_SOLVE_CAP
+    phase2_prior_solve_cap: int = U6_PHASE2_PRIOR_SOLVE_CAP
 
     solves_used: int = 0
     cand_evals_used: int = 0
@@ -67,6 +73,11 @@ class EventBudgetTracker:
     aux_evals_used: int = 0
     main_aux_evals_used: int = 0
     surrogate_fg_evals_used: int = 0
+    phase1_solves_used: int = 0
+    active_refit_solves_used: int = 0
+    tier1_solves_used: int = 0
+    prior_solves_used: int = 0
+    phase3_solves_used: int = 0
     retro_solves_used: int = 0
     retro_cand_evals_used: int = 0
     retro_aux_evals_used: int = 0
@@ -125,13 +136,29 @@ class EventBudgetTracker:
         self.aux_evals_used += n
         return True
 
-    def charge_solve(self, fg_evals: int, cand_evals: int, is_retro: bool = False) -> None:
+    def charge_solve(
+        self,
+        fg_evals: int,
+        cand_evals: int,
+        is_retro: bool = False,
+        phase_kind: str = "other",
+    ) -> None:
         self.solves_used += 1
         self.surrogate_fg_evals_used += fg_evals
         self.cand_evals_used += cand_evals
         if is_retro:
             self.retro_solves_used += 1
             self.retro_cand_evals_used += cand_evals
+        elif phase_kind == "active_refit":
+            self.phase1_solves_used += 1
+            self.active_refit_solves_used += 1
+        elif phase_kind == "tier1":
+            self.phase1_solves_used += 1
+            self.tier1_solves_used += 1
+        elif phase_kind == "prior":
+            self.prior_solves_used += 1
+        elif phase_kind == "phase3":
+            self.phase3_solves_used += 1
 
 
 # === Exact IEEE-754 Float64 Column Fingerprints & Literal Byte Equality (Appendix B.3) ===
@@ -451,6 +478,12 @@ def _evaluate_frozen_concept_transfer(
         ref_index=concept_idx,
         refit_flag=False,
     )
+    if not is_retro and (
+        budget.cand_evals_used + 1 > budget.main_cand_eval_cap
+        or budget.cand_evals_used + 1 > budget.total_cand_eval_cap
+    ):
+        budget.truncated_by_budget = True
+        return None
     m_dec, bits, l_pf, sha = wire_roundtrip(ModelState(branches=(br,)), dictionary)
     budget.charge_cand_eval(1, is_retro=is_retro)
     pred = predict_decoded_model(m_dec, X_tr)
@@ -550,7 +583,9 @@ def propose_for_domain(
         return min(vals) if vals else math.inf
 
     # === PHASE 1: Active verified shared_concept transfers (up to 4 solves) + Tier-1 (up to 10 solves) ===
-    phase1_solves = 0
+    # Event-level phase counters live on `budget` so quotas persist across active-query continuations!
+    # Best baseline public screening score for the frozen Phase-2 stopping rule (Appendix B.4).
+    best_baseline_screen_score = max((o.screen_score for o in orbits if o.tier == 1), default=-math.inf)
 
     # 1a. Active concept frozen & refit transfers
     concept_order: List[Tuple[int, ConceptSnapshotEntry]] = list(enumerate(dictionary.active_concepts))
@@ -558,7 +593,6 @@ def propose_for_domain(
         pref_rank = {cid: idx for idx, cid in enumerate(preferred_concept_ids)}
         concept_order.sort(key=lambda pair: (pref_rank.get(pair[1].concept_id, len(pref_rank)), pair[1].mint_seq))
 
-    active_refit_solves = 0
     for c_idx, concept in concept_order:
         # Find best screened orbit matching this concept's type_id (or hinted role first if available)
         matching_orbs = [o for o in orbits if o.type_id == concept.type_id]
@@ -577,6 +611,7 @@ def propose_for_domain(
                 if frozen is not None:
                     candidates.append(frozen)
                     tried_frozen_orbs.add((hinted_orb.type_id, hinted_orb.orbit_members))
+                    best_baseline_screen_score = max(best_baseline_screen_score, hinted_orb.screen_score)
         # Also try frozen transfer on best-screened matching orbit if distinct and S_4-equivariant
         if (chosen_orb.type_id, chosen_orb.orbit_members) not in tried_frozen_orbs:
             frozen_best = _evaluate_frozen_concept_transfer(
@@ -584,9 +619,13 @@ def propose_for_domain(
             )
             if frozen_best is not None:
                 candidates.append(frozen_best)
+                best_baseline_screen_score = max(best_baseline_screen_score, chosen_orb.screen_score)
 
-        # Optionally refit concept structure (capped at 4 active transfer solves in Phase 1)
-        if active_refit_solves < 4 and phase1_solves < U6_PHASE1_SOLVE_CAP:
+        # Optionally refit concept structure (capped at 4 active transfer solves across the entire event)
+        if (
+            budget.active_refit_solves_used < budget.phase1_active_refit_cap
+            and budget.phase1_solves_used < budget.phase1_solve_cap
+        ):
             okey = (chosen_orb.type_id, chosen_orb.orbit_members)
             if okey not in fitted_orbit_keys:
                 spec = CATALOG_BY_ID[chosen_orb.type_id]
@@ -602,10 +641,9 @@ def propose_for_domain(
                         X_tr=X_tr,
                         y_tr=y_tr,
                     )
-                    budget.charge_solve(fit.surrogate_fg_evals, fit.candidate_evals_charged)
-                    phase1_solves += 1
-                    active_refit_solves += 1
+                    budget.charge_solve(fit.surrogate_fg_evals, fit.candidate_evals_charged, phase_kind="active_refit")
                     fitted_orbit_keys.add(okey)
+                    best_baseline_screen_score = max(best_baseline_screen_score, chosen_orb.screen_score)
                     candidates.append(
                         CandidateProposal(
                             fit_result=fit,
@@ -616,12 +654,14 @@ def propose_for_domain(
                         )
                     )
 
-    # 1b. Top-screened Tier-1 orbits (up to 10 solves, total Phase 1 <= 14)
-    tier1_solves = 0
+    # 1b. Top-screened Tier-1 orbits (up to 10 solves, total Phase 1 <= 14 across the entire event)
     for orb in orbits:
         if orb.tier != 1:
             continue
-        if tier1_solves >= 10 or phase1_solves >= U6_PHASE1_SOLVE_CAP:
+        if (
+            budget.tier1_solves_used >= budget.phase1_tier1_cap
+            or budget.phase1_solves_used >= budget.phase1_solve_cap
+        ):
             break
         if _best_verified_non_prior_rob() <= 0.30 * U6_TOL and not _has_untested_rel():
             break
@@ -643,10 +683,9 @@ def propose_for_domain(
             X_tr=X_tr,
             y_tr=y_tr,
         )
-        budget.charge_solve(fit.surrogate_fg_evals, fit.candidate_evals_charged)
-        phase1_solves += 1
-        tier1_solves += 1
+        budget.charge_solve(fit.surrogate_fg_evals, fit.candidate_evals_charged, phase_kind="tier1")
         fitted_orbit_keys.add(okey)
+        best_baseline_screen_score = max(best_baseline_screen_score, orb.screen_score)
         candidates.append(
             CandidateProposal(
                 fit_result=fit,
@@ -656,7 +695,7 @@ def propose_for_domain(
             )
         )
 
-    # === PHASE 2: Public-Screened Interleaved Prior Probes (WithPrior ONLY, capped at B_prior <= 6) ===
+    # === PHASE 2: Public-Screened Interleaved Prior Probes (WithPrior ONLY, capped at B_prior <= 6 per event) ===
     if prior_registry is not None and not prior_registry.package.is_empty:
         prior_tasks: List[Tuple[Tuple[int, float, int, Tuple[str, ...], str], PublicPriorTemplateSpec, OrbitSpec, List[PublicPriorRelationSpec]]] = []
         for tmpl in prior_registry.package.templates:
@@ -680,12 +719,21 @@ def propose_for_domain(
             prior_tasks.append((rank_key, tmpl, orb, rels_here))
 
         prior_tasks.sort(key=lambda item: item[0])
-        prior_solves = 0
+        testable_rel_ids = {r.relation_id for _, _, _, rh in prior_tasks for r in rh}
+
+        def _has_untested_testable_rel() -> bool:
+            return any(rid not in tested_relations for rid in testable_rel_ids)
+
         for _, tmpl, orb, rels_here in prior_tasks:
-            if prior_solves >= U6_PHASE2_PRIOR_SOLVE_CAP:
+            if budget.prior_solves_used >= budget.phase2_prior_solve_cap:
                 break
-            # Early-exit Phase 2 once all target relations tested and clean non-prior already achieved
-            if not rels_here and not _has_untested_rel() and _best_overall_rob() <= 0.28 * U6_TOL:
+            # Frozen Phase-2 early-exit (Appendix B.4): exit once all testable target relations
+            # for domain d are tested and remaining priors score below the best baseline s_screen!
+            if (
+                not rels_here
+                and not _has_untested_testable_rel()
+                and round(orb.screen_score, 12) < round(best_baseline_screen_score, 12)
+            ):
                 break
             spec = CATALOG_BY_ID[orb.type_id]
             if not budget.can_run_main_solve(spec.n_restarts):
@@ -703,8 +751,7 @@ def propose_for_domain(
                 X_tr=X_tr,
                 y_tr=y_tr,
             )
-            budget.charge_solve(fit.surrogate_fg_evals, fit.candidate_evals_charged)
-            prior_solves += 1
+            budget.charge_solve(fit.surrogate_fg_evals, fit.candidate_evals_charged, phase_kind="prior")
             okey = (orb.type_id, orb.orbit_members)
             fitted_orbit_keys.add(okey)
             prop = CandidateProposal(
@@ -748,7 +795,7 @@ def propose_for_domain(
             X_tr=X_tr,
             y_tr=y_tr,
         )
-        budget.charge_solve(fit.surrogate_fg_evals, fit.candidate_evals_charged)
+        budget.charge_solve(fit.surrogate_fg_evals, fit.candidate_evals_charged, phase_kind="phase3")
         fitted_orbit_keys.add(okey)
         candidates.append(
             CandidateProposal(
