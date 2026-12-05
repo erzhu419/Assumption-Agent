@@ -22,6 +22,7 @@ Covers:
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 import hashlib
 import json
 import math
@@ -1014,6 +1015,9 @@ def test_p1_05_hegel_u5_bounded_prefix_v1_byte_prefix_invariance_and_sandbox_iso
 
     # Advance theory to step t+1 (`step_index=4`) after committing local explanation for `d_03`.
     th_t1 = deepcopy(th_t)
+    th_t1.obligations["ev_00"].residual_rmse = 0.3
+    th_t1.obligations["ev_00"].epistemic_status = "refuted"
+    th_t1.obligations["ev_01"].ever_validated = False
     th_t1.upsert_node(
         TheoryNode(
             node_id="nd_exp_sat_03",
@@ -1089,7 +1093,17 @@ def test_p1_05_hegel_u5_bounded_prefix_v1_byte_prefix_invariance_and_sandbox_iso
 
     # Check exact Front -> Middle -> Back top-level key ordering.
     top_keys = list(json.loads(ctx_t).keys())
-    assert top_keys[:12] == list(bridge._U5_PUBLIC_CONTEXT_FRONT_KEYS)
+    front_keys = bridge._U5_PUBLIC_CONTEXT_FRONT_KEYS
+    assert top_keys[:len(front_keys)] == list(front_keys)
+    prefix_entries = bundle_t["public_context"]["historical_prefix_summary"]
+    assert set(prefix_entries[0]) == {
+        "evidence_id", "step_index", "domain", "feature_names", "n_rows", "x_preview_rows",
+        "y_preview_values", "tolerance", "is_interventional", "intervened_var",
+    }
+    status_t1 = bundle_t1["public_context"]["historical_prefix_status"]
+    assert status_t1["ev_00"]["residual_rmse"] == 0.3
+    assert status_t1["ev_00"]["epistemic_status"] == "refuted"
+    assert status_t1["ev_01"]["ever_validated"] is False
     assert top_keys[-6:] == list(bridge._U5_PUBLIC_CONTEXT_BACK_KEYS)
 
     # Check exact byte-prefix invariance across consecutive episodes `t -> t+1`!
@@ -1105,6 +1119,18 @@ def test_p1_05_hegel_u5_bounded_prefix_v1_byte_prefix_invariance_and_sandbox_iso
     try:
         patches = proposer(th_t, obs_t, diag_t, blanket_t)
         assert patches == []
+        receipt = proposer.call_receipts[-1]
+        saved = json.loads(json.dumps(receipt.to_dict()))
+        assert saved["context_selection_manifest"] == bundle_t["public_context"]["context_selection_manifest"]
+        restored = bridge.IsolatedGPTTheoryProposer(
+            arm="FullHegel", mode="mock", use_bwrap_isolation=False,
+            context_policy_version="u5_bounded_prefix_v1", prior_call_receipts=[saved],
+            mock_response_fn=lambda *_: {"patches": []},
+        )
+        assert restored.call_receipts[0].to_dict() == saved
+        legacy = replace(receipt, context_policy_version="legacy_full_v1", context_selection_manifest=None)
+        assert "context_selection_manifest" not in legacy.to_dict()
+        assert "context_policy_version" not in legacy.to_dict()
         assert proposer.last_sandbox_dir is not None
         bridge.verify_sandbox_isolation(
             proposer.last_sandbox_dir,
@@ -1114,3 +1140,136 @@ def test_p1_05_hegel_u5_bounded_prefix_v1_byte_prefix_invariance_and_sandbox_iso
     finally:
         if proposer.last_sandbox_dir and proposer.last_sandbox_dir.exists():
             shutil.rmtree(proposer.last_sandbox_dir, ignore_errors=True)
+
+
+
+@pytest.mark.parametrize("source, introduction, created", [
+    ("future_ev", 99, None),
+    ("future_ev", 0, None),
+    ("missing_ev", 0, None),
+    ("past_ev", 99, None),
+    ("past_ev", 0, 99),
+])
+def test_restored_future_concept_is_excluded_from_context_and_base_hash(source, introduction, created):
+    th = GlobalTheoryState()
+    th.generation_index = 2
+    past = WorldObservation(
+        "past_ev", 44, "past", ("x",), ((1.0,),), (1.0,), 0.05,
+        observable_context={"generation_index": 2},
+    )
+    current = replace(past, evidence_id="current_ev", step_index=45, domain="current")
+    th.append_observation(past)
+    diagnosis = ConflictDiagnosis(
+        conflict_kind="novel_domain", residual_rmse=1.0, tolerance=0.05,
+        explanation_path=[], recommended_actions=["Specialize"],
+    )
+    proposer = bridge.IsolatedGPTTheoryProposer(
+        arm="FullHegel", allow_concept_invention=True, u4_empowered_context=True,
+        generation_context=True, context_policy_version="u5_bounded_prefix_v1",
+        mode="mock", use_bwrap_isolation=False, mock_response_fn=lambda *_: {"patches": []},
+    )
+    clean = proposer.build_scientific_request_bundle(th, current, diagnosis)
+    restored = th.clone()
+    restored.generation_index = 99
+    restored.append_observation(replace(
+        current, evidence_id="future_ev", step_index=99, observable_context={"generation_index": 99},
+    ))
+    restored = GlobalTheoryState.from_dict(restored.to_dict())
+    contract = ConceptContract(
+        concept_id="c_future_distinctive", input_roles=("u",), output_role="y",
+        body_ir="sqrt(7.721 + u**2)", epistemic_status="active",
+        introduced_generation=introduction, source_evidence_ids=[source],
+        metadata={} if created is None else {"created_step": created},
+    )
+    assert "created_step" not in restored.register_concept_node(contract).metadata
+    request = proposer.build_scientific_request_bundle(restored, current, diagnosis)
+    assert request["public_context"]["base_theory_sha256"] == clean["public_context"]["base_theory_sha256"]
+    assert contract.concept_id not in request["ctx_json"]
+    assert "7.721" not in request["ctx_json"]
+    assert contract.concept_id in restored.active_concept_index()
+
+
+def test_donor_guard_positions_survive_equal_width_id_swap():
+    def selected_fields(ids):
+        th = GlobalTheoryState()
+        for i, nid in enumerate(ids):
+            domain = f"donor_{i}"
+            th.append_observation(WorldObservation(
+                f"history_{i}", 0, domain, ("x0", "x1"), ((1.0, 1.0),), (1.0,), 0.05,
+            ))
+            th.upsert_node(TheoryNode(
+                node_id=nid, domain=domain, layer_role="mid_mechanism", claim="guarded law",
+                basis_terms=["x0"], weights=[1.0],
+                scope_guard=[{"field": f"x{i}", "op": "<=", "value": 2}],
+            ))
+        obs = WorldObservation("new_ev", 1, "new_dom", ("x0", "x1"), ((1.0, 1.0),), (1.0,), 0.05)
+        diagnosis = ConflictDiagnosis(
+            conflict_kind="novel_domain", residual_rmse=1.0, tolerance=0.05,
+            explanation_path=[], recommended_actions=["Unify"],
+        )
+        ctx = bridge.build_public_proposer_context(
+            public_state=th, obs=obs, diagnosis=diagnosis, blanket=None,
+            allowed_operations=("Unify",), context_policy_version="u5_bounded_prefix_v1",
+        )
+        return [nd["scope_guard"][0]["field"] for nd in ctx["active_theory_nodes"]]
+
+    fields = selected_fields(("node_a", "node_b"))
+    assert set(fields) == {"x0", "x1"}
+    assert fields == selected_fields(("node_b", "node_a"))
+
+
+def test_lengthened_neutral_ids_do_not_drive_history_overflow():
+    def make_context(prefix):
+        th, obs, diagnosis, blanket = _build_synthetic_45_domain_theory(
+            domain_id_fn=lambda i: f"{prefix}d_{i:02d}",
+            node_id_fn=lambda i: f"{prefix}nd_{i:02d}",
+            evidence_id_fn=lambda i: f"{prefix}ev_{i:02d}",
+            wormhole_id_fn=lambda i: f"{prefix}wh_{i:02d}",
+        )
+        ctx = bridge.build_public_proposer_context(
+            public_state=th, obs=obs, diagnosis=diagnosis, blanket=blanket,
+            allowed_operations=bridge.allowed_operations_for_engine_arm("FullHegel", allow_concept_invention=True),
+            allow_concept_invention=True, dialectical_context=True, generation_context=True, u4_empowered_context=True,
+            context_policy_version="u5_bounded_prefix_v1", proposal_context_token_budget=10000,
+        )
+        man = ctx["context_selection_manifest"]
+        raw = bridge.serialize_public_proposer_context(ctx, context_policy_version="u5_bounded_prefix_v1")
+        assert man["estimated_tokens"] == math.ceil(len(raw.encode("utf-8")) / 4) <= 10000
+        return man
+
+    prefix = "long_neutral_label_"
+    short, long = make_context(""), make_context(prefix)
+    assert short["overflow_applied"] and long["overflow_applied"]
+    assert len(short["selected_history_domains"]) > 1
+    assert long["selected_history_domains"] == [prefix + dom for dom in short["selected_history_domains"]]
+    assert long["selected_node_ids"] == [prefix + nid for nid in short["selected_node_ids"]]
+    very_long = "neutral_label_" * 4
+    tight_wire = make_context(very_long)
+    assert tight_wire["selected_history_domains"] == [
+        very_long + dom for dom in short["selected_history_domains"]
+    ]
+    assert "compact_donor_node_summaries" in tight_wire["overflow_actions"]
+
+
+def test_manifest_host_canaries_exempt_only_proposer_identifiers(tmp_path):
+    canary = "dom_exp_sat"
+    context = {
+        "current_observation": {"step_index": 45},
+        "context_selection_manifest": {
+            "context_policy_version": "u5_bounded_prefix_v1",
+            "selected_node_ids": [canary],
+            "selected_wormhole_ids": [canary],
+            "selected_history_domains": ["d_00"],
+            "overflow_actions": [],
+        },
+    }
+    _write_minimal_sandbox(tmp_path, public_context=context)
+    bridge.verify_sandbox_isolation(tmp_path, current_step_index=45)
+    with pytest.raises(AssertionError, match="canary triggered"):
+        bridge.verify_sandbox_isolation(tmp_path, current_step_index=45, extra_forbidden_strings=(canary,))
+    for field in ("selected_history_domains", "context_policy_version", "overflow_actions"):
+        contaminated = deepcopy(context)
+        contaminated["context_selection_manifest"][field] = canary
+        _write_minimal_sandbox(tmp_path, public_context=contaminated)
+        with pytest.raises(AssertionError, match="host public_context"):
+            bridge.verify_sandbox_isolation(tmp_path, current_step_index=45)

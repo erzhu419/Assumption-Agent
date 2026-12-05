@@ -119,6 +119,75 @@ def real_science_source_code_digest() -> str:
     return _json_sha256(parts)
 
 
+def real_spec_scoring_digest(real_spec: RealScienceLineageSpec) -> str:
+    """Protocol-frozen digest of ALL real-science scoring truth, scales, schedule, and nested tasks (`P1-06`)."""
+    spec = real_spec.u4_spec
+    ep_schedule = [(int(ep.episode_index), int(ep.generation_index)) for ep in spec.episodes]
+    nested_payload = [
+        {
+            "task_id": str(t.task_id),
+            "domain": str(t.domain),
+            "physical_unit": str(t.physical_unit),
+            "y_scale": float(t.y_scale),
+            "y_offset": float(t.y_offset),
+            "calibration": {str(k): o.observation_digest() for k, o in sorted(t.calibration_by_n.items())},
+            "probes": [
+                {
+                    "probe_id": str(p.probe_id),
+                    "domain": str(p.domain),
+                    "probe_kind": str(p.probe_kind),
+                    "feature_names": list(p.feature_names),
+                    "x_rows": [[float(v) for v in r] for r in p.x_rows],
+                    "y_values": [float(v) for v in p.y_values],
+                    "tolerance": float(p.tolerance),
+                    "active_after_step": int(p.active_after_step),
+                    "is_interventional": bool(p.is_interventional),
+                    "intervened_var": p.intervened_var,
+                }
+                for p in t.probes
+            ],
+        }
+        for t in real_spec.real_nested_tasks
+    ]
+    return _json_sha256({
+        "u4_scoring_truth_digest": spec.scoring_truth_digest(),
+        "provenance_sha256": str(real_spec.provenance_sha256),
+        "physical_unit": str(real_spec.physical_unit),
+        "domain_physical_scales": dict(sorted((str(k), dict(v)) for k, v in real_spec.domain_physical_scales.items())),
+        "retrospective_probe_ids": list(real_spec.retrospective_probe_ids),
+        "episode_schedule": ep_schedule,
+        "real_nested_tasks": nested_payload,
+    })
+
+
+def _annotate_real_pause(paused: Mapping[str, Any], real_spec: RealScienceLineageSpec) -> dict[str, Any]:
+    out = dict(paused)
+    out.setdefault("suite", real_spec.suite)
+    out.setdefault("variant", int(real_spec.variant))
+    out.setdefault("physical_unit", real_spec.physical_unit)
+    return out
+
+
+def _enforce_directory_protocol(out_dir: Path, protocol_payload: Mapping[str, Any]) -> None:
+    """Enforce single-treatment directory protocol isolation (`P1-06`: reuse U4 directory-protocol invariant)."""
+    if (out_dir / "SHA256SUMS.txt").exists():
+        raise u4r.U4ProtocolError(f"{out_dir} is already sealed with SHA256SUMS.txt; use a fresh --out-dir.")
+    proto_path = out_dir / "checkpoints" / "real_science_protocol.json"
+    if proto_path.exists():
+        existing = read_json_checkpoint(proto_path)
+        if not isinstance(existing, dict):
+            raise u4r.U4ProtocolError(f"Corrupted protocol file {proto_path}")
+        for key in sorted(set(existing.keys()) | set(protocol_payload.keys())):
+            if existing.get(key) != protocol_payload.get(key):
+                raise u4r.U4ProtocolError(
+                    f"Directory protocol mismatch in {out_dir} on {key!r}: "
+                    f"existing={existing.get(key)!r} != requested={protocol_payload.get(key)!r}. "
+                    "Use a distinct --out-dir per treatment/ablation."
+                )
+    else:
+        write_json_checkpoint(proto_path, dict(protocol_payload), base=proto_path, allow_nan=False)
+
+
 def _summarize_uncapped_probe_metrics(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """Compute uncapped normalized error, tail quantile, worst-domain, and catastrophic failure statistics (`P1-07`)."""
     n_total = len(records)
@@ -139,16 +208,23 @@ def _summarize_uncapped_probe_metrics(records: Sequence[Mapping[str, Any]]) -> d
     std_ratios = [float(r["rmse_over_y_std"]) for r in records if r.get("rmse_over_y_std") is not None and math.isfinite(float(r["rmse_over_y_std"]))]
     r2_vals = [float(r["r2"]) for r in records if r.get("r2") is not None and math.isfinite(float(r["r2"]))]
     cat_count = sum(1 for r in records if bool(r.get("catastrophic_failure")))
-    by_dom: dict[str, list[float]] = {}
+    has_lineage = any(bool(r.get("lineage_id")) for r in records)
+    by_dom: dict[tuple[str, str], list[float]] = {}
     for r in records:
         rv = r.get("rmse_over_tolerance")
         if rv is not None and math.isfinite(float(rv)):
-            by_dom.setdefault(str(r["domain"]), []).append(float(rv))
+            key = (str(r.get("lineage_id") or "") if has_lineage else "", str(r["domain"]))
+            by_dom.setdefault(key, []).append(float(rv))
     worst_dom = None
     if by_dom:
-        dom_means = [(float(np.mean(vs)), dom) for dom, vs in by_dom.items()]
+        dom_means = [(float(np.mean(vs)), key) for key, vs in by_dom.items()]
         dom_means.sort(key=lambda item: (-item[0], item[1]))
-        worst_dom = {"domain": dom_means[0][1], "mean_rmse_over_tolerance": round(dom_means[0][0], 6)}
+        mean_val, (lin_id, dom_name) = dom_means[0]
+        worst_dom = (
+            {"lineage_id": lin_id, "domain": dom_name, "mean_rmse_over_tolerance": round(mean_val, 6)}
+            if has_lineage
+            else {"domain": dom_name, "mean_rmse_over_tolerance": round(mean_val, 6)}
+        )
     return {
         "n_probes": n_total,
         "mean_rmse_over_tolerance": round(float(np.mean(tol_ratios)), 6) if tol_ratios else None,
@@ -625,16 +701,21 @@ def _make_generic_real_mock_external_fn() -> Callable[[Path, dict[str, Any]], di
 
 
 def _eval_probes_pass_tolerance(ev_probes: Sequence[Mapping[str, Any]]) -> bool:
-    """Universal held-out tolerance check across all arms for `zero_call_heldout_success` (`P1-03`)."""
+    """Exact unrounded held-out tolerance check across all arms for `zero_call_heldout_success` (`P1-03` / `P2-09`)."""
     if not ev_probes:
         return False
-    return all(
-        str(p.get("classification")) == "evaluated"
-        and p.get("rmse_over_tolerance") is not None
-        and math.isfinite(float(p["rmse_over_tolerance"]))
-        and float(p["rmse_over_tolerance"]) <= 1.0 + 1e-9
-        for p in ev_probes
-    )
+    for p in ev_probes:
+        if str(p.get("classification")) != "evaluated":
+            return False
+        if "passed" in p:
+            if not bool(p["passed"]):
+                return False
+        else:
+            rmse = p.get("rmse")
+            tol = p.get("tolerance")
+            if rmse is None or tol is None or not (math.isfinite(float(rmse)) and float(rmse) <= float(tol)):
+                return False
+    return True
 
 
 def run_real_hegel_stream(
@@ -661,6 +742,7 @@ def run_real_hegel_stream(
     stream_key = f"{spec.lineage_id}__{arm}"
     src_digest = real_science_source_code_digest()
     prefix_digest = spec.public_prefix_digest()
+    scoring_digest = real_spec_scoring_digest(real_spec)
     proto_dict = {
         "suite": real_spec.suite,
         "variant": real_spec.variant,
@@ -680,10 +762,11 @@ def run_real_hegel_stream(
         "max_deferred_adoption_targets_per_event": int(max_deferred_adoption_targets_per_event),
         "source_code_digest": src_digest,
         "world_prefix_digest": prefix_digest,
+        "real_scoring_digest": scoring_digest,
         "run_nonce": run_nonce,
     }
     account_name = u4r._stream_account(account_name, transport, use_bwrap_isolation, proto_dict)
-    proto_dig = _json_sha256([proto_dict, spec.scoring_truth_digest(), real_spec.provenance_sha256])
+    proto_dig = _json_sha256([proto_dict, scoring_digest])
     stream_ckpt = (Path(out_dir) / "checkpoints" / "streams" / f"{stream_key}.json") if out_dir is not None else None
     flags = u4r.U4_HEGEL_ARM_FLAGS[arm]
     budget = {
@@ -695,7 +778,7 @@ def run_real_hegel_stream(
         "max_active_queries_per_lineage": 0,
     }
     if paused := u4r._disk_pause(out_dir, spec, arm, account_name, transport, budget["max_calls_per_lineage"], budget["max_retries"]):
-        return paused
+        return _annotate_real_pause(paused, real_spec)
     proposer = None if transport == "zero_token" else u4r.U4JournaledProposer(
         stream_key=stream_key,
         allow_concept_invention=flags["structure_growth"],
@@ -1006,6 +1089,7 @@ def run_real_external_stream(
     stream_key = f"{spec.lineage_id}__{arm}"
     src_digest = real_science_source_code_digest()
     prefix_digest = spec.public_prefix_digest()
+    scoring_digest = real_spec_scoring_digest(real_spec)
     proto_dict = {
         "suite": real_spec.suite,
         "variant": real_spec.variant,
@@ -1022,10 +1106,11 @@ def run_real_external_stream(
         "wire_format_version": str(wire_format_version),
         "source_code_digest": src_digest,
         "world_prefix_digest": prefix_digest,
+        "real_scoring_digest": scoring_digest,
         "run_nonce": run_nonce,
     }
     account_name = u4r._stream_account(account_name, transport, use_bwrap_isolation, proto_dict)
-    proto_dig = _json_sha256([proto_dict, spec.scoring_truth_digest(), real_spec.provenance_sha256])
+    proto_dig = _json_sha256([proto_dict, scoring_digest])
     stream_ckpt = (Path(out_dir) / "checkpoints" / "streams" / f"{stream_key}.json") if out_dir is not None else None
     temp_out = Path(tempfile.mkdtemp(prefix="hegel_real_ext_")) if out_dir is None else None
     work_dir = Path(out_dir) if out_dir is not None else temp_out
@@ -1034,7 +1119,7 @@ def run_real_external_stream(
     if paused := u4r._disk_pause(work_dir, spec, arm, account_name, transport, int(max_calls_per_lineage), int(max_retries)):
         if temp_out is not None:
             shutil.rmtree(temp_out, ignore_errors=True)
-        return paused
+        return _annotate_real_pause(paused, real_spec)
     if stream_ckpt is not None and stream_ckpt.exists():
         uncom = journal.inspect_uncommitted_state()
         if not (uncom["unresolved_intents"] or uncom["orphaned_raw_attempts"]):
@@ -1297,6 +1382,8 @@ def aggregate_real_benchmark_results(
     rows: Sequence[Mapping[str, Any]],
     *,
     meta: Mapping[str, Any],
+    expected_streams: int | None = None,
+    out_dir: Path | None = None,
 ) -> dict[str, Any]:
     all_raw = [c for r in rows for c in (r.get("raw_call_receipts") or ())]
     per_arm_ledgers: dict[str, Any] = {}
@@ -1311,17 +1398,21 @@ def aggregate_real_benchmark_results(
         done = [it for it in items if it.get("status") == "completed"]
         mean_k = lambda key: round(float(np.mean(vs)), 6) if (vs := [float(it[key]) for it in done if it.get(key) is not None]) else None
         per_suite: dict[str, Any] = {}
-        for suite_name in sorted({str(it["suite"]) for it in items}):
-            sub = [it for it in done if str(it["suite"]) == suite_name]
+        for suite_name in sorted({str(it.get("suite") or "unknown") for it in items}):
+            sub = [it for it in done if str(it.get("suite") or "unknown") == suite_name]
             sub_led = u4r._format_ledger([c for it in sub for c in (it.get("raw_call_receipts") or ())])
             sub_mean = lambda key: round(float(np.mean(vs)), 6) if (vs := [float(it[key]) for it in sub if it.get(key) is not None]) else None
             retro_u = [float(it["retrospective_regime_metrics"]["utility"]) for it in sub if (it.get("retrospective_regime_metrics") or {}).get("utility") is not None]
             retro_r = [float(it["retrospective_regime_metrics"]["mean_rmse_physical"]) for it in sub if (it.get("retrospective_regime_metrics") or {}).get("mean_rmse_physical") is not None]
-            sub_term_probes = [p for it in sub for p in (it.get("terminal_probe_records") or ())]
+            sub_term_probes = [
+                {**p, "lineage_id": str(it.get("lineage_id") or "")}
+                for it in sub
+                for p in (it.get("terminal_probe_records") or ())
+            ]
             sub_uncapped = _summarize_uncapped_probe_metrics(sub_term_probes)
             per_suite[suite_name] = {
                 "n_streams": len(sub),
-                "physical_unit": sub[0]["physical_unit"] if sub else "",
+                "physical_unit": str(sub[0].get("physical_unit", "")) if sub else "",
                 "online_utility_mean": sub_mean("online_utility_mean"),
                 "online_rmse_physical_mean": sub_mean("online_rmse_physical_mean"),
                 "terminal_utility": sub_mean("terminal_utility"),
@@ -1340,7 +1431,11 @@ def aggregate_real_benchmark_results(
                 "total_scope1_v2_cost": float(sub_led["scope1_v2_known"]),
                 "mean_scope1_v2_cost": round(float(sub_led["scope1_v2_known"]) / max(len(sub), 1), 2),
             }
-        arm_term_probes = [p for it in done for p in (it.get("terminal_probe_records") or ())]
+        arm_term_probes = [
+            {**p, "lineage_id": str(it.get("lineage_id") or "")}
+            for it in done
+            for p in (it.get("terminal_probe_records") or ())
+        ]
         arm_summaries[arm] = {
             "n_streams": len(items),
             "completed_streams": len(done),
@@ -1362,10 +1457,11 @@ def aggregate_real_benchmark_results(
             "per_suite": per_suite,
         }
 
-    # Exact hierarchical ledger conservation check!
+    # Exact hierarchical ledger conservation check + unknown-usage + disk-ledger cross-check (`P1-06`/`P1-07`)!
     grand_ledger = u4r._format_ledger(all_raw)
     cons_ok = True
     cons_err = ""
+    total_unknown_usage = sum(int(r.get("unknown_usage_count", 0) or 0) for r in rows)
     try:
         cost_policy.assert_hierarchical_ledger_conservation(
             reference_arm_ledger=grand_ledger,
@@ -1374,6 +1470,29 @@ def aggregate_real_benchmark_results(
         )
     except Exception as exc:  # noqa: BLE001
         cons_ok, cons_err = False, str(exc)
+    if cons_ok and (total_unknown_usage > 0 or int(grand_ledger.get("usage_unknown_attempt_count", 0) or 0) > 0):
+        cons_ok, cons_err = False, "unknown_usage_present"
+    if cons_ok and out_dir is not None and (out_dir / "checkpoints" / "calls").exists():
+        disk_calls = [
+            dict(item.get("receipt", item), stream_key=p.parent.name)
+            for p in sorted((out_dir / "checkpoints" / "calls").glob("*/c*.json"))
+            for item in [read_json_checkpoint(p)]
+        ]
+        if (
+            len({r["call_uuid"] for r in disk_calls}) != len(disk_calls)
+            or len(disk_calls) != len(all_raw)
+            or u4r._format_ledger(disk_calls) != grand_ledger
+        ):
+            cons_ok, cons_err = False, "disk_receipts_mismatch"
+
+    completed_count = sum(1 for r in rows if r.get("status") == "completed")
+    batch_complete = bool(
+        len(rows) > 0
+        and (expected_streams is None or len(rows) == int(expected_streams))
+        and completed_count == len(rows)
+        and total_unknown_usage == 0
+        and cons_ok
+    )
 
     # Paired contrasts vs 11_U4_FullHegel across all completed lineages
     paired_contrasts: dict[str, Any] = {}
@@ -1409,6 +1528,10 @@ def aggregate_real_benchmark_results(
     return {
         "schema_version": "external_real_science_benchmark_v1",
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "batch_status": "completed" if batch_complete else "paused_incomplete",
+        "expected_streams": expected_streams if expected_streams is not None else len(rows),
+        "observed_streams": len(rows),
+        "completed_streams": completed_count,
         "meta": dict(meta),
         "grand_call_ledger": grand_ledger,
         "ledger_conservation": {"conserved": cons_ok, "error": cons_err},
@@ -1438,8 +1561,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--model", default="gpt-6.2-sol")
     ap.add_argument("--reasoning-effort", default="high")
     ap.add_argument("--accounts", default="erzhu419-gmail,zl701465")
-    ap.add_argument("--workers", type=int, default=8)
-    ap.add_argument("--max-workers-per-account", type=int, default=4)
+    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--max-workers-per-account", type=int, default=2)
     ap.add_argument("--max-calls-per-lineage", type=int, default=DEFAULT_REAL_MAX_CALLS)
     ap.add_argument("--timeout-seconds", type=float, default=u4r.DEFAULT_TIMEOUT_SECONDS)
     ap.add_argument("--out-dir", required=True)
@@ -1478,6 +1601,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         "allowed_bounds_mode": ALLOWED_BOUNDS_PARITY_MODE,
         "source_code_digest": real_science_source_code_digest(),
     }
+    dir_protocol = {
+        **{k: v for k, v in cfg.items() if k != "out_dir"},
+        "suites": list(suites),
+        "variants": list(variants),
+        "arms": list(arms),
+        "world_prefix_digest": _json_sha256([sp.u4_spec.public_prefix_digest() for sp in specs]),
+        "real_scoring_digest": _json_sha256([real_spec_scoring_digest(sp) for sp in specs]),
+    }
+    _enforce_directory_protocol(out_dir, dir_protocol)
     jobs = [(sp, arm, cfg) for sp in specs for arm in arms]
     if args.workers <= 1 or len(jobs) == 1:
         rows = [_real_worker((*j, accounts[0])) for j in jobs]
@@ -1495,17 +1627,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     report = aggregate_real_benchmark_results(
         completed_rows,
         meta={**cfg, "suites": list(suites), "variants": list(variants), "arms": list(arms), "accounts": list(accounts), "peak_per_account": peak, "dispatch": disp_meta},
+        expected_streams=len(jobs),
+        out_dir=out_dir,
     )
     summary_path = out_dir / "real_science_benchmark_summary.json"
     write_json_checkpoint(summary_path, report, base=summary_path, allow_nan=False)
-    _seal_sha256_manifest(out_dir)
+    is_complete = report["batch_status"] == "completed"
+    if is_complete:
+        _seal_sha256_manifest(out_dir)
 
-    print(f"\n=== EXTERNAL REAL-SCIENCE BENCHMARK COMPLETE ({args.transport}) ===")
+    banner = "COMPLETE" if is_complete else "PAUSED / INCOMPLETE"
+    print(f"\n=== EXTERNAL REAL-SCIENCE BENCHMARK {banner} ({args.transport}) ===")
     print(f"Summary: {summary_path}")
-    print(f"Ledger conserved: {report['ledger_conservation']['conserved']} | Total calls: {report['grand_call_ledger']['call_count']} | Total Scope-1 v2: {report['grand_call_ledger']['scope1_v2_display']}")
+    print(f"Batch status: {report['batch_status']} ({report['completed_streams']}/{report['expected_streams']}) | Ledger conserved: {report['ledger_conservation']['conserved']} | Total calls: {report['grand_call_ledger']['call_count']} | Total Scope-1 v2: {report['grand_call_ledger']['scope1_v2_display']}")
     for arm, s in report["arm_summaries"].items():
         print(f"  {arm:28s}: done={s['completed_streams']}/{s['n_streams']} onlineU={s['online_utility_mean']} termU={s['terminal_utility']} R2={s['terminal_pooled_r2']} ZC={s['zero_call_closure_rate']} calls={s['total_llm_calls']} cost={s['total_scope1_v2_cost']:.1f} errs={s['engine_error_count']}")
-    return 0
+    return 0 if is_complete else 2
 
 
 if __name__ == "__main__":

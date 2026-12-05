@@ -164,3 +164,103 @@ def test_p1_07_uncapped_error_tail_and_catastrophic_metrics() -> None:
     assert summary["catastrophic_failure_rate"] == pytest.approx(0.5)
     assert summary["worst_domain_rmse_over_tolerance"]["domain"] == "d_02"
     assert summary["worst_domain_rmse_over_tolerance"]["mean_rmse_over_tolerance"] == pytest.approx(12.5)
+
+
+def test_p2_09_unrounded_heldout_failure_cannot_round_into_success() -> None:
+    # Exact RMSE 1.0000004 at tolerance 1.0 gives passed=False even though rounded ratio is 1.0.
+    borderline = [{
+        "classification": "evaluated",
+        "passed": False,
+        "rmse": 1.0000004,
+        "tolerance": 1.0,
+        "rmse_over_tolerance": 1.0,
+    }]
+    assert rbench._eval_probes_pass_tolerance(borderline) is False
+    passing = [{
+        "classification": "evaluated",
+        "passed": True,
+        "rmse": 0.999999,
+        "tolerance": 1.0,
+        "rmse_over_tolerance": 1.0,
+    }]
+    assert rbench._eval_probes_pass_tolerance(passing) is True
+
+
+def test_p2_10_pooled_worst_domain_keys_by_lineage_id() -> None:
+    pooled = [
+        {"lineage_id": "l1_long_00", "domain": "d_01", "classification": "evaluated", "rmse_over_tolerance": 100.0, "rmse_over_y_std": 10.0, "r2": -5.0, "catastrophic_failure": True},
+        {"lineage_id": "l2_long_00", "domain": "d_01", "classification": "evaluated", "rmse_over_tolerance": 0.0, "rmse_over_y_std": 0.0, "r2": 1.0, "catastrophic_failure": False},
+        {"lineage_id": "l1_long_00", "domain": "d_02", "classification": "evaluated", "rmse_over_tolerance": 60.0, "rmse_over_y_std": 6.0, "r2": -2.0, "catastrophic_failure": True},
+    ]
+    summary = rbench._summarize_uncapped_probe_metrics(pooled)
+    wd = summary["worst_domain_rmse_over_tolerance"]
+    assert wd["lineage_id"] == "l1_long_00"
+    assert wd["domain"] == "d_01"
+    assert wd["mean_rmse_over_tolerance"] == pytest.approx(100.0)
+
+
+def test_p1_06_real_spec_scoring_digest_tracks_nested_tasks_and_directory_guard(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    spec = rworlds.build_real_science_lineage("r1_yacht", variant=0)
+    d0 = rbench.real_spec_scoring_digest(spec)
+    # Mutating a nested task's probe y_values MUST change real_spec_scoring_digest!
+    t0 = spec.real_nested_tasks[0]
+    mut_probe = replace(t0.probes[0], y_values=tuple(v + 0.5 for v in t0.probes[0].y_values))
+    mut_task = replace(t0, probes=(mut_probe, *t0.probes[1:]))
+    mut_spec = replace(spec, real_nested_tasks=(mut_task, *spec.real_nested_tasks[1:]))
+    assert rbench.real_spec_scoring_digest(mut_spec) != d0
+
+    # Directory protocol guard must block mismatched treatment in the same out_dir!
+    out_dir = tmp_path / "dir_guard"
+    out_dir.mkdir()
+    p1 = {"context_policy_version": "u5_bounded_prefix_v1", "deferred_adoption_policy_version": "u5_multi_arity_upgrade_v1"}
+    p2 = {"context_policy_version": "legacy_full_v1", "deferred_adoption_policy_version": "u5_multi_arity_upgrade_v1"}
+    rbench._enforce_directory_protocol(out_dir, p1)
+    rbench._enforce_directory_protocol(out_dir, p1)  # identical resume allowed
+    with pytest.raises(Exception, match="Directory protocol mismatch"):
+        rbench._enforce_directory_protocol(out_dir, p2)
+
+
+def test_p1_07_paused_incomplete_batch_never_crashes_or_seals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = rworlds.build_real_science_lineage("r1_yacht", variant=0)
+    paused_row = rbench._annotate_real_pause(
+        {
+            "lineage_id": spec.u4_spec.lineage_id,
+            "arm": "11_U4_FullHegel",
+            "status": "paused_unknown_usage",
+            "unknown_usage_count": 1,
+            "raw_call_receipts": [],
+            "engine_error_count": 0,
+            "blanket_audit_failures": 0,
+        },
+        spec,
+    )
+    report = rbench.aggregate_real_benchmark_results(
+        [paused_row],
+        meta={"test": True},
+        expected_streams=2,
+    )
+    assert report["batch_status"] == "paused_incomplete"
+    assert report["ledger_conservation"]["conserved"] is False
+    assert report["ledger_conservation"]["error"] == "unknown_usage_present"
+
+    # End-to-end main() returning one paused row MUST write summary, NOT seal SHA256SUMS.txt, and exit non-zero!
+    out_dir = tmp_path / "paused_main"
+    monkeypatch.setattr(rbench, "_real_worker", lambda _job: paused_row)
+    rc = rbench.main([
+        "--suites", "r1_yacht",
+        "--variants", "0",
+        "--arms", "11_U4_FullHegel,Strong_Online_MemoryArchive",
+        "--transport", "zero_token",
+        "--workers", "1",
+        "--out-dir", str(out_dir),
+        "--no-bwrap",
+    ])
+    assert rc == 2
+    assert (out_dir / "real_science_benchmark_summary.json").exists()
+    assert not (out_dir / "SHA256SUMS.txt").exists()
+    saved = json.loads((out_dir / "real_science_benchmark_summary.json").read_text(encoding="utf-8"))
+    assert saved["batch_status"] == "paused_incomplete"

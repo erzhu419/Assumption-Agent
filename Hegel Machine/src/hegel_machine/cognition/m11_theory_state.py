@@ -81,6 +81,75 @@ _STRICT_DENOM_EPS: float = 1e-12
 _VALUE_CLIP: float = 1e12
 
 
+def unique_measurement_indices(observations: list[WorldObservation]) -> list[int]:
+    """Deduplicate observations and equal-content acquisition/replay components.
+
+    Evidence IDs and acquisition IDs are separate namespaces. Virtual evidence
+    vertices also join sibling replays when their common source is not in the
+    input. Keep the earliest representative of each replay component.
+    """
+    present = [i for i, obs in enumerate(observations) if obs.x_rows]
+
+    def provenance(obs: WorldObservation) -> tuple[str | None, str | None]:
+        ctx = (
+            object.__getattribute__(obs, "observable_context")
+            if type(obs) is WorldObservation
+            else obs.observable_context
+        )
+        replay, acquisition = ctx.get("replay_of_evidence_id"), ctx.get("acquisition_id")
+        return (
+            replay if isinstance(replay, str) and replay else None,
+            acquisition if isinstance(acquisition, str) and acquisition else None,
+        )
+
+    links = [provenance(observations[i]) for i in present]
+    if any(replay or acquisition for replay, acquisition in links):
+        parents: dict[tuple[str, str, str], tuple[str, str, str]] = {}
+
+        def find(key: tuple[str, str, str]) -> tuple[str, str, str]:
+            parents.setdefault(key, key)
+            while parents[key] != key:
+                parents[key] = parents[parents[key]]
+                key = parents[key]
+            return key
+
+        keys = []
+        for i, (replay, acquisition) in zip(present, links):
+            obs = observations[i]
+            content = obs.measurement_content_digest()
+            key = (content, "evidence", str(obs.evidence_id))
+            keys.append(key)
+            for kind, alias in (("evidence", replay), ("acquisition", acquisition)):
+                if alias:
+                    parents[find((content, kind, alias))] = find(key)
+
+        representatives: dict[tuple[str, str, str], int] = {}
+        # Prefer the non-replay acquisition on same-step ties.
+        replay_by_index = {i: bool(link[0]) for i, link in zip(present, links)}
+
+        def acquisition_order(i: int) -> tuple[int, bool, str]:
+            return observations[i].step_index, replay_by_index[i], str(observations[i].evidence_id)
+
+        for i, key in zip(present, keys):
+            root = find(key)
+            prior = representatives.get(root)
+            if prior is None or acquisition_order(i) < acquisition_order(prior):
+                representatives[root] = i
+        present = list(representatives.values())
+
+    seen_eids: set[str] = set()
+    seen_digests: set[str] = set()
+    unique = []
+    for i in present:
+        obs = observations[i]
+        eid, digest = str(obs.evidence_id), obs.observation_digest()
+        if eid not in seen_eids and digest not in seen_digests:
+            unique.append(i)
+            seen_eids.add(eid)
+            seen_digests.add(digest)
+    return unique
+
+
 def compute_observation_noise_scale(
     obs: WorldObservation,
     *,
@@ -3343,6 +3412,12 @@ class RevisionTransaction:
         self._obligation_bindings: dict[str, ExplanationObligation] = {}
         self._forest: PhilosophicalForest | None = None
         self._committed: bool = False
+        self._rolled_back = False
+
+    @property
+    def structure_committed(self) -> bool:
+        """Whether the transaction committed without reverting the candidate structure."""
+        return self._committed and not self._rolled_back
 
     def __enter__(self) -> "RevisionTransaction":
         self._snapshot = self.theory._structure_snapshot()
@@ -3358,12 +3433,14 @@ class RevisionTransaction:
         }
         self._forest = self.theory.forest
         self._committed = False
+        self._rolled_back = False
         return self
 
     def commit(self) -> None:
         self._committed = True
 
     def rollback(self) -> None:
+        self._rolled_back = True
         if self._snapshot is not None and self._forest is not None:
             self.theory.forest = self._forest
             self.theory._restore_structure(self._snapshot)
@@ -5636,57 +5713,17 @@ class GlobalTheoryState:
         else:
             raw_items = list(obligations_or_observations)
 
-        seen_eids: set[str] = set()
-        seen_obs_digests: set[str] = set()
-        seen_prov_keys: set[str] = set()
-        seen_eid_content: dict[str, str] = {}
-        seen_replay_targets: set[tuple[str, str]] = set()
-        seen_rows: set[tuple[str, int]] = set()
+        entries = [
+            (item.observation, item) if isinstance(item, ExplanationObligation)
+            else (item, self.obligations.get(item.evidence_id))
+            for item in raw_items if isinstance(item, (ExplanationObligation, WorldObservation))
+        ]
         inv_two_ln2 = 0.5 / math.log(2.0)
         total_sq_std = 0.0
 
-        for item in raw_items:
-            if isinstance(item, ExplanationObligation):
-                obl_ref: ExplanationObligation | None = item
-                obs = item.observation
-            elif isinstance(item, WorldObservation):
-                obl_ref = self.obligations.get(item.evidence_id)
-                obs = item
-            else:
-                continue
-
-            if not obs.x_rows:
-                continue
+        for i in unique_measurement_indices([obs for obs, _ in entries]):
+            obs, obl_ref = entries[i]
             eid = str(obs.evidence_id)
-            obs_dig = obs.observation_digest()
-            if eid in seen_eids or obs_dig in seen_obs_digests:
-                continue
-            seen_eids.add(eid)
-            seen_obs_digests.add(obs_dig)
-
-            content_dig = obs.measurement_content_digest()
-            prov_key = obs.measurement_provenance_key()
-            context = obs.observable_context
-            replay_of = context.get("replay_of_evidence_id")
-            is_replay = isinstance(replay_of, str) and bool(replay_of)
-            duplicate_acquisition = (
-                (prov_key is not None and prov_key in seen_prov_keys)
-                or (is_replay and seen_eid_content.get(replay_of) == content_dig)
-                or (eid, content_dig) in seen_replay_targets
-            )
-            # Keep aliases even for duplicate acquisitions, so a later revisit
-            # can point to any earlier public observation of the same batch.
-            seen_eid_content[eid] = content_dig
-            if prov_key is not None:
-                seen_prov_keys.add(prov_key)
-            acquisition_id = context.get("acquisition_id")
-            if not isinstance(acquisition_id, str) or not acquisition_id:
-                seen_prov_keys.add(canonical_json_hash([eid, content_dig], length=64))
-            if is_replay:
-                seen_replay_targets.add((replay_of, content_dig))
-            if duplicate_acquisition:
-                continue
-
             sigma_o = compute_observation_noise_scale(obs, noise_scale_ratio=noise_scale_ratio)
             y_true = np.asarray(obs.y_values, dtype=float)
             n_rows = y_true.shape[0]
@@ -5716,10 +5753,6 @@ class GlobalTheoryState:
                 return float("inf")
 
             for r_idx in range(n_rows):
-                row_key = (eid, r_idx)
-                if row_key in seen_rows:
-                    continue
-                seen_rows.add(row_key)
                 diff = float(y_true[r_idx] - y_hat[r_idx])
                 total_sq_std += (diff / sigma_o) ** 2
 

@@ -307,9 +307,25 @@ def test_positive_1d_2d_3d_multi_arity_deferred_concept_adoption(arity: int) -> 
     assert rep0.contradiction_resolved is True
     assert not extract_node_called_concepts(th_u5.active_nodes("d_early")[0])
 
+    unrelated = ConceptContract(
+        concept_id="c_uncalled",
+        version=1,
+        input_roles=("__a0",),
+        output_role="y",
+        body_ir="log1p(__a0 ** 2)",
+        epistemic_status="active",
+        scope_tier="global",
+    )
+    unused_node = th_u5.register_concept_node(unrelated)
+    unused_before = unused_node.to_dict()
+    assert unrelated.is_executable
+
     rep1 = eng_u5.hegel_step(th_u5, obs_late)
     assert rep1.contradiction_resolved is True
     assert rep1.historical_retention_rate == 1.0
+
+    assert th_u5.active_concept_index()[unrelated.concept_id] == unrelated
+    assert th_u5.nodes[unused_node.node_id].to_dict() == unused_before
 
     early_active_u5 = th_u5.active_nodes("d_early")[0]
     assert c_spec["concept_id"] in extract_node_called_concepts(early_active_u5)
@@ -547,6 +563,19 @@ def test_tangent_deferral_enforced_with_explicit_source_node_ids_1d_and_2d() -> 
     )
     assert props_1d == []
 
+    revisit = replace(
+        obs_tan_1d, evidence_id="ev_tan_revisit", step_index=2,
+        observable_context={"replay_of_evidence_id": obs_tan_1d.evidence_id},
+    )
+    repeated = [obs_tan_1d, revisit]
+    assert sum(len(b.x_rows) for b in eng._deduplicate_batches(repeated)) == 6
+    reasons: dict[str, int] = {}
+    assert eng._propose_concept_instantiate(
+        th, revisit, 1.0, source_node_ids=(c1_nid,),
+        target_batches_override=repeated, _out_rejection_counts=reasons,
+    ) == []
+    assert reasons == {"tangent": 1}
+
     # Sparse 2D origin-tangent snippet (`n_rows = 6 <= max(8, 3*2)`, pure linear `y = 2.0 * x0 + 0.5 * x1`)
     x_tan_2d = np.array(
         [
@@ -590,6 +619,31 @@ def test_tangent_deferral_enforced_with_explicit_source_node_ids_1d_and_2d() -> 
 # ---------------------------------------------------------------------------
 # 5. False-Commonality Rejection & 6. Anti-Explosive Pullback Stability Guard
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("arity", [2, 3, 4])
+@pytest.mark.parametrize("extra_row", [0, 1])
+def test_sparse_multi_arity_nonlinear_adoption_defers_even_with_exact_fit(arity, extra_row):
+    eng = DialecticalRevisionEngine(
+        arm="FullHegel", epistemic_scoring_mode=UNIFIED_NLL_MDL_MODE, concept_evolution_enabled=True,
+    )
+    th = GlobalTheoryState()
+    roles = tuple(f"r{i}" for i in range(arity))
+    features = tuple(f"x{i}" for i in range(arity))
+    law = ConceptContract(
+        concept_id="c_sparse", input_roles=roles, output_role="y", body_ir=" + ".join(f"{r}**2" for r in roles),
+        epistemic_status="active", scope_tier="global",
+    )
+    node = th.register_concept_node(law)
+    x = 0.1 + np.eye(arity)
+    if extra_row:
+        x = np.vstack((x, np.full(arity, 0.26)))
+    obs = _obs("ev_sparse", 1, "d_sparse", features, x, np.sum(x ** 2, axis=1), tol=0.05)
+    reasons: dict[str, int] = {}
+    assert eng._propose_concept_instantiate(
+        th, obs, 1.0, source_node_ids=(node.node_id,), _out_rejection_counts=reasons,
+    ) == []
+    assert reasons == {"tangent": 1}
 
 
 def test_false_commonality_rejection_preserves_incompatible_incumbent() -> None:
@@ -1032,3 +1086,143 @@ def test_transaction_rollback_restores_exact_pre_step_theory_sha256(monkeypatch:
     assert "c_rb_2d" not in th.all_concept_contracts()
     assert eng.deferred_adoption_stats == pre_stats
     assert eng._deferred_adoption_attempt_cache == pre_cache
+
+
+
+def _deferred_cache_fixture(*, sparse=False):
+    def engine():
+        return DialecticalRevisionEngine(
+            arm="FullHegel", epistemic_scoring_mode=UNIFIED_NLL_MDL_MODE,
+            concept_evolution_enabled=True, retrospective_relifting_enabled=True,
+            deferred_adoption_policy_version="u5_multi_arity_upgrade_v1",
+            max_deferred_adoption_targets_per_event=1,
+        )
+
+    eng = engine()
+    th = GlobalTheoryState()
+    law = ConceptContract(
+        concept_id="c_curvature", input_roles=("u",), output_role="y",
+        body_ir="u * u", epistemic_status="active", scope_tier="global",
+    )
+    th.register_concept_node(law)
+    x = np.linspace(0.2, 3.0, 2 if sparse else 12).reshape(-1, 1)
+    prior = _obs("earlier", 0, "past", ("x",), x, x[:, 0] ** 2, tol=0.05)
+    th.append_observation(prior)
+    th.upsert_node(TheoryNode(
+        node_id="prior", domain="past", layer_role="mid_mechanism", claim="high MDL local fit",
+        basis_terms=["1", "x", "x**2", "x**3", "x**4"], weights=[0.0, 0.0, 1.0, 0.0, 0.0],
+    ))
+    th.explain_obligation(prior, update_ledger=True)
+    current = _obs("current", 1, "new", ("x",), x, x[:, 0] ** 2, tol=0.05)
+    eng._bind_domain_node_to_concept(
+        th, contract=law, target_id="donor", domain=current.domain,
+        in_map={"role_map": {"__r0": "x"}, "scales": {}, "shifts": {}},
+        out_map={"scale": 1.0, "shift": 0.0}, morphism_kind="role_permutation", hop_rmse=0.0,
+        tolerance=0.05, step_index=1, donor_rows=len(x), source_evidence_ids=[],
+        x_ref=x, feature_names=("x",),
+    )
+    return engine, eng, th, current
+
+
+def test_deferred_accepted_proposals_identical_cold_warm_cold():
+    engine, warm, th, obs = _deferred_cache_fixture()
+
+    def emit(eng):
+        state = th.clone()
+        blanket = DynamicRevisionBlanket.discover_blanket(state, obs, explanation_path=["donor"])
+        return eng._propose_multi_arity_deferred_concept_adoption(state, obs, blanket, [], 0.0)
+
+    rounds = [emit(warm), emit(warm), emit(engine())]
+    assert [len(proposals) for proposals in rounds] == [1, 1, 1]
+    assert len({ps[0].primary_node_id for ps in rounds}) == 1
+    assert len({ps[0].candidate_theory.theory_sha256() for ps in rounds}) == 1
+    assert not warm._deferred_adoption_attempt_cache
+
+
+def test_no_valid_candidate_rolls_back_rejection_cache_and_stats(monkeypatch):
+    _, eng, th, obs = _deferred_cache_fixture(sparse=True)
+    pre_sha = th.theory_sha256()
+    prior_key = ("c", "e", "m", "context", "policy")
+    eng._deferred_adoption_attempt_cache[prior_key] = False
+    eng.deferred_adoption_stats["attempts"] = 2
+    before_stats = dict(eng.deferred_adoption_stats)
+    before_cache = dict(eng._deferred_adoption_attempt_cache)
+    ran = False
+
+    def only_deferred(state, current, diagnosis, blanket, initial_rmse, **kwargs):
+        nonlocal ran
+        ran = True
+        assert not eng._propose_multi_arity_deferred_concept_adoption(state, current, blanket, [], initial_rmse)
+        assert len(eng._deferred_adoption_attempt_cache) == len(before_cache) + 1
+        assert eng.deferred_adoption_stats["rejected_tangent"] == 1
+        return []
+
+    monkeypatch.setattr(eng, "_collect_all_proposals", only_deferred)
+    report = eng.hegel_step(th, obs)
+    assert ran and report.chosen_action == "NoChange"
+    assert th.theory_sha256() == pre_sha
+    assert obs.evidence_id in th.obligations
+    assert eng._deferred_adoption_attempt_cache == before_cache
+    assert eng.deferred_adoption_stats == before_stats
+
+
+def test_nested_concept_body_digest_ignores_dependency_renaming():
+    def concept(cid, body, dependencies=()):
+        return ConceptContract(
+            concept_id=cid, input_roles=("u",), output_role="y", body_ir=body,
+            dependency_concept_versions=dict.fromkeys(dependencies, 1), epistemic_status="active",
+        )
+
+    leaf = concept("c_leaf", "u ** 2")
+    inner = concept("c_alpha", "c_leaf(u) + u", ("c_leaf",))
+    other = concept("c_mid", "sin(u)")
+    parent = concept("c_parent", "c_alpha(u) - c_mid(u)", ("c_alpha", "c_mid"))
+    before = {c.concept_id: c for c in (leaf, inner, other, parent)}
+    renamed_leaf = replace(leaf, concept_id="c_leaf_renamed")
+    renamed_inner = concept("c_zeta", "c_leaf_renamed(u) + u", ("c_leaf_renamed",))
+    renamed_parent = concept("c_parent", "c_zeta(u) - c_mid(u)", ("c_zeta", "c_mid"))
+    after = {c.concept_id: c for c in (renamed_leaf, renamed_inner, other, renamed_parent)}
+    digest = DialecticalRevisionEngine._concept_body_id_free_digest
+    assert digest(parent, before) == digest(renamed_parent, after)
+    changed = concept("c_parent", "c_mid(u) - c_zeta(u)", ("c_zeta", "c_mid"))
+    assert digest(parent, before) != digest(changed, after)
+
+
+
+def test_tied_historical_targets_rank_by_model_not_domain_or_node_id(monkeypatch):
+    attempted = []
+
+    def run(names, reverse_insertion):
+        _, eng, state, current = _deferred_cache_fixture()
+        original_obs = state.obligations.pop("earlier").observation
+        # Observations have the same step, rows, tolerances, and NLL. An unused
+        # term makes the incumbent model content distinct without changing fit.
+        original_node = state.nodes.pop("prior")
+        entries = list(zip(names, ("x**3", "x**5")))
+        if reverse_insertion:
+            entries.reverse()
+        for domain, term in entries:
+            obs = replace(original_obs, domain=domain, evidence_id=f"ev_{domain}")
+            state.append_observation(obs)
+            node = replace(
+                original_node, node_id=f"nd_{domain}", domain=domain,
+                basis_terms=["x**2", term], weights=[1.0, 0.0],
+            )
+            state.upsert_node(node)
+            state.explain_obligation(obs, update_ledger=True)
+        assert all(
+            state.unique_evidence_nll_bits([state.obligations[f"ev_{domain}"].observation]) == 0.0
+            for domain in names
+        )
+        blanket = DynamicRevisionBlanket.discover_blanket(state, current, explanation_path=["donor"])
+
+        def record_target(theory, *args, target_domain_override, **kwargs):
+            attempted.append(theory.active_nodes(target_domain_override)[0].basis_terms[-1])
+            return []
+
+        monkeypatch.setattr(eng, "_propose_concept_instantiate", record_target)
+        eng._propose_multi_arity_deferred_concept_adoption(state, current, blanket, [], 0.0)
+
+    run(("aaa", "zzz"), False)
+    run(("zzz", "aaa"), True)
+    assert len(attempted) == 2 and attempted[0] == attempted[1]

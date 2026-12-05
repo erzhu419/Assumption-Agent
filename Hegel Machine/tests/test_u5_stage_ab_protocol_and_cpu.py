@@ -17,6 +17,7 @@ import external_real_science_long_worlds as long_worlds  # noqa: E402
 import external_real_science_worlds as short_worlds  # noqa: E402
 import reconcile_u5_real_science_manifest as cohort  # noqa: E402
 from hegel_machine.cognition.m11_contracts import ConceptContract, TheoryNode, WorldObservation  # noqa: E402
+from hegel_machine.cognition.m11_dialectical_engine import DialecticalRevisionEngine  # noqa: E402
 from hegel_machine.cognition.m11_theory_state import GlobalTheoryState, evaluate_basis_term  # noqa: E402
 
 
@@ -112,6 +113,29 @@ def test_nll_deduplicates_replay_but_not_independent_replication(scoped_theory):
     changed = replace(replay, y_values=(7.0,))
     changed_bits = theory.unique_evidence_nll_bits([changed])
     assert theory.unique_evidence_nll_bits([obs, changed]) == pytest.approx(bits + changed_bits)
+
+
+def test_transitive_replay_nll_and_fit_dedup_are_order_independent(scoped_theory):
+    theory, _ = scoped_theory
+    engine = DialecticalRevisionEngine(arm="FullHegel")
+    original = WorldObservation("original", 0, "d0", ("x",), ((1.0,),), (6.0,), 0.8)
+    r1 = replace(original, evidence_id="r1", step_index=1, observable_context={"replay_of_evidence_id": "original"})
+    r2 = replace(original, evidence_id="r2", step_index=2, observable_context={"replay_of_evidence_id": "r1"})
+    independent = replace(original, evidence_id="independent", step_index=3)
+    bits = theory.unique_evidence_nll_bits([original])
+    assert 0 < bits < float("inf")
+    for batches in ([original, r1, r2], [r2, original, r1]):
+        assert engine._deduplicate_batches(batches) == [original]
+        assert theory.unique_evidence_nll_bits(batches) == bits
+        assert engine._deduplicate_batches([*batches, independent]) == [original, independent]
+        assert theory.unique_evidence_nll_bits([*batches, independent]) == 2 * bits
+
+    # A different measured payload cannot be joined through a provenance edge.
+    changed = replace(r1, y_values=(7.0,))
+    assert len(engine._deduplicate_batches([r2, original, changed])) == 3
+    assert theory.unique_evidence_nll_bits([r2, original, changed]) == pytest.approx(
+        2 * bits + theory.unique_evidence_nll_bits([changed])
+    )
 
 
 @pytest.mark.parametrize(("build", "suite", "revisits"), [

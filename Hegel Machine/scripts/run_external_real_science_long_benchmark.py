@@ -47,8 +47,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--model", default="gpt-6.2-sol")
     ap.add_argument("--reasoning-effort", default="high")
     ap.add_argument("--accounts", default="erzhu419-gmail,zl701465")
-    ap.add_argument("--workers", type=int, default=8)
-    ap.add_argument("--max-workers-per-account", type=int, default=4)
+    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--max-workers-per-account", type=int, default=2)
     ap.add_argument("--max-calls-per-lineage", type=int, default=DEFAULT_LONG_MAX_CALLS)
     ap.add_argument("--timeout-seconds", type=float, default=u4r.DEFAULT_TIMEOUT_SECONDS)
     ap.add_argument("--out-dir", required=True)
@@ -87,6 +87,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         "allowed_bounds_mode": rbench.ALLOWED_BOUNDS_PARITY_MODE,
         "source_code_digest": rbench.real_science_source_code_digest(),
     }
+    dir_protocol = {
+        **{k: v for k, v in cfg.items() if k != "out_dir"},
+        "suites": list(suites),
+        "variants": list(variants),
+        "arms": list(arms),
+        "world_prefix_digest": rbench._json_sha256([sp.u4_spec.public_prefix_digest() for sp in specs]),
+        "real_scoring_digest": rbench._json_sha256([rbench.real_spec_scoring_digest(sp) for sp in specs]),
+    }
+    rbench._enforce_directory_protocol(out_dir, dir_protocol)
     jobs = [(sp, arm, cfg) for sp in specs for arm in arms]
     if args.workers <= 1 or len(jobs) == 1:
         rows = [_long_worker((*j, accounts[0])) for j in jobs]
@@ -104,18 +113,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     report = rbench.aggregate_real_benchmark_results(
         completed_rows,
         meta={**cfg, "suites": list(suites), "variants": list(variants), "arms": list(arms), "accounts": list(accounts), "peak_per_account": peak, "dispatch": disp_meta},
+        expected_streams=len(jobs),
+        out_dir=out_dir,
     )
     report["schema_version"] = "external_real_science_long_benchmark_v1"
     summary_path = out_dir / "real_science_long_benchmark_summary.json"
     write_json_checkpoint(summary_path, report, base=summary_path, allow_nan=False)
-    rbench._seal_sha256_manifest(out_dir)
+    is_complete = report["batch_status"] == "completed"
+    if is_complete:
+        rbench._seal_sha256_manifest(out_dir)
 
-    print(f"\n=== LONG-HORIZON EXTERNAL REAL-SCIENCE BENCHMARK COMPLETE ({args.transport}) ===")
+    banner = "COMPLETE" if is_complete else "PAUSED / INCOMPLETE"
+    print(f"\n=== LONG-HORIZON EXTERNAL REAL-SCIENCE BENCHMARK {banner} ({args.transport}) ===")
     print(f"Summary: {summary_path}")
-    print(f"Ledger conserved: {report['ledger_conservation']['conserved']} | Total calls: {report['grand_call_ledger']['call_count']} | Total Scope-1 v2: {report['grand_call_ledger']['scope1_v2_display']}")
+    print(f"Batch status: {report['batch_status']} ({report['completed_streams']}/{report['expected_streams']}) | Ledger conserved: {report['ledger_conservation']['conserved']} | Total calls: {report['grand_call_ledger']['call_count']} | Total Scope-1 v2: {report['grand_call_ledger']['scope1_v2_display']}")
     for arm, s in report["arm_summaries"].items():
         print(f"  {arm:28s}: done={s['completed_streams']}/{s['n_streams']} onlineU={s['online_utility_mean']} termU={s['terminal_utility']} R2={s['terminal_pooled_r2']} ZC={s['zero_call_closure_rate']} calls={s['total_llm_calls']} cost={s['total_scope1_v2_cost']:.1f} errs={s['engine_error_count']}")
-    return 0
+    return 0 if is_complete else 2
 
 
 if __name__ == "__main__":

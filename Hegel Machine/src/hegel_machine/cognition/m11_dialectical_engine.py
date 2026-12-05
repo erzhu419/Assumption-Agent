@@ -58,7 +58,7 @@ DEFERRED_ADOPTION_STATS_KEYS: tuple[str, ...] = (
 _ENGINE_DEFERRED_ADOPTION_STATS: "weakref.WeakKeyDictionary[Any, dict[str, int]]" = (
     weakref.WeakKeyDictionary()
 )
-_ENGINE_DEFERRED_ADOPTION_CACHE: "weakref.WeakKeyDictionary[Any, dict[tuple[str, str, str, str], bool]]" = (
+_ENGINE_DEFERRED_ADOPTION_CACHE: "weakref.WeakKeyDictionary[Any, dict[tuple[str, str, str, str, str], bool]]" = (
     weakref.WeakKeyDictionary()
 )
 
@@ -105,6 +105,7 @@ from .m11_revision_blanket import (
 from .m11_theory_state import (
     GlobalTheoryState,
     RevisionTransaction,
+    unique_measurement_indices,
     _rewrite_ast_names,
     _unique_input_support,
     analyze_parameter_identifiability,
@@ -1510,7 +1511,7 @@ class DialecticalRevisionEngine:
         _ENGINE_DEFERRED_ADOPTION_STATS[self] = base
 
     @property
-    def _deferred_adoption_attempt_cache(self) -> dict[tuple[str, str, str, str], bool]:
+    def _deferred_adoption_attempt_cache(self) -> dict[tuple[str, str, str, str, str], bool]:
         cache = _ENGINE_DEFERRED_ADOPTION_CACHE.get(self)
         if cache is None:
             cache = {}
@@ -1518,7 +1519,7 @@ class DialecticalRevisionEngine:
         return cache
 
     @_deferred_adoption_attempt_cache.setter
-    def _deferred_adoption_attempt_cache(self, value: dict[tuple[str, str, str, str], bool]) -> None:
+    def _deferred_adoption_attempt_cache(self, value: dict[tuple[str, str, str, str, str], bool]) -> None:
         _ENGINE_DEFERRED_ADOPTION_CACHE[self] = dict(value)
 
     def effective_active_queries_used(self, theory: GlobalTheoryState) -> int:
@@ -1621,71 +1622,7 @@ class DialecticalRevisionEngine:
         return self.concept_proposal_mode
 
     def _deduplicate_batches(self, batches: list[WorldObservation]) -> list[WorldObservation]:
-        seen_eids: set[str] = set()
-        seen_digs: set[str] = set()
-        out: list[WorldObservation] = []
-
-        def _raw_ctx(obs_item: WorldObservation) -> dict[str, Any]:
-            if type(obs_item) is WorldObservation:
-                raw_c = object.__getattribute__(obs_item, "observable_context")
-                return raw_c if isinstance(raw_c, dict) else {}
-            raw_c = getattr(obs_item, "observable_context", None)
-            return raw_c if isinstance(raw_c, dict) else {}
-
-        has_provenance = any(
-            (isinstance(c.get("replay_of_evidence_id"), str) and bool(c.get("replay_of_evidence_id")))
-            or (isinstance(c.get("acquisition_id"), str) and bool(c.get("acquisition_id")))
-            for c in (_raw_ctx(b) for b in batches if b.x_rows)
-        )
-        seen_prov_keys: set[str] = set()
-        seen_eid_content: dict[str, str] = {}
-        seen_replay_targets: set[tuple[str, str]] = set()
-
-        for b in batches:
-            if not b.x_rows:
-                continue
-            eid = str(b.evidence_id)
-            dig = b.observation_digest()
-            if eid in seen_eids or dig in seen_digs:
-                continue
-            seen_eids.add(eid)
-            seen_digs.add(dig)
-            if has_provenance:
-                content_dig = canonical_json_hash(
-                    [
-                        b.domain,
-                        list(b.feature_names),
-                        [list(r) for r in b.x_rows],
-                        list(b.y_values),
-                        b.tolerance,
-                        b.is_interventional,
-                        b.intervened_var,
-                    ],
-                    length=64,
-                )
-                ctx = _raw_ctx(b)
-                replay_of = ctx.get("replay_of_evidence_id")
-                is_replay = isinstance(replay_of, str) and bool(replay_of)
-                acq_id = ctx.get("acquisition_id")
-                has_acq = isinstance(acq_id, str) and bool(acq_id)
-                prov_id: str | None = replay_of if is_replay else (acq_id if has_acq else None)
-                prov_key = canonical_json_hash([prov_id, content_dig], length=64) if prov_id is not None else None
-                duplicate_acquisition = (
-                    (prov_key is not None and prov_key in seen_prov_keys)
-                    or (is_replay and seen_eid_content.get(str(replay_of)) == content_dig)
-                    or (eid, content_dig) in seen_replay_targets
-                )
-                seen_eid_content[eid] = content_dig
-                if prov_key is not None:
-                    seen_prov_keys.add(prov_key)
-                if not has_acq:
-                    seen_prov_keys.add(canonical_json_hash([eid, content_dig], length=64))
-                if is_replay:
-                    seen_replay_targets.add((str(replay_of), content_dig))
-                if duplicate_acquisition:
-                    continue
-            out.append(b)
-        return out
+        return [batches[i] for i in unique_measurement_indices(batches)]
 
     def _batch_row_weights(self, present: list[WorldObservation]) -> np.ndarray:
         """Return per-row residual weights (`1 / sigma_o` in `unified_nll_mdl`, legacy `1 / (tol * sqrt(n))` otherwise)."""
@@ -5347,7 +5284,7 @@ class DialecticalRevisionEngine:
         eff_tol: float,
     ) -> bool:
         """Detect sparse origin-tangent / locally flat target batches where nonlinear concept adoption is underdetermined."""
-        present = [b for b in target_batches if b.x_rows]
+        present = self._deduplicate_batches(target_batches)
         k = len(c_obj.input_roles)
         if not present or not (1 <= k <= 4):
             return False
@@ -5356,6 +5293,9 @@ class DialecticalRevisionEngine:
             return False
         if not self._ast_is_nonlinear_in_roles(c_obj.body_ir, set(c_obj.input_roles)):
             return False
+
+        if n_rows <= k + 1:
+            return True
 
         rmap = l3_in.get("role_map") or {}
         mapped_cols = [
@@ -5417,6 +5357,7 @@ class DialecticalRevisionEngine:
                 )
             ]
             target_batches = [obl.observation for obl in domain_obls] + ([obs] if eff_domain == obs.domain else [])
+        target_batches = self._deduplicate_batches(target_batches)
         if not target_batches:
             return []
         eff_features = (
@@ -10829,15 +10770,14 @@ class DialecticalRevisionEngine:
             if not all_domains_ok:
                 continue
 
-            # Deprecate any superseded older concept contracts that now have zero active domain callers
-            still_called: set[str] = set()
-            for nd_chk in relift_th.nodes.values():
-                if nd_chk.layer_role != "concept" and nd_chk.epistemic_status == "active":
-                    for used_cid in relift_th._transitive_called_concepts(extract_node_called_concepts(nd_chk)):
-                        still_called.add(used_cid)
-            for old_cid, old_cc in list(relift_th.all_concept_contracts().items()):
-                if old_cid not in still_called and old_cc.epistemic_status not in {"deprecated", "refuted"}:
-                    relift_th.register_concept_node(replace(old_cc, epistemic_status="deprecated"))
+            # The legacy route can compete with U5 in the same step. Charge
+            # and retire only concepts displaced from historical callers here too.
+            displaced_cids = {
+                cid
+                for nd, *_ in (*matched_1d.values(), *matched_2d.values())
+                for cid in theory._transitive_called_concepts(extract_node_called_concepts(nd))
+            }
+            self._deprecate_unreferenced_concepts(relift_th, displaced_cids=displaced_cids, protected_cids=set())
 
             relift_th.refresh_reverified_wormholes()
             try:
@@ -10860,6 +10800,14 @@ class DialecticalRevisionEngine:
         return relift_proposals
 
     @staticmethod
+    def _rename_concept_calls(tree: ast.AST, aliases: dict[str, str]) -> str:
+        """Normalize call targets in a freshly parsed expression, not variable names."""
+        for expr in ast.walk(tree):
+            if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name):
+                expr.func.id = aliases.get(expr.func.id, expr.func.id)
+        return ast.unparse(tree)
+
+    @staticmethod
     def _concept_body_id_free_digest(
         c_obj: ConceptContract,
         concept_reg: dict[str, ConceptContract],
@@ -10869,32 +10817,40 @@ class DialecticalRevisionEngine:
         memo = {} if _memo is None else _memo
         if c_obj.concept_id in memo:
             return memo[c_obj.concept_id]
-        dep_map: dict[str, str] = {}
-        dep_digests: list[tuple[str, str]] = []
-        for idx_d, dep_cid in enumerate(sorted(c_obj.dependency_concept_versions.keys())):
-            dep_c = concept_reg.get(dep_cid)
-            d_dig = (
-                DialecticalRevisionEngine._concept_body_id_free_digest(dep_c, concept_reg, memo)
-                if dep_c is not None
-                else dep_cid
-            )
-            alias = f"__dep{idx_d}"
-            dep_map[dep_cid] = alias
-            dep_digests.append((alias, d_dig))
-        norm_ir = c_obj.body_ir
-        if dep_map:
-            try:
-                norm_ir = ast.unparse(_rewrite_ast_names(ast.parse(c_obj.body_ir, mode="eval"), dep_map))
-            except (SyntaxError, ValueError):
-                norm_ir = c_obj.body_ir
+        body = ast.parse(c_obj.body_ir, mode="eval")
+        dep_ids = c_obj.dependency_concept_versions
+        # Equal dependency bodies are distinguished by first syntactic use,
+        # which preserves the sharing pattern without comparing names.
+        first_use: dict[str, int] = {}
+        for i, sub in enumerate(ast.walk(body)):
+            if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name) and sub.func.id in dep_ids:
+                first_use.setdefault(sub.func.id, i)
+        memo[c_obj.concept_id] = "recursive_dependency"
+        ordered_deps = sorted(
+            (
+                (
+                    DialecticalRevisionEngine._concept_body_id_free_digest(concept_reg[cid], concept_reg, memo)
+                    if cid in concept_reg else "missing_dependency",
+                    dep_ids[cid],
+                    first_use.get(cid, -1),
+                    cid,
+                )
+                for cid in dep_ids
+            ),
+            key=lambda dep: dep[:3],
+        )
+        dep_map = {cid: f"dep_{i}" for i, (_, _, _, cid) in enumerate(ordered_deps)}
+        dep_digests = [(digest, version) for digest, version, _, _ in ordered_deps]
+        norm_ir = DialecticalRevisionEngine._rename_concept_calls(body, dep_map)
         dig = canonical_json_hash(
             [
                 list(c_obj.input_roles),
                 c_obj.output_role,
                 norm_ir,
                 list(c_obj.parameter_names),
-                [[k_p, round(float(v_p), 10)] for k_p, v_p in sorted(c_obj.parameter_values.items())],
+                [[k_p, float(v_p)] for k_p, v_p in sorted(c_obj.parameter_values.items())],
                 [list(c_obj.parameter_constraints.get(k_p, (None, None))) for k_p in c_obj.parameter_names],
+                c_obj.parameter_scopes,
                 dep_digests,
                 list(c_obj.applicability_guard),
             ],
@@ -10924,21 +10880,29 @@ class DialecticalRevisionEngine:
 
     @classmethod
     def _id_free_target_model_digest(cls, theory: GlobalTheoryState, node: TheoryNode) -> str:
-        """Domain/node-ID-invariant semantic model digest for deterministic attempt-cache keys."""
+        """Domain/node-ID-invariant semantic model digest for target ranking and rejection caching."""
         all_c = theory.all_concept_contracts()
-        called_cids = theory._transitive_called_concepts(extract_node_called_concepts(node))
+        memo: dict[str, str] = {}
+        called_cids = sorted(
+            extract_node_called_concepts(node),
+            key=lambda cid: cls._concept_body_id_free_digest(all_c[cid], all_c, memo) if cid in all_c else "",
+        )
         c_rename = {cid: f"__c{i}" for i, cid in enumerate(called_cids)}
         c_sigs = [
-            [c_rename[cid], cls._concept_body_id_free_digest(all_c[cid], all_c)]
+            [
+                memo.get(cid, ""),
+                (node.metadata.get("bound_concept_versions") or {}).get(cid),
+                (node.metadata.get("domain_param_bindings") or {}).get(cid),
+                (node.metadata.get("instance_param_bindings") or {}).get(cid),
+            ]
             for cid in called_cids
-            if cid in all_c
         ]
 
         def _norm_expr(expr: str) -> str:
             if not c_rename:
                 return expr
             try:
-                return ast.unparse(_rewrite_ast_names(ast.parse(expr, mode="eval"), c_rename))
+                return cls._rename_concept_calls(ast.parse(expr, mode="eval"), c_rename)
             except (SyntaxError, ValueError):
                 return expr
 
@@ -10957,9 +10921,9 @@ class DialecticalRevisionEngine:
             [
                 node.layer_role,
                 [_norm_expr(t) for t in node.basis_terms],
-                [round(float(w), 12) for w in node.weights],
-                sorted(node.feature_role_map.items()),
-                node.scope_guard,
+                [float(w) for w in node.weights],
+                theory._effective_role_map(node, node.domain),
+                sorted(node.scope_guard, key=canonical_json_hash),
                 sym_dict,
                 wh_payload,
                 c_sigs,
@@ -11173,21 +11137,24 @@ class DialecticalRevisionEngine:
         return lifted_th, lifted_sp, c_lifted
 
     @staticmethod
-    def _deprecate_unreferenced_concepts(cand_th: GlobalTheoryState, *, protected_cids: set[str]) -> None:
+    def _deprecate_unreferenced_concepts(cand_th: GlobalTheoryState, *, displaced_cids: set[str], protected_cids: set[str]) -> None:
         """Deprecate active `ConceptContract`s that no longer have any active non-concept callers."""
+        if not displaced_cids:
+            return
         still_called: set[str] = set(protected_cids)
         for nd_chk in cand_th.nodes.values():
             if nd_chk.layer_role != "concept" and nd_chk.epistemic_status == "active":
                 for used_cid in cand_th._transitive_called_concepts(extract_node_called_concepts(nd_chk)):
                     still_called.add(used_cid)
-        for old_cid, old_cc in list(cand_th.all_concept_contracts().items()):
-            if old_cid not in still_called and old_cc.epistemic_status not in {"deprecated", "refuted", "archived"}:
+        contracts = cand_th.all_concept_contracts()
+        for old_cid in sorted(displaced_cids - still_called):
+            old_cc = contracts.get(old_cid)
+            if old_cc is not None and old_cc.is_executable:
                 cand_th.register_concept_node(replace(old_cc, epistemic_status="deprecated"))
 
     def _store_deferred_adoption_cache_entry(
         self,
-        key: tuple[str, str, str, str],
-        value: bool,
+        key: tuple[str, str, str, str, str],
     ) -> None:
         cache = self._deferred_adoption_attempt_cache
         if key in cache:
@@ -11195,7 +11162,7 @@ class DialecticalRevisionEngine:
         elif len(cache) >= MAX_DEFERRED_ADOPTION_CACHE_SIZE:
             oldest_key = next(iter(cache))
             cache.pop(oldest_key, None)
-        cache[key] = bool(value)
+        cache[key] = False
 
     def _propose_multi_arity_deferred_concept_adoption(
         self,
@@ -11285,6 +11252,7 @@ class DialecticalRevisionEngine:
         out_proposals: list[CandidateProposal] = []
         stats = self.deferred_adoption_stats
 
+        obs_context_digest = obs.observation_digest()
         for _, cand_base_th, sp_ref, c_obj in selected_events:
             k = len(c_obj.input_roles)
             c_nid = cand_base_th.concept_node_id_map().get(c_obj.concept_id)
@@ -11294,27 +11262,28 @@ class DialecticalRevisionEngine:
             concept_sem_dig = c_obj.semantic_digest()
 
             # Collect eligible historical single-mechanism non-interventional domains in `cand_base_th`
-            hist_dom_set = {
+            hist_domains = dict.fromkeys(
                 nd.domain
-                for nd in cand_base_th.active_nodes()
-                if nd.layer_role != "concept"
+                for nd in cand_base_th.nodes.values()
+                if nd.epistemic_status == "active"
+                and nd.layer_role != "concept"
                 and nd.domain not in {obs.domain, "*", "global", "abstract", "concept"}
-            }
+            )
             ranked_targets: list[
                 tuple[
-                    tuple[int, float, int, int, str],
+                    tuple[int, float, int, int, str, str],
                     str,
                     TheoryNode,
                     list[WorldObservation],
                     tuple[str, ...],
-                    bool,
+                    set[str],
                     str,
                     str,
                     float,
                 ]
             ] = []
 
-            for h_dom in hist_dom_set:
+            for h_dom in hist_domains:
                 h_active = cand_base_th.active_nodes(h_dom)
                 if len(h_active) != 1:
                     continue
@@ -11332,8 +11301,8 @@ class DialecticalRevisionEngine:
                 is_stale_upgrade = bool(called_cids)
 
                 indexed_obls = [
-                    (int(obl.observation.step_index), idx_o, obl.observation)
-                    for idx_o, obl in enumerate(cand_base_th.obligations.values())
+                    (int(obl.observation.step_index), self._id_free_target_evidence_digest([obl.observation]), obl.observation)
+                    for obl in cand_base_th.obligations.values()
                     if obl.domain == h_dom
                     and obl.ever_validated
                     and obl.epistemic_status in {"explained", "reinterpreted"}
@@ -11364,6 +11333,7 @@ class DialecticalRevisionEngine:
                     -len(h_obls),
                     earliest_step,
                     tgt_ev_dig,
+                    tgt_mod_dig,
                 )
                 ranked_targets.append(
                     (
@@ -11372,7 +11342,7 @@ class DialecticalRevisionEngine:
                         h_nd,
                         h_obls,
                         h_features,
-                        is_stale_upgrade,
+                        set(called_cids),
                         tgt_ev_dig,
                         tgt_mod_dig,
                         float(old_nll_h),
@@ -11466,29 +11436,41 @@ class DialecticalRevisionEngine:
             # Validated individual fits eligible for single-target and/or cumulative multi-target adoption
             stability_verified_fits: list[dict[str, Any]] = []
 
+            # Only cache rejection before allocating a candidate ID. Checks
+            # after construction can affect cumulative fits and later IDs.
+            fit_context_digest = canonical_json_hash([
+                cand_base_th.theory_sha256(),
+                cand_base_th._concept_version_history,
+                self.epistemic_scoring_mode,
+                self.public_noise_scale_ratio,
+                self.u4_empowered_mode,
+            ], length=64)
             for (
                 _,
                 h_dom,
                 h_nd,
                 h_obls,
                 h_features,
-                is_stale_upgrade,
+                displaced_cids,
                 tgt_ev_dig,
                 tgt_mod_dig,
                 old_nll_h,
             ) in bounded_targets:
+                is_stale_upgrade = bool(displaced_cids)
                 cache_key = (
                     concept_sem_dig,
-                    tgt_ev_dig,
+                    canonical_json_hash([tgt_ev_dig, [b.observation_digest() for b in h_obls]], length=64),
                     tgt_mod_dig,
+                    canonical_json_hash([obs_context_digest, fit_context_digest, h_dom], length=64),
                     self.deferred_adoption_policy_version,
                 )
-                if cache_key in self._deferred_adoption_attempt_cache:
+                cand_base_th.next_candidate_seq = max(cand_base_th.next_candidate_seq, theory.next_candidate_seq)
+                if self._deferred_adoption_attempt_cache.get(cache_key) is False:
                     stats["cache_hits"] = int(stats.get("cache_hits", 0)) + 1
                     continue
 
                 stats["attempts"] = int(stats.get("attempts", 0)) + 1
-                cand_base_th.next_candidate_seq = max(cand_base_th.next_candidate_seq, theory.next_candidate_seq)
+                pre_fit_seq = cand_base_th.next_candidate_seq
                 rej_counts: dict[str, int] = {}
                 inst_cands = self._propose_concept_instantiate(
                     cand_base_th,
@@ -11509,7 +11491,8 @@ class DialecticalRevisionEngine:
                         stats["rejected_stability"] = int(stats.get("rejected_stability", 0)) + 1
                     else:
                         stats["rejected_no_gain"] = int(stats.get("rejected_no_gain", 0)) + 1
-                    self._store_deferred_adoption_cache_entry(cache_key, False)
+                    if cand_base_th.next_candidate_seq == pre_fit_seq:
+                        self._store_deferred_adoption_cache_entry(cache_key)
                     continue
 
                 inst_p = inst_cands[0]
@@ -11517,7 +11500,6 @@ class DialecticalRevisionEngine:
                 new_h_nd = inst_th.nodes.get(inst_p.primary_node_id)
                 if new_h_nd is None:
                     stats["rejected_no_gain"] = int(stats.get("rejected_no_gain", 0)) + 1
-                    self._store_deferred_adoption_cache_entry(cache_key, False)
                     continue
 
                 # Guard 1: Must pass ALL historical obligations of `h_dom` (`max_ratio <= 1.0`, valid in scope)
@@ -11542,7 +11524,6 @@ class DialecticalRevisionEngine:
 
                 if not all_h_passed or not xh_blocks:
                     stats["rejected_no_gain"] = int(stats.get("rejected_no_gain", 0)) + 1
-                    self._store_deferred_adoption_cache_entry(cache_key, False)
                     continue
 
                 xh_cat = np.vstack(xh_blocks)
@@ -11565,11 +11546,9 @@ class DialecticalRevisionEngine:
                         )
                     except (ArithmeticError, KeyError, TypeError, ValueError, SyntaxError):
                         stats["rejected_stability"] = int(stats.get("rejected_stability", 0)) + 1
-                        self._store_deferred_adoption_cache_entry(cache_key, False)
                         continue
                     if not np.all(np.isfinite(cand_pb_out)):
                         stats["rejected_stability"] = int(stats.get("rejected_stability", 0)) + 1
-                        self._store_deferred_adoption_cache_entry(cache_key, False)
                         continue
                     cand_max_abs_env = float(np.max(np.abs(cand_pb_out)))
 
@@ -11586,16 +11565,16 @@ class DialecticalRevisionEngine:
                     if inc_max_abs_env <= env_cap:
                         if cand_max_abs_env > env_cap:
                             stats["rejected_stability"] = int(stats.get("rejected_stability", 0)) + 1
-                            self._store_deferred_adoption_cache_entry(cache_key, False)
                             continue
                     else:
                         if cand_max_abs_env >= inc_max_abs_env:
                             stats["rejected_stability"] = int(stats.get("rejected_stability", 0)) + 1
-                            self._store_deferred_adoption_cache_entry(cache_key, False)
                             continue
 
                 # Deprecate any older concept contracts that now have zero active callers in `inst_th`
-                self._deprecate_unreferenced_concepts(inst_th, protected_cids=protected_cids)
+                self._deprecate_unreferenced_concepts(
+                    inst_th, displaced_cids=displaced_cids, protected_cids=protected_cids
+                )
                 inst_th.refresh_reverified_wormholes()
 
                 new_mdl_bits = (
@@ -11666,7 +11645,7 @@ class DialecticalRevisionEngine:
                         "h_obls": h_obls,
                         "h_features": h_features,
                         "is_stale_upgrade": is_stale_upgrade,
-                        "cache_key": cache_key,
+                        "displaced_cids": displaced_cids,
                         "single_emitted": single_emitted,
                         "eligible_for_cumulative": eligible_for_cumulative,
                         "old_nll_h": old_nll_h,
@@ -11718,7 +11697,11 @@ class DialecticalRevisionEngine:
                     )
 
                 if cum_all_ok and len(cum_doms) >= 2:
-                    self._deprecate_unreferenced_concepts(cum_th, protected_cids=protected_cids)
+                    self._deprecate_unreferenced_concepts(
+                        cum_th,
+                        displaced_cids=set().union(*(item["displaced_cids"] for item in cum_candidates)),
+                        protected_cids=protected_cids,
+                    )
                     cum_th.refresh_reverified_wormholes()
                     cum_mdl_bits = (
                         cum_th.canonical_graph_mdl_bits()
@@ -11748,7 +11731,6 @@ class DialecticalRevisionEngine:
                 was_emitted = bool(item_f["single_emitted"] or item_f["domain"] in cum_emitted_domains)
                 if not was_emitted:
                     stats["rejected_no_gain"] = int(stats.get("rejected_no_gain", 0)) + 1
-                self._store_deferred_adoption_cache_entry(item_f["cache_key"], was_emitted)
 
         return out_proposals
 
@@ -11851,16 +11833,17 @@ class DialecticalRevisionEngine:
             else None
         )
         obs = theory.append_observation(obs).observation
+        tx = RevisionTransaction(theory)
         try:
-            with RevisionTransaction(theory) as tx:
+            with tx:
                 report = self._revise_in_transaction(theory, obs, tx, t_start, pre_sha=pre_sha, pre_count=pre_count)
-                return self._attach_deferred_adoption_report_telemetry(report)
-        except Exception:
-            if pre_da_cache is not None:
-                self._deferred_adoption_attempt_cache = pre_da_cache
-            if pre_da_stats is not None:
-                self.deferred_adoption_stats = pre_da_stats
-            raise
+        finally:
+            if not tx.structure_committed:
+                if pre_da_cache is not None:
+                    self._deferred_adoption_attempt_cache = pre_da_cache
+                if pre_da_stats is not None:
+                    self.deferred_adoption_stats = pre_da_stats
+        return self._attach_deferred_adoption_report_telemetry(report)
 
     @staticmethod
     def _evaluate_wormhole_edge_transport(
