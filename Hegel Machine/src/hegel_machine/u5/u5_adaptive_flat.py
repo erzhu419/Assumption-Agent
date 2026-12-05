@@ -377,6 +377,97 @@ def scoped_branch_masks(
     return list(reversed(masks))
 
 
+def _decoded_branch_frozen_params(
+    branch: Mapping[str, Any],
+    enc_binding: Mapping[str, Any],
+    dec_binding: Mapping[str, Any],
+    ir: Mapping[str, Any],
+    decoded_ir: Mapping[str, Any],
+    key: PriorInstanceKey,
+) -> dict[str, float] | None:
+    """Recover exact wire-decoded frozen parameters and reject encode/decode parameter divergence."""
+    enc_kind = str(enc_binding.get("kind", "direct"))
+    dec_kind = str(dec_binding.get("kind", "direct"))
+    if dec_kind != enc_kind:
+        return None
+    authored = {str(k): float(v) for k, v in (branch.get("params") or {}).items()}
+    if dec_kind == "direct":
+        if enc_binding.get("source") == "prior" and dec_binding.get("source") != "prior":
+            return None
+        if dec_binding.get("source") == "prior":
+            if (
+                dec_binding.get("template_id") != key.template_id
+                or int(dec_binding.get("template_version", -1)) != key.version
+            ):
+                return None
+        p_names = tuple(branch.get("expanded_param_names") or authored.keys())
+        dec_vals = dec_binding.get("params") or ()
+        if len(dec_vals) != len(p_names):
+            return None
+        decoded_params = {str(name): float(val) for name, val in zip(p_names, dec_vals)}
+        if decoded_params != authored:
+            return None
+        return decoded_params
+
+    enc_shared_id = enc_binding.get("shared_id")
+    enc_op = next((s for s in ir.get("shared_defs", ()) if s.get("id") == enc_shared_id), None)
+    dec_shared_idx = int(dec_binding.get("shared_index", -1))
+    dec_shared_defs = decoded_ir.get("shared_defs", ())
+    if enc_op is None or not (0 <= dec_shared_idx < len(dec_shared_defs)):
+        return None
+    dec_op = dec_shared_defs[dec_shared_idx]
+    if enc_op.get("source") == "prior" and dec_op.get("source") != "prior":
+        return None
+    if dec_op.get("source") == "prior":
+        if (
+            dec_op.get("template_id") != key.template_id
+            or int(dec_op.get("template_version", -1)) != key.version
+        ):
+            return None
+    enc_shared = [float(v) for v in enc_op.get("params", ())]
+    for i, val in enc_binding.get("shared_param_overrides", ()):
+        if not (0 <= int(i) < len(enc_shared)):
+            return None
+        enc_shared[int(i)] = float(val)
+    dec_shared = [float(v) for v in dec_op.get("params", ())]
+    for i, val in dec_binding.get("shared_param_overrides", ()):
+        if not (0 <= int(i) < len(dec_shared)):
+            return None
+        dec_shared[int(i)] = float(val)
+    if enc_shared != dec_shared:
+        return None
+    if dec_binding.get("gauge_kind") != enc_binding.get("gauge_kind"):
+        return None
+    enc_gauge = tuple(float(v) for v in (enc_binding.get("gauge_params") or ()))
+    dec_gauge = tuple(float(v) for v in (dec_binding.get("gauge_params") or ()))
+    if enc_gauge != dec_gauge:
+        return None
+    enc_local = tuple(float(v) for v in (enc_binding.get("local_params") or ()))
+    dec_local = tuple(float(v) for v in (dec_binding.get("local_params") or ()))
+    if enc_local != dec_local:
+        return None
+    residual = branch.get("local_residual_ast")
+    residual_names = collect_ast_params(residual) if residual is not None else ()
+    gauge_names = ("loc_s", "loc_a", "loc_c") if dec_gauge else ()
+    ordered_names = tuple(branch.get("expanded_param_names") or authored.keys())
+    shared_names = tuple(
+        name for name in ordered_names if name not in gauge_names and name not in residual_names
+    )
+    if len(shared_names) != len(dec_shared) or len(residual_names) != len(dec_local):
+        return None
+    decoded_params: dict[str, float] = {}
+    for name, val in zip(shared_names, dec_shared):
+        decoded_params[str(name)] = float(val)
+    for name, val in zip(gauge_names, dec_gauge):
+        if name in authored:
+            decoded_params[str(name)] = float(val)
+    for name, val in zip(residual_names, dec_local):
+        decoded_params[str(name)] = float(val)
+    if decoded_params != authored:
+        return None
+    return decoded_params
+
+
 def authorize_prior_candidate(
     registry: PriorHeritageRegistry, domain: str, branches: Sequence[dict[str, Any]],
     ir: dict[str, Any], prior_pkg: PriorHeritagePackage | None, domain_index: int,
@@ -402,11 +493,13 @@ def authorize_prior_candidate(
         return False
     ledger.verify_count += 1
     decoded_ir = decode_wire_state(ir, prior_pkg)
+    enc_bindings = [b for b in ir["domain_bindings"] if int(b["domain_index"]) == domain_index]
     dom_bindings = [b for b in decoded_ir["domain_bindings"] if b["domain_index"] == domain_index]
     y_assess, assessed_masks = predict_decoded_domain_with_masks(decoded_ir, domain_index, assessment_x, prior_pkg)
     _, support_masks = predict_decoded_domain_with_masks(decoded_ir, domain_index, target_x, prior_pkg)
     if (
-        len(dom_bindings) != len(branches)
+        len(enc_bindings) != len(branches)
+        or len(dom_bindings) != len(branches)
         or len(assessed_masks) != len(branches)
         or len(support_masks) != len(branches)
     ):
@@ -415,6 +508,11 @@ def authorize_prior_candidate(
     for idx, branch, key in pending:
         if compute_scope_guard_digest(dom_bindings[idx]["guards"]) != key.scope_guard_digest:
             return False
+        decoded_params = _decoded_branch_frozen_params(
+            branch, enc_bindings[idx], dom_bindings[idx], ir, decoded_ir, key
+        )
+        if decoded_params is None:
+            return False
         mask = assessed_masks[idx]
         n_assessed = int(mask.sum())
         if n_assessed < 2 or not np.all(np.isfinite(y_assess[mask])):
@@ -422,12 +520,16 @@ def authorize_prior_candidate(
         rmse = float(np.sqrt(np.mean((y_assess[mask] - assessment_y[mask]) ** 2)))
         if not math.isfinite(rmse) or rmse > 1.35 * tolerance:
             return False
-        receipts.append((idx, branch, key, n_assessed, rmse))
-    for idx, branch, key, n_assessed, rmse in receipts:
+        if len(evidence_ids) == len(mask):
+            branch_ev_ids = tuple(str(ev_id) for ev_id, active in zip(evidence_ids, mask) if bool(active))
+        else:
+            branch_ev_ids = tuple(str(ev_id) for ev_id in evidence_ids)
+        receipts.append((idx, branch, key, decoded_params, branch_ev_ids, n_assessed, rmse))
+    for idx, branch, key, decoded_params, branch_ev_ids, n_assessed, rmse in receipts:
         registry_record_promotion(
             registry, template_id=key.template_id, template_version=key.version,
             guard_digest=key.scope_guard_digest, domain=domain,
-            evidence_ids=evidence_ids, frozen_params=branch["params"],
+            evidence_ids=branch_ev_ids, frozen_params=decoded_params,
             assessed_n=n_assessed, assessment_rmse=rmse, tolerance=tolerance,
             n_target=int(support_masks[idx].sum()), k_free=int(branch.get("k_free", k_free)),
             provenance_ids=all_target_ids | frozenset(branch.get("source_provenance_ids") or ()),
@@ -452,17 +554,30 @@ def closure_authorized(
     ir: dict[str, Any], prior_pkg: PriorHeritagePackage | None, domain_index: int,
     x_target: np.ndarray, *, established_non_prior: bool, k_free: int = 0,
 ) -> bool:
-    _, support_masks = wire_domain_execution(ir, prior_pkg, domain_index, x_target)
-    if len(support_masks) != len(branches):
+    decoded_ir = decode_wire_state(ir, prior_pkg)
+    enc_bindings = [b for b in ir["domain_bindings"] if int(b["domain_index"]) == domain_index]
+    dom_bindings = [b for b in decoded_ir["domain_bindings"] if b["domain_index"] == domain_index]
+    _, support_masks = predict_decoded_domain_with_masks(decoded_ir, domain_index, x_target, prior_pkg)
+    if (
+        len(enc_bindings) != len(branches)
+        or len(dom_bindings) != len(branches)
+        or len(support_masks) != len(branches)
+    ):
         return False
-    return all(
-        int(mask.sum()) >= max(int(branch.get("k_free", k_free)) + 2, CERTIFIED_CLOSURE_MIN_BASE)
-        and (
-            prior_branch_has_authority(registry, branch, domain, closure=True)
-            if branch.get("template_id") else established_non_prior
-        )
-        for branch, mask in zip(branches, support_masks)
-    )
+    for idx, (branch, mask) in enumerate(zip(branches, support_masks)):
+        if int(mask.sum()) < max(int(branch.get("k_free", k_free)) + 2, CERTIFIED_CLOSURE_MIN_BASE):
+            return False
+        key = branch_prior_key(branch, domain, branch["feature_names"])
+        if key is not None:
+            if compute_scope_guard_digest(dom_bindings[idx]["guards"]) != key.scope_guard_digest:
+                return False
+            if _decoded_branch_frozen_params(branch, enc_bindings[idx], dom_bindings[idx], ir, decoded_ir, key) is None:
+                return False
+            if not prior_branch_has_authority(registry, branch, domain, closure=True):
+                return False
+        elif not established_non_prior:
+            return False
+    return True
 
 
 def resolve_shared_residual(

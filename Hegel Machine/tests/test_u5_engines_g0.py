@@ -1528,3 +1528,82 @@ def test_flat_and_tree_both_evaluate_newest_upgraded_donor_first_under_8_solve_b
     assert det["status"] == "valid"
     assert float(np.sqrt(np.mean((det["predictions"] - np.asarray(y_vals)) ** 2))) <= 0.05
 
+
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (U5TreeEngine, "U5_Tree_WithPrior"),
+    (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior"),
+])
+def test_decoder_parameter_fault_cannot_certify_unassessed_authored_params(engine_cls, arm, monkeypatch) -> None:
+    """P0-1/P0-2 receipt issuance regression: decoder fault p=4->p=1 must NEVER issue a receipt for p=4."""
+    from hegel_machine.u5 import u5_adaptive_flat
+
+    pkg, cand = _constant_prior_fixture()
+    cand_p4 = replace(cand, fitted_params={"p": 4.0}, train_rmse=0.0)
+    obs = _indexed_batch(1, y=[1.0] * 16)
+    bank = ProposerResult(obs.domain, obs.feature_names, (cand_p4,), False, None)
+    engine = engine_cls(arm=arm, prior_pkg=pkg, eval_mode="mode_a_common_candidate")
+
+    def decode_mutating_p4_to_p1(stream, prior_pkg):
+        model = decode_model_state(stream, prior_pkg)
+        for b in model["domain_bindings"]:
+            if b.get("params"):
+                b["params"] = [1.0 for _ in b["params"]]
+        return model
+
+    monkeypatch.setattr(u5_adaptive_flat, "decode_model_state", decode_mutating_p4_to_p1)
+    result = engine.step(obs, common_bank=bank)
+    assert result["action"] == "abstain"
+    key = PriorInstanceKey("tpl_constant", 2, compute_scope_guard_digest(None), obs.domain)
+    assert not engine.prior_registry.has_incumbent_authority(key)
+    assert engine.prior_registry.get_instance(key) is None
+
+
+def test_scoped_prior_receipt_names_only_rows_executed_by_prior_branch() -> None:
+    """P1 receipt precision regression: scoped prior receipt excludes fallback-only assessment row IDs."""
+    from hegel_machine.u5 import u5_adaptive_flat
+
+    pkg, _ = _constant_prior_fixture()
+    registry = u5_adaptive_flat.create_isolated_prior_registry(pkg)
+    features = ("x0", "x1")
+    fallback = {
+        "feature_names": features,
+        "role_map": {"v0": "x0", "v1": "x1"},
+        "expanded_ast": make_param("p"),
+        "expanded_param_names": ("p",),
+        "params": {"p": 1.0},
+        "scope_guard": (),
+        "k_free": 1,
+    }
+    prior_branch = {
+        "feature_names": features,
+        "role_map": {"v0": "x0", "v1": "x1"},
+        "expanded_ast": make_param("p"),
+        "expanded_param_names": ("p",),
+        "params": {"p": 1.0},
+        "template_id": "tpl_constant",
+        "template_version": 2,
+        "scope_guard": ({"field": "x0", "op": ">=", "value": 2.5},),
+        "k_free": 1,
+    }
+    branches = [fallback, prior_branch]
+    ir = build_canonical_active_model_ir(
+        {}, {"d_01": {"feature_names": features, "branches": branches}}, prior_pkg=pkg,
+    )
+    assess_x = np.array([[1.0, 0.0], [2.0, 0.0], [3.0, 0.0], [4.0, 0.0]])
+    assess_y = np.ones(4)
+    target_x = np.vstack([assess_x, assess_x])
+    ok = authorize_prior_candidate(
+        registry, "d_01", branches, ir, pkg, 0,
+        assess_x, assess_y, target_x,
+        ("ev_1_3", "ev_1_7", "ev_1_11", "ev_1_15"),
+        frozenset({"ev_1_0", "ev_1_1"}), 0.12, U5ResourceLedger(), DEFAULT_U5_BUDGET, 1,
+    )
+    assert ok is True
+    key = branch_prior_key(prior_branch, "d_01", features)
+    receipt = registry.get_instance(key).assessment_receipt
+    assert receipt is not None
+    assert receipt.assessed_n == 2
+    assert receipt.evidence_ids == frozenset({"ev_1_11", "ev_1_15"})
+    assert "ev_1_3" not in receipt.evidence_ids and "ev_1_7" not in receipt.evidence_ids
+
+
