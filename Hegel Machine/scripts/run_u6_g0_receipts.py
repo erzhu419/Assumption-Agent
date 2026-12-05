@@ -607,10 +607,11 @@ def _check_repeated_assessment_binding() -> Dict[str, Any]:
                 assert f"{prefix}0003" not in pool and routes["D"] == f"{prefix}0002"
                 assert dep.dependency_digests == (f"{prefix}0002",)
             elif idx == 4:
-                # Subsequent passing batch certifies & mints 0003 cleanly at epoch 2!
+                # Subsequent passing batch commits 0003, changing live route/dep 0002 -> 0003 and advancing epoch 2 -> 3!
                 assert not tel.support_shifted and dep.certified_closure and live.predict_domain("D", probe_shift)[1]
                 assert routes["D"] == f"{prefix}0003" and f"{prefix}0003" in pool
-        assert ep_seq == [0, 1, 2, 2, 2], f"{arm} failed-shift epoch sequence {ep_seq} != [0, 1, 2, 2, 2]"
+                assert store.domain_epoch_id == dep.domain_epoch_id == 3
+        assert ep_seq == [0, 1, 2, 2, 3], f"{arm} failed-shift epoch sequence {ep_seq} != [0, 1, 2, 2, 3]"
         shift_fail_epochs[arm] = ep_seq
 
     # Ordinary Flat also evicts a concept that a different scarce domain can still reference.

@@ -345,6 +345,7 @@ class DomainEvidenceStore:
         routing_digest: str,
         dependency_digests: Tuple[str, ...],
         authority_eligible: bool,
+        increment_epoch_on_cert_commit: bool = False,
     ) -> Tuple[AssessmentReceipt, CertEvaluation]:
         """Enforce single-use issuance per FRESH_ASSESS UID block and pre-outcome attempt_m."""
         if self._pending_assess_token is None:
@@ -374,6 +375,9 @@ class DomainEvidenceStore:
         y_pred = predict_decoded_model(model, X_val)
         cert_eval = evaluate_holdout_certification(y_val, y_pred, attempt_m=m)
         certified = bool(cert_eval.certified and authority_eligible and (not model.has_unresolved_orbit))
+        if certified and increment_epoch_on_cert_commit:
+            # Advance epoch strictly when a committed certification actually changes route/dependency
+            self.domain_epoch_id += 1
 
         receipt = AssessmentReceipt(
             domain_id=self.domain_id,

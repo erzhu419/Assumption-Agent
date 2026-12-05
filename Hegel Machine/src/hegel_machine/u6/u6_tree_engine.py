@@ -534,17 +534,19 @@ class U6TreeEngine:
             planned_cid = prev_route_cid if can_reuse_existing_concept else winner.concept_id
             planned_r_digest = self._routing_digest(domain_id, planned_cid)
         planned_dep_digests = (planned_cid,) if planned_cid else ()
+        route_or_dep_would_change = (
+            prev_dep is not None
+            and (planned_r_digest != prev_dep.routing_digest or planned_dep_digests != prev_dep.dependency_digests)
+        )
+        epoch_advanced_pre_assess = bool(support_shifted)
         if prev_dep is not None and not support_shifted and (
-            predictor_changed
-            or (
-                prev_dep.certified_closure
-                and (
-                    planned_r_digest != prev_dep.routing_digest
-                    or planned_dep_digests != prev_dep.dependency_digests
-                )
-            )
+            predictor_changed or (prev_dep.certified_closure and route_or_dep_would_change)
         ):
             store.increment_epoch(reset_train_window=False)
+            epoch_advanced_pre_assess = True
+        inc_epoch_on_commit = bool(
+            authority_eligible and route_or_dep_would_change and not epoch_advanced_pre_assess
+        )
 
         if not is_abundant:
             perm_state = "cold_trial_prediction" if winner.source_kind == "prior_template" else "trial_link"
@@ -601,6 +603,7 @@ class U6TreeEngine:
                 routing_digest=planned_r_digest,
                 dependency_digests=planned_dep_digests,
                 authority_eligible=authority_eligible,
+                increment_epoch_on_cert_commit=inc_epoch_on_commit,
             )
             self.distinct_receipts_issued += 1
             receipt_issued = True
