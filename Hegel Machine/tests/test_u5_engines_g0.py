@@ -1691,5 +1691,14 @@ def test_assessment_evidence_ids_handles_duplicate_and_truncated_row_ids_positio
     assert ev_trunc[3].endswith("#row_15")
     assert "ev_2_3" not in tr_trunc.observable_context["row_evidence_ids"]
 
+    # Case 3: supplied row ID deliberately matching synthesized tag never collides
+    colliding_ids = ["batch_d_01_s2#row_15", *(f"ev_2_{i}" for i in range(1, 12))]
+    obs_col = replace(base, observable_context={"row_evidence_ids": colliding_ids})
+    tr_col, _, _ = deterministic_assessment_split(obs_col)
+    ev_col = assessment_evidence_ids(obs_col, tr_col)
+    assert len(ev_col) == 4 and len(set(ev_col)) == 4
+    assert "batch_d_01_s2#row_15" not in ev_col
+
+
 
 

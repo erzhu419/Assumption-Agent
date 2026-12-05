@@ -579,11 +579,21 @@ def assessment_evidence_ids(
     counts: dict[str, int] = {}
     for rid in source_rows:
         counts[rid] = counts.get(rid, 0) + 1
+    used_ids: set[str] = set(source_rows)
     batch_tag = f"batch_{observation.domain}_s{observation.step_index}"
-    return tuple(
-        source_rows[i] if (i < len(source_rows) and counts.get(source_rows[i], 0) == 1) else f"{batch_tag}#row_{i}"
-        for i in assess_idx
-    )
+    out: list[str] = []
+    for i in assess_idx:
+        if i < len(source_rows) and counts.get(source_rows[i], 0) == 1:
+            out.append(source_rows[i])
+        else:
+            cand = f"{batch_tag}#row_{i}"
+            nonce = 1
+            while cand in used_ids:
+                cand = f"{batch_tag}#row_{i}_{nonce}"
+                nonce += 1
+            used_ids.add(cand)
+            out.append(cand)
+    return tuple(out)
 
 
 def closure_authorized(

@@ -1,0 +1,34 @@
+## Overall Tier-1 Confirmation Verdict — `FAIL`
+
+Audited clean `HEAD` `3bbb4c1567c5fd2356f1461c27b99f80c97fa079` against the prior audit and surgical fix contract. Fresh pytest passed **124/124** tests. Four U4 routing cases used a read-only stand-in for `tmp_path` because the sandbox has no writable temporary directory. A fresh in-memory G0 replay passed **12/12** and matched the committed receipt apart from timestamps and elapsed time. The targeted probes below exposed gaps that those checks do not cover. No files changed and no performance sweeps ran.
+
+## Remaining P0 Findings
+
+1. **P0-1 — Assessment is not entirely wire-derived.** Both engines use decoded predictions, but the shared assessment helper assigns predictions and support to branches using the authored guards. In a decoder-perturbation probe, the prior branch executed on **zero** rows, yet the helper issued it a receipt for **four** rows using predictions from the fallback branch. Separately, mapping both shared roles to `x0` dropped `x2` from the binding and raised `KeyError` when a residual used `x2`.
+2. **P0-3 — `package_id` still fingerprints the seed.** It hashes relation hints whose domain IDs depend on the generator seed. Enumerating the frozen 48 lineages across four regimes produced 138 distinct package IDs, **132 of which uniquely identified a seed**. For example, `76c5fee5…` identifies dev lineage 0, seed `20610000`. This establishes derivability, not that the proposer uses it.
+
+## Remaining P1 Findings
+
+1. **P1-2 — Live donor overlap checks omit held-out evidence.** Both engines used a donor whose provenance contained `ev_1_3`, then certified the target with that same row in its assessment receipt. The direct registry lookup correctly rejected the overlap. Both live paths also ran all six EB screening solves.
+2. **P1-3 — Flat’s archive cache decision can depend on held-out responses.** With the same 12 training rows, changing only four held-out responses flipped a `WithPrior` return from `archived_reemergence_reuse` to `incumbent_keep`. The ordinary incumbent cache and Mode-A bank passed the response-invariance checks.
+3. **P1-5 — Per-solve exhaustion is lost before event reporting.** At `max_nfev_per_solve=1`, both engines recorded 17 capped fits and zero scored candidates, then abstained with `budget_exhausted=False`. The hard call cap worked, and this replay did not perform any uncharged scoring.
+
+## Verified Closed Checklist
+
+Source filenames beginning with `u5_` are under `src/hegel_machine/u5/`.
+
+| Check | Status | Evidence |
+|---|---|---|
+| P0-1 | **Open** | Gauge values, frozen overrides, residual AST and parameters, branch precedence, and shared-definition tie-breaking are encoded. Deployment and scoring use decoded predictions. The remaining defects are in residual role binding and assessment attribution. `u5_coding_and_eb.py:845–929,976–1029` · `u5_shared_proposer.py:2263–2270` · `u5_adaptive_flat.py:311–348,351–409,1662–1666` · `u5_tree_engine.py:1614–1618` |
+| P0-2 | **Closed for the named checks** | Both engines gate commit, closure, and donor reuse on registry authority. Exact version checks passed, and the `p=1` receipt was rejected against `p=9` and even the next representable float above `1.0`. The assessment-attribution defect is tracked under P0-1. `u5_prior_quarantine.py:167–189,322–326,403–436,588–613` · `u5_adaptive_flat.py:165–178,248–261,418–429,1656–1705` · `u5_tree_engine.py:597–601,1608–1671` · `tests/test_u5_foundation_g0.py:759–804` |
+| P0-3 | **Open** | Relations no longer carry the true permutation, and Event-12 evidence IDs are neutral. The package hash still includes seed-dependent relation hints. `u5_benchmark_worlds.py:575–596,653–659,749–768,1050–1067,1134–1136` |
+| P0-4 | **Closed** | A complete 32-lineage fixture passed at exactly `115/100` for both resource counters. A missing Flat-NoPrior cell, a zero valid-prior denominator, and a `116/100` resource total each failed. `u5_gate_evaluator.py:218–240,311–341,399–447,462–474` |
+| P1-1 | **Closed** | The signed `1e12` and `1e306` tails remained finite and matched the analytic log mass. `huber_cdf(-inf)` returned exactly `0.0`. `u5_coding_and_eb.py:1116–1125,1184–1211` · `tests/test_u5_foundation_g0.py:446–460` |
+| P1-2 | **Open** | Failed EB modes are rejected, the exact prior Hessian is added, and registration unions provenance. Live callers still pass training IDs only. `u5_coding_and_eb.py:1619–1628,1816–1822` · `u5_adaptive_flat.py:394–405,1487–1492,1519–1521` · `u5_tree_engine.py:1427–1432,1462–1464` |
+| P1-3 | **Open** | The positional split precedes ordinary cache lookup and Mode-A fitting. Flat archive restoration still consumes held-out outcomes before returning a cache decision. `u5_shared_proposer.py:1727–1741,2074–2100` · `u5_tree_engine.py:1373–1409` · `u5_adaptive_flat.py:1435–1482,763–783` |
+| P1-4 | **Closed** | The builder derives free coordinates from the AST and rejects a seven-coordinate fragment even when none are declared. `u5_shared_proposer.py:469–479,865–878` · `tests/test_u5_engines_g0.py:764–773` |
+| P1-5 | **Open** | The hard objective cap, explicit event-budget fallback, and single three-bit EB charge passed. The proposer still discards the per-solve exhaustion signal. `u5_coding_and_eb.py:606–612,1514–1518,1543–1550` · `u5_shared_proposer.py:776–782,1682–1716` · `tests/test_u5_engines_g0.py:904–941,1107–1112` |
+| P1-6 | **Closed** | All **164** sealed U4 seeds, including the **48** nonzero scale-offset seeds, were checked against all **48** U5 seeds. Zero overlaps. `scripts/u4_benchmark_worlds.py:642–656` · `u5_benchmark_worlds.py:1156–1229` · `g0_receipts.json:246–254` |
+| AdaptiveFlat parity | **Open** | Flat can mint upgrades and preserves `relation_id` on direct and EB transfers. Its archive restores validated NoPrior models, but a previously verified `WithPrior` model could not be restored on a 12-row return after its registry record was replaced. Tree did not attempt the equivalent historical-domain retrieval. In a separate eight-solve probe, Flat exhausted its budget on the old donor while Tree evaluated the upgrade first. Sealed U4 already has validated archive reuse, so the gap is in U5 integration. `u5_adaptive_flat.py:654–660,737–785,897,976,1254–1259,1693–1705` · `u5_prior_quarantine.py:373–392` · `u5_tree_engine.py:508–513,710–717,1407–1424,1657–1662` · `scripts/u4_external_baselines.py:490–505` |
+| U4 isolation | **Closed** | `git diff --name-only exp/hegel-u4-perf-t2400` listed 23 paths and **zero** sealed `m11_*`, `m12_*`, `u4_*`, or `test_u4_*` files. |
+| Receipt integrity | **Closed** | The receipt’s on-disk bytes equal the `HEAD` blob. Its manifest hash and all eight module SHA-256s match. Receipt SHA-256 is `85d9ec56a686e16266f2169fc67cd6c14286aa67e63373274cbdf2e62714ff2e`. `g0_receipts.json:6,137–161` · `scripts/run_u5_g0_receipts.py:499–553` |
