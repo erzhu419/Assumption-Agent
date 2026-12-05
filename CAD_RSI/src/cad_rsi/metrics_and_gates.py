@@ -587,16 +587,24 @@ _ORTHOGONAL_REGIME_SLICES: tuple[tuple[str, Any], ...] = (
 )
 
 
+def _active_single_arms(present_arms: set[ArmName]) -> tuple[ArmName, ...]:
+    """Return charter single-sided arms (A..E) plus A_FAIR_COVERAGE whenever present."""
+    return tuple(
+        a for a in (*_SINGLE_SIDED_ARMS, ArmName.A_FAIR_COVERAGE) if a in present_arms
+    )
+
+
 def _nested_cluster_stats(
     slice_items: list[tuple[tuple[Any, ...], dict[ArmName, RunResult]]],
     cluster_key_fn: Any,
     n_bootstrap: int,
     seed: int,
+    single_arms: tuple[ArmName, ...] = _SINGLE_SIDED_ARMS,
 ) -> dict[str, Any]:
     """Nested-best-single cluster bootstrap + exact/MC cluster sign-flip p-values.
 
     Inside EVERY bootstrap replicate over clusters, re-selects
-    `max_single = max(mean(arm) for arm in A..E)` to prevent post-selection bias.
+    `max_single = max(mean(arm) for arm in single_arms)` to prevent post-selection bias.
     Uses exact 2^K sign-flip enumeration when K <= 12, MC sign-flip when K > 12.
     """
     clusters: dict[tuple[Any, ...], list[dict[ArmName, RunResult]]] = defaultdict(list)
@@ -605,7 +613,7 @@ def _nested_cluster_stats(
 
     sorted_keys = sorted(clusters.keys())
     k_clusters = len(sorted_keys)
-    if k_clusters == 0:
+    if k_clusters == 0 or not single_arms:
         return {
             "n_clusters": 0,
             "obs_best_single": None,
@@ -621,21 +629,21 @@ def _nested_cluster_stats(
         }
 
     f_cluster = np.empty(k_clusters, dtype=np.float64)
-    s_cluster = np.empty((len(_SINGLE_SIDED_ARMS), k_clusters), dtype=np.float64)
+    s_cluster = np.empty((len(single_arms), k_clusters), dtype=np.float64)
     for c_idx, ckey in enumerate(sorted_keys):
         maps = clusters[ckey]
         f_cluster[c_idx] = float(
             np.mean([m[ArmName.F_FULL_BIDIRECTIONAL].metrics.discovery_per_unit_cost for m in maps])
         )
-        for a_idx, sa in enumerate(_SINGLE_SIDED_ARMS):
+        for a_idx, sa in enumerate(single_arms):
             s_cluster[a_idx, c_idx] = float(
                 np.mean([m[sa].metrics.discovery_per_unit_cost for m in maps])
             )
 
     obs_f = float(np.mean(f_cluster))
-    obs_s_means = [float(np.mean(s_cluster[a_idx])) for a_idx in range(len(_SINGLE_SIDED_ARMS))]
+    obs_s_means = [float(np.mean(s_cluster[a_idx])) for a_idx in range(len(single_arms))]
     best_idx = int(np.argmax(obs_s_means))
-    obs_best_arm = _SINGLE_SIDED_ARMS[best_idx].value
+    obs_best_arm = single_arms[best_idx].value
     obs_best_mean = obs_s_means[best_idx]
     obs_diff = obs_f - obs_best_mean
     if abs(obs_best_mean) > 1e-12:
@@ -664,7 +672,7 @@ def _nested_cluster_stats(
         all_signs = None
         p_method = "mc_sign_flip"
 
-    for a_idx, sa in enumerate(_SINGLE_SIDED_ARMS):
+    for a_idx, sa in enumerate(single_arms):
         diffs_i = f_cluster - s_cluster[a_idx]
         obs_d_i = float(np.mean(diffs_i))
         rel_tol = 1e-12 * max(1e-300, float(np.max(np.abs(diffs_i))))
@@ -702,10 +710,20 @@ def compute_nested_cluster_regime_summary(
     by_cell: dict[tuple[Any, ...], dict[ArmName, RunResult]],
     n_bootstrap: int = 2000,
     seed: int = 42,
+    single_arms: tuple[ArmName, ...] | None = None,
 ) -> dict[str, Any]:
     """Compute pre-registered orthogonal regime summaries with per-world heterogeneity
     and strict nested-best-single cluster bootstrap CIs & exact/MC sign-flip max-p."""
-    required_arms = (ArmName.F_FULL_BIDIRECTIONAL, *_SINGLE_SIDED_ARMS)
+    present_arms = {a for am in by_cell.values() for a in am}
+    if single_arms is None:
+        active_single = tuple(
+            a for a in (*_SINGLE_SIDED_ARMS, ArmName.A_FAIR_COVERAGE)
+            if (a in _SINGLE_SIDED_ARMS) or (a in present_arms)
+        )
+    else:
+        active_single = tuple(single_arms)
+
+    required_arms = (ArmName.F_FULL_BIDIRECTIONAL, *active_single)
     summary: dict[str, Any] = {}
 
     for slice_idx, (slice_name, pred_fn) in enumerate(_ORTHOGONAL_REGIME_SLICES):
@@ -728,9 +746,9 @@ def compute_nested_cluster_regime_summary(
             f_disc = float(np.mean([m[ArmName.F_FULL_BIDIRECTIONAL].metrics.discovery_validated for m in maps]))
             f_ret = float(np.mean([m[ArmName.F_FULL_BIDIRECTIONAL].metrics.retention_good_theory for m in maps]))
 
-            best_sa = _SINGLE_SIDED_ARMS[0]
+            best_sa = active_single[0]
             best_dc = -1.0
-            for sa in _SINGLE_SIDED_ARMS:
+            for sa in active_single:
                 sa_dc = float(np.mean([m[sa].metrics.discovery_per_unit_cost for m in maps]))
                 if sa_dc > best_dc:
                     best_dc = sa_dc
@@ -761,12 +779,14 @@ def compute_nested_cluster_regime_summary(
             cluster_key_fn=lambda ck: (ck[1], ck[0]),  # (world_id, seed)
             n_bootstrap=n_bootstrap,
             seed=seed + 100 + 2 * slice_idx,
+            single_arms=active_single,
         )
         wgp_stats = _nested_cluster_stats(
             slice_items,
             cluster_key_fn=lambda ck: (ck[1], ck[2], ck[3]),  # (world_id, gate_mode, prior_quality)
             n_bootstrap=n_bootstrap,
             seed=seed + 101 + 2 * slice_idx,
+            single_arms=active_single,
         )
 
         summary[slice_name] = {
@@ -777,6 +797,160 @@ def compute_nested_cluster_regime_summary(
         }
 
     return summary
+
+
+def compute_fair_coverage_contrast(
+    by_cell: dict[tuple[Any, ...], dict[ArmName, RunResult]],
+    n_bootstrap: int = 2000,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Compute head-to-head nested `(world_id, seed)` cluster contrasts when BOTH
+    `F_FULL_BIDIRECTIONAL` and `A_FAIR_COVERAGE` are present:
+      1. `F_vs_A_fair_coverage`: isolates dialectical/prior/grammar value beyond B0 coverage.
+      2. `F_vs_best_A_to_E`: isolates contrast against charter single-sided arms A..E separately.
+    """
+    present_arms = {a for am in by_cell.values() for a in am}
+    if ArmName.F_FULL_BIDIRECTIONAL not in present_arms or ArmName.A_FAIR_COVERAGE not in present_arms:
+        return {}
+
+    slices: tuple[tuple[str, Any], ...] = (("overall", lambda _ck: True), *_ORTHOGONAL_REGIME_SLICES)
+    out: dict[str, Any] = {}
+
+    for s_idx, (slice_name, pred_fn) in enumerate(slices):
+        cov_items = [
+            (ck, arm_map)
+            for ck, arm_map in sorted(by_cell.items())
+            if pred_fn(ck)
+            and ArmName.F_FULL_BIDIRECTIONAL in arm_map
+            and ArmName.A_FAIR_COVERAGE in arm_map
+        ]
+        if not cov_items:
+            continue
+
+        # 1. F vs A_FAIR_COVERAGE over (world_id, seed) clusters
+        clusters: dict[tuple[Any, ...], list[dict[ArmName, RunResult]]] = defaultdict(list)
+        for ck, arm_map in cov_items:
+            clusters[(ck[1], ck[0])].append(arm_map)
+
+        sorted_keys = sorted(clusters.keys())
+        k_clusters = len(sorted_keys)
+        f_dc_c = np.empty(k_clusters, dtype=np.float64)
+        a_dc_c = np.empty(k_clusters, dtype=np.float64)
+        f_disc_c = np.empty(k_clusters, dtype=np.float64)
+        a_disc_c = np.empty(k_clusters, dtype=np.float64)
+        for c_idx, ckey in enumerate(sorted_keys):
+            maps = clusters[ckey]
+            f_dc_c[c_idx] = float(
+                np.mean([m[ArmName.F_FULL_BIDIRECTIONAL].metrics.discovery_per_unit_cost for m in maps])
+            )
+            a_dc_c[c_idx] = float(
+                np.mean([m[ArmName.A_FAIR_COVERAGE].metrics.discovery_per_unit_cost for m in maps])
+            )
+            f_disc_c[c_idx] = float(
+                np.mean([m[ArmName.F_FULL_BIDIRECTIONAL].metrics.discovery_validated for m in maps])
+            )
+            a_disc_c[c_idx] = float(
+                np.mean([m[ArmName.A_FAIR_COVERAGE].metrics.discovery_validated for m in maps])
+            )
+
+        obs_f_dc = float(np.mean(f_dc_c))
+        obs_a_dc = float(np.mean(a_dc_c))
+        dc_diff = obs_f_dc - obs_a_dc
+        disc_diff = float(np.mean(f_disc_c - a_disc_c))
+        if abs(obs_a_dc) > 1e-12:
+            rel_gain: float | None = dc_diff / abs(obs_a_dc)
+        elif abs(dc_diff) <= 1e-12:
+            rel_gain = 0.0
+        else:
+            rel_gain = None
+
+        rng = np.random.default_rng(seed + 300 + 2 * s_idx)
+        boot_idx = rng.integers(0, k_clusters, size=(n_bootstrap, k_clusters))
+        boot_diffs = np.mean(f_dc_c[boot_idx] - a_dc_c[boot_idx], axis=1)
+        ci_low = float(np.percentile(boot_diffs, 2.5))
+        ci_high = float(np.percentile(boot_diffs, 97.5))
+
+        diffs_c = f_dc_c - a_dc_c
+        rel_tol = 1e-12 * max(1e-300, float(np.max(np.abs(diffs_c))))
+        if np.all(diffs_c == 0.0):
+            p_val = 1.0
+            p_method = "exact_zero"
+        elif k_clusters <= 12:
+            all_signs = np.array(
+                list(itertools.product((-1.0, 1.0), repeat=k_clusters)), dtype=np.float64
+            )
+            perm_means = np.mean(all_signs * diffs_c[None, :], axis=1)
+            p_val = float(np.mean(np.abs(perm_means) >= abs(dc_diff) - rel_tol))
+            p_method = "exact_sign_flip"
+        else:
+            signs = rng.choice(np.array([-1.0, 1.0]), size=(n_bootstrap, k_clusters))
+            perm_means = np.mean(signs * diffs_c[None, :], axis=1)
+            p_val = float(
+                (1 + np.sum(np.abs(perm_means) >= abs(dc_diff) - rel_tol)) / (n_bootstrap + 1)
+            )
+            p_method = "mc_sign_flip"
+
+        f_vs_cov = {
+            "n_clusters": k_clusters,
+            "obs_f_dc": obs_f_dc,
+            "obs_a_cov_dc": obs_a_dc,
+            "dc_diff": dc_diff,
+            "rel_gain": rel_gain if (rel_gain is not None and math.isfinite(rel_gain)) else None,
+            "ci_low": ci_low,
+            "ci_high": ci_high,
+            "p_value": p_val,
+            "p_method": p_method,
+            "disc_diff": disc_diff,
+        }
+
+        # 2. F vs best(A..E) separately over the same (world_id, seed) clusters
+        ae_items = [
+            (ck, arm_map)
+            for ck, arm_map in cov_items
+            if all(a in arm_map for a in _SINGLE_SIDED_ARMS)
+        ]
+        f_vs_ae: dict[str, Any] | None = None
+        if ae_items:
+            ae_st = _nested_cluster_stats(
+                ae_items,
+                cluster_key_fn=lambda ck: (ck[1], ck[0]),
+                n_bootstrap=n_bootstrap,
+                seed=seed + 301 + 2 * s_idx,
+                single_arms=_SINGLE_SIDED_ARMS,
+            )
+            best_ae_arm = next(
+                (a for a in _SINGLE_SIDED_ARMS if a.value == ae_st["obs_best_single"]),
+                _SINGLE_SIDED_ARMS[0],
+            )
+            ae_clusters: dict[tuple[Any, ...], list[dict[ArmName, RunResult]]] = defaultdict(list)
+            for ck, arm_map in ae_items:
+                ae_clusters[(ck[1], ck[0])].append(arm_map)
+            ae_disc_diffs = [
+                float(np.mean([m[ArmName.F_FULL_BIDIRECTIONAL].metrics.discovery_validated for m in maps]))
+                - float(np.mean([m[best_ae_arm].metrics.discovery_validated for m in maps]))
+                for _, maps in sorted(ae_clusters.items())
+            ]
+            f_vs_ae = {
+                "n_clusters": ae_st["n_clusters"],
+                "obs_best_single": ae_st["obs_best_single"],
+                "obs_f_dc": ae_st["obs_f_mean"],
+                "obs_best_a_to_e_dc": ae_st["obs_best_single_mean"],
+                "dc_diff": ae_st["obs_diff"],
+                "rel_gain": ae_st["rel_gain"],
+                "ci_low": ae_st["ci_low"],
+                "ci_high": ae_st["ci_high"],
+                "p_value": ae_st["intersection_union_max_p"],
+                "p_method": ae_st["p_method"],
+                "disc_diff": float(np.mean(ae_disc_diffs)) if ae_disc_diffs else float("nan"),
+            }
+
+        out[slice_name] = {
+            "n_cells": len(cov_items),
+            "F_vs_A_fair_coverage": f_vs_cov,
+            "F_vs_best_A_to_E": f_vs_ae,
+        }
+
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -815,6 +989,7 @@ def evaluate_kill_gates(
             "arm_summary": {},
             "regime_breakdown": {},
             "cluster_regime_summary": {},
+            "fair_coverage_contrast": {},
         }
 
     # Index results by unique cell & arm — forbid silent duplicate overwrites! (P1-1)
@@ -843,7 +1018,11 @@ def evaluate_kill_gates(
             integrity_errors.append(f"Eval budget exceeded on {r.arm.value} seed={r.seed}")
         if b["used_verifications"] > b["max_verification_calls"]:
             integrity_errors.append(f"Verification budget exceeded on {r.arm.value} seed={r.seed}")
-        if r.arm in (ArmName.F_FULL_BIDIRECTIONAL, ArmName.F_MINUS_TRAJECTORY):
+        if r.arm in (
+            ArmName.F_FULL_BIDIRECTIONAL,
+            ArmName.F_MINUS_TRAJECTORY,
+            ArmName.A_FAIR_COVERAGE,
+        ):
             if b.get("b0_reserved_obs", 0) <= 0:
                 integrity_errors.append(f"B0 isolation disabled on {r.arm.value} seed={r.seed}")
             if b.get("b0_used_obs", 0) > b.get("b0_reserved_obs", 0):
@@ -966,15 +1145,9 @@ def evaluate_kill_gates(
         }
 
     # ------------------------------------------------------------------
-    # 1. KG1: Bidirectional F vs Strongest Single-Sided Baseline (max A..E)
+    # 1. KG1: Bidirectional F vs Strongest Single-Sided Baseline (max A..E [+ A_FAIR_COVERAGE if present])
     # ------------------------------------------------------------------
-    single_arms = (
-        ArmName.A_PURE_DATA,
-        ArmName.B_FORMULA_RAG,
-        ArmName.C_STATIC_CONSTRAINTS,
-        ArmName.D_EXPERT_GRAMMAR,
-        ArmName.E_EXPERT_TRAJECTORY,
-    )
+    single_arms = _active_single_arms(present_arms) or _SINGLE_SIDED_ARMS
     # Identify strongest single-sided arm globally AND compute per-cell pairwise worst-case max p
     best_single_arm = None
     best_single_score = -1.0
@@ -1002,7 +1175,7 @@ def evaluate_kill_gates(
         np.array(f_disc_vals), np.array(bs_disc_vals), n_bootstrap=n_bootstrap, seed=seed + 2
     )
 
-    # Account for selection of best baseline across A..E via intersection-union max p across all single arms
+    # Account for selection of best baseline across active single arms via intersection-union max p
     single_arm_ps: dict[str, float] = {}
     for sa in single_arms:
         fa_s, sa_s = [], []
@@ -1031,8 +1204,9 @@ def evaluate_kill_gates(
         rn for rn in regime_cells if rn.split("|")[1] in complementary_pqs
     ]
 
-    regime_breakdown: dict[str, Any] = {}
-    winning_complementary_regimes: list[str] = []
+    # R8-P1-1 fix: Compute raw p-values across ALL present regimes first, then apply
+    # Holm-Bonferroni across ALL present regimes before marking any regime a win!
+    raw_regime_rows: list[tuple[str, ArmName, dict[str, Any]]] = []
     for reg_name, maps in sorted(regime_cells.items()):
         reg_best_arm = None
         reg_best_val = -1.0
@@ -1056,13 +1230,34 @@ def evaluate_kill_gates(
             if ArmName.F_FULL_BIDIRECTIONAL in m and reg_best_arm in m
         ]
         st = paired_bootstrap_stats(np.array(fa), np.array(ba), n_bootstrap=n_bootstrap, seed=seed + 10)
+        raw_regime_rows.append((reg_name, reg_best_arm, st))
+
+    all_reg_p_raw = [float(st["p_value"]) for _, _, st in raw_regime_rows]
+    all_reg_p_holm = holm_bonferroni(all_reg_p_raw) if all_reg_p_raw else []
+
+    comp_reg_indices = [
+        idx for idx, (rn, _, _) in enumerate(raw_regime_rows) if rn in present_complementary_regimes
+    ]
+    comp_reg_p_raw = [float(raw_regime_rows[idx][2]["p_value"]) for idx in comp_reg_indices]
+    comp_reg_p_holm_vals = holm_bonferroni(comp_reg_p_raw) if comp_reg_p_raw else []
+    comp_p_holm_map = {
+        raw_regime_rows[idx][0]: float(p_h)
+        for idx, p_h in zip(comp_reg_indices, comp_reg_p_holm_vals, strict=True)
+    }
+
+    regime_breakdown: dict[str, Any] = {}
+    winning_complementary_regimes: list[str] = []
+    for idx, (reg_name, reg_best_arm, st) in enumerate(raw_regime_rows):
+        p_raw_r = float(st["p_value"])
+        p_holm_all = float(all_reg_p_holm[idx])
+        p_holm_comp = comp_p_holm_map.get(reg_name)
         rel_g = st["rel_gain"] if st["rel_gain"] is not None else 0.0
         is_win = (
             st["n_pairs"] > 0
             and math.isfinite(st["ci_low"])
             and st["ci_low"] > 0.0
             and rel_g >= 0.10
-            and st["p_value"] < alpha_holm
+            and p_holm_all < alpha_holm
         )
         if is_win and reg_name in present_complementary_regimes:
             winning_complementary_regimes.append(reg_name)
@@ -1070,6 +1265,9 @@ def evaluate_kill_gates(
             "best_single_arm": reg_best_arm.value,
             "is_complementary_regime": reg_name in present_complementary_regimes,
             "stats_cost_adjusted": st,
+            "p_raw": p_raw_r,
+            "p_holm_all_regimes": p_holm_all,
+            "p_holm_complementary": p_holm_comp,
             "meets_10pct_ci_gt_0_and_p": is_win,
         }
 
@@ -1369,8 +1567,12 @@ def evaluate_kill_gates(
     else:
         overall_verdict = "KILL"
 
+    cluster_n_boot = max(int(n_bootstrap), 2000) if n_bootstrap >= 1000 else int(n_bootstrap)
     cluster_regime_summary = compute_nested_cluster_regime_summary(
-        by_cell, n_bootstrap=max(int(n_bootstrap), 2000) if n_bootstrap >= 1000 else int(n_bootstrap), seed=seed
+        by_cell, n_bootstrap=cluster_n_boot, seed=seed
+    )
+    fair_coverage_contrast = compute_fair_coverage_contrast(
+        by_cell, n_bootstrap=cluster_n_boot, seed=seed
     )
 
     return {
@@ -1380,4 +1582,5 @@ def evaluate_kill_gates(
         "arm_summary": arm_summary,
         "regime_breakdown": regime_breakdown,
         "cluster_regime_summary": cluster_regime_summary,
+        "fair_coverage_contrast": fair_coverage_contrast,
     }

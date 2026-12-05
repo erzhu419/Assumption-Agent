@@ -190,13 +190,19 @@ def _budgeted_fit(
     note: str = "",
     *,
     null_ramp: tuple[float, float, float] | None = None,
+    fit_loss: str = "l2",
 ) -> tuple[tuple[float, ...], float, float] | None:
     """THE ONLY path allowed to call `world.fit_mechanism`. Strict P0-1 fit accounting!"""
     if ledger.remaining_evals(branch) <= 0 or X.shape[0] == 0:
         return None
     ledger.charge_eval(1, branch=branch, note=note or f"fit:{mech_id}")
-    options = {} if null_ramp is None else {"null_ramp": null_ramp}
-    params, train_mse, bic = world.fit_mechanism(mech_id, X, y, rng=rng, **options)
+    if null_ramp is not None:
+        # P0 GUARDRAIL #1: null_ramp call semantics stay 100% bitwise unchanged regardless of fit_loss!
+        params, train_mse, bic = world.fit_mechanism(mech_id, X, y, rng=rng, null_ramp=null_ramp)
+    elif fit_loss != "l2" or fit_loss != getattr(world, "fit_loss", "l2"):
+        params, train_mse, bic = world.fit_mechanism(mech_id, X, y, rng=rng, fit_loss=fit_loss)
+    else:
+        params, train_mse, bic = world.fit_mechanism(mech_id, X, y, rng=rng)
     return tuple(float(p) for p in params), float(train_mse), float(bic)
 
 
@@ -210,11 +216,15 @@ def _fit_global_hypothesis(
     rng: np.random.Generator,
     parent_id: str | None = None,
     revision_op: RevisionOperator | None = None,
+    fit_loss: str = "l2",
 ) -> FittedHypothesis | None:
     if not obs or ledger.remaining_evals(branch) <= 0:
         return None
     X, y, _ = _obs_to_arrays(obs)
-    fit_out = _budgeted_fit(world, spec.mech_id, X, y, ledger, branch, rng, note=f"fit_global:{spec.mech_id}")
+    fit_out = _budgeted_fit(
+        world, spec.mech_id, X, y, ledger, branch, rng,
+        note=f"fit_global:{spec.mech_id}", fit_loss=fit_loss,
+    )
     if fit_out is None:
         return None
     params, train_mse, bic = fit_out
@@ -232,6 +242,7 @@ def _fit_global_hypothesis(
         parent_id=parent_id,
         revision_op=revision_op,
         is_elevated=False,
+        is_scope_wise=False,
     )
 
 
@@ -250,6 +261,7 @@ def _fit_scope_wise_piecewise(
     parent_id: str | None = None,
     revision_op: RevisionOperator | None = None,
     is_elevated: bool = False,
+    fit_loss: str = "l2",
 ) -> FittedHypothesis | None:
     """Shared budgeted scope-wise fitting engine used fairly across arms (P0-2)."""
     assert_real_provenance(obs)
@@ -280,7 +292,10 @@ def _fit_scope_wise_piecewise(
         best_score = float("inf")
 
         for sp in cands_s[:max_screen_per_scope]:
-            fit_out = _budgeted_fit(world, sp.mech_id, X_s, y_s, ledger, branch, rng, note=f"scope_fit:{sid}:{sp.mech_id}")
+            fit_out = _budgeted_fit(
+                world, sp.mech_id, X_s, y_s, ledger, branch, rng,
+                note=f"scope_fit:{sid}:{sp.mech_id}", fit_loss=fit_loss,
+            )
             if fit_out is None:
                 # Fall back to already-charged global parameters if eval budget exhausted
                 h_g = fitted_global.get(sp.mech_id)
@@ -327,6 +342,7 @@ def _fit_scope_wise_piecewise(
         parent_id=parent_id,
         revision_op=revision_op,
         is_elevated=is_elevated,
+        is_scope_wise=True,
     )
     preds = predict_hypothesis(world, tmp, X_all, sids_all)
     mse = float(np.mean((y_all - preds) ** 2))
@@ -344,6 +360,7 @@ def _fit_scope_wise_piecewise(
         parent_id=parent_id,
         revision_op=revision_op,
         is_elevated=is_elevated,
+        is_scope_wise=True,
     )
 
 
@@ -759,6 +776,112 @@ def _certify_frozen_finalists(
     return winner, global_certified, cert_details
 
 
+def _hypothesis_structure_key(hyp: FittedHypothesis) -> tuple[bool, tuple[tuple[str, str], ...]]:
+    """Distinguish global vs scope-wise parameter classes even when all scopes share one mech_id (R8-P1-3)."""
+    is_per_scope = bool(
+        hyp.is_scope_wise
+        or hyp.mech_id.startswith("piecewise:")
+        or len(set(hyp.scope_mechanisms.values())) > 1
+        or len(set(hyp.scope_params.values())) > 1
+    )
+    return (is_per_scope, tuple(sorted(hyp.scope_mechanisms.items())))
+
+
+def _refit_b0_top_k_candidates(
+    world: Any,
+    b0_winner: FittedHypothesis | None,
+    b0_hyps: list[FittedHypothesis],
+    spec_registry: dict[str, MechanismSpec],
+    fitted_fallback: dict[str, FittedHypothesis],
+    all_train_obs: list[ObservationPoint],
+    ledger: BudgetLedger,
+    arm_rng: np.random.Generator,
+    emp_scale_all: float,
+    b0_refit_top_k: int = 1,
+    fit_loss: str = "l2",
+) -> list[FittedHypothesis]:
+    """Option B: Refit top-K structurally distinct B0 candidates on full all_train_obs.
+
+    - Candidate #1 is ALWAYS `b0_winner` (exact K=1 compatibility + R8-P1-3 fix).
+    - Slots 2..K are ranked strictly by training-side `_score_hyp_empirical` on `all_train_obs`
+      (ZERO `val_obs` touched, ZERO extra evals for ranking).
+    - Per-scope candidates (`is_per_scope == True`) ALWAYS refit via `_fit_scope_wise_piecewise`
+      even when all scopes share the same `mech_id` (fixes R8-P1-3!).
+    - Every refit is strictly budget-charged via `_budgeted_fit`.
+    """
+    if b0_winner is None or ledger.remaining_evals("main") <= 0:
+        return []
+
+    selected_cands: list[tuple[tuple[bool, tuple[tuple[str, str], ...]], FittedHypothesis]] = []
+    seen_keys: set[tuple[bool, tuple[tuple[str, str], ...]]] = set()
+
+    win_key = _hypothesis_structure_key(b0_winner)
+    seen_keys.add(win_key)
+    selected_cands.append((win_key, b0_winner))
+
+    if b0_refit_top_k > 1 and b0_hyps:
+        best_by_key: dict[tuple[bool, tuple[tuple[str, str], ...]], tuple[float, FittedHypothesis]] = {}
+        for h in b0_hyps:
+            key = _hypothesis_structure_key(h)
+            if key in seen_keys:
+                continue
+            sc = _score_hyp_empirical(world, h, all_train_obs, emp_scale_all)
+            prev = best_by_key.get(key)
+            if prev is None or sc < prev[0]:
+                best_by_key[key] = (sc, h)
+        ranked_rest = sorted(best_by_key.items(), key=lambda kv: kv[1][0])
+        for key, (_, h) in ranked_rest[: b0_refit_top_k - 1]:
+            seen_keys.add(key)
+            selected_cands.append((key, h))
+
+    refits: list[FittedHypothesis] = []
+    for (is_per_scope, _), cand in selected_cands:
+        if ledger.remaining_evals("main") <= 0:
+            break
+        refitted: FittedHypothesis | None = None
+        if not is_per_scope:
+            distinct_mids = sorted(set(cand.scope_mechanisms.values()))
+            if len(distinct_mids) == 1 and distinct_mids[0] in spec_registry:
+                refitted = _fit_global_hypothesis(
+                    world,
+                    spec_registry[distinct_mids[0]],
+                    all_train_obs,
+                    ledger,
+                    "main",
+                    "b0_explore",
+                    arm_rng,
+                    parent_id=cand.mech_id,
+                    fit_loss=fit_loss,
+                )
+        else:
+            if ledger.remaining_evals("main") >= len(world.scopes):
+                cand_scope_specs = {
+                    sid: [spec_registry[mid]]
+                    for sid, mid in cand.scope_mechanisms.items()
+                    if mid in spec_registry
+                }
+                if cand_scope_specs:
+                    refitted = _fit_scope_wise_piecewise(
+                        world,
+                        cand_scope_specs,
+                        fitted_fallback,
+                        all_train_obs,
+                        ledger,
+                        "main",
+                        "b0_explore",
+                        arm_rng,
+                        emp_scale_all,
+                        cand,
+                        max_screen_per_scope=1,
+                        parent_id=cand.mech_id,
+                        is_elevated=False,
+                        fit_loss=fit_loss,
+                    )
+        if refitted is not None:
+            refits.append(refitted)
+    return refits
+
+
 def _run_b0_isolated_branch(
     world: Any,
     gate_mode: GateMode,
@@ -767,6 +890,7 @@ def _run_b0_isolated_branch(
     info_spec: InfoQualitySpec,
     ledger: BudgetLedger,
     b0_rng: np.random.Generator,
+    fit_loss: str = "l2",
 ) -> tuple[FittedHypothesis | None, list[ObservationPoint], list[FittedHypothesis]]:
     """Physically isolated unconstrained B0 exploration branch with its OWN independent RNG (P0-3)."""
     b0_obs: list[ObservationPoint] = []
@@ -793,7 +917,8 @@ def _run_b0_isolated_branch(
         if b0_hyps and ledger.remaining_evals("b0") <= len(world.scopes) + 2:
             break
         h = _fit_global_hypothesis(
-            world, base_specs[int(ci)], b0_obs, ledger, branch="b0", origin="b0_explore", rng=b0_rng
+            world, base_specs[int(ci)], b0_obs, ledger, branch="b0", origin="b0_explore",
+            rng=b0_rng, fit_loss=fit_loss,
         )
         if h is not None:
             b0_fitted[h.mech_id] = h
@@ -812,7 +937,9 @@ def _run_b0_isolated_branch(
         for sp in dyn_b0:
             if ledger.remaining_evals("b0") <= len(world.scopes):
                 break
-            h = _fit_global_hypothesis(world, sp, b0_obs, ledger, "b0", "b0_explore", b0_rng)
+            h = _fit_global_hypothesis(
+                world, sp, b0_obs, ledger, "b0", "b0_explore", b0_rng, fit_loss=fit_loss,
+            )
             if h is not None:
                 b0_fitted[h.mech_id] = h
                 b0_hyps.append(h)
@@ -845,6 +972,7 @@ def _run_b0_isolated_branch(
             best_b0,
             max_screen_per_scope=2,
             parent_id=best_b0.mech_id,
+            fit_loss=fit_loss,
         )
         if pw_b0 is not None:
             b0_hyps.append(pw_b0)
@@ -906,8 +1034,16 @@ def run_arm(
     max_verification_calls: int = 12,
     b0_share: float = 0.25,
     q_id_level: str = "full",
+    fit_loss: str = "l2",
+    b0_refit_top_k: int = 1,
 ) -> RunResult:
     """Execute one strictly equal-budget experimental arm and return auditable RunResult."""
+    if fit_loss not in ("l2", "huber"):
+        raise ValueError(f"Unsupported fit_loss={fit_loss!r}; expected 'l2' or 'huber'.")
+    if int(b0_refit_top_k) < 1:
+        raise ValueError(f"b0_refit_top_k must be >= 1, got {b0_refit_top_k!r}.")
+    b0_refit_top_k = int(b0_refit_top_k)
+
     # P0-4 & P0-5: Standard & Gate A share IDENTICAL exogenous RNG streams;
     # F_FULL_BIDIRECTIONAL & F_MINUS_TRAJECTORY share IDENTICAL exogenous RNG streams!
     exog_gate_key = (
@@ -956,7 +1092,11 @@ def run_arm(
             f"max_obs_budget={max_obs_budget} too small for n_init={n_init} + n_val={n_val} + active>=4."
         )
 
-    uses_b0 = arm in (ArmName.F_FULL_BIDIRECTIONAL, ArmName.F_MINUS_TRAJECTORY)
+    uses_b0 = arm in (
+        ArmName.F_FULL_BIDIRECTIONAL,
+        ArmName.F_MINUS_TRAJECTORY,
+        ArmName.A_FAIR_COVERAGE,
+    )
     if uses_b0:
         # Exact charter floor: floor(b0_share * active_obs_budget) and floor(b0_share * max_candidate_evals)
         b0_obs = int(math.floor(float(b0_share) * active_obs_budget))
@@ -1037,7 +1177,9 @@ def run_arm(
         for sp in prioritized_specs[:6]:
             if fitted and ledger.remaining_evals("main") <= 24:
                 break
-            h = _fit_global_hypothesis(world, sp, main_obs, ledger, "main", origin_tag, arm_rng)
+            h = _fit_global_hypothesis(
+                world, sp, main_obs, ledger, "main", origin_tag, arm_rng, fit_loss=fit_loss,
+            )
             if h is not None:
                 fitted[h.mech_id] = h
         models = list(fitted.values())
@@ -1066,7 +1208,9 @@ def run_arm(
         for sp in prioritized_specs:
             if ledger.remaining_evals("main") <= len(world.scopes) * 3 + 4:
                 break
-            h = _fit_global_hypothesis(world, sp, main_obs, ledger, "main", origin_tag, arm_rng)
+            h = _fit_global_hypothesis(
+                world, sp, main_obs, ledger, "main", origin_tag, arm_rng, fit_loss=fit_loss,
+            )
             if h is not None:
                 fitted_all[h.mech_id] = h
                 pool.append(h)
@@ -1084,7 +1228,7 @@ def run_arm(
                 break
             h = _fit_global_hypothesis(
                 world, sp, main_obs, ledger, "main", origin_tag, arm_rng,
-                revision_op=RevisionOperator.STRUCTURAL_COMPOSITION,
+                revision_op=RevisionOperator.STRUCTURAL_COMPOSITION, fit_loss=fit_loss,
             )
             if h is not None:
                 fitted_all[h.mech_id] = h
@@ -1131,6 +1275,7 @@ def run_arm(
             best_global,
             max_screen_per_scope=3,
             parent_id=best_global.mech_id,
+            fit_loss=fit_loss,
         )
         finalists = [best_global]
         if pw_hyp is not None:
@@ -1152,6 +1297,141 @@ def run_arm(
         perm_specs = [base_specs[int(i)] for i in arm_rng.permutation(len(base_specs))]
         selected, _, candidate_pool = _run_shared_search_for_data_arm(
             perm_specs, origin_tag="data", grammar_obj=None, source_tag="arm_a", use_grammar_seed=False
+        )
+
+    # ==================================================================
+    # ARM A_FAIR_COVERAGE: Pure Data + Isolated B0 Balanced Coverage + Option B Refit
+    # (ZERO priors, ZERO grammar, ZERO constraints, ZERO trajectory!)
+    # ==================================================================
+    elif arm == ArmName.A_FAIR_COVERAGE:
+        b0_winner, b0_obs, b0_hyps = _run_b0_isolated_branch(
+            world=world,
+            gate_mode=gate_mode,
+            base_specs=base_specs,
+            prior_quality=prior_quality,
+            info_spec=info_spec,
+            ledger=ledger,
+            b0_rng=b0_rng,
+            fit_loss=fit_loss,
+        )
+        candidate_pool.extend(b0_hyps)
+        b0_extra_specs: dict[str, MechanismSpec] = {}
+        for bh in b0_hyps:
+            if bh.mech_id not in spec_registry:
+                comp = world.compose_mechanism_from_primitives(bh.primitives, gate_mode=gate_mode)
+                if comp is not None:
+                    b0_extra_specs[comp.mech_id] = comp
+
+        perm_specs = [base_specs[int(i)] for i in arm_rng.permutation(len(base_specs))]
+        fitted_cov_init = _acquire_data_only(perm_specs, "data", "arm_a_cov")
+
+        spec_registry.update(b0_extra_specs)
+        all_train_obs = list(main_obs) + list(b0_obs)
+
+        # Reserve main evals cleanly for piecewise refinement + Option B Top-K B0 refit
+        b0_refit_reserve = min(
+            max(len(world.scopes), len(world.scopes) * b0_refit_top_k),
+            max(len(world.scopes), ledger.main_eval_cap // 3),
+        )
+        fitted_all_cov: dict[str, FittedHypothesis] = {}
+        for sp in perm_specs:
+            if fitted_all_cov and ledger.remaining_evals("main") <= len(world.scopes) * 3 + b0_refit_reserve:
+                break
+            h = _fit_global_hypothesis(
+                world, sp, all_train_obs, ledger, "main", "data", arm_rng, fit_loss=fit_loss,
+            )
+            if h is not None:
+                fitted_all_cov[h.mech_id] = h
+                candidate_pool.append(h)
+
+        if not fitted_all_cov:
+            fitted_all_cov.update(fitted_cov_init)
+            candidate_pool.extend(fitted_cov_init.values())
+
+        emp_scale_all = _estimate_obs_noise_scale(all_train_obs, list(fitted_all_cov.values()), world)
+
+        dyn_specs_cov = _synthesize_dynamic_3prim_candidates(
+            world, gate_mode, base_specs, fitted_all_cov, all_train_obs, emp_scale_all,
+            grammar=None, max_triples=4,
+        )
+        for sp in dyn_specs_cov:
+            spec_registry[sp.mech_id] = sp
+            if ledger.remaining_evals("main") <= len(world.scopes) * 3 + b0_refit_reserve:
+                break
+            h = _fit_global_hypothesis(
+                world, sp, all_train_obs, ledger, "main", "data", arm_rng,
+                revision_op=RevisionOperator.STRUCTURAL_COMPOSITION, fit_loss=fit_loss,
+            )
+            if h is not None:
+                fitted_all_cov[h.mech_id] = h
+                candidate_pool.append(h)
+
+        hyps_all_cov = list(fitted_all_cov.values())
+        losses_all_cov = np.array(
+            [_score_hyp_empirical(world, h, all_train_obs, emp_scale_all) for h in hyps_all_cov],
+            dtype=np.float64,
+        )
+        q_seed_cov = np.full(len(hyps_all_cov), 1.0 / len(hyps_all_cov), dtype=np.float64)
+        q_post_cov, _, _ = solve_inner_variational(
+            losses_all_cov, q_seed_cov, np.zeros((0, len(hyps_all_cov))), np.zeros(0, dtype=bool), np.zeros(0), beta=0.15
+        )
+        best_global_cov = hyps_all_cov[int(np.argmax(q_post_cov))]
+
+        top_emp_specs_cov = [
+            spec_registry[hyps_all_cov[int(i)].mech_id]
+            for i in np.argsort(losses_all_cov)[:4]
+            if hyps_all_cov[int(i)].mech_id in spec_registry
+        ]
+        for sp in dyn_specs_cov[:2]:
+            if sp not in top_emp_specs_cov:
+                top_emp_specs_cov.append(sp)
+
+        pw_cov = None
+        if ledger.remaining_evals("main") > b0_refit_reserve:
+            pw_screen = min(3, max(1, (ledger.remaining_evals("main") - b0_refit_reserve) // max(len(world.scopes), 1)))
+            pw_cov = _fit_scope_wise_piecewise(
+                world,
+                {sid: top_emp_specs_cov for sid in scope_ids},
+                fitted_all_cov,
+                all_train_obs,
+                ledger,
+                "main",
+                "data",
+                arm_rng,
+                emp_scale_all,
+                best_global_cov,
+                max_screen_per_scope=pw_screen,
+                parent_id=best_global_cov.mech_id,
+                fit_loss=fit_loss,
+            )
+            if pw_cov is not None:
+                candidate_pool.append(pw_cov)
+
+        b0_refits_cov = _refit_b0_top_k_candidates(
+            world=world,
+            b0_winner=b0_winner,
+            b0_hyps=b0_hyps,
+            spec_registry=spec_registry,
+            fitted_fallback=fitted_all_cov,
+            all_train_obs=all_train_obs,
+            ledger=ledger,
+            arm_rng=arm_rng,
+            emp_scale_all=emp_scale_all,
+            b0_refit_top_k=b0_refit_top_k,
+            fit_loss=fit_loss,
+        )
+        candidate_pool.extend(b0_refits_cov)
+
+        finalists_cov: list[FittedHypothesis] = [best_global_cov]
+        if pw_cov is not None:
+            finalists_cov.append(pw_cov)
+        if b0_refits_cov:
+            finalists_cov.extend(b0_refits_cov)
+        elif b0_winner is not None:
+            finalists_cov.append(b0_winner)
+
+        selected, is_certified, cert_details = _certify_frozen_finalists(
+            world, finalists_cov, val_obs, ledger, train_obs=all_train_obs, emp_scale=emp_scale_all
         )
 
     # ==================================================================
@@ -1194,7 +1474,9 @@ def run_arm(
         for sp in base_specs:
             if ledger.remaining_evals("main") <= len(world.scopes) * 2 + 2:
                 break
-            h = _fit_global_hypothesis(world, sp, main_obs, ledger, "main", "static_prior", arm_rng)
+            h = _fit_global_hypothesis(
+                world, sp, main_obs, ledger, "main", "static_prior", arm_rng, fit_loss=fit_loss,
+            )
             if h is not None:
                 fitted_c[h.mech_id] = h
                 candidate_pool.append(h)
@@ -1207,7 +1489,9 @@ def run_arm(
         for sp in dyn_specs:
             if ledger.remaining_evals("main") <= len(priors) * len(scope_ids):
                 break
-            h = _fit_global_hypothesis(world, sp, main_obs, ledger, "main", "static_prior", arm_rng)
+            h = _fit_global_hypothesis(
+                world, sp, main_obs, ledger, "main", "static_prior", arm_rng, fit_loss=fit_loss,
+            )
             if h is not None:
                 spec_registry[sp.mech_id] = sp
                 fitted_c[sp.mech_id] = h
@@ -1221,6 +1505,7 @@ def run_arm(
             pw_b = _fit_scope_wise_piecewise(
                 world, {sid: [sp_b] for sid in scope_ids}, fitted_c, main_obs, ledger,
                 "main", "static_prior", arm_rng, emp_scale, h_glob_b, max_screen_per_scope=1,
+                fit_loss=fit_loss,
             )
             if pw_b is not None:
                 prior_base_hyps[p.prior_id] = pw_b
@@ -1270,7 +1555,9 @@ def run_arm(
         fitted_e_init = _acquire_data_only(init_order, "trajectory", "arm_e")
 
         # Fit base prior hypothesis on full main_obs & classify observable anomaly via P1-4 helper!
-        base_hyp_e = _fit_global_hypothesis(world, base_spec, main_obs, ledger, "main", "trajectory", arm_rng)
+        base_hyp_e = _fit_global_hypothesis(
+            world, base_spec, main_obs, ledger, "main", "trajectory", arm_rng, fit_loss=fit_loss,
+        )
         assert base_hyp_e is not None
         fitted_e: dict[str, FittedHypothesis] = {base_hyp_e.mech_id: base_hyp_e}
         candidate_pool.append(base_hyp_e)
@@ -1301,7 +1588,7 @@ def run_arm(
             if sp.mech_id not in fitted_e and ledger.remaining_evals("main") > len(world.scopes) * 2 + 2:
                 h = _fit_global_hypothesis(
                     world, sp, main_obs, ledger, "main", "trajectory", arm_rng,
-                    parent_id=base_hyp_e.mech_id, revision_op=op,
+                    parent_id=base_hyp_e.mech_id, revision_op=op, fit_loss=fit_loss,
                 )
                 if h is not None:
                     fitted_e[h.mech_id] = h
@@ -1310,7 +1597,9 @@ def run_arm(
         # Empirical screening includes the same synthesized and base alternatives as A/B/D.
         for sp in dyn_specs + base_specs:
             if sp.mech_id not in fitted_e and ledger.remaining_evals("main") > len(world.scopes) * 2 + 2:
-                h = _fit_global_hypothesis(world, sp, main_obs, ledger, "main", "trajectory", arm_rng)
+                h = _fit_global_hypothesis(
+                    world, sp, main_obs, ledger, "main", "trajectory", arm_rng, fit_loss=fit_loss,
+                )
                 if h is not None:
                     fitted_e[h.mech_id] = h
                     candidate_pool.append(h)
@@ -1339,7 +1628,7 @@ def run_arm(
         pw_e = _fit_scope_wise_piecewise(
             world, scope_lists_e, fitted_e, main_obs, ledger, "main", "trajectory", arm_rng,
             emp_scale, best_global_e, max_screen_per_scope=3,
-            parent_id=base_hyp_e.mech_id,
+            parent_id=base_hyp_e.mech_id, fit_loss=fit_loss,
         )
         finalists_e = [best_global_e]
         if pw_e is not None:
@@ -1362,6 +1651,7 @@ def run_arm(
             pw_b = _fit_scope_wise_piecewise(
                 world, {sid: [sp_b] for sid in scope_ids}, fitted_e, main_obs, ledger,
                 "main", "trajectory", arm_rng, emp_scale, h_g, max_screen_per_scope=1,
+                fit_loss=fit_loss,
             )
             prior_base_e[p.prior_id] = pw_b if pw_b is not None else h_g
         G_e, pairs_e, tols_e = _build_violation_matrix_fit_free(
@@ -1396,6 +1686,7 @@ def run_arm(
             info_spec=info_spec,
             ledger=ledger,
             b0_rng=b0_rng,
+            fit_loss=fit_loss,
         )
         candidate_pool.extend(b0_hyps)
         b0_extra_specs: dict[str, MechanismSpec] = {}
@@ -1438,7 +1729,9 @@ def run_arm(
         for sp in init_specs_f:
             if ledger.remaining_evals("main") == 0:
                 break
-            h = _fit_global_hypothesis(world, sp, warm_obs, ledger, "main", "grammar", arm_rng)
+            h = _fit_global_hypothesis(
+                world, sp, warm_obs, ledger, "main", "grammar", arm_rng, fit_loss=fit_loss,
+            )
             if h is not None:
                 fitted_main[h.mech_id] = h
 
@@ -1460,7 +1753,12 @@ def run_arm(
         }
         # Predictable seed scale predating every batch (clamped cleanly inside batch_ramp_parameters).
         initial_noise_scale = min(emp_scale, 0.30)
-        eval_reserve_final = min(14, max(8, len(world.scopes) * 4 + 2))
+        base_eval_reserve = min(14, max(8, len(world.scopes) * 4 + 2))
+        extra_b0_reserve = max(0, b0_refit_top_k - 1) * len(world.scopes)
+        eval_reserve_final = min(
+            max(base_eval_reserve, int(0.40 * ledger.main_eval_cap)),
+            base_eval_reserve + extra_b0_reserve,
+        )
 
         def prepare_scope(sid: str) -> None:
             for prior in priors:
@@ -1480,7 +1778,7 @@ def run_arm(
                 ):
                     local.reference = _fit_global_hypothesis(
                         world, spec_registry[prior.base_mech_id], local.past, ledger,
-                        "main", "scope_reference", arm_rng,
+                        "main", "scope_reference", arm_rng, fit_loss=fit_loss,
                     )
 
         def score_null_batch(pair: tuple[str, str]) -> None:
@@ -1723,7 +2021,7 @@ def run_arm(
                     if ledger.remaining_evals("main") <= eval_reserve_final + 2:
                         break
                     h_dyn = _fit_global_hypothesis(
-                        world, sp, train_obs, ledger, "main", "grammar", arm_rng,
+                        world, sp, train_obs, ledger, "main", "grammar", arm_rng, fit_loss=fit_loss,
                     )
                     if h_dyn is not None:
                         fitted_main[h_dyn.mech_id] = h_dyn
@@ -1841,7 +2139,9 @@ def run_arm(
         for sp in active_specs:
             if ledger.remaining_evals("main") <= eval_reserve_final:
                 break
-            h_full = _fit_global_hypothesis(world, sp, main_obs, ledger, "main", "grammar", arm_rng)
+            h_full = _fit_global_hypothesis(
+                world, sp, main_obs, ledger, "main", "grammar", arm_rng, fit_loss=fit_loss,
+            )
             if h_full is not None:
                 fitted_main[h_full.mech_id] = h_full
         for p in priors:
@@ -1890,6 +2190,7 @@ def run_arm(
             m_ref = _fit_global_hypothesis(
                 world, spec_registry[main_selected.mech_id], all_train_obs, ledger,
                 "main", main_selected.origin, arm_rng, parent_id=main_selected.mech_id,
+                fit_loss=fit_loss,
             )
             if m_ref is not None:
                 candidate_pool.append(m_ref)
@@ -1918,6 +2219,7 @@ def run_arm(
                 world, {sid: empirical_specs[:3] for sid in released_scopes}, fitted_main,
                 all_train_obs, ledger, "main", "aufhebung", arm_rng, emp_scale_all, main_final,
                 max_screen_per_scope=3, parent_id=main_final.mech_id, is_elevated=True,
+                fit_loss=fit_loss,
             )
             incumbent_loss = _score_hyp_empirical(world, main_final, all_train_obs, emp_scale_all)
             if generic is not None:
@@ -1947,6 +2249,7 @@ def run_arm(
                         world, {sid: [spec] for sid in fit_scopes}, {}, all_train_obs, ledger,
                         "main", "aufhebung", arm_rng, emp_scale_all, main_final, max_screen_per_scope=1,
                         parent_id=main_final.mech_id, revision_op=operator, is_elevated=True,
+                        fit_loss=fit_loss,
                     )
                     if trial is None or not all(trial.scope_mechanisms[sid] == spec.mech_id for sid in fit_scopes):
                         continue
@@ -1963,33 +2266,26 @@ def run_arm(
                 world, {sid: empirical_specs[:3] for sid in scope_ids}, fitted_main,
                 all_train_obs, ledger, "main", "aufhebung", arm_rng, emp_scale_all, main_final,
                 max_screen_per_scope=2, parent_id=main_final.mech_id, is_elevated=True,
+                fit_loss=fit_loss,
             )
             if unconstrained_pw is not None:
                 candidate_pool.append(unconstrained_pw)
 
-        # Option B: Refit B0's discovered structural form on full all_train_obs (strictly budget-charged!)
-        b0_refit = None
-        if b0_winner is not None and ledger.remaining_evals("main") > 0:
-            distinct_b0 = sorted(set(b0_winner.scope_mechanisms.values()))
-            if len(distinct_b0) == 1 and distinct_b0[0] in spec_registry:
-                b0_refit = _fit_global_hypothesis(
-                    world, spec_registry[distinct_b0[0]], all_train_obs, ledger,
-                    "main", "b0_explore", arm_rng, parent_id=b0_winner.mech_id,
-                )
-            elif ledger.remaining_evals("main") >= len(world.scopes):
-                b0_scope_specs = {
-                    sid: [spec_registry[mid]]
-                    for sid, mid in b0_winner.scope_mechanisms.items()
-                    if mid in spec_registry
-                }
-                if b0_scope_specs:
-                    b0_refit = _fit_scope_wise_piecewise(
-                        world, b0_scope_specs, fitted_main, all_train_obs, ledger,
-                        "main", "b0_explore", arm_rng, emp_scale_all, b0_winner,
-                        max_screen_per_scope=1, parent_id=b0_winner.mech_id, is_elevated=False,
-                    )
-            if b0_refit is not None:
-                candidate_pool.append(b0_refit)
+        # Option B: Refit top-K structurally distinct B0 candidates on full all_train_obs (fixes R8-P1-3!)
+        b0_refits = _refit_b0_top_k_candidates(
+            world=world,
+            b0_winner=b0_winner,
+            b0_hyps=b0_hyps,
+            spec_registry=spec_registry,
+            fitted_fallback=fitted_main,
+            all_train_obs=all_train_obs,
+            ledger=ledger,
+            arm_rng=arm_rng,
+            emp_scale_all=emp_scale_all,
+            b0_refit_top_k=b0_refit_top_k,
+            fit_loss=fit_loss,
+        )
+        candidate_pool.extend(b0_refits)
 
         # --- One-Shot Independent 3-Layer Certification on Reserved Real `val_obs` ---
         finalists_f: list[FittedHypothesis] = [main_final]
@@ -1997,8 +2293,8 @@ def run_arm(
             finalists_f.append(elevated)
         if unconstrained_pw is not None:
             finalists_f.append(unconstrained_pw)
-        if b0_refit is not None:
-            finalists_f.append(b0_refit)
+        if b0_refits:
+            finalists_f.extend(b0_refits)
         elif b0_winner is not None:
             finalists_f.append(b0_winner)
 

@@ -107,6 +107,176 @@ def minimize_null_ramp(
     return np.asarray(vertices[np.argmin(scores)], dtype=float)
 
 
+_VALID_FIT_LOSSES = ("l2", "huber")
+
+
+def _validate_fit_loss(fit_loss: str) -> str:
+    if fit_loss not in _VALID_FIT_LOSSES:
+        raise ValueError(f"Invalid fit_loss '{fit_loss}'. Must be one of {_VALID_FIT_LOSSES}.")
+    return fit_loss
+
+
+def _huber_objective(r: np.ndarray, f_scale: float) -> float:
+    abs_r = np.abs(r)
+    quad_mask = abs_r <= f_scale
+    loss = np.where(quad_mask, 0.5 * (r * r), f_scale * (abs_r - 0.5 * f_scale))
+    return float(np.mean(loss))
+
+
+def _non_oracle_huber_delta(r_0: np.ndarray, y_mad: float, n: int, k: int) -> float:
+    """Non-oracle residual scale rule: estimates sigma_hat purely from MAD of Stage-1 residuals."""
+    if n > k + 1:
+        mad_r = 1.4826 * float(np.median(np.abs(r_0 - np.median(r_0))))
+        sigma_hat = float(np.clip(mad_r, max(0.05, 0.02 * y_mad), max(0.50, 0.35 * y_mad)))
+    else:
+        sigma_hat = max(0.15, 0.15 * y_mad)
+    delta = 1.345 * sigma_hat
+    return max(delta, 0.25) if n < k else delta
+
+
+def _bounded_linear_fit_huber(
+    design: np.ndarray,
+    y: np.ndarray,
+    bounds: tuple[tuple[float, float], ...],
+    ridge: float = 1e-6,
+) -> tuple[tuple[float, ...], float, float]:
+    """Two-stage non-oracle bounded Huber linear fit with exact analytical Jacobian."""
+    n, k = design.shape
+    lb = np.array([b[0] for b in bounds], dtype=float)
+    ub = np.array([b[1] for b in bounds], dtype=float)
+    if n == 0:
+        mid = tuple(float(0.5 * (lo + hi)) for lo, hi in bounds)
+        return mid, 1e6, 1e6
+
+    eff_ridge = max(ridge, 1e-2) if n < k else ridge
+    mid = 0.5 * (lb + ub)
+    if eff_ridge > 0.0:
+        sqrt_r = np.sqrt(eff_ridge)
+        A_aug = np.vstack([design, sqrt_r * np.eye(k, dtype=float)])
+        y_aug = np.concatenate([y, sqrt_r * mid])
+    else:
+        A_aug = design
+        y_aug = y
+
+    def resid(p: np.ndarray) -> np.ndarray:
+        return A_aug @ p - y_aug
+
+    def jac(_: np.ndarray) -> np.ndarray:
+        return A_aug.copy()
+
+    y_mad = 1.4826 * float(np.median(np.abs(y - np.median(y))))
+    f_scale_0 = max(0.5 * y_mad, 0.15)
+    res0 = least_squares(
+        resid,
+        x0=mid,
+        jac=jac,
+        bounds=(lb, ub),
+        method="trf",
+        loss="huber",
+        f_scale=f_scale_0,
+        max_nfev=60,
+        ftol=1e-6,
+        xtol=1e-6,
+    )
+    theta_0 = np.clip(res0.x, lb, ub)
+    r_0 = y - design @ theta_0
+    delta = _non_oracle_huber_delta(r_0, y_mad, n, k)
+
+    res = least_squares(
+        resid,
+        x0=theta_0,
+        jac=jac,
+        bounds=(lb, ub),
+        method="trf",
+        loss="huber",
+        f_scale=delta,
+        max_nfev=60,
+        ftol=1e-6,
+        xtol=1e-6,
+    )
+    theta = np.clip(res.x, lb, ub)
+    pred = design @ theta
+    mse = float(np.mean((y - pred) ** 2))
+    return tuple(float(v) for v in theta), mse, _bic(n, k, mse)
+
+
+def _bounded_nonlinear_fit_huber(
+    eval_fn: Callable[[np.ndarray, np.ndarray], np.ndarray],
+    X: np.ndarray,
+    y: np.ndarray,
+    bounds: tuple[tuple[float, float], ...],
+    x0_candidates: list[np.ndarray] | None = None,
+    rng: np.random.Generator | None = None,
+) -> tuple[tuple[float, ...], float, float]:
+    """Two-stage non-oracle bounded Huber nonlinear fit with Huber warm-start selection."""
+    n = len(y)
+    k = len(bounds)
+    lb = np.array([b[0] for b in bounds], dtype=float)
+    ub = np.array([b[1] for b in bounds], dtype=float)
+    if n == 0:
+        mid = tuple(float(0.5 * (lo + hi)) for lo, hi in bounds)
+        return mid, 1e6, 1e6
+
+    mid = 0.5 * (lb + ub)
+    starts: list[np.ndarray] = [mid]
+    if x0_candidates:
+        for cand in x0_candidates:
+            starts.append(np.clip(np.asarray(cand, dtype=float), lb + 1e-9, ub - 1e-9))
+    if rng is not None and len(starts) < 2:
+        starts.append(rng.uniform(lb + 0.1 * (ub - lb), ub - 0.1 * (ub - lb)))
+
+    y_mad = 1.4826 * float(np.median(np.abs(y - np.median(y))))
+    f_scale_0 = max(0.25 * y_mad, 0.15)
+    best_x0 = starts[0]
+    best_init_obj = float("inf")
+    for s in starts:
+        r = eval_fn(s, X) - y
+        obj_s = _huber_objective(r, f_scale_0)
+        if np.isfinite(obj_s) and obj_s < best_init_obj:
+            best_init_obj = obj_s
+            best_x0 = s
+
+    small_sample = n < k
+    sqrt_r = np.sqrt(1e-2) if small_sample else 0.0
+
+    def resid(p: np.ndarray) -> np.ndarray:
+        r = eval_fn(p, X) - y
+        if small_sample:
+            return np.concatenate([r, sqrt_r * (p - mid)])
+        return r
+
+    res0 = least_squares(
+        resid,
+        x0=best_x0,
+        bounds=(lb, ub),
+        method="trf",
+        loss="huber",
+        f_scale=f_scale_0,
+        max_nfev=40,
+        ftol=1e-5,
+        xtol=1e-5,
+    )
+    theta_0 = np.clip(res0.x, lb, ub)
+    r_0 = y - eval_fn(theta_0, X)
+    delta = _non_oracle_huber_delta(r_0, y_mad, n, k)
+
+    res = least_squares(
+        resid,
+        x0=theta_0,
+        bounds=(lb, ub),
+        method="trf",
+        loss="huber",
+        f_scale=delta,
+        max_nfev=60,
+        ftol=1e-6,
+        xtol=1e-6,
+    )
+    theta = np.clip(res.x, lb, ub)
+    pred = eval_fn(theta, X)
+    mse = float(np.mean((y - pred) ** 2))
+    return tuple(float(v) for v in theta), mse, _bic(n, k, mse)
+
+
 def _bounded_linear_fit(
     design: np.ndarray,
     y: np.ndarray,
@@ -255,7 +425,9 @@ class Microworld:
             [PriorContract, Callable[[np.ndarray], np.ndarray], np.ndarray],
             float,
         ],
+        fit_loss: str = "l2",
     ) -> None:
+        self.fit_loss = _validate_fit_loss(fit_loss)
         self.world_id = world_id
         self.feature_names = feature_names
         self.scopes = scopes
@@ -490,7 +662,9 @@ class Microworld:
         rng: np.random.Generator | None = None,
         *,
         null_ramp: tuple[float, float, float] | None = None,
+        fit_loss: str | None = None,
     ) -> tuple[tuple[float, ...], float, float]:
+        eff_loss = self.fit_loss if fit_loss is None else _validate_fit_loss(fit_loss)
         impl = self._lookup_impl(mech_id)
         self.fit_call_count += 1
         X_arr = _as_2d(X, len(self.feature_names))
@@ -506,8 +680,14 @@ class Microworld:
             return tuple(theta), mse, _bic(len(y_arr), len(theta), mse)
         if impl.design_fn is not None:
             design = impl.design_fn(X_arr)
+            if eff_loss == "huber":
+                return _bounded_linear_fit_huber(design, y_arr, impl.spec.param_bounds)
             return _bounded_linear_fit(design, y_arr, impl.spec.param_bounds)
         x0_cands = impl.init_fn(X_arr, y_arr) if impl.init_fn is not None else None
+        if eff_loss == "huber":
+            return _bounded_nonlinear_fit_huber(
+                impl.eval_fn, X_arr, y_arr, impl.spec.param_bounds, x0_candidates=x0_cands, rng=rng
+            )
         return _bounded_nonlinear_fit(
             impl.eval_fn, X_arr, y_arr, impl.spec.param_bounds, x0_candidates=x0_cands, rng=rng
         )
@@ -2228,9 +2408,12 @@ def list_worlds() -> tuple[str, ...]:
     return ("world_a_dynamics", "world_b_eos", "world_c_growth")
 
 
-def get_world(world_id: str) -> Microworld:
+def get_world(world_id: str, fit_loss: str = "l2") -> Microworld:
     """Create an isolated deterministic world for a canonical or Gate A identifier."""
+    eff_loss = _validate_fit_loss(fit_loss)
     for canonical_id, build in _WORLD_REGISTRY.items():
         if world_id in (canonical_id, canonical_id.rsplit("_", 1)[0]):
-            return build()
+            world = build()
+            world.fit_loss = eff_loss
+            return world
     raise KeyError(f"Unknown world_id '{world_id}'. Valid worlds: {list_worlds()}")

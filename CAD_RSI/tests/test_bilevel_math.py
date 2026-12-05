@@ -786,3 +786,155 @@ def test_online_prequential_meta_scheduler_routing() -> None:
     )
     assert diag_bias["stage2_cause"] != DiagnosisCause.MEASUREMENT_BIAS.value
     assert diag_bias["stage3_authorize_aufhebung"] is True
+
+
+# ---------------------------------------------------------------------------
+# 5. Shared Fair Bounded Huber Fitter Tests & Speed Benchmark (Phase 2.6)
+# ---------------------------------------------------------------------------
+
+
+def test_huber_fitter_outperforms_l2_under_outliers_and_preserves_clean_hh() -> None:
+    """Huber dramatically beats L2 under 12% signed 2.5-4.5x outliers on linear & nonlinear worlds
+    while retaining clean HH accuracy, box bounds, and small-sample stability."""
+    rng = np.random.default_rng(2026)
+
+    # 1. Linear mechanism (world_a_dynamics: a_cubic_duffing)
+    world_a = get_world("world_a_dynamics")
+    spec_a = world_a.get_mechanism_spec("a_cubic_duffing")
+    true_a = (3.0, 0.8, 1.4)
+    X_a_train = world_a.sample_points_in_scope("omega_2", 60, rng)
+    y_a_clean = world_a.eval_mechanism("a_cubic_duffing", true_a, X_a_train)
+    X_a_hold = world_a.sample_points_in_scope("omega_2", 120, rng)
+    y_a_hold = world_a.eval_mechanism("a_cubic_duffing", true_a, X_a_hold)
+
+    # Clean HH fit (small Gaussian noise 0.05)
+    y_a_hh = y_a_clean + rng.normal(0.0, 0.05, size=len(y_a_clean))
+    p_a_hh, _, _ = world_a.fit_mechanism("a_cubic_duffing", X_a_train, y_a_hh, fit_loss="huber")
+    for val, (lo, hi) in zip(p_a_hh, spec_a.param_bounds):
+        assert lo - 1e-7 <= val <= hi + 1e-7
+    mse_a_hh = float(np.mean((y_a_hold - world_a.eval_mechanism("a_cubic_duffing", p_a_hh, X_a_hold)) ** 2))
+    assert mse_a_hh < 0.01
+
+    # Contaminated fit: 12% signed 2.5-4.5x outliers + mild inlier noise
+    y_a_cont = y_a_clean + rng.normal(0.0, 0.15, size=len(y_a_clean))
+    out_idx_a = rng.choice(len(y_a_cont), size=max(1, round(0.12 * len(y_a_cont))), replace=False)
+    signs_a = rng.choice([-1.0, 1.0], size=len(out_idx_a))
+    scales_a = rng.uniform(2.5, 4.5, size=len(out_idx_a)) * np.maximum(np.abs(y_a_clean[out_idx_a]), 1.0)
+    y_a_cont[out_idx_a] += signs_a * scales_a
+
+    p_a_l2, _, _ = world_a.fit_mechanism("a_cubic_duffing", X_a_train, y_a_cont, fit_loss="l2")
+    p_a_hub, _, _ = world_a.fit_mechanism("a_cubic_duffing", X_a_train, y_a_cont, fit_loss="huber")
+    mse_a_l2 = float(np.mean((y_a_hold - world_a.eval_mechanism("a_cubic_duffing", p_a_l2, X_a_hold)) ** 2))
+    mse_a_hub = float(np.mean((y_a_hold - world_a.eval_mechanism("a_cubic_duffing", p_a_hub, X_a_hold)) ** 2))
+    assert mse_a_hub < 0.15 * mse_a_l2, f"Linear Huber failed to crush L2: hub={mse_a_hub}, l2={mse_a_l2}"
+    assert mse_a_hub < 0.25
+
+    # Small-sample n < k safety for linear Huber
+    p_a_sm, mse_a_sm, bic_a_sm = world_a.fit_mechanism("a_cubic_duffing", X_a_train[:2], y_a_cont[:2], fit_loss="huber")
+    assert len(p_a_sm) == len(spec_a.param_names) and np.all(np.isfinite(p_a_sm))
+    assert math.isfinite(mse_a_sm) and math.isfinite(bic_a_sm)
+
+    # 2. Nonlinear mechanism (world_b_eos: b_vdw_full / Van der Waals)
+    world_b = get_world("world_b_eos", fit_loss="huber")
+    assert world_b.fit_loss == "huber"
+    spec_b = world_b.get_mechanism_spec("b_vdw_full")
+    true_b = (1.5, 0.35, 4.8)
+    X_b_train = np.vstack([
+        world_b.sample_points_in_scope("omega_1", 30, rng),
+        world_b.sample_points_in_scope("omega_2", 30, rng),
+    ])
+    y_b_clean = world_b.eval_mechanism("b_vdw_full", true_b, X_b_train)
+    X_b_hold = np.vstack([
+        world_b.sample_points_in_scope("omega_1", 60, rng),
+        world_b.sample_points_in_scope("omega_2", 60, rng),
+    ])
+    y_b_hold = world_b.eval_mechanism("b_vdw_full", true_b, X_b_hold)
+
+    # Clean HH fit
+    y_b_hh = y_b_clean + rng.normal(0.0, 0.05, size=len(y_b_clean))
+    p_b_hh, _, _ = world_b.fit_mechanism("b_vdw_full", X_b_train, y_b_hh)
+    for val, (lo, hi) in zip(p_b_hh, spec_b.param_bounds):
+        assert lo - 1e-7 <= val <= hi + 1e-7
+    mse_b_hh = float(np.mean((y_b_hold - world_b.eval_mechanism("b_vdw_full", p_b_hh, X_b_hold)) ** 2))
+    assert mse_b_hh < 0.01
+
+    # Contaminated fit: 12% signed 2.5-4.5x outliers
+    y_b_cont = y_b_clean + rng.normal(0.0, 0.15, size=len(y_b_clean))
+    out_idx_b = rng.choice(len(y_b_cont), size=max(1, round(0.12 * len(y_b_cont))), replace=False)
+    signs_b = rng.choice([-1.0, 1.0], size=len(out_idx_b))
+    scales_b = rng.uniform(2.5, 4.5, size=len(out_idx_b)) * np.maximum(np.abs(y_b_clean[out_idx_b]), 1.0)
+    y_b_cont[out_idx_b] += signs_b * scales_b
+
+    p_b_l2, _, _ = world_b.fit_mechanism("b_vdw_full", X_b_train, y_b_cont, fit_loss="l2")
+    p_b_hub, _, _ = world_b.fit_mechanism("b_vdw_full", X_b_train, y_b_cont, fit_loss="huber")
+    mse_b_l2 = float(np.mean((y_b_hold - world_b.eval_mechanism("b_vdw_full", p_b_l2, X_b_hold)) ** 2))
+    mse_b_hub = float(np.mean((y_b_hold - world_b.eval_mechanism("b_vdw_full", p_b_hub, X_b_hold)) ** 2))
+    assert mse_b_hub < 0.20 * mse_b_l2, f"Nonlinear Huber failed to crush L2: hub={mse_b_hub}, l2={mse_b_l2}"
+    assert mse_b_hub < 0.25
+
+    # Small-sample n < k safety for nonlinear Huber
+    p_b_sm, mse_b_sm, bic_b_sm = world_b.fit_mechanism("b_vdw_full", X_b_train[:2], y_b_cont[:2], fit_loss="huber")
+    assert len(p_b_sm) == len(spec_b.param_names) and np.all(np.isfinite(p_b_sm))
+    assert math.isfinite(mse_b_sm) and math.isfinite(bic_b_sm)
+
+
+def test_huber_null_ramp_bitwise_invariant_and_validation() -> None:
+    """P0 GUARDRAIL #1: null_ramp is 100% bitwise identical under fit_loss='huber' vs 'l2'
+    with identical fit_call_count; invalid fit_loss raises ValueError."""
+    rng = np.random.default_rng(77)
+    for wid, mech in [
+        ("world_a_dynamics", "a_base_harmonic"),
+        ("world_b_eos", "b_ideal_gas"),
+        ("world_c_growth", "c_base_logistic"),
+    ]:
+        w_l2 = get_world(wid, fit_loss="l2")
+        w_hub = get_world(wid, fit_loss="huber")
+        X = w_l2.sample_points_in_scope("omega_1", 5, rng)
+        y = rng.normal(0.0, 2.0, size=5)
+        ramp = (0.15, 0.25, 0.80)
+
+        w_l2.reset_fit_counter()
+        w_hub.reset_fit_counter()
+        res_l2 = w_l2.fit_mechanism(mech, X, y, null_ramp=ramp, fit_loss="l2")
+        res_hub = w_hub.fit_mechanism(mech, X, y, null_ramp=ramp, fit_loss="huber")
+        assert res_l2 == res_hub  # Bitwise identical tuple (params, mse, bic)
+        assert w_l2.fit_call_count == w_hub.fit_call_count == 1
+
+    with pytest.raises(ValueError, match="fit_loss"):
+        get_world("world_a_dynamics", fit_loss="tukey")
+    w = get_world("world_a_dynamics")
+    X = w.sample_points_in_scope("omega_0", 4, rng)
+    y = np.zeros(4)
+    with pytest.raises(ValueError, match="fit_loss"):
+        w.fit_mechanism("a_base_harmonic", X, y, fit_loss="l1")
+    with pytest.raises(ValueError, match="fit_loss"):
+        w.fit_mechanism("a_base_harmonic", X, y, null_ramp=(0.0, 0.2, 0.5), fit_loss="bad")
+
+
+def test_huber_fit_speed_benchmark_100_linear_20_nonlinear() -> None:
+    """Benchmark 100 linear + 20 nonlinear Huber fits to ensure sweep wall-clock feasibility."""
+    import time
+
+    rng = np.random.default_rng(999)
+    world_a = get_world("world_a_dynamics", fit_loss="huber")
+    world_b = get_world("world_b_eos", fit_loss="huber")
+    X_a = world_a.sample_points_in_scope("omega_2", 24, rng)
+    y_a = world_a.eval_mechanism("a_cubic_duffing", (3.0, 0.8, 1.4), X_a) + rng.normal(0.0, 0.2, size=24)
+    y_a[:3] += 15.0
+    X_b = world_b.sample_points_in_scope("omega_2", 24, rng)
+    y_b = world_b.eval_mechanism("b_vdw_full", (1.5, 0.35, 4.8), X_b) + rng.normal(0.0, 0.2, size=24)
+    y_b[:3] += 15.0
+
+    world_a.reset_fit_counter()
+    world_b.reset_fit_counter()
+    t0 = time.perf_counter()
+    for _ in range(100):
+        world_a.fit_mechanism("a_cubic_duffing", X_a, y_a, fit_loss="huber")
+    t1 = time.perf_counter()
+    for _ in range(20):
+        world_b.fit_mechanism("b_vdw_full", X_b, y_b, fit_loss="huber")
+    t2 = time.perf_counter()
+
+    assert world_a.fit_call_count == 100
+    assert world_b.fit_call_count == 20
+    assert (t2 - t0) < 5.0, f"Huber benchmark too slow: lin={t1-t0:.3f}s, nl={t2-t1:.3f}s"

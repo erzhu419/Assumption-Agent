@@ -107,7 +107,9 @@ def _build_markdown_report(
         f"`obs={run_meta['max_obs_budget']}`, "
         f"`evals={run_meta['max_candidate_evals']}`, "
         f"`verifications={run_meta['max_verification_calls']}`, "
-        f"`b0_share={run_meta['b0_share']}`"
+        f"`b0_share={run_meta['b0_share']}`, "
+        f"`fit_loss={run_meta.get('fit_loss', 'l2')}`, "
+        f"`b0_refit_top_k={run_meta.get('b0_refit_top_k', 1)}`"
     )
     lines.append("")
 
@@ -234,18 +236,23 @@ def _build_markdown_report(
     if reg:
         lines.append("## 4. Phase-Regime Breakdown (F vs Best Single-Sided Arm per Regime)")
         lines.append("")
-        lines.append("| Regime (`info|prior|q_id`) | Compl? | Best Single | Mean Diff | Rel Gain | 95% CI | Win? |")
-        lines.append("| :--- | :---: | :--- | ---: | ---: | :--- | :---: |")
+        lines.append(
+            "| Regime (`info|prior|q_id`) | Compl? | Best Single | Mean Diff | Rel Gain | 95% CI | Raw p | Holm p (All) | Win? |"
+        )
+        lines.append("| :--- | :---: | :--- | ---: | ---: | :--- | :---: | :---: | :---: |")
         for reg_name, info in reg.items():
             st = info["stats_cost_adjusted"]
             rg = st.get("rel_gain")
             rg_str = f"{rg * 100:.1f}%" if isinstance(rg, (int, float)) else "—"
             ci_str = f"[{_format_md_val(st.get('ci_low'), 4)}, {_format_md_val(st.get('ci_high'), 4)}]"
+            p_raw_r = info.get("p_raw", st.get("p_value"))
+            p_holm_all = info.get("p_holm_all_regimes")
             win_str = "YES" if info["meets_10pct_ci_gt_0_and_p"] else "no"
             c_str = "yes" if info["is_complementary_regime"] else "no"
             lines.append(
                 f"| `{reg_name}` | {c_str} | `{info['best_single_arm']}` | "
-                f"{_format_md_val(st.get('mean_diff'), 5)} | {rg_str} | {ci_str} | {win_str} |"
+                f"{_format_md_val(st.get('mean_diff'), 5)} | {rg_str} | {ci_str} | "
+                f"{_format_md_val(p_raw_r, 4)} | {_format_md_val(p_holm_all, 4)} | {win_str} |"
             )
         lines.append("")
 
@@ -305,6 +312,38 @@ def _build_markdown_report(
                 )
         lines.append("")
 
+    # 4c. Fair Coverage Contrast (F vs A_fair_coverage vs Best(A..E))
+    fcc = verdict.get("fair_coverage_contrast", {})
+    if fcc:
+        lines.append("## 4c. Fair Coverage Contrast (`F vs A_fair_coverage` & `F vs best(A..E)`)")
+        lines.append("")
+        lines.append(
+            "| Slice | Cells | (W,S) | F vs A_cov D/C Diff (Rel) | F vs A_cov 95% CI | F vs A_cov p | "
+            "F vs A_cov Disc Diff | F vs Best(A..E) D/C Diff (Rel) | F vs Best(A..E) 95% CI | F vs Best(A..E) p |"
+        )
+        lines.append("| :--- | ---: | ---: | :--- | :--- | :---: | ---: | :--- | :--- | :---: |")
+        for slice_name, sinfo in fcc.items():
+            fc = sinfo.get("F_vs_A_fair_coverage", {})
+            fae = sinfo.get("F_vs_best_A_to_E") or {}
+            rg_c = fc.get("rel_gain")
+            rg_c_str = f"{rg_c * 100:+.1f}%" if isinstance(rg_c, (int, float)) and math.isfinite(rg_c) else "—"
+            fc_ci = f"[{_format_md_val(fc.get('ci_low'), 5)}, {_format_md_val(fc.get('ci_high'), 5)}]"
+            if fae:
+                rg_ae = fae.get("rel_gain")
+                rg_ae_str = f"{rg_ae * 100:+.1f}%" if isinstance(rg_ae, (int, float)) and math.isfinite(rg_ae) else "—"
+                ae_diff_str = f"{_format_md_val(fae.get('dc_diff'), 5)} ({rg_ae_str})"
+                ae_ci = f"[{_format_md_val(fae.get('ci_low'), 5)}, {_format_md_val(fae.get('ci_high'), 5)}]"
+                ae_p = _format_md_val(fae.get("p_value"), 4)
+            else:
+                ae_diff_str, ae_ci, ae_p = "—", "—", "—"
+            lines.append(
+                f"| `{slice_name}` | {sinfo.get('n_cells', 0)} | {fc.get('n_clusters', 0)} | "
+                f"{_format_md_val(fc.get('dc_diff'), 5)} ({rg_c_str}) | {fc_ci} | "
+                f"{_format_md_val(fc.get('p_value'), 4)} | {_format_md_val(fc.get('disc_diff'), 4)} | "
+                f"{ae_diff_str} | {ae_ci} | {ae_p} |"
+            )
+        lines.append("")
+
     return "\n".join(lines) + "\n"
 
 
@@ -323,14 +362,22 @@ def run_experiment_matrix(
     b0_share: float = 0.25,
     n_bootstrap: int = 1000,
     is_smoke: bool = False,
+    fit_loss: str = "l2",
+    b0_refit_top_k: int = 1,
 ) -> dict[str, Any]:
     """Run specified experiment grid and write all 5 auditable artifacts."""
+    if fit_loss not in ("l2", "huber"):
+        raise ValueError(f"Unsupported fit_loss={fit_loss!r}; expected 'l2' or 'huber'.")
+    if int(b0_refit_top_k) < 1:
+        raise ValueError(f"b0_refit_top_k must be >= 1, got {b0_refit_top_k!r}.")
+    b0_refit_top_k = int(b0_refit_top_k)
+
     t0 = time.perf_counter()
     out_path = Path(output_dir)
     out_path.mkdir(parents=True, exist_ok=True)
 
     requested_worlds = list_worlds() if worlds is None else worlds
-    run_worlds = [get_world(wid) for wid in requested_worlds]
+    run_worlds = [get_world(wid, fit_loss=fit_loss) for wid in requested_worlds]
     world_ids = tuple(world.world_id for world in run_worlds)
     arm_list = tuple(arms) if arms is not None else tuple(ArmName)
     gate_list = tuple(gates) if gates is not None else tuple(GateMode)
@@ -362,6 +409,8 @@ def run_experiment_matrix(
                                     max_verification_calls=max_verification_calls,
                                     b0_share=b0_share,
                                     q_id_level=q_id_level,
+                                    fit_loss=fit_loss,
+                                    b0_refit_top_k=b0_refit_top_k,
                                 )
                                 results.append(res)
 
@@ -466,6 +515,8 @@ def run_experiment_matrix(
         "max_candidate_evals": max_candidate_evals,
         "max_verification_calls": max_verification_calls,
         "b0_share": b0_share,
+        "fit_loss": fit_loss,
+        "b0_refit_top_k": b0_refit_top_k,
     }
     report_path = out_path / "kill_gate_report.md"
     report_path.write_text(_build_markdown_report(verdict, run_meta, is_smoke=is_smoke), encoding="utf-8")
@@ -500,6 +551,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--max-candidate-evals", type=int, default=80)
     parser.add_argument("--max-verification-calls", type=int, default=12)
     parser.add_argument("--b0-share", type=float, default=0.25)
+    parser.add_argument("--fit-loss", type=str, choices=["l2", "huber"], default="l2")
+    parser.add_argument("--b0-refit-top-k", type=int, default=1)
     parser.add_argument("--n-bootstrap", type=int, default=1000)
     parser.add_argument("--smoke", action="store_true")
     args = parser.parse_args(argv)
@@ -516,6 +569,8 @@ def main(argv: list[str] | None = None) -> None:
         b0_share=args.b0_share,
         n_bootstrap=args.n_bootstrap,
         is_smoke=args.smoke,
+        fit_loss=args.fit_loss,
+        b0_refit_top_k=args.b0_refit_top_k,
     )
     print(
         f"[CAD-RSI] Completed {out['n_results']} runs in {out['elapsed_sec']:.2f}s | "

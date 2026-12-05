@@ -64,6 +64,7 @@ class ArmName(str, Enum):
     E_EXPERT_TRAJECTORY = "E_expert_trajectory"
     F_FULL_BIDIRECTIONAL = "F_full_bidirectional"
     F_MINUS_TRAJECTORY = "F_minus_trajectory"
+    A_FAIR_COVERAGE = "A_fair_coverage"
 
 
 class GateMode(str, Enum):
@@ -153,6 +154,7 @@ class FittedHypothesis:
     parent_id: str | None = None
     revision_op: RevisionOperator | None = None
     is_elevated: bool = False
+    is_scope_wise: bool = False
 
 
 @dataclass(frozen=True)

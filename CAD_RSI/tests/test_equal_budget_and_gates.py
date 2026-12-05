@@ -149,7 +149,7 @@ def test_adversarial_missing_cell_bad_prior_collapse_and_gate_b_evidence():
     cells = list(itertools.product(range(4), GateMode, qualities))
     expected = {(s, world.world_id, g.value, q.value, "HH", "full") for s, g, q in cells}
     full = ArmName.F_FULL_BIDIRECTIONAL
-    plus_b0 = {full, ArmName.F_MINUS_TRAJECTORY}
+    plus_b0 = {full, ArmName.F_MINUS_TRAJECTORY, ArmName.A_FAIR_COVERAGE}
 
     def fixture(*defects):
         records = []
@@ -270,14 +270,15 @@ def test_strict_fit_accounting_all_seven_arms_zero_uncharged_fits() -> None:
         assert sum(res.scope_query_counts.values()) == res.budget["used_obs"]
         assert res.q_id_level == "full"
 
-        if arm in (ArmName.F_FULL_BIDIRECTIONAL, ArmName.F_MINUS_TRAJECTORY):
+        if arm in (ArmName.F_FULL_BIDIRECTIONAL, ArmName.F_MINUS_TRAJECTORY, ArmName.A_FAIR_COVERAGE):
             assert res.budget["b0_reserved_obs"] > 0
             assert res.budget["b0_used_obs"] <= res.budget["b0_reserved_obs"]
             assert res.budget["b0_used_evals"] <= res.budget["b0_reserved_evals"]
-            assert res.metrics.active_info_gain_total >= 0.0
-            assert res.metrics.active_info_gain_M >= 0.0
-            assert res.metrics.active_info_gain_z >= 0.0
-            assert res.metrics.active_info_gain_total >= res.metrics.active_info_gain_z - 1e-6
+            if arm in (ArmName.F_FULL_BIDIRECTIONAL, ArmName.F_MINUS_TRAJECTORY):
+                assert res.metrics.active_info_gain_total >= 0.0
+                assert res.metrics.active_info_gain_M >= 0.0
+                assert res.metrics.active_info_gain_z >= 0.0
+                assert res.metrics.active_info_gain_total >= res.metrics.active_info_gain_z - 1e-6
         else:
             assert res.budget["b0_reserved_obs"] == 0
 
@@ -642,8 +643,9 @@ def _make_synthetic_run(
     is_certified: bool = True,
     eval_diag: dict | None = None,
 ) -> RunResult:
-    b0_obs = 4 if arm in (ArmName.F_FULL_BIDIRECTIONAL, ArmName.F_MINUS_TRAJECTORY) else 0
-    b0_evals = 10 if arm in (ArmName.F_FULL_BIDIRECTIONAL, ArmName.F_MINUS_TRAJECTORY) else 0
+    b0_arms = (ArmName.F_FULL_BIDIRECTIONAL, ArmName.F_MINUS_TRAJECTORY, ArmName.A_FAIR_COVERAGE)
+    b0_obs = 4 if arm in b0_arms else 0
+    b0_evals = 10 if arm in b0_arms else 0
     diag = dict(eval_diag or {})
     far_global = float(diag.get("far_global", 1.0 if (is_certified and disc_val < 0.5) else 0.0))
     metrics = AccountMetrics(
@@ -1057,3 +1059,312 @@ def test_codex_round6_regressions_admissibility_dialectical_and_local_truth_doma
     assert d_loc["far_scope"] == 0.0
     assert d_loc["far_global"] == 0.0
     assert d_loc["uncertifiable"] == 1.0
+
+
+# ===========================================================================
+# Round 9 Tests: R8-P1-1 Holm, R8-P1-3 Param-Class, Top-K Val Invariance, A_FAIR_COVERAGE
+# ===========================================================================
+
+
+def test_r8_p1_1_forty_regime_holm_multiplicity_prevents_false_regime_conditional() -> None:
+    """R8-P1-1: Across 40 regimes where 5/40 have p_raw=1/128 (0.0078125) and 35/40 have p_raw=1.0,
+    Holm-Bonferroni across all 40 regimes yields p_holm_all_regimes = 40/128 = 0.3125 >= 0.05,
+    blocking any false winning regime and preventing KG1 from emitting REGIME_CONDITIONAL."""
+    conds = ("HH", "HL", "LH", "LL")
+    priors = tuple(PriorQuality)
+    qids = ("low", "full")
+    assert len(conds) * len(priors) * len(qids) == 40
+
+    positive_regimes = {
+        "HH|outdated|full",
+        "HH|correct_out_of_scope|full",
+        "HH|incomplete|full",
+        "HL|outdated|full",
+        "HL|correct_out_of_scope|full",
+    }
+    records: list[RunResult] = []
+    for cond in conds:
+        for pq in priors:
+            for qid in qids:
+                reg_name = f"{cond}|{pq.value}|{qid}"
+                is_pos = reg_name in positive_regimes
+                for seed in range(8):
+                    for arm in ArmName:
+                        if arm == ArmName.F_FULL_BIDIRECTIONAL:
+                            dc = 0.030 if is_pos else 0.020
+                        else:
+                            dc = 0.020
+                        records.append(
+                            _make_synthetic_run(
+                                seed=seed,
+                                world_id="world_a_dynamics",
+                                arm=arm,
+                                gate_mode=GateMode.STANDARD,
+                                prior_quality=pq,
+                                info_condition=cond,
+                                q_id_level=qid,
+                                disc_val=1.0,
+                                disc_cost=dc,
+                            )
+                        )
+
+    verdict = evaluate_kill_gates(records, n_bootstrap=200, seed=42)
+    rb = verdict["regime_breakdown"]
+    assert len(rb) == 40
+    for reg_name in positive_regimes:
+        entry = rb[reg_name]
+        assert entry["p_raw"] == pytest.approx(1.0 / 128.0, abs=1e-9)
+        assert entry["p_holm_all_regimes"] == pytest.approx(40.0 / 128.0, abs=1e-9)
+        assert entry["meets_10pct_ci_gt_0_and_p"] is False
+    kg1 = verdict["gates"]["KG1_bidirectional_vs_best_single"]
+    assert kg1["winning_complementary_regimes"] == []
+    assert kg1["status"] == "KILL"
+
+
+def test_r8_p1_3_option_b_preserves_scope_wise_parameter_class(monkeypatch) -> None:
+    """R8-P1-3: A scope-wise B0 winner using the SAME mech_id across all scopes with different
+    per-scope parameters MUST be refit via _fit_scope_wise_piecewise, NEVER collapsed into
+    _fit_global_hypothesis; and global vs scope-wise share distinct structure keys."""
+    world = get_world("world_a_dynamics")
+    info = get_info_quality_specs("full")["HH"]
+    rng = np.random.default_rng(11)
+    obs = baselines.generate_initial_observations(
+        world, PriorQuality.CORRECT_OUT_OF_SCOPE, GateMode.STANDARD, info, n_obs=12, rng=rng
+    )
+    base_specs = world.base_candidate_library(GateMode.STANDARD)
+    spec_registry = {sp.mech_id: sp for sp in base_specs}
+    target_spec = base_specs[0]
+    scope_ids = [sc.scope_id for sc in world.scopes]
+
+    # Scope-wise hypothesis with IDENTICAL mech_id across all scopes, distinct params per scope!
+    b0_scope_wise = FittedHypothesis(
+        mech_id=target_spec.mech_id,
+        primitives=target_spec.primitives,
+        params=(1.0,) * len(target_spec.param_names),
+        scope_mechanisms={sid: target_spec.mech_id for sid in scope_ids},
+        scope_params={
+            sid: tuple(1.0 + 0.5 * idx for _ in target_spec.param_names)
+            for idx, sid in enumerate(scope_ids)
+        },
+        train_mse=0.1,
+        bic_score=1.0,
+        origin="b0_explore",
+        is_scope_wise=True,
+    )
+    b0_global_same_id = FittedHypothesis(
+        mech_id=target_spec.mech_id,
+        primitives=target_spec.primitives,
+        params=(1.0,) * len(target_spec.param_names),
+        scope_mechanisms={sid: target_spec.mech_id for sid in scope_ids},
+        scope_params={sid: (1.0,) * len(target_spec.param_names) for sid in scope_ids},
+        train_mse=0.2,
+        bic_score=2.0,
+        origin="b0_explore",
+        is_scope_wise=False,
+    )
+    assert baselines._hypothesis_structure_key(b0_scope_wise) != baselines._hypothesis_structure_key(
+        b0_global_same_id
+    )
+    assert baselines._hypothesis_structure_key(b0_scope_wise)[0] is True
+    assert baselines._hypothesis_structure_key(b0_global_same_id)[0] is False
+
+    global_calls: list[str] = []
+    piecewise_calls: list[dict[str, list[str]]] = []
+    orig_global = baselines._fit_global_hypothesis
+    orig_pw = baselines._fit_scope_wise_piecewise
+
+    def spy_global(w, sp, *args, **kwargs):
+        global_calls.append(sp.mech_id)
+        return orig_global(w, sp, *args, **kwargs)
+
+    def spy_pw(w, choices, *args, **kwargs):
+        piecewise_calls.append({sid: [s.mech_id for s in sps] for sid, sps in choices.items()})
+        return orig_pw(w, choices, *args, **kwargs)
+
+    monkeypatch.setattr(baselines, "_fit_global_hypothesis", spy_global)
+    monkeypatch.setattr(baselines, "_fit_scope_wise_piecewise", spy_pw)
+
+    # K=1: scope-wise b0_winner MUST ONLY invoke _fit_scope_wise_piecewise!
+    ledger1 = BudgetLedger(max_obs_budget=30, max_candidate_evals=20, max_verification_calls=6)
+    refits_k1 = baselines._refit_b0_top_k_candidates(
+        world=world,
+        b0_winner=b0_scope_wise,
+        b0_hyps=[b0_scope_wise, b0_global_same_id],
+        spec_registry=spec_registry,
+        fitted_fallback={},
+        all_train_obs=obs,
+        ledger=ledger1,
+        arm_rng=np.random.default_rng(7),
+        emp_scale_all=0.15,
+        b0_refit_top_k=1,
+    )
+    assert len(refits_k1) == 1
+    assert refits_k1[0].is_scope_wise is True
+    assert len(piecewise_calls) == 1
+    assert global_calls == []
+
+    # K=2: slot #1 refits scope-wise via piecewise; slot #2 sees global class as distinct & calls global!
+    global_calls.clear()
+    piecewise_calls.clear()
+    ledger2 = BudgetLedger(max_obs_budget=30, max_candidate_evals=20, max_verification_calls=6)
+    refits_k2 = baselines._refit_b0_top_k_candidates(
+        world=world,
+        b0_winner=b0_scope_wise,
+        b0_hyps=[b0_scope_wise, b0_global_same_id],
+        spec_registry=spec_registry,
+        fitted_fallback={},
+        all_train_obs=obs,
+        ledger=ledger2,
+        arm_rng=np.random.default_rng(7),
+        emp_scale_all=0.15,
+        b0_refit_top_k=2,
+    )
+    assert len(refits_k2) == 2
+    assert refits_k2[0].is_scope_wise is True
+    assert refits_k2[1].is_scope_wise is False
+    assert len(piecewise_calls) == 1
+    assert global_calls == [target_spec.mech_id]
+
+
+@pytest.mark.parametrize("arm", [ArmName.F_FULL_BIDIRECTIONAL, ArmName.A_FAIR_COVERAGE])
+def test_b0_refit_top_k_3_budget_accounting_and_val_obs_invariance(monkeypatch, arm) -> None:
+    """P0 Guardrails #2 & #3: b0_refit_top_k=3 + fit_loss='huber' reconciles fit_call_count == used_evals
+    and mutating val_obs NEVER alters selected hypothesis identity/params (only is_certified may change)."""
+    original_query = baselines.query_real_experiment
+    corrupt_val = False
+
+    def hooked_query(*args, **kwargs):
+        pt = original_query(*args, **kwargs)
+        if pt.source_tag == "reserved_val" and corrupt_val:
+            return dataclasses.replace(pt, y=pt.y * -1000.0 + 1e4)
+        return pt
+
+    monkeypatch.setattr(baselines, "query_real_experiment", hooked_query)
+    info = get_info_quality_specs("full")["LH"]
+
+    snapshots = []
+    for corrupt_val in (False, True):
+        world = get_world("world_a_dynamics", fit_loss="huber")
+        res = run_arm(
+            world=world,
+            arm=arm,
+            prior_quality=PriorQuality.CORRECT_OUT_OF_SCOPE,
+            gate_mode=GateMode.STANDARD,
+            info_spec=info,
+            seed=5,
+            max_obs_budget=36,
+            max_candidate_evals=80,
+            max_verification_calls=12,
+            b0_share=0.25,
+            fit_loss="huber",
+            b0_refit_top_k=3,
+        )
+        assert world.fit_call_count == res.budget["used_evals"] <= 80
+        assert sum(res.scope_query_counts.values()) == res.budget["used_obs"] <= 36
+        sh = res.selected_hypothesis
+        snapshots.append(
+            (
+                sh["mech_id"],
+                sh["scope_mechanisms"],
+                sh["origin"],
+                sh["parent_id"],
+                sh["train_mse"],
+                sh["bic_score"],
+                res.budget["used_evals"],
+            )
+        )
+    assert snapshots[0] == snapshots[1]
+
+
+def test_a_fair_coverage_integrity_and_fair_coverage_contrast(monkeypatch, tmp_path: Path) -> None:
+    """Verify A_FAIR_COVERAGE uses zero priors/grammar/trajectories/RAG, passes GLOBAL_INTEGRITY_GATE,
+    populates fair_coverage_contrast cleanly, and threads fit_loss + b0_refit_top_k through runner."""
+    grammar_spy = Mock(wraps=build_expert_grammar)
+    rag_spy = Mock(wraps=build_rag_corpus)
+    traj_spy = Mock(wraps=baselines.build_history_trajectories)
+    monkeypatch.setattr(baselines, "build_expert_grammar", grammar_spy)
+    monkeypatch.setattr(baselines, "build_rag_corpus", rag_spy)
+    monkeypatch.setattr(baselines, "build_history_trajectories", traj_spy)
+
+    world = get_world("world_b_eos", fit_loss="huber")
+    info = get_info_quality_specs("full")["LH"]
+    res_cov = run_arm(
+        world=world,
+        arm=ArmName.A_FAIR_COVERAGE,
+        prior_quality=PriorQuality.WRONG_PLAUSIBLE,
+        gate_mode=GateMode.STANDARD,
+        info_spec=info,
+        seed=2,
+        max_obs_budget=30,
+        max_candidate_evals=64,
+        max_verification_calls=10,
+        b0_share=0.25,
+        fit_loss="huber",
+        b0_refit_top_k=3,
+    )
+    grammar_spy.assert_not_called()
+    rag_spy.assert_not_called()
+    traj_spy.assert_not_called()
+    assert world.fit_call_count == res_cov.budget["used_evals"] <= 64
+    assert res_cov.budget["b0_reserved_obs"] > 0
+    assert res_cov.budget["b0_used_obs"] <= res_cov.budget["b0_reserved_obs"]
+    assert res_cov.budget["b0_used_evals"] <= res_cov.budget["b0_reserved_evals"]
+    assert sum(res_cov.scope_query_counts.values()) == res_cov.budget["used_obs"]
+    assert all(
+        v == pytest.approx(0.5)
+        for scope_map in res_cov.final_z_posteriors.values()
+        for v in scope_map.values()
+    )
+
+    # Full 8-arm runner integration with fit_loss="huber" and b0_refit_top_k=3
+    out = run_experiment_matrix(
+        output_dir=tmp_path,
+        worlds=("world_a_dynamics",),
+        arms=tuple(ArmName),
+        gates=(GateMode.STANDARD,),
+        priors=(PriorQuality.CORRECT_OUT_OF_SCOPE,),
+        info_conditions=("LH", "HH"),
+        q_id_levels=("full",),
+        seeds=(0, 1),
+        max_obs_budget=26,
+        max_candidate_evals=60,
+        max_verification_calls=10,
+        b0_share=0.25,
+        n_bootstrap=200,
+        is_smoke=True,
+        fit_loss="huber",
+        b0_refit_top_k=3,
+    )
+    verdict = out["verdict"]
+    assert verdict["gates"]["GLOBAL_INTEGRITY_GATE"]["status"] == "PASS"
+    fcc = verdict["fair_coverage_contrast"]
+    assert "overall" in fcc
+    assert "LOW_q_fid (LH+LL)" in fcc
+    assert "HIGH_q_fid (HH+HL)" in fcc
+    for slice_name in ("overall", "LOW_q_fid (LH+LL)", "HIGH_q_fid (HH+HL)"):
+        entry = fcc[slice_name]
+        fc = entry["F_vs_A_fair_coverage"]
+        fae = entry["F_vs_best_A_to_E"]
+        assert fc["n_clusters"] == 2
+        assert fc["p_method"] in ("exact_sign_flip", "exact_zero")
+        assert np.isfinite(fc["dc_diff"]) and np.isfinite(fc["disc_diff"])
+        assert fae is not None and fae["n_clusters"] == 2
+        assert fae["obs_best_single"] in {
+            a.value
+            for a in (
+                ArmName.A_PURE_DATA,
+                ArmName.B_FORMULA_RAG,
+                ArmName.C_STATIC_CONSTRAINTS,
+                ArmName.D_EXPERT_GRAMMAR,
+                ArmName.E_EXPERT_TRAJECTORY,
+            )
+        }
+
+    manifest = json.loads((tmp_path / "manifest_sha256.json").read_text(encoding="utf-8"))
+    assert manifest["run_metadata"]["fit_loss"] == "huber"
+    assert manifest["run_metadata"]["b0_refit_top_k"] == 3
+    report_md = (tmp_path / "kill_gate_report.md").read_text(encoding="utf-8")
+    assert "## 4c. Fair Coverage Contrast" in report_md
+    assert "Holm p (All)" in report_md
+    assert "`fit_loss=huber`" in report_md
+    assert "`b0_refit_top_k=3`" in report_md
