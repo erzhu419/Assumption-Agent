@@ -74,3 +74,23 @@ All four primary cells share **100% identical** numerical fitter, parameter boun
   - **G3 (`P3` Non-Inferiority)**: Cumulative whole-lineage utility over ALL 12 events satisfies $\operatorname{LCB}_{95\%}(\Delta_{\text{cum}}) > -0.01$ vs `U5_Tree_NoPrior` within $\le 1.15\times$ compute ceiling (NO requirement that competitors fail!).
   - **G4 (`P4` Contamination)**: Positive increment survives against **equally robust** `U5_Tree_NoPrior` and `AdaptiveFlat_WithPrior`; report scope errors, false branches, Event-5 coherent-exception recovery, and incorrect closures.
   - **Interaction $\Gamma$**: Preregistered 2×2 contrast with Holm–Bonferroni control for per-regime claims. If uncertainty prevents a pass at fixed $n=32$, record **`INCONCLUSIVE / NO_ESCALATION`** (never add seeds!).
+
+
+---
+
+## 7. Final Code-Hub Closure (Round 8 — `CODE_STAGE_COMPLETE`)
+
+- **Status**: **CLOSED & SIGNED OFF** (Dual-Model Convergence: Tier-1 Codex `read-only` `PASS` [`0 P0, 0 P1, 0 P2`] + Tier-2 ChatGPT Web `6 Pro` Max `CODE_STAGE_COMPLETE` [`0 P0, 0 P1`]).
+- **Exact Audited Frozen Code Pin**: `a10cff195830a464a765a4b0b71aeb2a0f438d2d` (zero edits to sealed Paper-1 U4 files or frozen U5 spec/benchmark/gate/runner modules; zero production code edits post-freeze).
+- **Locked 512-Run `u5conf` Confirmation Artifacts**: `workflow/03_diagnosis/batch_008_u5conf_frozen_confirmation/` (`u5conf_summary.json`, `01_u5conf_frozen_confirmation_report.md`, `02_codex_audit.md`, `03_web_diagnosis.md`, byte-identical `g0_receipts.json` [`sha256 = 9d879779173e60e85b7907d80d0c452e15bb950cc5a40e457ccbbc5c8649f545`], local `u5conf_results_full.json` [`sha256 = 7b49ffc37afd54cde24a86adfbc0c797405d80b6950aeeef0887f8873d2ebc77`]).
+- **Binding Frozen Primary Verdict (`n = 32` paired lineages, `mode_b_online_search`)**: **`FAIL`** (`G0 PASS`, `G3 PASS`, `G1 FAIL`, `G2 FAIL`, `G4 NOT PASSED — UNCERTAIN`).
+- **Established Multiplicity-Controlled Findings (Frozen Claim Scope)**:
+  1. `G3 PASS`: Bounded garbage-prior non-inferiority (`delta_cum = -0.000283`, paired-t `95% LCB = -0.000860 > -0.01`) with bounded solves/evaluations overhead (`1.051x` solves, `1.061x` evals `<= 1.15x`).
+  2. Three standalone Holm-Bonferroni significant architectural contrasts (`Tree_WP - Flat_WP`): `P2` Event-4 retrospective sibling prediction (`+0.25817`, `adj_p = 1.30e-7`, trial propagations only — not certified transfer), `P1` overall (`+0.01471`, `adj_p = 0.01492`), and `P2` overall (`+0.00979`, `adj_p = 0.01613`).
+  3. One Holm-Bonferroni significant positive additive 2×2 interaction in `P1`: $\Gamma_{\mathrm{P1}} = +0.01235$ (`adj_p = 0.02731`; differential prior responsiveness: `Delta_Tree = +0.00673` vs `Delta_Flat = -0.00562`; does not independently establish standalone Tree prior superiority).
+  4. Zero Event-4 protected-B interference violations across all 512 runs and observed `P2` valid-prior destruction `1/96 = 1.04% <= 5%`.
+- **Honest Empirical Failures & Operational Limits (Must Be Prominent in Paper 2)**:
+  - `G1 FAIL`: Both `P1` estimates (`+0.00673` prior, `+0.01471` architecture) miss the `+0.02` practical-effect floor; standalone prior increments remain uncertain across `P1`/`P2`/`P4`.
+  - `G2 FAIL`: `P2` outdated false-relation revocation reached `24/32 = 75.0% < 90%`.
+  - Adverse `P1` scarce-shot diagnostic (`Tree_WP - Flat_WP = -0.01411`, unadjusted `p = 0.0047`), `32` incorrect terminal closures at `E12_return_terminal / B1_protected_full`, and `12` `P4` scope errors.
+- **Recommended Next Stage**: Proceed to `paper-writing-relay` (Paper Loop) targeting **TMLR** (*"The Benefits and Limits of Theory Trees for Continual Model Revision"*), with zero post-hoc edits to this closed confirmation record.
