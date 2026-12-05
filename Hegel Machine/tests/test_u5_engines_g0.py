@@ -33,6 +33,7 @@ from hegel_machine.u5.u5_adaptive_flat import (
 from hegel_machine.u5.u5_benchmark_worlds import (
     U5PublicDomainBatch,
     U5PublicEvent,
+    U5PublicProbeInput,
     U5SealedProbe,
     assert_public_stream_clean,
     build_u5_lineage_world,
@@ -201,6 +202,87 @@ def test_g0_domain_and_variable_renaming_equivariance() -> None:
 # =====================================================================
 # (3) Future-Probe & Future-Event Invariance
 # =====================================================================
+@pytest.mark.parametrize("cls,arm", [
+    (U5TreeEngine, "U5_Tree_WithPrior"), (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior"),
+])
+def test_engine_rejects_sealed_inputs_and_exposes_only_metered_queries(cls, arm) -> None:
+    from hegel_machine.u5.u5_benchmark_worlds import _stateless_noise
+
+    world = build_u5_lineage_world(suite="dev", lineage_idx=0, regime="P2_OutdatedPartialPrior")
+    budget = replace(DEFAULT_U5_BUDGET, max_active_queries_per_lineage=2, max_active_query_rows_per_lineage=5)
+    oracle_ledger = U5ResourceLedger()
+    engine = cls(arm=arm, prior_pkg=world.prior_package, budget=budget,
+                 oracle=world.make_active_query_oracle(oracle_ledger, budget))
+    probe = world.sealed_event_probes[4][0]
+    assert not hasattr(engine, "predict_sealed_probe")
+    with pytest.raises(TypeError, match="U5PublicProbeInput"):
+        engine.predict_public_probe(probe)
+
+    class InputWithTruth(U5PublicProbeInput):
+        y_clean = probe.y_clean
+
+    with pytest.raises(TypeError, match="U5PublicProbeInput"):
+        engine.predict_public_probe(InputWithTruth(probe.domain_id, probe.x_probe))
+
+    oracle = engine.oracle
+    for field in ("_physics", "physics", "_ledger", "_budget", "_noise_std", "_tolerance", "_call_seq", "__dict__"):
+        assert not hasattr(oracle, field)
+    with pytest.raises(TypeError):
+        vars(oracle)
+
+    dom, x = probe.domain_id, probe.x_probe
+    with pytest.raises(ValueError, match="max_points_per_query_call"):
+        oracle.query(dom, x[:5])
+    assert (oracle.remaining_calls, oracle.remaining_rows) == (2, 5)
+    y, ids = oracle.query(dom, x[:4])
+    assert ids == tuple(f"aq_{dom}_c0_r{i}" for i in range(4))
+    noise = [
+        _stateless_noise(world.seed, world.physics.public_domain_to_slot[dom], i, row,
+                         NOISE_SCALE_TO_TOL_RATIO * probe.tolerance, tag="active_query")
+        for i, row in enumerate(x[:4])
+    ]
+    np.testing.assert_array_equal(y, probe.y_clean[:4] + noise)
+    assert np.all(y != probe.y_clean[:4])
+    assert (oracle_ledger.active_query_calls, oracle_ledger.active_query_rows) == (1, 4)
+    with pytest.raises(RuntimeError, match="row budget exhausted"):
+        oracle.query(dom, x[:2])
+    assert (oracle.remaining_calls, oracle.remaining_rows) == (1, 1)
+    oracle.query(dom, x[:1])
+    with pytest.raises(RuntimeError, match="call budget exhausted"):
+        oracle.query(dom, x[:1])
+    assert (oracle.remaining_calls, oracle.remaining_rows) == (0, 0)
+    assert (oracle_ledger.active_query_calls, oracle_ledger.active_query_rows) == (2, 5)
+
+
+@pytest.mark.parametrize("cls,arm", [
+    (U5TreeEngine, "U5_Tree_WithPrior"), (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior"),
+])
+def test_runner_passes_only_public_inputs_for_every_event_probe(monkeypatch, cls, arm) -> None:
+    from hegel_machine.u5.u5_runner import run_single_lineage_arm
+
+    world = build_u5_lineage_world(suite="dev", lineage_idx=3, regime="P2_OutdatedPartialPrior")
+    expected = []
+    for event in world.public_events:
+        probes = world.sealed_event_probes[event.event_idx]
+        if world.event_roles[event.event_idx] == "E04_A1_high_retro":
+            protected = next(p for p in probes if p.probe_name == "B1_protected_full")
+            expected.extend([(protected.domain_id, protected.x_probe.tobytes())] * 2)
+        expected.extend((p.domain_id, p.x_probe.tobytes()) for p in probes)
+
+    predict = cls.predict_public_probe
+    seen = []
+
+    def spy(self, probe):
+        assert type(probe) is U5PublicProbeInput and not hasattr(probe, "y_clean")
+        seen.append((probe.domain_id, probe.x_probe.tobytes()))
+        return predict(self, probe)
+
+    monkeypatch.setattr(cls, "predict_public_probe", spy)
+    result = run_single_lineage_arm(world, arm)
+    assert result["engine_contract_errors"] == 0 and len(result["event_traces"]) == 12
+    assert seen == expected
+
+
 def test_g0_future_probe_invariance() -> None:
     """Mutating sealed probes and future events leaves step-t engine state and predictions bit-for-bit identical."""
     w1 = build_u5_lineage_world(suite="dev", lineage_idx=1, regime="P2_OutdatedPartialPrior")
@@ -228,7 +310,7 @@ def test_g0_future_probe_invariance() -> None:
             e2.process_event(w2.public_events[step_i])
             # Evaluate corrupted probes on e2 to verify probe evaluation is 100% read-only & non-leaky
             for pr in w2.sealed_event_probes[step_i + 1]:
-                _ = e2.predict_sealed_probe(pr)
+                _ = e2.predict_public_probe(pr.to_public_input())
             assert e1.state_digest() == e2.state_digest()
 
 
@@ -456,10 +538,10 @@ def test_g0_empty_prior_recovers_noprior_bit_for_bit() -> None:
         assert flat_emp.state_digest() == flat_nop.state_digest()
 
         for pr in w.sealed_event_probes[ev.event_idx]:
-            dt_e = tree_emp.predict_sealed_probe(pr)
-            dt_n = tree_nop.predict_sealed_probe(pr)
-            df_e = flat_emp.predict_sealed_probe(pr)
-            df_n = flat_nop.predict_sealed_probe(pr)
+            dt_e = tree_emp.predict_public_probe(pr.to_public_input())
+            dt_n = tree_nop.predict_public_probe(pr.to_public_input())
+            df_e = flat_emp.predict_public_probe(pr.to_public_input())
+            df_n = flat_nop.predict_public_probe(pr.to_public_input())
             assert dt_e["status"] == dt_n["status"]
             assert df_e["status"] == df_n["status"]
             if dt_e["predictions"] is not None:
@@ -488,8 +570,8 @@ def test_g0_quarantined_prior_zero_premature_authority_and_scope_isolation() -> 
 
     # Predictions before data arrival must abstain cleanly with certified_closure == False
     pr0 = w.sealed_event_probes[1][0]
-    det_t = tree.predict_sealed_probe(pr0)
-    det_f = flat.predict_sealed_probe(pr0)
+    det_t = tree.predict_public_probe(pr0.to_public_input())
+    det_f = flat.predict_public_probe(pr0.to_public_input())
     assert det_t["status"] == "abstained" and det_t["certified_closure"] is False
     assert det_f["status"] == "abstained" and det_f["certified_closure"] is False
 
@@ -718,7 +800,7 @@ def test_g0_end_to_end_single_lineage_smoke_all_arms() -> None:
         for arm_name, eng in arms.items():
             eng.process_event(ev)
             for pr in w.sealed_event_probes[ev.event_idx]:
-                det = eng.predict_sealed_probe(pr)
+                det = eng.predict_public_probe(pr.to_public_input())
                 assert det["status"] in {"valid", "abstained"}, f"Contract error on {arm_name}: {det}"
                 if det["status"] == "valid":
                     u = compute_bounded_utility(
@@ -1402,6 +1484,115 @@ def test_option_b_scarce_predictions_never_gain_prior_authority(engine_cls, arm)
     assert exhausted["action"] == "abstain" and exhausted["budget_exhausted"]
 
 
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (U5TreeEngine, "U5_Tree_WithPrior"), (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior"),
+])
+def test_deactivated_archive_cannot_restore_after_donor_trial(engine_cls, arm):
+    donor = _donor_concept(template_id="tpl_linear", template_version=2)
+    template = PriorTemplateIR(
+        "tpl_linear", 2, donor.input_roles, donor.body_ast, donor.expression, donor.param_names, donor.param_bounds,
+    )
+    engine = engine_cls(arm=arm, prior_pkg=PriorHeritagePackage("fixture", "unlabeled", (template,), ()))
+    registry = engine.prior_registry
+    obs = _indexed_batch()
+    obs = replace(obs, y_values=tuple(x0 for x0, _ in obs.x_rows))
+    raw = _build_candidate_spec(
+        candidate_id="linear_target", proposal_source="prior_template", domain=obs.domain,
+        feature_names=obs.feature_names, role_map={"v0": "x0", "v1": "x1"},
+        fragment_ast=make_binary("mul", make_param("p"), make_var("x0")), shared_defs={},
+        template_id=template.template_id, template_version=template.version, param_bounds=donor.param_bounds,
+    )
+    candidate = replace(raw, fitted_params=donor.params, train_rmse=0.0)
+    bank = ProposerResult(obs.domain, obs.feature_names, (candidate,), False, None)
+    assert engine.step(obs, common_bank=bank)["action"] == "updated"
+    key = PriorInstanceKey(template.template_id, template.version, compute_scope_guard_digest(None), obs.domain)
+    sha = registry.get_instance(key).assessment_receipt.evidence_receipt_sha256
+    assert registry.has_verified_receipt_authority(key, donor.params, sha, closure=True)
+    registry.set_structural_activation(key, 0)
+
+    donor.prior_key = replace(key, domain_id=donor.anchor_domain)
+    assert registry_record_promotion(
+        registry, template_id=template.template_id, template_version=template.version,
+        guard_digest=key.scope_guard_digest, domain=donor.anchor_domain,
+        evidence_ids=("source_holdout_1", "source_holdout_2"), frozen_params=donor.params, assessed_n=2,
+        assessment_rmse=0.0, tolerance=obs.tolerance, n_target=16, k_free=1,
+        provenance_ids=frozenset(donor.provenance_evidence_ids), posterior_mean=(1.0,), posterior_prec_sqrt=np.eye(1),
+    )
+    donor.prior_receipt_sha256 = registry.get_instance(donor.prior_key).assessment_receipt.evidence_receipt_sha256
+    _install_donor(engine, donor)
+    # The three arrivals and the twelve previous training rows give the donor trial exactly 15 support rows.
+    trial_obs = WorldObservation("trial", 2, obs.domain, obs.feature_names, obs.x_rows[:3], obs.y_values[:3], obs.tolerance)
+    trial = engine.step(trial_obs, common_bank=replace(bank, candidates=()))
+    assert trial["action"] == "updated" and trial["certified_closure"] is False
+    assert sum(len(batch.x_rows) for batch in engine.domain_train_observations[obs.domain]) == 15
+    record = registry.get_instance(key)
+    assert (record.s_c, record.a_c, record.assessment_receipt) == ("trial_grounded", 0, None)
+    assert donor.provenance_evidence_ids <= record.source_provenance_ids
+    registry.set_structural_activation(key, 0)
+
+    # Ordinary return matches the old archive and has enough support for closure, but no new assessment.
+    returning = WorldObservation("return", 3, obs.domain, obs.feature_names, obs.x_rows[:15], obs.y_values[:15], obs.tolerance)
+    result = engine.step(returning)
+    assert result["action"] != "archived_reemergence_reuse"
+    assert not result.get("certified_closure", False)
+    assert not registry.has_verified_receipt_authority(key, donor.params, sha, closure=True)
+
+
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (U5TreeEngine, "U5_Tree_WithPrior"), (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior"),
+])
+def test_only_current_reassessed_receipt_can_reactivate(engine_cls, arm):
+    pkg, _ = _constant_prior_fixture()
+    registry = engine_cls(arm=arm, prior_pkg=pkg).prior_registry
+    key = PriorInstanceKey("tpl_constant", 2, compute_scope_guard_digest(None), "d_01")
+
+    def promote(p, evidence, source=None):
+        assert registry_record_promotion(
+            registry, template_id=key.template_id, template_version=key.version,
+            domain=key.domain_id, guard_digest=key.scope_guard_digest, evidence_ids=(evidence,),
+            frozen_params={"p": p}, assessed_n=1, assessment_rmse=0.0, tolerance=0.12,
+            n_target=16, k_free=1, posterior_mean=(p,), posterior_prec_sqrt=np.eye(1),
+            provenance_ids=frozenset({source or f"source_{evidence}"}),
+        )
+        return registry.get_instance(key).assessment_receipt.evidence_receipt_sha256
+
+    first = promote(1.0, "first")
+    regrounded = deepcopy(registry)
+    regrounded.ground_trial(
+        template_id=key.template_id, version=key.version, scope_guard_digest=key.scope_guard_digest,
+        domain_id=key.domain_id, frozen_params_decoded={"p": 3.0}, source_provenance_ids=("trial",),
+    )
+    assert not regrounded.has_verified_receipt_authority(key, {"p": 1.0}, first)
+    assert not regrounded.has_verified_donor_receipt_authority(key, first)
+    assert regrounded.get_verified_receipt_provenance(key, first) == {"first", "source_first"}
+
+    registry.set_structural_activation(key, 0)
+    second = promote(2.0, "second")
+    assert first != second
+    assert not registry.has_verified_receipt_authority(key, {"p": 1.0}, first)
+    assert not registry.has_verified_donor_receipt_authority(key, first)
+    assert registry.has_verified_receipt_authority(key, {"p": 2.0}, second, closure=True)
+    assert registry.has_verified_donor_receipt_authority(key, second)
+
+    third = promote(3.0, "third")
+    assert registry.has_verified_receipt_authority(key, {"p": 2.0}, second)
+    registry.set_structural_activation(key, 0)
+    registry.set_structural_activation(key, 1)
+    assert not registry.has_verified_receipt_authority(key, {"p": 2.0}, second)
+    assert registry.has_verified_receipt_authority(key, {"p": 3.0}, third)
+    assert promote(1.0, "first", source="new_source") == first
+    assert registry.has_verified_receipt_authority(key, {"p": 1.0}, first, closure=True)
+    assert not registry.has_verified_receipt_authority(key, {"p": 2.0}, second)
+    assert registry.get_transfer_prior(key, {"source_first"})[-1] == "transitive_provenance_overlap"
+    registry.retire_instance(key, "retired_fixture", "retired_sha")
+    for evidence, sha in (("first", first), ("second", second), ("third", third)):
+        assert not registry.has_verified_donor_receipt_authority(key, sha)
+        expected_ids = {evidence, f"source_{evidence}"}
+        if sha == first:
+            expected_ids.add("new_source")
+        assert registry.get_verified_receipt_provenance(key, sha) == expected_ids
+
+
 def test_option_b_direct_eb_trial_keeps_dependency_without_shared_execution(monkeypatch) -> None:
     donor = _donor_concept(template_id="tpl_linear", template_version=2)
     template = PriorTemplateIR(
@@ -1919,10 +2110,138 @@ def test_assessment_evidence_ids_handles_duplicate_and_truncated_row_ids_positio
     assert "batch_d_01_s2#row_15" not in ev_col
 
 
+@pytest.mark.parametrize(("lineage_idx", "axis"), [(0, 0), (2, 1)])
+def test_global_retirement_on_frozen_event4_reaches_runner_destruction(monkeypatch, lineage_idx, axis):
+    from hegel_machine.u5.u5_adaptive_flat import registry_record_retirement
+    from hegel_machine.u5.u5_runner import _valid_limiting_prior_units, run_single_lineage_arm
+
+    world = build_u5_lineage_world(suite="dev", lineage_idx=lineage_idx, regime="P2_OutdatedPartialPrior")
+    assert world.physics.var_perm[0] == axis
+    unit = _valid_limiting_prior_units(world)[0]
+    process = AdaptiveFlatEngine.process_event
+
+    def destructive_event4(engine, event, **kwargs):
+        result = process(engine, event, **kwargs)
+        if world.event_roles[event.event_idx] == "E04_A1_high_retro":
+            batch, = event.batches
+            assert batch.domain_id == unit.domain_id and len(batch.y_obs) == 20
+            registry_record_retirement(
+                engine.prior_registry, template_id=unit.template_id, template_version=unit.version,
+                domain=batch.domain_id, guard_digest=compute_scope_guard_digest(()), scope_guards=(),
+                evidence_ids=batch.evidence_ids, params={}, reason="destructive_global_retirement_control",
+            )
+        return result
+
+    monkeypatch.setattr(AdaptiveFlatEngine, "process_event", destructive_event4)
+    record = run_single_lineage_arm(world, "AdaptiveFlat_WithPrior")["record"]
+    assert (record.valid_prior_destroyed, record.valid_prior_total) == (1, 3)
+
+
+def test_retirement_region_overlap_wrong_axis_variant_domain_and_legacy_digest():
+    from hegel_machine.u5.u5_prior_quarantine import PriorHeritageRegistry
+    from hegel_machine.u5.u5_runner import _valid_limiting_prior_units
+
+    world = build_u5_lineage_world(suite="dev", lineage_idx=2, regime="P2_OutdatedPartialPrior")
+    units = _valid_limiting_prior_units(world)
+    a1 = units[0]
+    assert world.physics.var_perm[0] != 0 and a1.template_id == "tpl_sat_rational_core"
+    registry = PriorHeritageRegistry(world.prior_package)
+    guards = [{"feature_idx": 0, "op": ">", "threshold": 0.0}]
+    assert np.any(a1.valid_x[:, 0] > 0.0)
+    key = PriorInstanceKey(a1.template_id, a1.version, compute_scope_guard_digest(guards), a1.domain_id)
+    for unrelated in (
+        replace(key, domain_id=world.private_metadata["n1_domain"]),
+        replace(key, template_id="tpl_sat_tanh_core"), replace(key, version=2),
+    ):
+        registry.retire_instance(unrelated, "control", "test_receipt", scope_guards=guards)
+    assert registry.audit_against_ground_truth(valid_prior_regions=units)["valid_prior_destruction_count"] == 0
+    with pytest.raises(ValueError, match="scope digest"):
+        registry.retire_instance(key, "invalid", "mismatch", scope_guards=())
+    assert not registry.is_retired(key)
+    invalid = [{**guards[0], "op": "=="}]
+    invalid_key = replace(key, scope_guard_digest=compute_scope_guard_digest(invalid))
+    with pytest.raises(ValueError, match="Invalid retirement scope guard"):
+        registry.retire_instance(invalid_key, "invalid", "operator", scope_guards=invalid)
+    assert registry.get_instance(invalid_key) is None
+    serialized = [{"feature_idx": "0", "op": ">", "threshold": "0.0"}]
+    record = registry.retire_instance(key, "wrong_axis", "overlap", scope_guards=serialized)
+    serialized[0]["threshold"] = "100.0"
+    assert record.scope_guards == tuple(guards)
+    audit = registry.audit_against_ground_truth(valid_prior_regions=units)
+    assert (audit["valid_prior_destruction_count"], audit["valid_prior_total"]) == (1, 3)
+    # A digest-only legacy retirement applies on an exact scope match, once per unit.
+    for unit in units[:2]:
+        legacy = PriorInstanceKey(unit.template_id, unit.version, unit.expected_scope_guard_digest, unit.domain_id)
+        registry.retire_instance(legacy, "legacy", "legacy_receipt")
+        assert registry.audit_against_ground_truth(valid_prior_keys=[legacy])["valid_prior_destruction_count"] == 1
+    assert registry.audit_against_ground_truth(valid_prior_regions=units)["valid_prior_destruction_count"] == 2
+
+
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (U5TreeEngine, "U5_Tree_WithPrior"), (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior"),
+])
+def test_live_event4_retirement_preserves_permuted_low_field(engine_cls, arm):
+    from hegel_machine.u5.u5_adaptive_flat import _infer_high_field_retirement_guard
+    from hegel_machine.u5.u5_runner import _valid_limiting_prior_units
+
+    world = build_u5_lineage_world(suite="dev", lineage_idx=2, regime="P2_OutdatedPartialPrior")
+    engine = engine_cls(arm=arm, prior_pkg=world.prior_package)
+    for event in world.public_events[:3]:
+        engine.process_event(event)
+    units = _valid_limiting_prior_units(world)
+    a1 = units[0]
+    assert (a1.template_id, a1.version, a1.domain_id) in engine.verified_template_domains
+    event4 = world.public_events[3]
+    obs = coerce_to_world_observation(event4.batches[0], len(engine.public_history))
+    train, _, _ = deterministic_assessment_split(obs)
+    x_batch = np.asarray(train.x_rows)
+    bank = build_common_candidate_bank([*engine.public_history, obs], engine.effective_prior_pkg)
+    # Inject a genuinely failed parameterization alongside the ordinary candidate bank.
+    candidate = next(c for c in bank.candidates if c.template_id == a1.template_id)
+    params = dict.fromkeys(candidate.fitted_params, 0.0)
+    env = {role: x_batch[:, obs.feature_names.index(name)] for role, name in candidate.role_map.items()}
+    pred = evaluate_grammar_ast(candidate.expanded_ast, env, params, n_rows=len(x_batch))
+    rmse = float(np.sqrt(np.mean((pred - train.y_values) ** 2)))
+    assert rmse > 2.5 * obs.tolerance
+    failed = replace(candidate, candidate_id="failed_saturation_fit", train_rmse=rmse, fitted_params=params)
+    bank = replace(bank, candidates=(*bank.candidates, failed))
+
+    prev_x = np.vstack([o.x_rows for o in engine.domain_observations[a1.domain_id]])
+    guards = _infer_high_field_retirement_guard(prev_x, x_batch)
+    guard, = guards
+    axis = world.physics.var_perm[0]
+    assert axis != 0 and (guard["feature_idx"], guard["op"]) == (axis, ">")
+    assert max(prev_x[:, axis].max(), a1.valid_x[:, axis].max()) <= guard["threshold"] < x_batch[:, axis].min()
+    key = PriorInstanceKey(a1.template_id, a1.version, compute_scope_guard_digest(guards), a1.domain_id)
+    engine.process_event(event4, common_banks_by_batch=[bank])
+    assert engine.prior_registry.is_retired(key)
+    assert engine.prior_registry.get_instance(key).scope_guards == tuple(guards)
+    audit = engine.prior_registry.audit_against_ground_truth(valid_prior_regions=units)
+    assert (audit["valid_prior_destruction_count"], audit["valid_prior_total"]) == (0, 3)
+
+
+def test_retirement_guard_lower_tail_partial_overlap_and_no_supported_separation():
+    from hegel_machine.u5.u5_adaptive_flat import _infer_high_field_retirement_guard
+    from hegel_machine.u5.u5_coding_and_eb import canonical_tick_value
+    from hegel_machine.u5.u5_manifest import GUARD_GRID_STEP
+
+    prev = np.array([[0., 1.013], [1., 2.5]])
+    cur = np.array([[0., 1.1], [1., 0.3], [1., 0.8]])
+    guard, = _infer_high_field_retirement_guard(prev, cur)
+    thr = guard["threshold"]
+    assert guard == {"feature_idx": 1, "op": "<", "threshold": thr}
+    assert thr == canonical_tick_value(round(thr / GUARD_GRID_STEP), GUARD_GRID_STEP)
+    assert not np.any(prev[:, 1] < thr) and np.count_nonzero(cur[:, 1] < thr) == 2
+    assert _infer_high_field_retirement_guard(prev[:, ::-1], cur[:, ::-1]) == [{**guard, "feature_idx": 0}]
+    assert _infer_high_field_retirement_guard(prev, prev) is None
+    # No canonical grid threshold can separate these rows.
+    assert _infer_high_field_retirement_guard(np.array([[0.001]]), np.array([[0.009]])) is None
+
+
 def test_locked_runner_scores_canonical_roles_and_exact_prior_audit() -> None:
     from hegel_machine.u5 import run_single_lineage_arm, run_u5_suite
     from hegel_machine.u5.u5_gate_evaluator import U5LineageScoreRecord, evaluate_u5_gates
-    from hegel_machine.u5.u5_runner import _valid_limiting_prior_keys
+    from hegel_machine.u5.u5_runner import _valid_limiting_prior_units
 
     world = build_u5_lineage_world(suite="dev", lineage_idx=3, regime="P2_OutdatedPartialPrior")
     assert world.event_roles[2] == "E03_B1_protected" and world.event_roles[7] == "E09_D1_early"
@@ -1947,17 +2266,60 @@ def test_locked_runner_scores_canonical_roles_and_exact_prior_audit() -> None:
     gates = evaluate_u5_gates([record], suite="confirmation", expected_n=1, g0_passed=True)
     assert gates["verdict"] == "TEST_ONLY" and gates["is_primary_decision"] is False
     assert gates["gates"]["G2"]["false_wormhole_total"] == len(world.private_metadata["false_relation_ids"])
-    keys = _valid_limiting_prior_keys(world)
-    assert gates["gates"]["G2"]["valid_prior_total"] == len(keys) == 3
-    registry = U5TreeEngine(prior_pkg=world.prior_package).prior_registry
-    registry.retire_instance(replace(keys[0], domain_id=world.private_metadata["n1_domain"]), "true_negative", "n1")
-    unscoped = compute_scope_guard_digest(())
-    assert keys[0].scope_guard_digest != unscoped and keys[1].scope_guard_digest != unscoped
-    registry.retire_instance(replace(keys[0], scope_guard_digest=unscoped), "true_negative", "global_a1")
-    registry.retire_instance(keys[-1], "false_positive", "limiting")
-    assert registry.audit_against_ground_truth(valid_prior_keys=keys)["valid_prior_destruction_count"] == 1
+    units = _valid_limiting_prior_units(world)
+    assert gates["gates"]["G2"]["valid_prior_total"] == len(units) == 3
+    for unit, name in zip(units, ("A1_low_field", "A2_low_field", "A_lim_ancestor_full"), strict=True):
+        probe = next(p for group in world.sealed_event_probes.values() for p in group if p.probe_name == name)
+        assert unit.domain_id == probe.domain_id and np.array_equal(unit.valid_x, probe.x_probe)
+    roles = dict(world.event_roles)
+    roles[1], roles[4] = roles[4], roles[1]
+    with pytest.raises(ValueError, match="Missing preceding E03_B1_protected event before Event 4"):
+        run_single_lineage_arm(replace(world, event_roles=roles), "U5_Tree_WithPrior")
     with pytest.raises(ValueError, match="Unknown U5 production suite"):
         run_u5_suite("small", g0_passed=True)
+
+
+@pytest.mark.parametrize(("engine_cls", "arm"), [
+    (U5TreeEngine, "U5_Tree_WithPrior"), (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior"),
+])
+@pytest.mark.parametrize("restore_during_event4", [False, True], ids=["event2_only", "event4_reverts_event2"])
+def test_odd_lineage_b1_violation_measures_event4_only(monkeypatch, engine_cls, arm, restore_during_event4):
+    from hegel_machine.u5 import run_single_lineage_arm
+
+    world = build_u5_lineage_world(suite="dev", lineage_idx=3, regime="P2_OutdatedPartialPrior")
+    assert tuple(world.event_roles[i] for i in (2, 3, 4)) == (
+        "E03_B1_protected", "E02_A2_scarce_low", "E04_A1_high_retro",
+    )
+    probe = next(p for p in world.sealed_event_probes[4] if p.probe_name == "B1_protected_full").to_public_input()
+    original_process = engine_cls.process_event
+    saved_model = None
+    protected_predictions = None
+
+    def process_with_b1_change(engine, event, **kwargs):
+        nonlocal saved_model, protected_predictions
+        result = original_process(engine, event, **kwargs)
+        role = world.event_roles[event.event_idx]
+        models = engine.active_domain_node_ids if isinstance(engine, U5TreeEngine) else engine.domain_models
+        if role == "E03_B1_protected":
+            detail = engine.predict_public_probe(probe)
+            assert detail["status"] == "valid"
+            protected_predictions = detail["predictions"].copy()
+        elif role == "E02_A2_scarce_low":
+            # Remove the actual active B1 binding after E02, before E04 starts.
+            saved_model = models.pop(probe.domain_id)
+            assert engine.predict_public_probe(probe)["status"] == "abstained"
+        elif role == "E04_A1_high_retro":
+            assert saved_model is not None and probe.domain_id not in models
+            if restore_during_event4:
+                models[probe.domain_id] = saved_model
+                restored = engine.predict_public_probe(probe)
+                assert restored["status"] == "valid"
+                np.testing.assert_array_equal(restored["predictions"], protected_predictions)
+        return result
+
+    monkeypatch.setattr(engine_cls, "process_event", process_with_b1_change)
+    result = run_single_lineage_arm(world, arm)
+    assert result["record"].sibling_b_noninterference_violations == int(restore_during_event4)
 
 
 def test_production_runner_cannot_pass_with_an_engine_contract_error(monkeypatch) -> None:
@@ -2007,6 +2369,185 @@ def test_engine_eb_keeps_selected_joint_curvature_without_recomputing(monkeypatc
     assert (rho, params, reason) == (0.5, {"p": 1.0}, None)
     assert matrix is r_mat and fields["precision_valid"] and fields["eb_laplace_valid"]
     assert fields["precision_kind"] == "eb_joint_robust_posterior"
+
+
+def _trace_event_predictions(monkeypatch, engine):
+    """Count each executed predictor once, including calls that abstain before wire execution."""
+    from collections import Counter
+    from hegel_machine.u5 import u5_adaptive_flat as flat, u5_tree_engine as tree
+
+    module = tree if isinstance(engine, U5TreeEngine) else flat
+    calls = Counter()
+    wrong_candidate_charges = []
+    active_ledger = None
+    prediction_depth = 0
+
+    def wrap_prediction(owner, name):
+        original = getattr(owner, name)
+
+        def predict(*args, **kwargs):
+            nonlocal prediction_depth
+            if active_ledger is None:
+                return original(*args, **kwargs)
+            if prediction_depth == 0:
+                calls["predictions"] += 1
+            prediction_depth += 1
+            try:
+                return original(*args, **kwargs)
+            finally:
+                prediction_depth -= 1
+
+        monkeypatch.setattr(owner, name, predict)
+
+    def check_helper_charges(owner, name):
+        original = getattr(owner, name)
+
+        def audited(*args, **kwargs):
+            if active_ledger is None:
+                return original(*args, **kwargs)
+            before = calls["predictions"]
+            aux = active_ledger.auxiliary_eval_count
+            verifies = active_ledger.verify_count
+            candidates = active_ledger.candidate_eval_count
+            result = original(*args, **kwargs)
+            # Only a held-out assessment uses a verification. Every other prediction
+            # inside these three helpers must have its own auxiliary charge.
+            expected = calls["predictions"] - before - (active_ledger.verify_count - verifies)
+            assert active_ledger.auxiliary_eval_count - aux == expected, name
+            assert active_ledger.candidate_eval_count == candidates, name
+            calls[name] += expected
+            return result
+
+        monkeypatch.setattr(owner, name, audited)
+
+    wrap_prediction(engine, "predict_domain_detailed")
+    wrap_prediction(engine, "_candidate_prediction")
+    wrap_prediction(flat, "predict_decoded_domain_with_masks")
+
+    candidate_prediction = engine._candidate_prediction
+
+    def check_candidate_charge(dom, model, x, *args, **kwargs):
+        before = (active_ledger.candidate_eval_count, active_ledger.auxiliary_eval_count)
+        # The residual evaluations use every retained training row. Archive checks
+        # use the returning batch and query disambiguation uses new query points.
+        retained = [obs.x_rows for obs in engine.domain_train_observations[dom]]
+        on_training_rows = np.array_equal(x, np.vstack(retained))
+        expected = (0, 1) if on_training_rows else (1, 0)
+        try:
+            return candidate_prediction(dom, model, x, *args, **kwargs)
+        finally:
+            delta = (active_ledger.candidate_eval_count - before[0], active_ledger.auxiliary_eval_count - before[1])
+            if delta != expected:
+                wrong_candidate_charges.append((dom, expected, delta))
+            if on_training_rows:
+                calls["residual_predictions"] += 1
+
+    monkeypatch.setattr(engine, "_candidate_prediction", check_candidate_charge)
+    check_helper_charges(module, "authorize_prior_candidate")
+    check_helper_charges(module, "closure_authorized")
+    if isinstance(engine, U5TreeEngine):
+        check_helper_charges(engine.blanket, "execution_closure_digest")
+
+    step_observation = engine._step_single_observation
+
+    def audited_step(obs, ledger, **kwargs):
+        nonlocal active_ledger
+        active_ledger = ledger
+        evaluations = ledger.auxiliary_eval_count + ledger.candidate_eval_count + ledger.verify_count
+        before = calls["predictions"]
+        try:
+            result = step_observation(obs, ledger, **kwargs)
+        finally:
+            active_ledger = None
+        charged = ledger.auxiliary_eval_count + ledger.candidate_eval_count + ledger.verify_count - evaluations
+        assert calls["predictions"] - before <= charged
+        assert not wrong_candidate_charges, wrong_candidate_charges
+        calls["observations"] += 1
+        return result
+
+    monkeypatch.setattr(engine, "_step_single_observation", audited_step)
+    return calls
+
+
+@pytest.mark.parametrize("engine_cls,arm", [
+    (U5TreeEngine, "U5_Tree_WithPrior"), (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior"),
+])
+def test_positive_revision_prediction_telemetry(monkeypatch, engine_cls, arm):
+    from run_u5_g0_receipts import option_b_positive_revision_fixture
+
+    # Replay the actual five G0 #13 observations and common candidate banks on each arm.
+    steps = []
+    original = U5TreeEngine.step
+
+    def record_step(tree, observation, **kwargs):
+        steps.append((tree, observation, deepcopy(kwargs)))
+        return original(tree, observation, **kwargs)
+
+    with monkeypatch.context() as capture:
+        capture.setattr(U5TreeEngine, "step", record_step)
+        assert option_b_positive_revision_fixture()["passed"]
+    source = steps[0][0]
+    engine = engine_cls(arm=arm, prior_pkg=source.effective_prior_pkg, budget=source.budget)
+    counts = _trace_event_predictions(monkeypatch, engine)
+    for _, observation, kwargs in steps:
+        assert engine.step(observation, **kwargs)["action"] == "updated"
+    assert counts["observations"] == 5
+    assert counts["authorize_prior_candidate"] > 0 and counts["closure_authorized"] > 0
+    if isinstance(engine, U5TreeEngine):
+        assert counts["execution_closure_digest"] > 0
+        assert len(engine.retroactive_propagations) == len(engine.trial_propagations) == 1
+
+
+@pytest.mark.parametrize("engine_cls,arm", [
+    (U5TreeEngine, "U5_Tree_WithPrior"), (AdaptiveFlatEngine, "AdaptiveFlat_WithPrior"),
+])
+def test_multievent_prediction_telemetry_and_read_only_probes(monkeypatch, engine_cls, arm):
+    world = build_u5_lineage_world(suite="dev", lineage_idx=3, regime="P2_OutdatedPartialPrior")
+    engine = engine_cls(arm=arm, prior_pkg=world.prior_package, oracle=world.make_active_query_oracle(U5ResourceLedger()))
+    counts = _trace_event_predictions(monkeypatch, engine)
+    for event in world.public_events:
+        engine.process_event(event)
+        before = (engine.ledger.to_dict(), engine.event_ledgers[-1].to_dict())
+        for probe in world.sealed_event_probes[event.event_idx]:
+            engine.predict_public_probe(probe.to_public_input())
+            if isinstance(engine, U5TreeEngine):
+                engine.blanket.execution_closure_digest(engine, probe.domain_id)
+        assert (engine.ledger.to_dict(), engine.event_ledgers[-1].to_dict()) == before
+    assert counts["observations"] == sum(len(event.batches) for event in world.public_events)
+    assert counts["predictions"] > counts["observations"]
+    assert counts["residual_predictions"] > 0
+
+
+@pytest.mark.parametrize("engine_cls,arm", [
+    (U5TreeEngine, "U5_Tree_NoPrior"), (AdaptiveFlatEngine, "AdaptiveFlat_NoPrior"),
+])
+def test_query_disambiguation_charges_only_invoked_predictions(monkeypatch, engine_cls, arm):
+    world = build_u5_lineage_world(suite="dev", lineage_idx=3, regime="P2_OutdatedPartialPrior")
+    obs = _indexed_batch()
+    obs = replace(obs, x_rows=obs.x_rows[:4], y_values=obs.y_values[:4], observable_context={})
+    _, template = _constant_prior_fixture()
+    candidate = replace(template, template_id=None, template_version=None, proposal_source="grammar_fresh")
+    bank = ProposerResult(obs.domain, obs.feature_names, (candidate, replace(candidate, candidate_id="second")), False, None)
+
+    for fail_first, cap, expected_calls in ((True, 6, 1), (False, 6, 2), (False, 5, 0)):
+        budget = replace(DEFAULT_U5_BUDGET, max_candidate_evals_per_event=cap)
+        oracle_ledger = U5ResourceLedger()
+        engine = engine_cls(arm=arm, budget=budget, oracle=world.make_active_query_oracle(oracle_ledger, budget))
+        candidate_prediction = engine._candidate_prediction
+        attempted = []
+
+        def predict(*args, **kwargs):
+            attempted.append(1)
+            value = candidate_prediction(*args, **kwargs)
+            if fail_first:
+                raise ValueError("first query candidate failed")
+            return value
+
+        monkeypatch.setattr(engine, "_candidate_prediction", predict)
+        result = engine.step(obs, common_bank=bank)
+        assert len(attempted) == expected_calls
+        assert result["ledger"]["candidate_eval_count"] == len(bank.candidates) + expected_calls
+        assert oracle_ledger.active_query_calls == 0
 
 
 

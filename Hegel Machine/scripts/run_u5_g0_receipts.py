@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Generate Auditable Gate G0 Protocol-Integrity Receipts for Hegel Machine U5 (`scripts/run_u5_g0_receipts.py`).
 
-Runs the complete Phase-1 G0 protocol-integrity verification suite (WITHOUT running
-`u5dev` or `u5conf` performance sweeps!) and writes an auditable JSON receipt to:
-  `workflow/03_diagnosis/batch_003_r3_u5_phase1_implementation_and_g0/g0_receipts.json`
+Runs the Phase-1 protocol-integrity checks and writes a JSON receipt.
+Use --out to select a batch-specific destination.
 """
 
 from __future__ import annotations
 
 from dataclasses import asdict, replace
 from datetime import datetime, timezone
+import argparse
 import hashlib
 import os
 from pathlib import Path
@@ -442,7 +442,7 @@ def _check_engine_g0_invariants() -> dict[str, Any]:
     t_fp = U5TreeEngine(arm="U5_Tree_WithPrior", prior_pkg=w_fp.prior_package)
     t_fp.process_event(w_fp.public_events[0])
     for pr in w_fp.sealed_event_probes[1]:
-        _ = t_fp.predict_sealed_probe(pr)
+        _ = t_fp.predict_public_probe(pr.to_public_input())
     future_probe_invariant = t_fp.state_digest() == t_a.state_digest()
 
     # 4. Tree == Flat semantic & coding equivalence
@@ -674,7 +674,12 @@ def generate_g0_receipts(out_path: Path = DEFAULT_RECEIPT_PATH) -> dict[str, Any
 
 
 def main() -> None:
-    out_path = Path(os.environ.get("HEGEL_U5_G0_RECEIPT_PATH", str(DEFAULT_RECEIPT_PATH)))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--out", type=Path, default=os.environ.get("HEGEL_U5_G0_RECEIPT_PATH", DEFAULT_RECEIPT_PATH),
+        help="Destination for the G0 verification receipt",
+    )
+    out_path = parser.parse_args().out
     receipt = generate_g0_receipts(out_path)
     if out_path == DEFAULT_RECEIPT_PATH:
         write_json_checkpoint(CLOSURE_RECEIPT_PATH, receipt, base=out_path, allow_nan=False)

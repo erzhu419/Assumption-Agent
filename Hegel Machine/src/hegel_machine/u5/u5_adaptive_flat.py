@@ -26,6 +26,7 @@ import numpy as np
 
 from hegel_machine.cognition.m11_contracts import EvaluationProbe, WorldObservation
 
+from .u5_benchmark_worlds import U5PublicProbeInput
 from .u5_manifest import (
     CERTIFIED_CLOSURE_MIN_BASE,
     DATA_BIN_WIDTH,
@@ -85,6 +86,7 @@ _MAX_FLAT_ARCHIVE_LEN: int = 48
 # =====================================================================
 from .u5_coding_and_eb import (
     EmpiricalBayesRhoResult,
+    canonical_tick_value,
     decode_model_state,
     encode_model_state,
     estimate_posterior_prec_sqrt,
@@ -306,6 +308,7 @@ def registry_record_retirement(
     params: Mapping[str, float],
     reason: str,
     template_version: int = 1,
+    scope_guards: Sequence[dict[str, Any]] | None = None,
 ) -> None:
     if registry is None:
         return
@@ -315,7 +318,72 @@ def registry_record_retirement(
         {str(k): float(v) for k, v in params.items()},
         {"retired_reason": reason},
     )
-    registry.retire_instance(key, reason, rcpt_sha)
+    registry.retire_instance(key, reason, rcpt_sha, scope_guards=scope_guards)
+
+
+def _infer_high_field_retirement_guard(prev_x: np.ndarray, cur_x: np.ndarray) -> list[dict[str, Any]] | None:
+    """Find a public grid-aligned tail containing new observations and no previous observations."""
+    if not len(prev_x) or not len(cur_x):
+        return None
+    choices = []
+    for feature_idx in range(cur_x.shape[1]):
+        for sign, op in ((1, ">"), (-1, "<")):
+            old, new = sign * prev_x[:, feature_idx], sign * cur_x[:, feature_idx]
+            edge = float(np.max(old))
+            tick = round(edge / GUARD_GRID_STEP)
+            if canonical_tick_value(tick, GUARD_GRID_STEP) < edge:
+                tick += 1
+            outward = canonical_tick_value(tick, GUARD_GRID_STEP)
+            tail = new[new > outward]
+            if not len(tail):
+                continue
+            nearest = float(np.min(tail))
+            midpoint = canonical_tick_value(round((edge + nearest) / (2 * GUARD_GRID_STEP)), GUARD_GRID_STEP)
+            threshold = midpoint if outward <= midpoint < nearest else outward
+            span = max(float(np.max(new)) - min(float(np.min(old)), float(np.min(new))), GUARD_GRID_STEP)
+            score = (len(tail), (nearest - edge) / span, (float(np.median(tail)) - edge) / span)
+            signed_threshold = sign * threshold if threshold else 0.0
+            choices.append((score, {"feature_idx": feature_idx, "op": op, "threshold": signed_threshold}))
+    if not choices:
+        return None
+    best = max(score for score, _ in choices)
+    winners = [guard for score, guard in choices if score == best]
+    # A column-index tiebreak would change the retirement under a coordinate permutation.
+    return winners if len(winners) == 1 else None
+
+
+def _retire_falsified_priors(
+    registry: PriorHeritageRegistry,
+    candidates: Sequence[CandidateProposalIR],
+    verified_domains: set[tuple[str, int, str]],
+    previous_observations: Sequence[WorldObservation],
+    obs: WorldObservation,
+    x_batch: np.ndarray,
+    evidence_ids: frozenset[str],
+    initial_failure_reason: str,
+) -> None:
+    failed = [pc for pc in candidates
+              if pc.proposal_source == "prior_template" and pc.template_id and pc.train_rmse > 2.5 * obs.tolerance]
+    if not failed:
+        return
+    prior_rows = [o.x_rows for o in previous_observations if o.feature_names == obs.feature_names and len(o.x_rows)]
+    high_guard = _infer_high_field_retirement_guard(np.vstack(prior_rows), x_batch) if prior_rows else None
+    for pc in failed:
+        if (pc.template_id, pc.template_version or 1, obs.domain) in verified_domains:
+            if high_guard is None:
+                continue
+            guards = high_guard
+            reason = "high_field_scope_exceeded_low_field_preserved"
+        elif not pc.relation_id:
+            guards = _clauses_to_quarantine_guards(pc.scope_guard, obs.feature_names, pc.role_map)
+            reason = initial_failure_reason
+        else:
+            continue
+        registry_record_retirement(
+            registry, template_id=pc.template_id, template_version=pc.template_version or 1,
+            guard_digest=compute_scope_guard_digest(guards), scope_guards=guards, domain=obs.domain,
+            evidence_ids=evidence_ids, params=pc.fitted_params, reason=reason,
+        )
 
 
 def donor_has_authority(
@@ -605,8 +673,7 @@ def authorize_prior_candidate(
     dom_bindings = [b for b in decoded_ir["domain_bindings"] if b["domain_index"] == domain_index]
     if not trial:
         y_assess, assessed_masks = predict_decoded_domain_with_masks(decoded_ir, domain_index, assessment_x, prior_pkg)
-    else:
-        ledger.auxiliary_eval_count += 1  # Decoded support evaluation without a holdout verification.
+    ledger.auxiliary_eval_count += 1
     _, support_masks = predict_decoded_domain_with_masks(decoded_ir, domain_index, target_x, prior_pkg)
     if (
         len(enc_bindings) != len(branches)
@@ -722,10 +789,13 @@ def closure_authorized(
     registry: PriorHeritageRegistry, domain: str, branches: Sequence[Mapping[str, Any]],
     ir: dict[str, Any], prior_pkg: PriorHeritagePackage | None, domain_index: int,
     x_target: np.ndarray, *, established_non_prior: bool, k_free: int = 0,
+    ledger: U5ResourceLedger | None = None,
 ) -> bool:
     decoded_ir = decode_wire_state(ir, prior_pkg)
     enc_bindings = [b for b in ir["domain_bindings"] if int(b["domain_index"]) == domain_index]
     dom_bindings = [b for b in decoded_ir["domain_bindings"] if b["domain_index"] == domain_index]
+    if ledger is not None:
+        ledger.auxiliary_eval_count += 1
     _, support_masks = predict_decoded_domain_with_masks(decoded_ir, domain_index, x_target, prior_pkg)
     if (
         len(enc_bindings) != len(branches)
@@ -1054,7 +1124,9 @@ class AdaptiveFlatEngine:
         """Read-only prediction on a sealed `EvaluationProbe` (zero state mutation!)."""
         return self.predict_domain_detailed(probe.domain, probe.feature_names, probe.x_rows)
 
-    def predict_sealed_probe(self, probe: Any) -> dict[str, Any]:
+    def predict_public_probe(self, probe: U5PublicProbeInput) -> dict[str, Any]:
+        if not isinstance(probe, U5PublicProbeInput) or hasattr(probe, "y_clean"):
+            raise TypeError("Probe prediction requires a U5PublicProbeInput")
         fnames = ("x0", "x1", "x2")
         if str(probe.domain_id) in self.domain_models:
             fnames = tuple(self.domain_models[str(probe.domain_id)]["feature_names"])
@@ -1075,7 +1147,14 @@ class AdaptiveFlatEngine:
             prior_pkg=self.effective_prior_pkg,
         )
 
-    def _candidate_prediction(self, dom: str, branch: dict[str, Any], x_mat: np.ndarray, shared_override=None) -> np.ndarray:
+    def _candidate_prediction(
+        self, dom: str, branch: dict[str, Any], x_mat: np.ndarray, shared_override=None, *,
+        ledger: U5ResourceLedger, for_residuals: bool = False,
+    ) -> np.ndarray:
+        if for_residuals:
+            ledger.auxiliary_eval_count += 1
+        else:
+            ledger.candidate_eval_count += 1
         return wire_domain_prediction(
             self._candidate_model_ir(dom, branch, shared_override), self.effective_prior_pkg,
             domain_wire_index(dom, self.domain_first_seen_order), x_mat,
@@ -1113,8 +1192,7 @@ class AdaptiveFlatEngine:
                 continue
             ledger.retrieval_count += 1
             ledger.verify_count += 1
-            ledger.candidate_eval_count += 1
-            y_pred = self._candidate_prediction(dom, trial, x_batch)
+            y_pred = self._candidate_prediction(dom, trial, x_batch, ledger=ledger)
             rmse = float(np.sqrt(np.mean((y_pred - y_batch) ** 2)))
             if not math.isfinite(rmse) or rmse > tolerance:
                 continue
@@ -1131,7 +1209,7 @@ class AdaptiveFlatEngine:
                 self.prior_registry, dom, branches,
                 self._candidate_model_ir(dom, trial), self.effective_prior_pkg,
                 domain_wire_index(dom, self.domain_first_seen_order),
-                support_x, established_non_prior=True,
+                support_x, established_non_prior=True, ledger=ledger,
             )
             for branch in branches:
                 branch["certified_closure"] = trial["certified_closure"]
@@ -1887,6 +1965,7 @@ class AdaptiveFlatEngine:
 
         self.public_history.append(obs)
         self.domain_observations.setdefault(dom, []).append(obs)
+        previous_dom_observations = self.domain_observations[dom][:-1]
         self.train_history.append(train_obs)
         self.domain_train_observations.setdefault(dom, []).append(train_obs)
 
@@ -1905,7 +1984,7 @@ class AdaptiveFlatEngine:
                         self.to_canonical_model_ir(), self.effective_prior_pkg,
                         self.domain_first_seen_order.get(dom, 0),
                         np.vstack((x_batch, assess_x)),
-                        established_non_prior=True,
+                        established_non_prior=True, ledger=ev_ledger,
                     )
                     incumbent["certified_closure"] = certified
                     for branch in inc_branches:
@@ -1949,7 +2028,9 @@ class AdaptiveFlatEngine:
         if has_incumbent and candidate_evals_available(ev_ledger, self.budget):
             j_inc, m_inc, d_inc, rmse_inc_tr = self._score_candidate_full_mdl(dom, incumbent, x_train, y_train, s_o, ev_ledger)
             if math.isfinite(j_inc):
-                inc_residuals_tr = y_train - self._candidate_prediction(dom, incumbent, x_train)
+                inc_residuals_tr = y_train - self._candidate_prediction(
+                    dom, incumbent, x_train, ledger=ev_ledger, for_residuals=True,
+                )
                 scored_pool.append(
                     {
                         "branch": incumbent,
@@ -2026,7 +2107,7 @@ class AdaptiveFlatEngine:
             elif transfer_cands:
                 best_tc = min(transfer_cands, key=lambda c: c["total_bits"])
                 base_for_split = best_tc["branch"]
-                y_tc = self._candidate_prediction(dom, base_for_split, x_train)
+                y_tc = self._candidate_prediction(dom, base_for_split, x_train, ledger=ev_ledger, for_residuals=True)
                 res_for_split = y_train - y_tc
             if base_for_split is not None and res_for_split is not None:
                 split_cand = self._try_regional_scoped_split(
@@ -2064,9 +2145,8 @@ class AdaptiveFlatEngine:
                         x_min = np.min(x_train, axis=0)
                         x_max = np.max(x_train, axis=0)
                         q_mat = np.vstack([x_min + (0.35 + 0.30 * qi) * (x_max - x_min) for qi in range(n_q)])
-                        ev_ledger.candidate_eval_count += 2
                         p0_q, p1_q = (
-                            self._candidate_prediction(dom, item["branch"], q_mat, item["shared_override"])
+                            self._candidate_prediction(dom, item["branch"], q_mat, item["shared_override"], ledger=ev_ledger)
                             for item in top2
                         )
                         if float(np.max(np.abs(p0_q - p1_q))) > 1.5 * tol:
@@ -2150,7 +2230,7 @@ class AdaptiveFlatEngine:
             and winner["rmse"] <= tol and closure_authorized(
                 self.prior_registry, dom, branches,
                 win_ir, self.effective_prior_pkg, dom_idx,
-                target_x, established_non_prior=established, k_free=int(winner["k_free"]),
+                target_x, established_non_prior=established, k_free=int(winner["k_free"]), ledger=ev_ledger,
             )
         )
         if established:
@@ -2236,35 +2316,10 @@ class AdaptiveFlatEngine:
                             reason="falsified_candidate_analogy_on_abundant_batch",
                         )
 
-            for pc in prop_candidates:
-                if pc.proposal_source == "prior_template" and pc.template_id and pc.train_rmse > 2.5 * tol:
-                    if (pc.template_id, pc.template_version or 1, dom) in self.verified_template_domains:
-                        high_u_guard = [{"feature_idx": 0, "op": ">", "threshold": float(np.median(x_train[:, 0]))}]
-                        high_dig = compute_scope_guard_digest(high_u_guard)
-                        registry_record_retirement(
-                            self.prior_registry,
-                            template_id=pc.template_id,
-                            template_version=pc.template_version or 1,
-                            guard_digest=high_dig,
-                            domain=dom,
-                            evidence_ids=train_ev_ids,
-                            params=pc.fitted_params,
-                            reason="high_field_scope_exceeded_low_field_preserved",
-                        )
-                    elif not pc.relation_id:
-                        pc_g_dig = compute_scope_guard_digest(
-                            _clauses_to_quarantine_guards(pc.scope_guard, fnames, pc.role_map)
-                        )
-                        registry_record_retirement(
-                            self.prior_registry,
-                            template_id=pc.template_id,
-                            template_version=pc.template_version or 1,
-                            guard_digest=pc_g_dig,
-                            domain=dom,
-                            evidence_ids=train_ev_ids,
-                            params=pc.fitted_params,
-                            reason="falsified_on_domain_scope",
-                        )
+            _retire_falsified_priors(
+                self.prior_registry, prop_candidates, self.verified_template_domains,
+                previous_dom_observations, obs, x_batch, train_ev_ids, "falsified_on_domain_scope",
+            )
 
         if not invoked_proposer:
             ev_ledger.no_external_proposal_events += 1

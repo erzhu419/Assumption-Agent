@@ -31,9 +31,10 @@ import numpy as np
 
 from hegel_machine.cognition.m11_contracts import EvaluationProbe, WorldObservation
 
+from .u5_benchmark_worlds import U5PublicProbeInput
 from .u5_adaptive_flat import (
     _MAX_FLAT_ARCHIVE_LEN,
-    _clauses_to_quarantine_guards,
+    _retire_falsified_priors,
     assessment_evidence_ids,
     authorize_prior_candidate,
     branch_prior_key,
@@ -59,14 +60,13 @@ from .u5_adaptive_flat import (
     estimate_conditional_robust_source_prec_sqrt,
     precision_metadata,
     quantize_decoded_params,
-    registry_record_retirement,
     registry_retired_templates_for_domain,
     registry_revoke_relation,
     registry_revoked_relations,
     run_eb_rho_selection,
     run_eb_candidate_precision,
 )
-from .u5_prior_quarantine import PriorHeritageRegistry, PriorInstanceKey, compute_scope_guard_digest
+from .u5_prior_quarantine import PriorHeritageRegistry, PriorInstanceKey
 from .u5_manifest import (
     DEFAULT_U5_BUDGET,
     GRAMMAR_MAX_EXPANDED_PARAMS,
@@ -324,7 +324,9 @@ class DynamicRevisionBlanket:
         return blanket, protected
 
     @staticmethod
-    def execution_closure_digest(engine: "U5TreeEngine", domain: str) -> str:
+    def execution_closure_digest(
+        engine: "U5TreeEngine", domain: str, *, ledger: U5ResourceLedger | None = None,
+    ) -> str:
         """Hash complete deterministic execution closure `E(H, domain)` (Prop 3)."""
         dom = str(domain)
         node_ids = list(engine.active_domain_node_ids.get(dom, ()))
@@ -386,6 +388,8 @@ class DynamicRevisionBlanket:
             x_blocks = [np.asarray(o.x_rows, dtype=float) for o in dom_obs if o.feature_names == fnames and len(o.x_rows) > 0]
             if x_blocks:
                 x_all = np.vstack(x_blocks)
+                if ledger is not None:
+                    ledger.auxiliary_eval_count += 1
                 det = engine.predict_domain_detailed(dom, fnames, x_all)
                 if det["status"] == "valid" and det["predictions"] is not None:
                     pred_hex = [float(v).hex() for v in np.asarray(det["predictions"], dtype=float)]
@@ -551,7 +555,9 @@ class U5TreeEngine:
     def predict_probe(self, probe: EvaluationProbe) -> dict[str, Any]:
         return self.predict_domain_detailed(probe.domain, probe.feature_names, probe.x_rows)
 
-    def predict_sealed_probe(self, probe: Any) -> dict[str, Any]:
+    def predict_public_probe(self, probe: U5PublicProbeInput) -> dict[str, Any]:
+        if not isinstance(probe, U5PublicProbeInput) or hasattr(probe, "y_clean"):
+            raise TypeError("Probe prediction requires a U5PublicProbeInput")
         fnames = ("x0", "x1", "x2")
         nids = self.active_domain_node_ids.get(str(probe.domain_id))
         if nids:
@@ -599,8 +605,7 @@ class U5TreeEngine:
                 continue
             ledger.retrieval_count += 1
             ledger.verify_count += 1
-            ledger.candidate_eval_count += 1
-            y_pred = self._candidate_prediction(dom, branches, x_batch)
+            y_pred = self._candidate_prediction(dom, branches, x_batch, ledger=ledger)
             rmse = float(np.sqrt(np.mean((y_pred - y_batch) ** 2)))
             if not math.isfinite(rmse) or rmse > tolerance:
                 continue
@@ -611,7 +616,7 @@ class U5TreeEngine:
                 self.prior_registry, dom, branches,
                 self._candidate_model_ir(dom, branches), self.effective_prior_pkg,
                 domain_wire_index(dom, self.domain_first_seen_order),
-                support_x, established_non_prior=True,
+                support_x, established_non_prior=True, ledger=ledger,
             )
             inc_nids = list(self.active_domain_node_ids.get(dom, ()))
             if inc_nids:
@@ -694,7 +699,14 @@ class U5TreeEngine:
             prior_pkg=self.effective_prior_pkg,
         )
 
-    def _candidate_prediction(self, dom: str, branches: list[dict[str, Any]], x_mat: np.ndarray, concept_override=None) -> np.ndarray:
+    def _candidate_prediction(
+        self, dom: str, branches: list[dict[str, Any]], x_mat: np.ndarray, concept_override=None, *,
+        ledger: U5ResourceLedger, for_residuals: bool = False,
+    ) -> np.ndarray:
+        if for_residuals:
+            ledger.auxiliary_eval_count += 1
+        else:
+            ledger.candidate_eval_count += 1
         return wire_domain_prediction(
             self._candidate_model_ir(dom, branches, concept_override), self.effective_prior_pkg,
             domain_wire_index(dom, self.domain_first_seen_order), x_mat,
@@ -1554,7 +1566,7 @@ class U5TreeEngine:
                     not trial_link and best_rmse <= tol_sib and closure_authorized(
                         self.prior_registry, sib_dom, [best_branch], best_ir, self.effective_prior_pkg,
                         wire_idx, support_x, established_non_prior=not best_branch["template_id"],
-                        k_free=best_branch["k_free"],
+                        k_free=best_branch["k_free"], ledger=ev_ledger,
                     )
                 )
                 self._archive_active_domain_snapshot(sib_dom)
@@ -1666,7 +1678,7 @@ class U5TreeEngine:
 
         # Snapshot pre-edit Execution Closures on ALL other active domains (Prop 3 Noninterference!)
         pre_closures_all_other = {
-            other_d: self.blanket.execution_closure_digest(self, other_d)
+            other_d: self.blanket.execution_closure_digest(self, other_d, ledger=ev_ledger)
             for other_d in self.active_domains()
             if other_d != dom
         }
@@ -1678,6 +1690,7 @@ class U5TreeEngine:
 
         self.public_history.append(obs)
         self.domain_observations.setdefault(dom, []).append(obs)
+        previous_dom_observations = self.domain_observations[dom][:-1]
         self.train_history.append(train_obs)
         self.domain_train_observations.setdefault(dom, []).append(train_obs)
 
@@ -1696,7 +1709,7 @@ class U5TreeEngine:
                         self.to_canonical_model_ir(), self.effective_prior_pkg,
                         self.domain_first_seen_order.get(dom, 0),
                         np.vstack((x_batch, assess_x)),
-                        established_non_prior=True,
+                        established_non_prior=True, ledger=ev_ledger,
                     )
                     for nid in inc_nids:
                         self.theory_nodes[nid].certified_closure = certified
@@ -1739,7 +1752,9 @@ class U5TreeEngine:
         if has_incumbent and candidate_evals_available(ev_ledger, self.budget):
             j_inc, m_inc, d_inc, rmse_inc_tr = self._score_candidate_full_mdl(dom, inc_branches, x_train, y_train, s_o, ev_ledger)
             if math.isfinite(j_inc):
-                inc_residuals_tr = y_train - self._candidate_prediction(dom, inc_branches, x_train)
+                inc_residuals_tr = y_train - self._candidate_prediction(
+                    dom, inc_branches, x_train, ledger=ev_ledger, for_residuals=True,
+                )
                 scored_pool.append(
                     {
                         "branches": inc_branches,
@@ -1825,7 +1840,7 @@ class U5TreeEngine:
             elif transfer_cands:
                 best_tc = min(transfer_cands, key=lambda c: c["total_bits"])
                 base_for_split = best_tc["branches"]
-                y_tc = self._candidate_prediction(dom, base_for_split, x_train)
+                y_tc = self._candidate_prediction(dom, base_for_split, x_train, ledger=ev_ledger, for_residuals=True)
                 res_for_split = y_train - y_tc
             if base_for_split is not None and res_for_split is not None:
                 child_cand = self._try_scoped_child_carving(
@@ -1863,9 +1878,8 @@ class U5TreeEngine:
                         x_min = np.min(x_train, axis=0)
                         x_max = np.max(x_train, axis=0)
                         q_mat = np.vstack([x_min + (0.35 + 0.30 * qi) * (x_max - x_min) for qi in range(n_q)])
-                        ev_ledger.candidate_eval_count += 2
                         p0_q, p1_q = (
-                            self._candidate_prediction(dom, item["branches"], q_mat, item["concept_override"])
+                            self._candidate_prediction(dom, item["branches"], q_mat, item["concept_override"], ledger=ev_ledger)
                             for item in top2
                         )
                         if float(np.max(np.abs(p0_q - p1_q))) > 1.5 * tol:
@@ -1950,7 +1964,7 @@ class U5TreeEngine:
             and winner["rmse"] <= tol and closure_authorized(
                 self.prior_registry, dom, branches,
                 win_ir, self.effective_prior_pkg, dom_idx,
-                target_x, established_non_prior=established, k_free=int(winner["k_free"]),
+                target_x, established_non_prior=established, k_free=int(winner["k_free"]), ledger=ev_ledger,
             )
         )
         if established:
@@ -2096,7 +2110,7 @@ class U5TreeEngine:
         for prot_d in sorted(protected_domains):
             if prot_d in pre_closures_all_other:
                 self.noninterference_audit_count += 1
-                post_dig = self.blanket.execution_closure_digest(self, prot_d)
+                post_dig = self.blanket.execution_closure_digest(self, prot_d, ledger=ev_ledger)
                 if post_dig != pre_closures_all_other[prot_d]:
                     self.sibling_b_noninterference_violations += 1
                     raise AssertionError(
@@ -2144,38 +2158,10 @@ class U5TreeEngine:
                             if wh.relation_id == rel.relation_id and wh.target_domain == dom:
                                 wh.status = "revoked"
 
-            # Retire genuinely falsified unverified templates on `(guard_digest, dom)` — NEVER retiring
-            # a classical limiting template that was ALREADY verified on low-field `(tmpl, dom)`!
-            for pc in prop_candidates:
-                if pc.proposal_source == "prior_template" and pc.template_id and pc.train_rmse > 2.5 * tol:
-                    if (pc.template_id, pc.template_version or 1, dom) in self.verified_template_domains:
-                        # High-field breakdown of a verified low-field prior: sublate/scope-restrict, do NOT destroy!
-                        high_u_guard = [{"feature_idx": 0, "op": ">", "threshold": float(np.median(x_train[:, 0]))}]
-                        high_dig = compute_scope_guard_digest(high_u_guard)
-                        registry_record_retirement(
-                            self.prior_registry,
-                            template_id=pc.template_id,
-                            template_version=pc.template_version or 1,
-                            guard_digest=high_dig,
-                            domain=dom,
-                            evidence_ids=train_ev_ids,
-                            params=pc.fitted_params,
-                            reason="high_field_scope_exceeded_low_field_preserved",
-                        )
-                    elif not pc.relation_id:
-                        pc_g_dig = compute_scope_guard_digest(
-                            _clauses_to_quarantine_guards(pc.scope_guard, fnames, pc.role_map)
-                        )
-                        registry_record_retirement(
-                            self.prior_registry,
-                            template_id=pc.template_id,
-                            template_version=pc.template_version or 1,
-                            guard_digest=pc_g_dig,
-                            domain=dom,
-                            evidence_ids=train_ev_ids,
-                            params=pc.fitted_params,
-                            reason="falsified_on_initial_domain_support",
-                        )
+            _retire_falsified_priors(
+                self.prior_registry, prop_candidates, self.verified_template_domains,
+                previous_dom_observations, obs, x_batch, train_ev_ids, "falsified_on_initial_domain_support",
+            )
 
         if not invoked_proposer:
             ev_ledger.no_external_proposal_events += 1

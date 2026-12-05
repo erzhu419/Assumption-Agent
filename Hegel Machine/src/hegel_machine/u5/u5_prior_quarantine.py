@@ -33,6 +33,7 @@ from hegel_machine.u5.u5_manifest import (
     PriorTemplateIR,
     RHO_GRID,
 )
+from .u5_shared_proposer import _decoded_guard_mask as _guard_clauses_match_mask
 
 PRIOR_STATES: tuple[str, ...] = (
     "quarantined_prior",
@@ -97,6 +98,27 @@ class PriorInstanceKey:
     version: int
     scope_guard_digest: str
     domain_id: str
+
+
+@dataclass(frozen=True)
+class ValidPriorTruthUnit:
+    """Sealed evaluation rows on which a particular domain/version binding is valid."""
+
+    template_id: str
+    version: int
+    domain_id: str
+    valid_x: np.ndarray
+    expected_scope_guard_digest: str | None = None
+
+    def overlaps_retirement(self, rec: PriorInstanceRecord, global_digest: str) -> bool:
+        key = rec.key
+        if (key.template_id, key.version, key.domain_id) != (self.template_id, self.version, self.domain_id):
+            return False
+        if key.scope_guard_digest == global_digest:
+            return True
+        if rec.scope_guards is not None:
+            return bool(np.any(_guard_clauses_match_mask(rec.scope_guards, self.valid_x)))
+        return self.expected_scope_guard_digest is not None and key.scope_guard_digest == self.expected_scope_guard_digest
 
 
 @dataclass(frozen=True)
@@ -206,6 +228,7 @@ class PriorInstanceRecord:
     retirement_reason: str | None = None
     retirement_receipt_sha256: str | None = None
     unsupported_reason: str | None = None
+    scope_guards: tuple[dict[str, Any], ...] | None = None
 
 
 @dataclass
@@ -233,6 +256,7 @@ class PriorHeritageRegistry:
         self._relations: dict[str, RelationInstanceRecord] = {}
         self._instances: dict[PriorInstanceKey, PriorInstanceRecord] = {}
         self._verified_receipts: dict[tuple[PriorInstanceKey, str], PriorInstanceRecord] = {}
+        self._deactivated_receipts: set[tuple[PriorInstanceKey, str]] = set()
         self._audit_log: list[dict[str, Any]] = []
         self.valid_prior_destruction_count: int = 0
         self.false_relation_revocation_count: int = 0
@@ -435,7 +459,14 @@ class PriorHeritageRegistry:
         rec.s_c = "verified_active"
         rec.a_c = 1
         rec.assessment_receipt = receipt
-        self._verified_receipts[(key, receipt.evidence_receipt_sha256)] = PriorInstanceRecord(
+        receipt_key = (key, receipt.evidence_receipt_sha256)
+        # The receipt binds assessment rows and parameters. Repeat assessments
+        # can reach that same SHA through additional donor evidence.
+        previous = self._verified_receipts.get(receipt_key)
+        if previous is not None:
+            rec.source_provenance_ids |= previous.source_provenance_ids
+        self._deactivated_receipts.discard(receipt_key)
+        self._verified_receipts[receipt_key] = PriorInstanceRecord(
             key=key,
             s_c="verified_active",
             a_c=1,
@@ -487,18 +518,40 @@ class PriorHeritageRegistry:
         key: PriorInstanceKey,
         reason: str,
         evidence_receipt_sha256: str,
+        *,
+        scope_guards: Sequence[dict[str, Any]] | None = None,
     ) -> PriorInstanceRecord:
         """Empirically falsify and retire ONLY this exact `(template_id, version, scope_guard_digest, domain_id)`.
 
         Crucial invariant (R2): retiring a high-field instance NEVER retires a supported
         low-field instance of the same template!
         """
+        normalized = None
+        if scope_guards is not None:
+            clauses = []
+            for guard in scope_guards:
+                try:
+                    idx, op, threshold = int(guard["feature_idx"]), str(guard["op"]), float(guard["threshold"])
+                    valid = (idx >= 0 and idx == float(guard["feature_idx"])
+                             and op in ("<", "<=", ">", ">=") and math.isfinite(threshold))
+                except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError("Invalid retirement scope guard") from exc
+                if not valid:
+                    raise ValueError("Invalid retirement scope guard")
+                clauses.append({"feature_idx": idx, "op": op, "threshold": threshold})
+            normalized = tuple(clauses)
+            if compute_scope_guard_digest(normalized) != key.scope_guard_digest:
+                raise ValueError("Retirement scope guards do not match the instance scope digest")
+        elif key.scope_guard_digest == compute_scope_guard_digest(()):
+            normalized = ()
         rec = self._instances.get(key)
         if rec is None:
             rec = PriorInstanceRecord(key=key)
             self._instances[key] = rec
+        if normalized is not None:
+            rec.scope_guards = normalized
         rec.s_c = "retired"
-        rec.a_c = 0
+        self._deactivate_receipts(rec)
         rec.rho_c = 0.0
         rec.retirement_reason = str(reason)
         rec.retirement_receipt_sha256 = str(evidence_receipt_sha256)
@@ -527,6 +580,15 @@ class PriorHeritageRegistry:
         self._audit_log.append({"event": "set_shrinkage", "key": key.__dict__, "rho_c": rec.rho_c})
         return rec
 
+    def _deactivate_receipts(self, rec: PriorInstanceRecord) -> None:
+        rec.a_c = 0
+        if rec.assessment_receipt is not None:
+            self._deactivated_receipts.add((rec.key, rec.assessment_receipt.evidence_receipt_sha256))
+        for receipt_key, history in self._verified_receipts.items():
+            if receipt_key[0] == rec.key:
+                history.a_c = 0
+                self._deactivated_receipts.add(receipt_key)
+
     def set_structural_activation(self, key: PriorInstanceKey, a_c: int) -> PriorInstanceRecord:
         """Explicitly set discrete structural activation `a_C in {0, 1}`."""
         if a_c not in (0, 1):
@@ -534,13 +596,21 @@ class PriorHeritageRegistry:
         rec = self._instances.get(key)
         if rec is None:
             raise KeyError(f"No prior instance found for key {key}")
-        if a_c == 1 and (
-            rec.s_c != "verified_active"
-            or rec.assessment_receipt is None
-            or not rec.assessment_receipt.matches_assessment(key, rec.frozen_params_decoded)
-        ):
-            raise ValueError(f"Cannot set a_c=1 on unverified prior instance {key} (state={rec.s_c!r})")
-        rec.a_c = int(a_c)
+        if a_c == 0:
+            self._deactivate_receipts(rec)
+        else:
+            if (
+                rec.s_c != "verified_active"
+                or rec.assessment_receipt is None
+                or not rec.assessment_receipt.matches_assessment(key, rec.frozen_params_decoded)
+            ):
+                raise ValueError(f"Cannot set a_c=1 on unverified prior instance {key} (state={rec.s_c!r})")
+            rec.a_c = 1
+            receipt_key = (key, rec.assessment_receipt.evidence_receipt_sha256)
+            self._deactivated_receipts.discard(receipt_key)
+            history = self._verified_receipts.get(receipt_key)
+            if history is not None:
+                history.a_c = 1
         self._audit_log.append({"event": "set_structural_activation", "key": key.__dict__, "a_c": rec.a_c})
         return rec
 
@@ -639,22 +709,19 @@ class PriorHeritageRegistry:
     ) -> PriorInstanceRecord | None:
         if not receipt_sha256:
             return None
+        receipt_key = (key, str(receipt_sha256))
+        if receipt_key in self._deactivated_receipts:
+            return None
         cur = self._instances.get(key)
-        if cur is not None and (
-            cur.s_c in ("retired", "unsupported")
-            or (cur.s_c == "verified_active" and cur.a_c == 0)
-        ):
+        if cur is None or cur.s_c != "verified_active" or cur.a_c != 1:
             return None
         if (
-            cur is not None
-            and cur.s_c == "verified_active"
-            and cur.a_c == 1
-            and cur.assessment_receipt is not None
+            cur.assessment_receipt is not None
             and cur.assessment_receipt.evidence_receipt_sha256 == receipt_sha256
             and cur.assessment_receipt.matches_assessment(key, cur.frozen_params_decoded)
         ):
             return cur
-        hist = self._verified_receipts.get((key, str(receipt_sha256)))
+        hist = self._verified_receipts.get(receipt_key)
         if (
             hist is not None
             and hist.s_c == "verified_active"
@@ -706,7 +773,8 @@ class PriorHeritageRegistry:
     ) -> frozenset[str]:
         if key is None:
             return frozenset()
-        rec = self._resolve_verified_record(key, receipt_sha256) if receipt_sha256 else self._instances.get(key)
+        # Evidence remains attributable to its receipt after any lifecycle transition.
+        rec = self._verified_receipts.get((key, receipt_sha256)) if receipt_sha256 else None
         if rec is None:
             rec = self._instances.get(key)
         if rec is None:
@@ -758,6 +826,7 @@ class PriorHeritageRegistry:
         *,
         valid_template_scopes: Iterable[tuple[str, str]] = (),
         valid_prior_keys: Iterable[PriorInstanceKey] | None = None,
+        valid_prior_regions: Iterable[ValidPriorTruthUnit] | None = None,
         false_relation_ids: Iterable[str] = (),
     ) -> dict[str, Any]:
         """Post-hoc evaluator helper computing valid-prior destruction and false-relation revocation counts.
@@ -765,14 +834,23 @@ class PriorHeritageRegistry:
         `valid_template_scopes`: iterable of `(template_id, scope_guard_digest)` pairs that are genuinely valid
         and MUST NOT be falsely retired.
         `valid_prior_keys`: exact domain/version/scope truth units, in place of the legacy scope pairs.
+        `valid_prior_regions`: count each unit once if any retirement covers any of its valid rows.
         `false_relation_ids`: iterable of `relation_id` strings that are genuinely false analogies
         and SHOULD be revoked.
         """
-        if valid_prior_keys is not None:
+        if valid_prior_regions is not None:
+            units = tuple(valid_prior_regions)
+            valid_total = len(units)
+            global_digest = compute_scope_guard_digest(())
+            retired = [rec for rec in self._instances.values() if rec.s_c == "retired"]
+            destroyed = sum(any(unit.overlaps_retirement(rec, global_digest) for rec in retired) for unit in units)
+        elif valid_prior_keys is not None:
             valid_set = set(valid_prior_keys)
+            valid_total = len(valid_set)
             destroyed = sum(1 for key in valid_set if self.is_retired(key))
         else:
             valid_set = set(valid_template_scopes)
+            valid_total = len(valid_set)
             destroyed = len(valid_set & {
                 (key.template_id, key.scope_guard_digest) for key, rec in self._instances.items()
                 if rec.s_c == "retired"
@@ -787,7 +865,7 @@ class PriorHeritageRegistry:
         self.false_relation_revocation_count = revoked_false
         return {
             "valid_prior_destruction_count": destroyed,
-            "valid_prior_total": len(valid_set),
+            "valid_prior_total": valid_total,
             "false_relation_revocation_count": revoked_false,
             "false_relation_total": len(false_rel_set),
         }

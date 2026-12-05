@@ -16,7 +16,7 @@ Covers all 4 foundational modules:
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import fields, replace
 import math
 from types import SimpleNamespace
 
@@ -24,6 +24,7 @@ import numpy as np
 import pytest
 
 from hegel_machine.u5.u5_benchmark_worlds import (
+    U5PublicProbeInput,
     assert_public_stream_clean,
     build_u5_lineage_world,
     compute_bounded_utility,
@@ -969,6 +970,22 @@ def test_benchmark_worlds_12_events_balanced_orderings_and_p2_p4_pairing() -> No
     # All 4 balanced legal block permutations covered across lineages 0..3
     assert len(orderings) == 4
     assert len(u_cs) == 4
+
+
+def test_public_probe_contains_only_detached_domain_and_coordinates() -> None:
+    world = build_u5_lineage_world(suite="dev", lineage_idx=0, regime="P2_OutdatedPartialPrior")
+    sealed = world.sealed_event_probes[4][0]
+    public = sealed.to_public_input()
+    assert type(public) is U5PublicProbeInput
+    assert {field.name for field in fields(public)} == {"domain_id", "x_probe"}
+    for field in ("y_clean", "probe_name", "tolerance", "weight", "__dict__"):
+        assert not hasattr(public, field)
+    assert public.domain_id == sealed.domain_id and public.x_probe.dtype == np.float64
+    np.testing.assert_array_equal(public.x_probe, sealed.x_probe)
+    assert not np.shares_memory(public.x_probe, sealed.x_probe)
+    original = sealed.x_probe.copy()
+    public.x_probe[:] = np.nan
+    np.testing.assert_array_equal(sealed.x_probe, original)
 
 
 def test_active_query_oracle_hard_caps() -> None:

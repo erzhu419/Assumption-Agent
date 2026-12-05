@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 
 from .u5_adaptive_flat import AdaptiveFlatEngine, scoped_branch_masks
-from .u5_benchmark_worlds import U5LineageWorld, build_u5_lineage_world, compute_bounded_utility
+from .u5_benchmark_worlds import U5LineageWorld, U5SealedProbe, build_u5_lineage_world, compute_bounded_utility
 from .u5_coding_and_eb import canonical_tick_value
 from .u5_gate_evaluator import U5LineageScoreRecord, evaluate_u5_gates
 from .u5_manifest import (
@@ -24,7 +24,7 @@ from .u5_manifest import (
     U5ResourceLedger,
     manifest_sha256,
 )
-from .u5_prior_quarantine import PriorInstanceKey, compute_scope_guard_digest
+from .u5_prior_quarantine import ValidPriorTruthUnit, compute_scope_guard_digest
 from .u5_shared_proposer import build_common_candidate_bank
 from .u5_tree_engine import U5TreeEngine, coerce_to_world_observation
 
@@ -36,21 +36,15 @@ _EVENT5_ROLE = "E05_A_exc_local"
 _PROTECTED_PROBE = "B1_protected_full"
 
 
-def _valid_limiting_prior_keys(world: U5LineageWorld) -> tuple[PriorInstanceKey, ...]:
-    """G2 truth units, determined independently of engine success or even candidate generation.
-
-    P2/P4 ship both saturation variants, but only the actual latent variant is
-    the limiting law. Protect A1/A2 only within their true low fields, using the
-    greatest guard-grid endpoint not above the latent cutoff. The A_lim binding
-    is valid without a guard. Retiring a global A1/A2 binding, an N1 binding, or
-    the alternate saturation form is not destruction of one of these truth units.
-    """
+def _valid_limiting_prior_units(world: U5LineageWorld) -> tuple[ValidPriorTruthUnit, ...]:
+    """Score retirement of the true limiting law on A1/A2 low fields and the A_lim probe."""
     if world.regime not in {"P2_OutdatedPartialPrior", "P4_PairedContamination"}:
         return ()
     template_id = "tpl_sat_rational_core" if world.physics.variant == 0 else "tpl_sat_tanh_core"
     template = next(t for t in world.prior_package.templates if t.template_id == template_id)
-    keys = []
-    for slot in ("A1", "A2", "A_lim"):
+    probes = {probe.probe_name: probe for group in world.sealed_event_probes.values() for probe in group}
+    units = []
+    for slot, probe_name in (("A1", "A1_low_field"), ("A2", "A2_low_field"), ("A_lim", "A_lim_ancestor_full")):
         guards = []
         if slot != "A_lim":
             cutoff = world.physics.params["u_c"] / world.physics.domain_specs[slot]["s"]
@@ -59,10 +53,11 @@ def _valid_limiting_prior_keys(world: U5LineageWorld) -> tuple[PriorInstanceKey,
             if endpoint > cutoff:
                 endpoint = canonical_tick_value(tick - 1, GUARD_GRID_STEP)
             guards.append({"feature_idx": world.physics.var_perm[0], "op": "<=", "threshold": endpoint})
-        keys.append(PriorInstanceKey(
-            template_id, template.version, compute_scope_guard_digest(guards), world.physics.slot_to_public_domain[slot],
+        probe = probes[probe_name]
+        units.append(ValidPriorTruthUnit(
+            template_id, template.version, probe.domain_id, probe.x_probe, compute_scope_guard_digest(guards),
         ))
-    return tuple(keys)
+    return tuple(units)
 
 
 def _active_branches(engine: U5TreeEngine | AdaptiveFlatEngine, domain: str) -> list[dict[str, Any]]:
@@ -74,6 +69,18 @@ def _active_branches(engine: U5TreeEngine | AdaptiveFlatEngine, domain: str) -> 
 
 def _rmse(prediction: np.ndarray, truth: np.ndarray) -> float:
     return float(np.sqrt(np.mean(np.square(prediction - truth))))
+
+
+def _protected_b_signature(
+    engine: U5TreeEngine | AdaptiveFlatEngine, probe: U5SealedProbe,
+) -> tuple[str, bool, bytes | None, str | None]:
+    detail = engine.predict_public_probe(probe.to_public_input())
+    pred = detail["predictions"] if detail["status"] == "valid" else None
+    closure = (
+        engine.blanket.execution_closure_digest(engine, probe.domain_id)
+        if isinstance(engine, U5TreeEngine) else None
+    )
+    return detail["status"], detail["certified_closure"], None if pred is None else pred.tobytes(), closure
 
 
 def run_single_lineage_arm(
@@ -105,10 +112,13 @@ def run_single_lineage_arm(
     event_utilities: dict[str, float] = {}
     traces: list[dict[str, Any]] = []
     event4_sibling_utility = event5_exception_recovered = None
-    before_b = None
+    seen_protected_event = False
     b_violations = scope_errors = false_branches = incorrect_closures = contract_errors = 0
 
     for event in events:
+        role = world.event_roles[event.event_idx]
+        probes = world.sealed_event_probes[event.event_idx]
+        process_kwargs = {}
         if eval_mode == _COMMON_CANDIDATE_MODE:
             start = time.perf_counter()
             bank_ledger = U5ResourceLedger()
@@ -118,16 +128,27 @@ def run_single_lineage_arm(
                 prefix.append(coerce_to_world_observation(batch, len(prefix)))
                 banks.append(build_common_candidate_bank(prefix, engine.effective_prior_pkg, budget, bank_ledger))
             bank_ledger.wall_ms_total = (time.perf_counter() - start) * 1000.0
-            event_result = engine.process_event(event, common_banks_by_batch=banks, common_bank_ledger=bank_ledger)
-        else:
-            event_result = engine.process_event(event)
+            process_kwargs = {"common_banks_by_batch": banks, "common_bank_ledger": bank_ledger}
 
-        # Sealed evaluation is read-only. Neither probes, latent role labels nor
-        # scoring/verifier outcomes are fed back into the online engine.
-        role = world.event_roles[event.event_idx]
+        if role == _EVENT4_ROLE:
+            if not seen_protected_event:
+                raise ValueError("Missing preceding E03_B1_protected event before Event 4")
+            protected_probes = [probe for probe in probes if probe.probe_name == _PROTECTED_PROBE]
+            if len(protected_probes) != 1:
+                raise ValueError("Event 4 requires exactly one B1_protected_full probe")
+            protected_probe = protected_probes[0]
+            before_b = _protected_b_signature(engine, protected_probe)
+        event_result = engine.process_event(event, **process_kwargs)
+        if role == _EVENT4_ROLE:
+            after_b = _protected_b_signature(engine, protected_probe)
+            b_violations += int(after_b != before_b)
+        if role == "E03_B1_protected":
+            seen_protected_event = True
+
+        # Only copied public coordinates cross the prediction boundary.
         probe_traces = []
-        for probe in world.sealed_event_probes[event.event_idx]:
-            detail = engine.predict_sealed_probe(probe)
+        for probe in probes:
+            detail = engine.predict_public_probe(probe.to_public_input())
             pred = detail["predictions"] if detail["status"] == "valid" else None
             rmse = _rmse(pred, probe.y_clean) if pred is not None else None
             utility = compute_bounded_utility(rmse, probe.tolerance) if rmse is not None else 0.0
@@ -159,18 +180,6 @@ def run_single_lineage_arm(
                     np.any(mask) and _rmse(pred[mask], probe.y_clean[mask]) <= probe.tolerance
                     for mask in (region, ~region)
                 ))
-            if probe.probe_name == _PROTECTED_PROBE and role in ("E03_B1_protected", _EVENT4_ROLE):
-                closure = (
-                    engine.blanket.execution_closure_digest(engine, probe.domain_id)
-                    if isinstance(engine, U5TreeEngine) else None
-                )
-                signature = detail["status"], certified, None if pred is None else pred.tobytes(), closure
-                if role == "E03_B1_protected":
-                    before_b = signature
-                else:
-                    if before_b is None:
-                        raise ValueError("Missing preceding B1 protected probe")
-                    b_violations += int(signature != before_b)
             probe_traces.append({
                 "probe_name": probe.probe_name, "domain_id": probe.domain_id,
                 "status": detail["status"], "certified_closure": certified, "rmse": rmse,
@@ -189,7 +198,7 @@ def run_single_lineage_arm(
     engine.ledger.assert_invariants(budget, per_event=False)
     has_prior = engine.effective_prior_pkg is not None
     prior_audit = engine.prior_registry.audit_against_ground_truth(
-        valid_prior_keys=_valid_limiting_prior_keys(world) if has_prior else (),
+        valid_prior_regions=_valid_limiting_prior_units(world) if has_prior else (),
         false_relation_ids=world.private_metadata["false_relation_ids"] if has_prior else (),
     )
     record = U5LineageScoreRecord(

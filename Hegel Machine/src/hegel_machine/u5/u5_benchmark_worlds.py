@@ -252,6 +252,14 @@ class U5PublicEvent:
         return self.batches[0].domain_id
 
 
+@dataclass(frozen=True, slots=True)
+class U5PublicProbeInput:
+    """Coordinates available to an engine during read-only probe prediction."""
+
+    domain_id: str
+    x_probe: np.ndarray
+
+
 @dataclass(frozen=True)
 class U5SealedProbe:
     """Strictly private clean latent evaluation probe for one domain/slice."""
@@ -262,6 +270,11 @@ class U5SealedProbe:
     y_clean: np.ndarray
     tolerance: float
     weight: float = 1.0
+
+    def to_public_input(self) -> U5PublicProbeInput:
+        return U5PublicProbeInput(
+            domain_id=str(self.domain_id), x_probe=np.array(self.x_probe, dtype=np.float64, copy=True),
+        )
 
 
 @dataclass(frozen=True)
@@ -297,6 +310,8 @@ class U5LineageWorld:
 class U5ActiveQueryOracle:
     """Budgeted active measurement oracle enforcing <=6 calls, <=4 rows/call, <=24 rows/lineage."""
 
+    __slots__ = ("_metered_query", "_remaining_calls_fn", "_remaining_rows_fn")
+
     def __init__(
         self,
         physics: U5LatentWorldPhysics,
@@ -305,71 +320,77 @@ class U5ActiveQueryOracle:
         budget: U5BudgetConfig = DEFAULT_U5_BUDGET,
         tolerance: float = PUBLIC_TOLERANCE_BASE,
     ) -> None:
-        self._physics = physics
-        self._ledger = ledger
-        self._budget = budget
-        self._tolerance = float(tolerance)
-        self._noise_std = NOISE_SCALE_TO_TOL_RATIO * self._tolerance
-        self._call_seq = 0
+        noise_std = NOISE_SCALE_TO_TOL_RATIO * float(tolerance)
+        call_seq = 0
+
+        def remaining_calls() -> int:
+            return max(0, budget.max_active_queries_per_lineage - ledger.active_query_calls)
+
+        def remaining_rows() -> int:
+            return max(0, budget.max_active_query_rows_per_lineage - ledger.active_query_rows)
+
+        def metered_query(domain_id: str, x_query: np.ndarray) -> tuple[np.ndarray, tuple[str, ...]]:
+            nonlocal call_seq
+            x = np.asarray(x_query, dtype=np.float64)
+            if x.ndim == 1:
+                x = x.reshape(1, -1)
+            n_rows = int(x.shape[0])
+            if n_rows < 1:
+                raise ValueError("Active query must request at least 1 row")
+            if n_rows > budget.max_points_per_query_call:
+                raise ValueError(
+                    f"Active query requested {n_rows} rows > max_points_per_query_call="
+                    f"{budget.max_points_per_query_call}"
+                )
+            if remaining_calls() < 1:
+                raise RuntimeError(
+                    f"Active query call budget exhausted ({budget.max_active_queries_per_lineage})"
+                )
+            if remaining_rows() < n_rows:
+                raise RuntimeError(
+                    f"Active query row budget exhausted ({budget.max_active_query_rows_per_lineage})"
+                )
+            if domain_id not in physics.public_domain_to_slot:
+                raise KeyError(f"Unknown public domain_id {domain_id!r}")
+
+            slot = physics.public_domain_to_slot[domain_id]
+            y_clean = physics.evaluate_slot_clean(slot, x)
+            call_id = call_seq
+            call_seq += 1
+
+            y_noisy = np.empty(n_rows, dtype=np.float64)
+            ev_ids: list[str] = []
+            for i in range(n_rows):
+                eps = _stateless_noise(
+                    physics.seed,
+                    slot,
+                    call_id * 100 + i,
+                    x[i],
+                    noise_std,
+                    tag="active_query",
+                )
+                y_noisy[i] = float(y_clean[i] + eps)
+                ev_ids.append(f"aq_{domain_id}_c{call_id}_r{i}")
+
+            ledger.active_query_calls += 1
+            ledger.active_query_rows += n_rows
+            return y_noisy, tuple(ev_ids)
+
+        self._metered_query = metered_query
+        self._remaining_calls_fn = remaining_calls
+        self._remaining_rows_fn = remaining_rows
 
     @property
     def remaining_calls(self) -> int:
-        return max(0, self._budget.max_active_queries_per_lineage - self._ledger.active_query_calls)
+        return self._remaining_calls_fn()
 
     @property
     def remaining_rows(self) -> int:
-        return max(0, self._budget.max_active_query_rows_per_lineage - self._ledger.active_query_rows)
+        return self._remaining_rows_fn()
 
-    def query(
-        self,
-        domain_id: str,
-        x_query: np.ndarray,
-    ) -> tuple[np.ndarray, tuple[str, ...]]:
-        """Execute a budgeted interventional/active query on neutral `domain_id`."""
-        x = np.asarray(x_query, dtype=np.float64)
-        if x.ndim == 1:
-            x = x.reshape(1, -1)
-        n_rows = int(x.shape[0])
-        if n_rows < 1:
-            raise ValueError("Active query must request at least 1 row")
-        if n_rows > self._budget.max_points_per_query_call:
-            raise ValueError(
-                f"Active query requested {n_rows} rows > max_points_per_query_call="
-                f"{self._budget.max_points_per_query_call}"
-            )
-        if self._ledger.active_query_calls + 1 > self._budget.max_active_queries_per_lineage:
-            raise RuntimeError(
-                f"Active query call budget exhausted ({self._budget.max_active_queries_per_lineage})"
-            )
-        if self._ledger.active_query_rows + n_rows > self._budget.max_active_query_rows_per_lineage:
-            raise RuntimeError(
-                f"Active query row budget exhausted ({self._budget.max_active_query_rows_per_lineage})"
-            )
-        if domain_id not in self._physics.public_domain_to_slot:
-            raise KeyError(f"Unknown public domain_id {domain_id!r}")
-
-        slot = self._physics.public_domain_to_slot[domain_id]
-        y_clean = self._physics.evaluate_slot_clean(slot, x)
-        call_id = self._call_seq
-        self._call_seq += 1
-
-        y_noisy = np.empty(n_rows, dtype=np.float64)
-        ev_ids: list[str] = []
-        for i in range(n_rows):
-            eps = _stateless_noise(
-                self._physics.seed,
-                slot,
-                call_id * 100 + i,
-                x[i],
-                self._noise_std,
-                tag="active_query",
-            )
-            y_noisy[i] = float(y_clean[i] + eps)
-            ev_ids.append(f"aq_{domain_id}_c{call_id}_r{i}")
-
-        self._ledger.active_query_calls += 1
-        self._ledger.active_query_rows += n_rows
-        return y_noisy, tuple(ev_ids)
+    def query(self, domain_id: str, x_query: np.ndarray) -> tuple[np.ndarray, tuple[str, ...]]:
+        """Return the paid noisy observations and their public evidence IDs."""
+        return self._metered_query(domain_id, x_query)
 
 
 # =====================================================================
