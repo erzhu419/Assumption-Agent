@@ -1,65 +1,73 @@
-# Hegel Machine U5 — Research Roadmap (North Star)
+# Hegel Machine U5 — Authoritative Research Roadmap (v2 Frozen Spec)
 
-- **Project**: **Hegel Machine U5 — Tree-Level Stalactite–Stalagmite Bidirectional Duality (`Tree-as-a-Hypothesis` $\mathcal{H}_t$)**
-- **Repo & Branch**: `git@github.com:erzhu419/Assumption-Agent.git` · branch `paper2/hegel-u5-tree-duality` (isolated worktree `.worktrees/hegel-u5-tree-duality`, branched cleanly from sealed Paper 1 `exp/hegel-u4-perf-t2400` at `48a8a5bf5`)
+- **Project**: **Hegel Machine U5 — Bounded-Resource Living-Tree Grounding, Scope Restriction, and Provenance-Aware Sublation of Uncertain External Priors**
+- **Repo & Branch**: `https://github.com/erzhu419/Assumption-Agent` · branch `paper2/hegel-u5-tree-duality` (isolated worktree `.worktrees/hegel-u5-tree-duality`, branched off sealed Paper 1 `exp/hegel-u4-perf-t2400` at `48a8a5bf5`)
 - **Hard Isolation Boundaries**:
-  - Paper 1 (`exp/hegel-u4-perf-t2400` at `48a8a5bf5`) is **100% FROZEN / UNTOUCHED**.
-  - Archived Paper 2 (`paper2/constructive-admissibility-rsi` at `45a6e9333`) is **100% FROZEN / UNTOUCHED**.
-  - Route B (`Probe 3D` Dual-Channel High-Dim Constrained BO) is handed off cleanly to the separate `KG_op` project.
+  - Paper 1 (`exp/hegel-u4-perf-t2400`, `48a8a5bf5`) and archived `CAD_RSI` (`paper2/constructive-admissibility-rsi`, `45a6e9333`) remain **100% FROZEN / UNTOUCHED**.
+  - Route B (`Probe 3D` Dual-Channel High-Dim BO) is cleanly handed off to the separate `KG_op` project.
+- **Target Venues**: NeurIPS / ICML (scoped honestly as a standalone empirical + formal systems contribution **if and only if** `U5_Tree_WithPrior` demonstrates a verified, confound-free increment over the equally capable `AdaptiveFlat_WithPrior` control under matched resources; otherwise scope down to a U4 extension or close the tree-superiority claim cleanly).
 
 ---
 
-## 1. Core Scientific Thesis (First Principles — Layer-3 Architectural Law)
+## 1. Scoped Central Hypothesis (Replaces Over-Broad Cross-Layer Law)
 
-Our archived Paper 2 (`CAD_RSI`, 50,640 runs) and 3-domain / 4-layer ablation probes established a decisive architectural law:
+Exploratory multi-domain diagnostics (`Probe 1–3D`, `Test A`, `Test B v2`) motivated lifting prior–data coupling from pointwise/flat layers to structured state representations (e.g., `+74.85 pp` on `SafePointNav R1` vs Probe 1 L0, `+58.75 pp` vs identical-WM `Layer0_Path_WM`; `1.64×–2.09×` NMSE reduction in synthetic 12-episode tree probes). Those probes are strictly **exploratory motivation**, not a proven cross-layer law.
 
-> **Bidirectional Stalactite–Stalagmite Evolution fails when coupled at Layer 0 (raw state-action/coordinate points) or Layer 1 (flat single-task equations), because both channels collide head-on in the same parameter/sample space (causing negative transfer or trivial saturation by single-channel coverage). True orthogonal synergy emerges at Layer 3 — the Living Theory Tree $\mathcal{H}_t = (V_t, E_t, \mathcal{C}_t, \mathcal{W}_t, \mathcal{D}_t)$ of the Hegel Machine.**
+Our **falsifiable U5 hypothesis** is strictly bounded:
 
-In **Hegel Machine U5**, high-purity top-down human theoretical heritage (**Stalagmite**) and abundant low-purity continual empirical streams (**Stalactite**) meet strictly at the **living theory graph layer**:
+> **Under a fixed information, solver, and verification budget, explicit living-tree management of cross-domain dependencies, applicability scopes, and quarantined prior provenance improves continual transfer, retroactive revision propagation, and local noninterference over a strong pooled, scoped, cached, prior-rejecting adaptive flat archive (`AdaptiveFlat_WithPrior`).**
 
-1. **Stalagmite (Top-Down High-Purity Abstract Prior Tree $\mathcal{H}^{\text{prior}}$)**:
-   - Supplies **abstract structural heritage** at $t=0$: unparameterized Concept Contract skeletons ($\mathcal{C}^{\text{prior}}$), limiting-case structural forms, and candidate Generalized Wormhole skeletons ($\mathcal{W}^{\text{prior}}$).
-   - Strictly tagged `lifecycle_state="provisional_prior"` — **ZERO target-world numeric parameters, ZERO oracle family labels, ZERO ground-truth scope guards, ZERO blind execution trust**.
-2. **Stalactite (Bottom-Up Abundant Low-Purity Continual Stream $\mathcal{D}_{\text{low}}$)**:
-   - Operates on the **living tree topology** (never flat point-weight smashing!) through four dialectical operators:
-     1. **Empirical-Bayes Prior-Trust Gating ($\rho_C \in [0, 1]$)** over MAP pooling prior precision $R_C$ and candidate concept/wormhole activation:
-        $$\min_{\theta,\,\{\eta_d\}} \sum_{d \in \mathcal{S}_C} \sum_{i} \ell_{\text{Huber}}\!\left(\frac{\tilde{y}_{d,i} - f_d(\tilde{x}_{d,i};\,\theta,\eta_d)}{\tilde{\sigma}_{d,i}}\right) + \rho_C \bigl\|R_C(\theta - \mu_C)\bigr\|_2^2$$
-        Automatically promotes valid priors ($\rho_C \to 1$) while shrinking/retiring adversarial or misspecified priors ($\rho_C \to 0$) for **provable Zero Negative Transfer**.
-     2. **Robust Scope Carving & Limiting-Case Sublation**: Huber / trimmed-residual MDL screening carves explicit applicability guards $g_v(x)$ on over-broad classical priors under noisy + 10–15% heavy-tail outlier data, spawning high-field nonlinear child branches while **preserving the human prior intact as a zero-call limiting-case ancestor**.
-     3. **Prior-Wormhole Revocation & Dynamic Revision Blanket Isolation**: False cross-domain analogies injected in $\mathcal{W}^{\text{prior}}$ are falsified and revoked inside the fault-audited `DynamicRevisionBlanket` with zero collateral forgetting on valid families.
-     4. **Bidirectional Tree Synthesis**: Novel bottom-up families outside $\mathcal{H}^{\text{prior}}$ (`novel_wave`, `novel_surge`, anomalous exceptions) are lifted into new Concept Contracts and grafted cleanly alongside empirically verified human priors inside one unified living tree $\mathcal{H}_t$.
+Differentiation from prior work (`U4`, `DreamCoder`, `LILO`, MacKay Empirical Bayes, `ABL-PDE` NeurIPS 2025, `PG-SR` 2026 preprint): U5 does **not** re-claim U4's living graphs, MAP contracts, or wormholes; its distinct contribution is a **precise, quarantined online procedure for grounding uncertain external structural heritage, carving/revoking its scope online under contamination, and propagating revisions selectively inside an execution-closed dependency blanket under matched resources**.
 
 ---
 
-## 2. Anti-Cheating Equal-Prior-Information Benchmark Contract
+## 2. Authoritative 2×2 Primary Factorial + Secondary Controls (Single Reconciled Spec)
 
-To eliminate every confound discovered in Paper 1 & Paper 2:
-- **6 Equal-Power Arms** (ALL external prior-enabled arms receive the **EXACT SAME** serialized $\mathcal{H}^{\text{prior}}$ heritage and identical canonical regularized numerical optimizer!):
-  1. `U4_BottomUp_Empty` — Sealed Paper 1 `11_U4_FullHegel` starting from $\mathcal{H}_0 = \emptyset$ (unilateral bottom-up).
-  2. `U5_RigidTopDown_Tree` — Prior tree trusted rigidly without Stalactite scope carving, wormhole revocation, or $\rho_C$ gating (unilateral top-down).
-  3. `BarePrefix_WithPrior` — Equal human prior heritage serialized into prompt prefix.
-  4. `FlatArchive_WithPrior` — Equal human prior contracts pre-loaded into flat per-domain archive (Layer 1 vs Layer 3 test!).
-  5. `SelfRefine_WithPrior` — Equal human prior + 2-pass flat critique without genealogical tree.
-  6. **`U5_BiDual_HegelTree`** — Full Layer-3 Stalactite–Stalagmite Living Tree ($\mathcal{H}_0 = \mathcal{H}^{\text{prior}}_{\text{provisional}}$ + $\rho_C$ gating + robust scope carving + wormhole revocation + blanket isolation + bottom-up concept lift).
-- **4 Prior-Quality × Data-Purity Stress Regimes** (disjoint U5 seed range `20500100+`, zero overlap with sealed U4 seeds `20400100–20480100`):
-  - `P1_ValidAbstractPrior`: valid abstract concept skeletons (no numeric params, no scope guards) + cold-start scarce (4-shot) episodes + returning limiting cases.
-  - `P2_OutdatedPartialPrior`: classical limiting-case priors missing high-field breakdowns + 1 false cross-domain analogy wormhole.
-  - `P3_AdversarialGarbagePrior`: 100% wrong/poisoned prior tree (**Hard Zero-Negative-Transfer Gate** vs `U4_BottomUp_Empty`!).
-  - `P4_LowPurity_Outliers`: `P2_OutdatedPartialPrior` + 12% heavy-tail observation outliers (**Stalactite Robustness Gate**!).
+All four primary cells share **100% identical** numerical fitter, parameter bounds, initializations, iteration budgets, Kraft-valid conditional prefix code, normalized robust likelihood, bounded-grammar proposer, evidence retention limits, cache eligibility, and verification/query budgets:
+
+| Primary 2×2 Cell | Architecture | External Prior IR $I$ | Role |
+|---|---|---|---|
+| **`U5_Tree_WithPrior`** | Living Dependency Tree $\mathcal{H}_t$ + Blanket + Quarantine Registry | Typed executable Prior IR (incl. relation records) | **Treatment** |
+| **`U5_Tree_NoPrior`** | Identical U5 Tree Engine + Robust Fitter + Kraft Code | $\emptyset$ | **No-Prior Tree Control** ($\Delta_{\text{prior}}$) |
+| **`AdaptiveFlat_WithPrior`** | Full `U4MemoryArchiveState`-grade pooled, scoped, cached, prior-rejecting adaptive flat archive | **Identical** typed executable Prior IR + relation records | **Decisive Equal-Power Control** ($\Delta_{\text{arch}}$) |
+| **`AdaptiveFlat_NoPrior`** | Identical Adaptive Flat Archive + Robust Fitter + Kraft Code | $\emptyset$ | **2×2 Factorial Anchor** ($\Gamma$) |
+
+- **Secondary Diagnostic Controls** (reported separately, never replacing primary controls): `RigidTopDown_Tree` (no scope carving / revocation / retirement), `Sealed_U4_L2` (reference in `P4` only), and Phase-2 live LLM `BarePrefix_WithPrior` / `SelfRefine_WithPrior`.
+- **Three Separate Attribution Contrasts** (whole-lineage paired differences):
+  1. Prior lift: $\Delta_{\text{prior}} = U_{\text{tree,prior}} - U_{\text{tree,no prior}}$
+  2. Architecture lift (decisive): $\Delta_{\text{arch}} = U_{\text{tree,prior}} - U_{\text{flat,prior}}$
+  3. Interaction synergy: $\Gamma = (U_{\text{tree,prior}} - U_{\text{tree,no prior}}) - (U_{\text{flat,prior}} - U_{\text{flat,no prior}})$
 
 ---
 
-## 3. Hard Falsifiable Kill-Gates & Milestone Sequence
+## 3. Formal Scoring, Decoupled Prior State Machine & Scoped Propositions
 
-- **Phase 0 (Current — Round 1 Blueprint Collision)**: Align mathematical formulation, equal-prior fairness contract, U4 engine hook points, and exact quantitative pass/fail gates with **ChatGPT Web `6 Pro` Max** (`hegel-next-gen-gpt`) BEFORE writing production U5 code.
-- **Phase 1 (Offline / Zero-Token + Mock U5 Engine Build & Kill-Gate Sweep)**:
-  - Implement clean modular U5 layer on top of real `m11_*` / `m12_*` engine (keeping all 63 existing U4 contract tests 100% green!).
-  - Post-build forensic audit (`Codex read-only` + `6 Pro` review on pushed commit).
-  - Run deterministic/mock 24-lineage × 6-arm × 4-regime kill-gate sweep:
-    - **Gate G1 (`P1_ValidAbstractPrior`)**: `U5_BiDual_HegelTree` beats BOTH `U4_BottomUp_Empty` AND `FlatArchive_WithPrior` on cold-start/4-shot utility & zero-call closure (95% paired bootstrap CI strictly positive).
-    - **Gate G2 (`P2_OutdatedPartialPrior`)**: `U5_BiDual_HegelTree` beats `U4_BottomUp_Empty`, `FlatArchive_WithPrior`, AND crushes `U5_RigidTopDown_Tree` (strictly positive CI, false wormhole revocation ≥ 90%, zero collateral forgetting on valid families).
-    - **Gate G3 (`P3_AdversarialGarbagePrior` — Zero Negative Transfer)**: `U5_BiDual_HegelTree` matches `U4_BottomUp_Empty` within tight non-inferiority margin (≤ 1.0 pp degradation, CI crossing 0, prior retirement rate ≥ 95%), while `U5_RigidTopDown_Tree` and `FlatArchive_WithPrior` degrade sharply.
-    - **Gate G4 (`P4_LowPurity_Outliers`)**: Under 12% heavy-tail outliers, Huber/trimmed-MDL U5 maintains high utility & scope-carving accuracy while non-robust U4/L2 baselines degrade significantly.
-- **Phase 2 (Live Multi-Tier LLM Validation)**:
-  - Only AFTER Phase 1 passes ALL 4 gates + Codex & `6 Pro` `check-pre-experiment` sign-off, run paired live LLM validation (`GPT-6-Luna` / `GPT-6.2-Sol` / `GPT-6.2-Astra`) using U4's isolated proposer bridge.
-- **Phase 3 (Paper Handoff)**: Hand off to `paper-writing-relay` upon `code_stage_complete`.
+1. **Kraft-Valid Conditional Prefix Code $L_{\text{pf}}(H \mid I)$** (`u5_coding_and_eb.py`):
+   - Final-state active-model prefix code satisfying $\sum_H 2^{-L_{\text{pf}}(H \mid I)} \le 1$ (Elias-$\gamma$ integers, fixed-grid parameter quantization $\Delta_\theta$, fixed-arity grammar productions, guard/threshold quantization).
+   - Unused templates in common side-information library $I$ cost $0$ bits; activating/instantiating a template pays exact selector + binding + guard + parameter bits identically in Tree and Flat.
+2. **Normalized Robust Likelihood**:
+   - Standard Huber density with exact normalizing constant $Z_\delta = \sqrt{2\pi}[2\Phi(\delta)-1] + 2e^{-\delta^2/2}/\delta$ (fixed $\delta = 1.345$, public scale $s = 0.20\tau$, or normalized 2-component scale-mixture $(1-\pi)\mathcal{N}(0, s^2) + \pi\mathcal{N}(0, (Ks)^2)$ in `P4`). **Zero unencoded trimming/dropping of observations.**
+   - Coherent local exceptions (`Event 5`) are distinguished from scattered outliers via regional covariate neighborhood median residuals ($\ge k_{\min} = 4$ contiguous points exceeding $2.5\tau$), with **zero corruption flags exposed**.
+3. **Decoupled `(a_C, ρ_C, s_C)` & Isolated `PriorHeritageRegistry`** (`u5_prior_quarantine.py`):
+   - Structural activation $a_C \in \{0, 1\}$, numerical shrinkage $\rho_C \in \mathcal{G}_\rho = \{0, 0.1, 0.25, 0.5, 0.75, 1.0\}$, and execution/lifecycle state $s_C \in \{\texttt{quarantined\_prior}, \texttt{trial\_grounded}, \texttt{verified\_active}, \texttt{unsupported}, \texttt{retired}\}$ are strictly separate.
+   - `PriorHeritageRegistry` sits **completely outside** `GlobalTheoryState.active_nodes()` / `active_concept_index()` and `AdaptiveFlat`'s active tables: registration grants **ZERO** incumbent, donor, or zero-call closure authority.
+   - Proper baseline prior $p_0(\theta) = \mathcal{N}(0, \sigma_0^2 I)$ common across arms gives $p_\rho(\theta \mid \mathcal{F}_{t-1}) = Z_\rho^{-1} p_0(\theta) \exp(-\frac{\rho}{2}\|R_C(\theta-\mu_C)\|^2)$ with $p_{\rho=0} = p_0$. Initial unparameterized skeletons carry NO $(\mu_C, R_C)$; $(\mu_C, R_C)$ originates strictly from previously grounded source domains and is never double-counted. $\rho_C$ is selected on $\mathcal{G}_\rho$ by Laplace marginal evidence (paying $\log_2|\mathcal{G}_\rho|$ bits when two-part scored, never mixing integrated and transmitted parameter codes).
+4. **Three Scoped Provable Propositions** (no universal zero-negative-transfer claim):
+   - **Prop 1 (Conditional Risk Non-Inferiority)**: Hoeffding–Kraft gate on bounded loss $\ell \in [0, 1]$ over $m$ calibration points gives $\Pr[R(f_{\text{sel}}) \le R(f_B) + \tau] \ge 1 - \delta$.
+   - **Prop 2 (Distribution-Free Online Mixture Log-Loss Bound)**: Predictive mixture $Q = w_B P_B + (1-w_B) P_{U5}$ obeys $L_Q - L_B \le \log_2(1/w_B)$ (≤ 1 bit at $w_B = 1/2$), with baseline compute explicitly ledgered.
+   - **Prop 3 (Scope-Preserving Noninterference)**: Exact $f_{H'}(x) = f_H(x)$ whenever full execution closure (routing, versions, parameters, gauges, normalizers, wormholes, caches) on protected input $x$ is invariant.
+
+---
+
+## 4. Shared Non-Leaky Proposer, 12-Event Stream & Corrected Gates (`G0–G4`)
+
+- **Shared Pure Proposer (`u5_shared_proposer.py`)**: `propose(public_prefix, neutral_state, prior_IR, budget)` using generic bounded grammar (`+`, `*`, protected `/`, square, `maximum(.,0)`, `sin`, `exp`, `tanh`; max depth 4, max 5 terms, max 6 free params; covariate-quantile or continuously fitted thresholds — ZERO generator constants!). Run in **two complementary modes**: (A) Common-Candidate Replay; (B) Normal Online Search under hard per-event budgets (`max_solves=48`, `max_evals=96`, `max_refits=24`, `max_queries_lineage=6`), logging every solve/eval/refit/verify/query.
+- **12-Event Continual Stream (`u5_benchmark_worlds.py`)**: Balanced legal event-order variations across lineages, randomized thresholds/constants (`u_c ~ U[1.15,2.75]`, `z_cut ~ U[-0.20,0.55]`, `decay ~ U[0.12,0.65]`, `omega ~ U[1.10,3.40]`), strict seed disjointness (`u5dev: 20610000+` $n=16$, `u5conf: 20650000+` $n=32$, verified disjoint from all 88 U4 seeds `20410100–20497523` and lineage digests). Four selected stress regimes (`P1_ValidAbstractPrior`, `P2_OutdatedPartialPrior`, `P3_AdversarialGarbagePrior`, `P4_PairedContamination` paired 1-to-1 with `P2` + 12% heavy-tail outliers).
+- **Primary Utility & Closure Semantics**: Bounded probe utility $U = 1 - \min(10, \text{rmse}/\tau)/10 \in [0, 1]$, uniform event weights, **whole-lineage paired differences**. Strictly separate **4-shot predictive utility** from **certified zero-call closure** ($n_{\text{target}} \ge \max(k_{\text{free}} + 2, 4)$).
+- **Hard Gates**:
+  - **G0 (Protocol Integrity)**: 100% pass on all 8 leakage/equivariance/equivalence/quarantine/Kraft/seed-disjointness tests.
+  - **G1 (`P1`)**: Whole-lineage $\operatorname{LCB}_{95\%}(\Delta_{\text{prior}}) > 0$ AND $\operatorname{LCB}_{95\%}(\Delta_{\text{arch}}) > 0$ with meaningful effect floor $\ge +0.02$ on primary or scarce-shot utility; independent closure quality/coverage audit.
+  - **G2 (`P2`)**: Positive $\Delta_{\text{arch}}$ & $\Delta_{\text{prior}}$ on primary utility and Event-4 retroactive sibling probe; Event-3 sibling-B noninterference verified; report BOTH false-wormhole revocation rate ($\ge 90\%$ sample rate + Clopper–Pearson 95% LCB) AND valid-prior destruction rate ($\le 5\%$).
+  - **G3 (`P3` Non-Inferiority)**: Cumulative whole-lineage utility over ALL 12 events satisfies $\operatorname{LCB}_{95\%}(\Delta_{\text{cum}}) > -0.01$ vs `U5_Tree_NoPrior` within $\le 1.15\times$ compute ceiling (NO requirement that competitors fail!).
+  - **G4 (`P4` Contamination)**: Positive increment survives against **equally robust** `U5_Tree_NoPrior` and `AdaptiveFlat_WithPrior`; report scope errors, false branches, Event-5 coherent-exception recovery, and incorrect closures.
+  - **Interaction $\Gamma$**: Preregistered 2×2 contrast with Holm–Bonferroni control for per-regime claims. If uncertainty prevents a pass at fixed $n=32$, record **`INCONCLUSIVE / NO_ESCALATION`** (never add seeds!).
