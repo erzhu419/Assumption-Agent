@@ -89,35 +89,39 @@
 \newtheorem{definition}{Definition}
 \newtheorem{proposition}{Proposition}
 
-\title{\vspace{-2.0em}{\color{HegelNavy}\rule{\textwidth}{1.5pt}}\\[0.55em]
-\bfseries\LARGE\color{HegelNavy} The Hegel Machine:\\[0.24em]
-\large\color{HegelInk} Recursive Self-Improvement\\[0.08em]
+\title{\vspace{-3.1em}{\color{HegelNavy}\rule{\textwidth}{1.5pt}}\\[0.38em]
+\bfseries\LARGE\color{HegelNavy} The Hegel Machine:\\[0.15em]
+\large\color{HegelInk} Recursive Self-Improvement\\[0.04em]
 Where the History of Assumptions Is the Theory Itself}
 
 \author{\color{HegelInk}Anonymous Authors}
-\date{\vspace{-0.45em}\small\color{HegelMuted}Preprint · December 2026\vspace{-0.9em}}
+\date{\vspace{-0.65em}\small\color{HegelMuted}Preprint · December 2026\vspace{-1.35em}}
 
 \begin{document}
 \maketitle
 \thispagestyle{plain}
-\vspace{-1.0em}
+\enlargethispage{0.22in}
+\vspace{-1.35em}
 
 \begin{abstractbox}
-\small\setlength{\parskip}{0.34em}\noindent\textbf{\color{HegelNavy}Abstract.}\quad
-Scientific knowledge does not advance by keeping only the latest winning hypothesis. When an observation breaks a theory, a scientist must revise its assumptions without erasing the conditions under which earlier laws worked. Existing continual large language model (LLM) agents instead oscillate between two brittle extremes: conditioning on raw serialized history inflates token cost and collapses under regime drift, while flat memory archives store disconnected patches without the causal genealogy required to elevate shared abstractions, prevent collateral forgetting, or retrieve superseded laws as fast limiting cases. We introduce the \textbf{Hegel Machine}, a continual discovery architecture organized around a principle adapted from Hegel \citep{hegel1892lectures}: \emph{the history of assumptions is the theory itself}. Rather than searching isolated drafts and discarding losing branches (\emph{Tree of Hypotheses}), it maintains a \textbf{Tree-as-a-Hypothesis}---a living, versioned, executable theory graph $\mathcal{H}_t$ paired with a contextual revision policy $\pi_t$. Through operational \emph{Aufhebung} (sublation), falsified scopes are revoked, superseded laws are preserved intact as zero-call limiting cases, and shared symbolic structure is elevated into reusable abstractions verified inside a localized revision blanket under a bit-calibrated MDL selection criterion and pure-likelihood identifiability screening.
+\footnotesize\setlength{\parskip}{0.22em}\noindent\textbf{\color{HegelNavy}Abstract.}\quad
+Scientific knowledge does not advance by keeping only the latest winning hypothesis. When an observation breaks a theory, a scientist must revise its assumptions without erasing the conditions under which earlier laws worked. Existing continual LLM agents instead oscillate between two brittle extremes: raw serialized history inflates token cost and collapses under regime drift, while flat memory archives store disconnected patches without the causal genealogy needed to elevate shared abstractions, block collateral forgetting, or retrieve superseded laws as fast limiting cases. We introduce the \textbf{Hegel Machine}, a continual discovery architecture organized around a principle adapted from Hegel \citep{hegel1892lectures}: \emph{the history of assumptions is the theory itself}. Rather than discarding losing branches (\emph{Tree of Hypotheses}), it maintains a \textbf{Tree-as-a-Hypothesis}---a living, versioned, executable theory graph $\mathcal{H}_t$ paired with a contextual revision policy $\pi_t$. Through operational \emph{Aufhebung} (sublation), falsified scopes are revoked, superseded laws stay alive as zero-call limiting cases, and shared structure elevates into reusable Concept Contracts verified inside a localized revision blanket under bit-calibrated MDL and pure-likelihood identifiability screening.
 
-\vspace{0.35em}\noindent
-Across a controlled continual symbolic-discovery benchmark spanning four non-stationary physical regimes, 15 episode modes, and equal-power baselines sharing the identical regularized numerical optimizer (384 live runs across four reasoning tiers), the Hegel Machine beats \emph{Bare Prefix} prompting on every backbone ($+10.5$ to $+19.5$ pp, $p \le 0.0042$) at $0.40\times$--$0.78\times$ the token cost, and outperforms \emph{Flat Archive} and \emph{Self-Refine} on frontier models ($+3.6$ pp on \texttt{GPT-6.2-Sol}, $N=24$, $p=0.0039$; $+1.6$ pp on flagship \texttt{GPT-6.2-Astra}, $N=16$, 95\% CI $[+0.23, +3.00]$ pp, Wilcoxon $p=0.083$) while cutting LLM calls by $43$--$45\%$ via $51.9$--$54.2\%$ zero-call episode closure. Diagnostic probes confirm $4.3\times$ lower composite Family~B degradation than \emph{Flat Archive} ($13.6\times$ on worlds with explicit pre/post windows) and $11.9\times$--$81.0\times$ higher 4-shot zero-call transfer alongside $0.981$ adversarial-prior recovery. Paired $2\times 2$ ablations isolate object-level evolution of the combined living theory graph $\mathcal{H}_t$ as the decisive driver ($+24.2$ pp, $24/24$ worlds), whereas meta-level adaptation of the revision policy $\pi_t$ yields a positive but statistically inconclusive increment ($+1.4$ pp, $p=0.169$), scoping our demonstrated advance to object-level epistemic recursive adaptation rather than general meta-policy self-improvement.
+\vspace{0.18em}\noindent
+Across a controlled continual symbolic-discovery benchmark spanning four non-stationary physical regimes, 15 episode modes, and equal-power baselines sharing the identical regularized numerical optimizer (384 live runs across four reasoning tiers), the Hegel Machine beats \emph{Bare Prefix} prompting on every backbone ($+10.5$ to $+19.5$ pp, $p \le 0.0042$) at $0.40\times$--$0.78\times$ token cost, and surpasses \emph{Flat Archive} and \emph{Self-Refine} on frontier models ($+3.6$ pp on \texttt{GPT-6.2-Sol}, $N=24$, $p=0.0039$; $+1.6$ pp on flagship \texttt{GPT-6.2-Astra}, $N=16$, 95\% CI $[+0.23, +3.00]$ pp, $p=0.083$) while cutting LLM calls by $43$--$45\%$ via $51.9$--$54.2\%$ zero-call closure. Diagnostic probes show $4.3\times$ lower composite Family~B degradation ($13.6\times$ on explicit pre/post windows) and $11.9\times$--$81.0\times$ higher 4-shot zero-call transfer alongside $0.981$ adversarial-prior recovery. Paired $2\times 2$ ablations isolate evolution of the combined living graph $\mathcal{H}_t$ as the decisive driver ($+24.2$ pp, $24/24$ worlds), whereas meta-policy adaptation $\pi_t$ yields a positive but inconclusive increment ($+1.4$ pp, $p=0.169$), scoping our demonstrated advance to object-level epistemic recursive adaptation.
 \end{abstractbox}
 
-\begin{figure}[!htbp]
+\vspace{0.35em}
+\noindent\begin{minipage}{\textwidth}
   \centering
+  \captionsetup{hypcap=false}
   \includegraphics[width=\textwidth]{figures/fig1_epistemic_rsi_overview.pdf}
-  \caption{\textbf{From Tree of Hypotheses to Tree-as-a-Hypothesis.}
-  \textbf{(a)} Conventional tree search (left) discards falsified drafts and keeps only an isolated leaf winner. The Hegel Machine (right) retains its genealogical structure as an active, executable theory graph coupling elevated Concept Contracts, cross-domain Generalized Wormholes, zero-call limiting cases, and guarded local exceptions.
-  \textbf{(b)} Continual RSI dynamics across shifting regimes: periodic Concept Lift and Collapse compress local splits into a \emph{sawtooth complexity curve}, letting explained scope compound while amortized LLM cost drops.}
+  \captionof{figure}{\textbf{From Tree of Hypotheses to Tree-as-a-Hypothesis.}
+  \textbf{(a)} Conventional tree search (left) discards falsified drafts and retains only an isolated leaf. The Hegel Machine (right) keeps its causal genealogy executable as a living theory graph coupling elevated Concept Contracts, cross-domain Generalized Wormholes (visualized via gauge-transformed waveforms), zero-call limiting cases, and guarded local exceptions.
+  \textbf{(b)} Empirical epistemic amortization on flagship \texttt{GPT-6.2-Astra} ($N=16$): following Generation~0, cumulative zero-call closure rises to $54.2\%$ ($2.8\times$ \emph{Flat Archive}) while amortized LLM calls per episode drop from $1.00$ to $0.44$ ($-45\%$ total calls).}
   \label{fig:hero}
-\end{figure}
+\end{minipage}
+\clearpage
 
 % ============================================================================
 \section{Introduction and Intellectual Genesis}
@@ -251,7 +255,7 @@ I_{\theta}^{\mathrm{post}} = I_{\theta \mid \eta}^{\mathrm{data}} + R_C^\top R_C
 R_{C'} = \Lambda_+^{1/2} U^\top,
 \label{eq:prior-update}
 \end{equation}
-clamping eigenvalues $\le 10^{-9}$ to zero so rank-deficient directions remain unregularized. To match the executed benchmark pathways precisely: Eq.~\eqref{eq:prior-update} specifies the fitter's general posterior-precision capability, whereas along the Hegel Machine's live benchmark pathways, partial pooling applies fixed donor-centered precision, Hegel's nested calibration uses frozen or fixed-strength priors, direct shared-concept revisions warm-start from updated shared parameters without carrying the quadratic precision matrix across rounds, and mixed cascades optimize their own residual objective (by contrast, the \emph{Flat Archive} baseline can carry fitted posterior precision into its live and nested-calibration fits).
+clamping eigenvalues $\le 10^{-9}$ to zero so rank-deficient directions remain unregularized. Equation~\eqref{eq:prior-update} specifies the fitter's general posterior-precision capability, whereas along Hegel's live benchmark pathways partial pooling uses fixed donor-centered precision and nested calibration uses frozen or fixed-strength priors (pathway-by-pathway prior configurations for Hegel and \emph{Flat Archive} are documented in Appendix~\ref{app:impl-notes}).
 
 \paragraph{Executable Wormhole Evaluation and Non-Transitive Multi-Hop Composition.}
 A Generalized Wormhole $w: v_a \to v_b$ transports a donor law $f_a$ to a target domain via
@@ -318,7 +322,7 @@ Let $J(\hat{\phi}) = [J_\theta(\hat{\phi}),\, J_\eta(\hat{\phi})] \in \mathbb{R}
   \item In contrast, under the MAP precision $I_{\mathrm{MAP}} = I_{\mathrm{data}} + \mathrm{diag}(R_C^\top R_C, 0)$ with positive prior precision on $\theta$, parent prior certainty can inflate the conditional MAP precision of a collinear local modifier $\eta$ above zero (whenever no zero-prior-penalty linear combination of the remaining columns reproduces $J_\eta$; demonstrated explicitly in Appendix~\ref{app:proofs}). In exact arithmetic, gating empirical support diagnostics and zero-call extrapolation checks on the coordinate-relative cutoff $s_j(\hat{\phi}) > \max\bigl(\epsilon_{\mathrm{schur}},\, 10^{-7}\,[I_{\mathrm{data}}]_{j,j}\bigr)$ eliminates this prior leakage locally at $\hat{\phi}$.
 \end{enumerate}
 \end{proposition}
-Two caveats scope Proposition~\ref{prop:schur}. First, as a local first-order diagnostic evaluated at $\hat{\phi}$, it screens local unidentifiability and continuous gauge collinearities rather than discrete global symmetries or degenerate evaluation points (e.g., $\hat{a}=0$). Second, while Proposition~\ref{prop:schur} blocks every exact collinearity in exact arithmetic, our numerical analyzer computes $[I_{\mathrm{data}}]_{-j,-j}^{+}$ via a truncated pseudoinverse (\texttt{rcond} $= 10^{-8}$ applied to singular values of the Fisher submatrix); consequently, extreme ill-conditioned collinearities whose compensating Gram singular value falls below that relative truncation threshold (such as $[e_1, 10^{-5}e_2, e_2]$, where the compensating Jacobian column norm $10^{-5}$ produces a relative Fisher-submatrix singular value of $10^{-10} < 10^{-8}$) can pass numerically even though exact algebra rejects them. Full proof appears in Appendix~\ref{app:proofs}.
+Proposition~\ref{prop:schur} is a local first-order diagnostic in exact arithmetic (blocking continuous gauge collinearities and unobserved local terms, whereas discrete global symmetries and finite-precision truncated-pseudoinverse behavior at \texttt{rcond} $= 10^{-8}$ are detailed in Appendix~\ref{app:impl-notes}). Full proof appears in Appendix~\ref{app:proofs}.
 
 \subsection{Fault-Audited Dynamic Revision Blanket and Conditional Soundness}
 \label{sec:blanket}
@@ -345,7 +349,7 @@ with $\mathrm{slack}(w) = +\infty$ whenever $\mathcal{D}(w) = \varnothing$, and 
 Suppose candidate theory $\mathcal{H}'$ mutates only nodes in $B_{\mathrm{edit}}(\Delta)$, every previously validated obligation $o \notin \mathcal{D}_{\mathrm{reverify}}(\Delta)$ retains an unchanged valid evaluation routing path and cached certificate from $\mathcal{H}_t$, and every node $w \notin B_{\mathrm{verify}}(\Delta)$ reachable from $B_{\mathrm{edit}}(\Delta)$ is either structurally decoupled on $o$'s routed inputs ($\delta_w = 0$) or satisfies Eq.~\eqref{eq:lip-stop} with valid boundary bounds $\varepsilon_\iota$ over $X_o^{\mathrm{routed}}(u)$ and valid mixed-input slot Lipschitz constants $L_\iota$ over $X_o^{\mathrm{routed}}(w)$ covering every active invocation slot with exact multiplicity. Then every $o \notin \mathcal{D}_{\mathrm{reverify}}(\Delta)$ satisfies $\mathrm{RMSE}_o(\mathcal{H}') \le \tau_o$. Consequently, under these certified assumptions, blanket-localized retention checking yields the same pass/fail retention verdict as full-ledger re-verification.
 \end{proposition}
 
-The proof appears in Appendix~\ref{app:proofs}. Two clarifications connect this conditional bookkeeping theorem to runtime practice. First, Proposition~\ref{prop:blanket} establishes \textbf{retention pass/fail parity} under certified bounds rather than claiming universal closed-form Lipschitz constants or exact MDL score equality across nonzero boundary cuts: cached $L_{\mathrm{NLL}}$ reuse in Eq.~\eqref{eq:mdl} agrees \emph{exactly} with full recomputation on structurally decoupled components ($\delta_w = 0$), whereas nonzero boundary perturbations ($\delta_w > 0$) preserve retention pass/fail ($\mathrm{RMSE}_o(\mathcal{H}') \le \tau_o$) while perturbing $L_{\mathrm{NLL}}$ within the certified perturbation envelope. Second, in our live engine, per-edge Lipschitz truncation ($L_e \varepsilon_e \le \mathrm{slack}(v)$) guides the \emph{pre-revision inspection traversal}, whereas the \emph{candidate verifier} conservatively re-checks all affected executable dependencies and routing obligations while logging combined perturbation certificates---achieving the measured $23.6$--$27.6\%$ live reverification fraction (Section~\ref{sec:scalability}) with zero blanket-audit failures across all 384 live runs.
+The proof appears in Appendix~\ref{app:proofs}. Proposition~\ref{prop:blanket} establishes conditional \textbf{retention pass/fail parity} (cached $L_{\mathrm{NLL}}$ agrees exactly with full recomputation on structurally decoupled components $\delta_w = 0$, while nonzero cuts preserve retention within the certified envelope). In runtime execution, per-edge Lipschitz truncation guides pre-revision inspection while the candidate verifier conservatively re-checks all affected executable dependencies---achieving $23.6$--$27.6\%$ live reverification with zero blanket-audit failures across all 384 live runs (implementation notes in Appendix~\ref{app:impl-notes}).
 
 \begin{figure}[!htbp]
   \centering
@@ -360,15 +364,15 @@ The proof appears in Appendix~\ref{app:proofs}. Two clarifications connect this 
 \subsection{Contextual Revision Policy \texorpdfstring{$\pi_t$}{pi\_t}, Closed-Loop RSI, and Worked Trace}
 \label{sec:aufhebung}
 
-To coordinate deterministic reuse, active probing, and structural synthesis across episodes, the living graph $\mathcal{H}_t$ is paired with a deterministic contextual ranking policy $\pi_t$. Given the public observation $\mathcal{O}_t$, conflict diagnosis, and diagnostic context neighborhood $B_{\mathrm{inspect}}$ around the conflict node, the engine extracts a standardized public feature vector $\psi_t = \psi(\mathcal{H}_t, \mathcal{O}_t, B_{\mathrm{inspect}})$ encoding conflict-cause indicators, log error-to-tolerance ratio, interventional status, sample density, active concept/branch counts, estimated blanket reverification fraction, and unresolved obligation backlog. For each candidate operator family $a \in \mathcal{A}$ (spanning \emph{LocalRefit}, \emph{AncestorReweight}, \emph{Specialize}, \emph{ConceptLift}, \emph{RetrospectiveRelift}, \emph{Unify}, \emph{Collapse}, and related operators), $\pi_t$ maintains three linear-in-$\psi$ heads predicting a base gate-pass probability $\hat{p}_a^{(0)} = \sigma(w_{p,a}^\top \psi_t)$, a clipped base reward $\hat{r}_a^{(0)} = \mathrm{clip}(w_{r,a}^\top \psi_t,\, 0.05,\, 1.50)$ augmented by delayed cross-domain reuse credit $c_a^{\mathrm{del}}$ and abstraction-debt bias $b_a^{\mathrm{abs}}$ via $\hat{r}_a(\psi_t) = \mathrm{clip}(\hat{r}_a^{(0)} + c_a^{\mathrm{del}} + b_a^{\mathrm{abs}},\, 0.05,\, 2.50)$ (with a bounded pass-probability adjustment $\hat{p}_a = \min(0.995,\, \hat{p}_a^{(0)} + 0.25\min(1,\, c_a^{\mathrm{del}} + b_a^{\mathrm{abs}}))$ whenever those bonuses are positive), and expected verification cost $\hat{v}_a(\psi_t)$ (via a quasi-Poisson head $w_{c,a}$). Families are scored by cost-normalized return on investment:
+To coordinate deterministic reuse, active probing, and structural synthesis across episodes, the living graph $\mathcal{H}_t$ is paired with a lightweight contextual ranking policy $\pi_t$. From the public observation $\mathcal{O}_t$, conflict diagnosis, and inspection neighborhood $B_{\mathrm{inspect}}$, the engine extracts a standardized public feature vector $\psi_t$ (conflict indicators, log error-to-tolerance ratio, interventional status, sample density, active graph counts, estimated blanket fraction, and obligation backlog). For each operator family $a \in \mathcal{A}$ (\emph{LocalRefit}, \emph{AncestorReweight}, \emph{Specialize}, \emph{ConceptLift}, \emph{RetrospectiveRelift}, \emph{Unify}, \emph{Collapse}, etc.), $\pi_t$ maintains three linear-in-$\psi$ heads predicting gate-pass probability $\hat{p}_a(\psi_t)$, expected utility gain $\hat{r}_a(\psi_t)$ (augmented by bounded delayed cross-domain reuse credit and abstraction-debt bias), and expected verification cost $\hat{v}_a(\psi_t)$, ranking families by cost-normalized return on investment:
 \begin{equation}
 \mathrm{prio}_a(\psi_t) \;=\; \frac{\hat{p}_a(\psi_t)\,\hat{r}_a(\psi_t)}{\bigl(\hat{v}_a(\psi_t) + \epsilon_c\bigr)^{\beta_c}},
 \qquad (\epsilon_c = 0.5,\;\; \beta_c = 0.75).
 \label{eq:policy-roi}
 \end{equation}
-These scores rank candidate operator families prior to bounded internal evaluation and guide routing across the three epistemic meta-actions---\textsc{VerifyOrReuse}, \textsc{Acquire}, and \textsc{Explore}---while scale-normalized disagreement threshold crossing contributes to the acquisition score, and eligibility, zero-call authorization (which can override the initially proposed route), and active-query budgets govern execution.
+These scores rank operator families prior to bounded internal evaluation and guide routing across \textsc{VerifyOrReuse}, \textsc{Acquire}, and \textsc{Explore}---with scale-normalized hypothesis disagreement crossing $\tau_q$ contributing to the acquisition score, and eligibility, zero-call authorization, and active-query budget guards governing execution.
 
-At each \textbf{generation boundary}, $\pi_t \to \pi_{t+1}$ updates exclusively from executed public trajectory steps $S_{\mathrm{exec}}(a)$ with \emph{zero counterfactual imputation}: untried operator families keep their prior weights intact without artificial zero penalties. For each executed family $a$, weights $(w_{p,a}, w_{r,a}, w_{c,a})$ are refit via prior-anchored $L_2$-regularized logistic IRLS (pass labels), prior-anchored ridge regression (passing rewards $r_t = r_t^{\mathrm{imm}} + \lambda_{\mathrm{del}} r_t^{\mathrm{del}}$, where delayed credit $r_t^{\mathrm{del}} > 0$ accrues only when a newly minted concept is genuinely reused on a subsequent validated domain $d' \neq d_t$; if a family has executed failures with zero passes, its reward head refits on those executed steps under doubled $L_2$ anchoring), and prior-anchored quasi-Poisson regression (observed verification counts), while $\tau_q$ recalibrates from helpful versus unhelpful active queries. Because each family accumulates only a modest number of executed steps over a 6-generation stream, prior anchoring keeps updates conservative---matching the modest, inconclusive policy increment observed in Section~\ref{sec:ablations}.
+At each \textbf{generation boundary}, $\pi_t \to \pi_{t+1}$ refits its three heads exclusively from executed public trajectory steps with \emph{zero counterfactual imputation}: untried families keep their prior weights intact. Executed families update via prior-anchored $L_2$-regularized logistic IRLS (pass labels), ridge regression (rewards incorporating delayed credit when a newly minted concept is reused on a later validated domain $d' \neq d_t$), and quasi-Poisson regression (verification counts), while recalibrating $\tau_q$ from helpful versus unhelpful active queries. Because each family observes only modest executed counts across six generations, prior anchoring keeps updates conservative---consistent with the modest, inconclusive policy increment in Section~\ref{sec:ablations} (exact clipping constants, bonus adjustments, and failure-only fallback anchoring appear in Appendix~\ref{app:impl-notes}).
 
 \begin{figure}[!htbp]
   \centering
@@ -384,10 +388,10 @@ Uniting Sections~\ref{sec:state}--\ref{sec:aufhebung} yields the closed-loop epi
 \paragraph{Separating Stochastic Proposal Space from Deterministic Verification.}
 Algorithm~\ref{alg:hegel} maintains a strict boundary between open-ended symbolic synthesis and audited commitment. The external LLM operates solely as a stochastic proposer inside an OS-isolated call: given public structured summaries of the diagnostic neighborhood $B_{\mathrm{inspect}}$, it proposes candidate symbolic ASTs, scope guards, Concept Lifts, or wormhole transforms, never mutating $\mathcal{H}_t$ directly or seeing private benchmark metadata. Every candidate requiring parameter estimation---whether retrieved from $\mathcal{H}_t$, generated by deterministic \emph{Aufhebung} operators, or proposed by the LLM---is fitted by the canonical regularized numerical optimizer (while exact incumbent predictors can also enter verification directly without refitting), screened for identifiability (Proposition~\ref{prop:schur}) and blanket retention (Proposition~\ref{prop:blanket}), and ranked deterministically under Eq.~\eqref{eq:mdl}.
 
-\begin{algorithm}[t]
+\begin{algorithm}[tbp]
 \caption{\textsc{HegelStep}: Closed-Loop Epistemic Revision at Episode $t$}
 \label{alg:hegel}
-\small
+\footnotesize
 \begin{algorithmic}[1]
 \Require Living theory state $\mathcal{H}_t$, revision policy $\pi_t$, observation $\mathcal{O}_t=(d_t,\mathcal{F}_t,X_t,y_t,\tau_t)$, public coordinate box $\mathcal{B}_t$, oracle $\mathcal{Q}_t$
 \Ensure Updated state $\mathcal{H}_{t+1}$, held-out probe predictions $\hat{y}_t$ (and $\pi_{t+1}$ at generation boundary)
@@ -569,7 +573,7 @@ In zero-LLM-call nested calibration on unseen domains (Figure~\ref{fig:probes}b-
   \centering
   \includegraphics[width=\textwidth]{figures/fig6_selective_propagation_and_calibration.pdf}
   \caption{\textbf{Zero-LLM-Call Diagnostic Probes.}
-  \textbf{(a)} Selective propagation across six representative online arms on \texttt{Sol} ($N=24$; \emph{Local + Policy} omitted visually and listed in Table~\ref{tab:probes}): flat zero retroactive-relift bars for \emph{Flat Archive} and \emph{Self-Refine} contrast with Hegel's targeted relifting, $2.46\times$ exception retention, and $4.3\times$ lower composite Family~B degradation.
+  \textbf{(a)} Selective propagation across six representative online arms on \texttt{Sol} ($N=24$; \emph{Local + Policy} omitted visually and listed in Table~\ref{tab:probes}): flat zero retroactive-relift bars for \emph{Flat Archive} and \emph{Self-Refine} contrast with Hegel's targeted relifting and $2.46\times$ exception retention, while the zoomed inset highlights Hegel's $4.3\times$ lower composite Family~B degradation ($0.0076$ vs.\ $0.0326$ Archive / $0.0354$ Bare).
   \textbf{(b--c)} Flagship \texttt{Astra} ($N=16$) nested calibration: $11.9\times$ higher 4-shot valid-prior transfer (b) paired with $0.981$ adversarial-prior recovery at $n=16$ (c); selected \texttt{Sol} calibration curves appear in Appendix~\ref{app:prior-study}.}
   \label{fig:probes}
 \end{figure}
@@ -676,6 +680,20 @@ As estimated serialized prefix length expands \textbf{$25.9\times$} from $3.9\ma
   \label{fig:scalability}
 \end{figure}
 
+\subsection{End-to-End Anatomy of a Live Frontier Stream}
+\label{sec:anatomy}
+
+To make the living theory graph concrete beyond aggregate statistics, Figure~\ref{fig:real-anatomy} dissects one complete, unedited 24-episode stream from our flagship \texttt{GPT-6.2-Astra (ultra)} suite (World~16). Across all 24 episodes, the Hegel Machine reaches $0.972$ online utility and $0.941$ terminal utility in only \textbf{7 LLM calls} ($237\mathrm{k}$ weighted tokens; $17/24$ episodes issue zero LLM calls and $15/24$ meet the strict zero-call closure gate), compared with $0.957$ / $0.858$ in \textbf{18 calls} ($522\mathrm{k}$ tokens, $2.2\times$ costlier) for \emph{Flat Archive} and $0.927$ / $0.811$ in \textbf{17 calls} ($867\mathrm{k}$ tokens) for \emph{Bare Prefix}. After three Generation-0 calls establish the initial rational saturation structure, five straight zero-call episodes (ep~3--7) absorb new domains---including axis-permuted wormhole $d_{01}$ ($0.976$). Call~\#4 (ep~8) composes guarded local exception $d_{10}$ directly on top of shared concept $c_1$, while Call~\#5 (ep~9) rejects the saturation prior to synthesize novel damped wave $d_{18}$ ($0.989$), which subsequently transfers via a validated wormhole to $d_{16}$ at zero LLM calls (ep~13, $0.967$). At ep~14 (Call~\#6), high-regime sentinel $d_{06}$ triggers operational \emph{Aufhebung}: \texttt{Astra} upgrades $c_1$ ($v1 \to v2$) by appending the quadratic hinge (candidate-blanket fraction $56.2\%$), later refined to $v3$ via zero-call \emph{AncestorReweight} at ep~18. Call~\#7 (ep~16) resolves late temporal drift on $d_{19}$ ($0.984$ vs.\ $0.599$ Archive, $+38.5$ pp, candidate-blanket fraction $5.3\%$), after which the final seven episodes (ep~17--23)---including five strict zero-call closures plus two superseded low-regime re-emergences (ep~17 $d_{17}$ and ep~20 $d_{15}$, transferred via the validated wormhole chain from early archived $d_{19}$ using zero LLM calls and active probing) and a second permuted wormhole ($d_{12}$)---issue \textbf{zero additional LLM calls}. On the frozen terminal graph, zero-call diagnostic probes record $0.775$ retroactive relift on $d_{14}$ (\emph{Flat Archive}: $0.000$), $0.874$ local-exception utility on $d_{10}$ (vs.\ $0.197$), and $0.0048$ Family~B degradation behind $c_2$'s cut boundary (vs.\ $0.0079$).
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig10_real_world_living_graph_anatomy.pdf}
+  \caption{\textbf{Real-World Living-Graph Anatomy: World~16 on Flagship \texttt{GPT-6.2-Astra (ultra)}.}
+  \textbf{(a)} Unedited 24-episode online utility (top; mint columns mark Hegel's 17 no-LLM-call episodes, 15 meeting strict zero-call closure, while ep~17 $d_{17}$ and ep~20 $d_{15}$ use 0 LLM calls with active probing; purple dots mark its 7 LLM calls; percentages report candidate-blanket obligation fractions) and cumulative LLM calls (bottom), plateauing at 7 calls vs.\ 18 for \emph{Flat Archive} ($-61\%$).
+  \textbf{(b)} Structural summary of the terminal living theory graph autonomously built in 7 calls (18 active nodes across 16 domains and 2 Concept Contracts, 13 validated wormholes), displaying the accepted symbolic equations, early-law re-emergence transfer ($d_{19} \to d_{17} \to d_{15}$), novel-wave transfer ($d_{18} \to d_{16}$), temporal drift separation, and frozen-graph zero-call diagnostic probe scores ($0.775$ retro-relift, $0.874$ local exception, $0.0048$ Family~B degradation).}
+  \label{fig:real-anatomy}
+\end{figure}
+
 \FloatBarrier
 % ============================================================================
 \section{Cognitive Science Synthesis and Related Work}
@@ -685,7 +703,7 @@ As estimated serialized prefix length expands \textbf{$25.9\times$} from $3.9\ma
 \subsection{Post-Results Cognitive Science Synthesis}
 \label{sec:cog-synth}
 
-Table~\ref{tab:cognitive-map} and Figure~\ref{fig:cog-synth} align the executable mechanisms of Section~\ref{sec:method} and empirical signatures of Section~\ref{sec:results} with the core computational principles of \citet{griffiths2024bayesian}, showing how each principle operates under non-stationary continual drift.
+Table~\ref{tab:cognitive-map} aligns the executable mechanisms of Section~\ref{sec:method} and empirical signatures of Section~\ref{sec:results} with the core computational principles of \citet{griffiths2024bayesian}, showing how each principle operates under non-stationary continual drift.
 
 \begin{table}[!htbp]
 \centering
@@ -709,13 +727,6 @@ Rational Constructivism (Ch.~20; \citealt{gopnik2007bayesian,xu2013rational}) & 
 \bottomrule
 \end{tabularx}
 \end{table}
-
-\begin{figure}[!htbp]
-  \centering
-  \includegraphics[width=\textwidth]{figures/fig10_cognitive_synthesis.pdf}
-  \caption{\textbf{Visual Synthesis: \emph{Bayesian Models of Cognition} (\citealt{griffiths2024bayesian}) Mapped to Verified Hegel Machine Signatures.} Five foundational cognitive themes align directly with executable mechanisms in the living theory graph and their measured behavioral gains across frontier continual streams.}
-  \label{fig:cog-synth}
-\end{figure}
 
 \subsection{Related Work}
 \label{sec:related}
@@ -781,7 +792,7 @@ s_{\eta}^{\mathrm{MAP}}
 \;=\; w\|u\|_2^2 - \frac{(w\|u\|_2^2)^2}{w\|u\|_2^2 + r_C^2}
 \;=\; \frac{w\|u\|_2^2\, r_C^2}{w\|u\|_2^2 + r_C^2} \;>\; 0,
 \]
-purely because prior certainty $r_C^2$ on $\theta$ penalizes compensating perturbations in $\theta$. Because $I_{\mathrm{data}}$ omits $R_C^\top R_C$ on \emph{all} coordinates (including $\theta$), $s_\eta(\hat{\phi}) = 0$ identically whenever $J_\eta \in \operatorname{col}(J_{-\eta})$. In exact arithmetic, requiring $s_j(\hat{\phi}) > \max\bigl(\epsilon_{\mathrm{schur}},\, 10^{-7}\,[I_{\mathrm{data}}]_{j,j}\bigr)$ therefore prevents parent prior certainty from certifying collinear or unobserved local modifiers locally at $\hat{\phi}$ (subject to the finite-precision truncated-pseudoinverse caveat noted after Proposition~\ref{prop:schur}).
+purely because prior certainty $r_C^2$ on $\theta$ penalizes compensating perturbations in $\theta$. Because $I_{\mathrm{data}}$ omits $R_C^\top R_C$ on \emph{all} coordinates (including $\theta$), $s_\eta(\hat{\phi}) = 0$ identically whenever $J_\eta \in \operatorname{col}(J_{-\eta})$. In exact arithmetic, requiring $s_j(\hat{\phi}) > \max\bigl(\epsilon_{\mathrm{schur}},\, 10^{-7}\,[I_{\mathrm{data}}]_{j,j}\bigr)$ therefore prevents parent prior certainty from certifying collinear or unobserved local modifiers locally at $\hat{\phi}$ (subject to the finite-precision truncated-pseudoinverse caveat in Appendix~\ref{app:impl-notes}).
 \end{proof}
 
 \begin{proof}[Proof of Proposition~\ref{prop:blanket}]
@@ -917,5 +928,19 @@ Long-Horizon Scaling Stress Test & Zero-LLM ladder (8--256 ep) & 4 presets & 4 &
 \end{tabular}%
 }
 \end{table}
+
+\section{Implementation, Live Fitting Pathways, and Numerical Qualifications}
+\label{app:impl-notes}
+
+{\small
+To keep Section~\ref{sec:method} concise without omitting operational subtleties, this appendix records the exact pathway-level implementation details underlying Equations~\eqref{eq:map-pool}--\eqref{eq:policy-roi} and Propositions~\ref{prop:schur}--\ref{prop:blanket}:
+
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt,topsep=3pt]
+  \item \textbf{Live MAP Prior Pathways (Section~\ref{sec:state}, Eqs.~\ref{eq:map-pool}--\ref{eq:prior-update}):} Equation~\eqref{eq:prior-update} defines the canonical joint fitter's posterior precision update capability. Along the Hegel Machine's executed benchmark pathways, partial pooling applies fixed donor-centered precision, nested calibration uses frozen or fixed-strength priors, direct shared-concept revisions warm-start from updated shared parameters without carrying the quadratic precision matrix across rounds, and mixed cascades optimize their own residual objective. By contrast, the \emph{Flat Archive} baseline can carry fitted posterior precision into its live and nested-calibration fits.
+  \item \textbf{Schur Screening Finite-Precision Truncation (Section~\ref{sec:mdl}, Proposition~\ref{prop:schur}):} As a local first-order diagnostic evaluated at $\hat{\phi}$, Proposition~\ref{prop:schur} screens continuous local collinearities rather than discrete global symmetries or degenerate evaluation points (e.g., $\hat{a}=0$). Moreover, while Proposition~\ref{prop:schur} blocks every exact collinearity in exact arithmetic, the numerical analyzer computes $[I_{\mathrm{data}}]_{-j,-j}^{+}$ via a truncated pseudoinverse (\texttt{rcond} $= 10^{-8}$ applied to relative singular values of the Fisher submatrix); consequently, extreme ill-conditioned collinearities whose compensating Gram singular value falls below that relative threshold---such as $[e_1, 10^{-5}e_2, e_2]$, where column norm $10^{-5}$ yields a relative Fisher-submatrix singular value of $10^{-10} < 10^{-8}$---can pass numerically even though exact algebra rejects them.
+  \item \textbf{Blanket Bookkeeping vs.\ Runtime Execution (Section~\ref{sec:blanket}, Proposition~\ref{prop:blanket}):} Proposition~\ref{prop:blanket} establishes retention pass/fail parity under certified bounds rather than claiming universal closed-form Lipschitz constants or exact MDL score equality across nonzero boundary cuts: cached $L_{\mathrm{NLL}}$ reuse in Eq.~\eqref{eq:mdl} agrees \emph{exactly} with full recomputation on structurally decoupled components ($\delta_w = 0$), whereas nonzero boundary perturbations ($\delta_w > 0$) preserve retention pass/fail ($\mathrm{RMSE}_o(\mathcal{H}') \le \tau_o$) while perturbing $L_{\mathrm{NLL}}$ within the certified envelope. In our live engine, per-edge Lipschitz truncation ($L_e \varepsilon_e \le \mathrm{slack}(v)$) guides pre-revision inspection traversal, whereas the candidate verifier conservatively re-checks all affected executable dependencies and routing obligations while logging combined perturbation certificates.
+  \item \textbf{Contextual Policy $\pi_t$ Head Parameterization and Fallback Anchoring (Section~\ref{sec:aufhebung}, Eq.~\ref{eq:policy-roi}):} For each operator family $a \in \mathcal{A}$, $\pi_t$ computes base pass probability $\hat{p}_a^{(0)} = \sigma(w_{p,a}^\top \psi_t)$, clipped base reward $\hat{r}_a^{(0)} = \mathrm{clip}(w_{r,a}^\top \psi_t,\, 0.05,\, 1.50)$, bonus-adjusted reward $\hat{r}_a(\psi_t) = \mathrm{clip}(\hat{r}_a^{(0)} + c_a^{\mathrm{del}} + b_a^{\mathrm{abs}},\, 0.05,\, 2.50)$ incorporating delayed cross-domain reuse credit $c_a^{\mathrm{del}}$ and abstraction-debt bias $b_a^{\mathrm{abs}}$, adjusted pass probability $\hat{p}_a = \min(0.995,\, \hat{p}_a^{(0)} + 0.25\min(1,\, c_a^{\mathrm{del}} + b_a^{\mathrm{abs}}))$ whenever those bonuses are positive, and expected verification cost $\hat{v}_a(\psi_t)$ from a quasi-Poisson head $w_{c,a}$. At generation boundaries, passing rewards combine immediate and delayed terms via $r_t = r_t^{\mathrm{imm}} + \lambda_{\mathrm{del}} r_t^{\mathrm{del}}$; if an executed family records failures with zero passes, its reward head refits on those executed steps under doubled $L_2$ prior anchoring.
+\end{enumerate}
+}
 
 \end{document}

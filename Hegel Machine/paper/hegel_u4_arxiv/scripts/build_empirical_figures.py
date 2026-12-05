@@ -285,18 +285,48 @@ def build_fig6(p_astra, p_sol1, p_sol2):
     fb_s = sp_stats("Strong_Online_MemoryArchive", "family_b_degradation")[0]
     fb_ratio = fb_s / fb_h
     ax_a.annotate(
-        f"{fb_ratio:.1f}× lower\nFam. B degrad.\n({fb_h:.3f} vs. {fb_s:.3f})",
-        xy=(3 - 2.5 * w, fb_h + 0.008), xytext=(2.60, 0.31),
-        fontsize=6.9, fontweight="bold", color=SAGE, ha="center",
-        arrowprops=dict(arrowstyle="->", color=SAGE, lw=1.2),
-        bbox=dict(boxstyle="round,pad=0.25", fc=SAGE_BG, ec=SAGE, lw=0.8),
-    )
-    ax_a.annotate(
-        "0.000 on\nFlat Archive &\nSelf-Refine",
-        xy=(2, 0.012), xytext=(1.86, 0.45),
-        fontsize=6.8, color=ROSE, ha="center", fontweight="bold",
-        arrowprops=dict(arrowstyle="->", color=ROSE, lw=1.0),
+        "0.000 on\nArchive &\nSelf-Refine",
+        xy=(1.96, 0.014), xytext=(1.22, 0.44),
+        fontsize=6.5, color=ROSE, ha="center", fontweight="bold",
+        arrowprops=dict(arrowstyle="->", color=ROSE, lw=1.0, connectionstyle="arc3,rad=0.12"),
         bbox=dict(boxstyle="round,pad=0.22", fc=ROSE_BG, ec=ROSE, lw=0.75),
+    )
+
+    # Crisp Zoom-in Inset exposing the 4.3x composite anti-forgetting gap on Family B Degrad.
+    ax_ins = ax_a.inset_axes([0.59, 0.34, 0.39, 0.38])
+    ins_arms = [
+        ("11_U4_FullHegel", "Hegel", SAGE),
+        ("10_U4_StructureFixed", "Tree", SAGE_MID),
+        ("Strong_Online_MemoryArchive", "Arch.", STEEL),
+        ("Online_PrefixFullHistory", "Bare", TERRA),
+    ]
+    ix = np.arange(len(ins_arms))
+    iv = [sp_stats(a, "family_b_degradation")[0] for a, _, _ in ins_arms]
+    ise = [sp_stats(a, "family_b_degradation")[1] for a, _, _ in ins_arms]
+    icols = [c for _, _, c in ins_arms]
+    ax_ins.bar(ix, iv, width=0.58, color=icols, edgecolor="white", lw=0.6, zorder=3)
+    ax_ins.errorbar(ix, iv, yerr=ise, fmt="none", ecolor=NAVY, elinewidth=0.7, capsize=1.5, zorder=4)
+    for k, (val, se_v, col) in enumerate(zip(iv, ise, icols)):
+        ax_ins.text(k, val + se_v + 0.0022, f"{val:.3f}", ha="center", va="bottom",
+                    fontsize=6.0, fontweight="bold" if k == 0 else "normal", color=NAVY)
+    ax_ins.set_xticks(ix)
+    ax_ins.set_xticklabels([lbl for _, lbl, _ in ins_arms], fontsize=6.2)
+    ax_ins.set_ylim(0, 0.068)
+    ax_ins.set_yticks([0.0, 0.03, 0.06])
+    ax_ins.tick_params(axis="y", labelsize=6.0, pad=1)
+    ax_ins.tick_params(axis="x", pad=1)
+    ax_ins.set_title(f"Zoom: Fam. B Degrad. ({fb_ratio:.1f}× ↓)", fontsize=6.6, fontweight="bold", color=SAGE, pad=2)
+    ax_ins.set_facecolor("#FAFBFD")
+    ax_ins.grid(axis="y", color=GRID, lw=0.6)
+    for spn in ("top", "right"):
+        ax_ins.spines[spn].set_visible(False)
+    for spn in ("bottom", "left"):
+        ax_ins.spines[spn].set_color(SAGE)
+        ax_ins.spines[spn].set_linewidth(0.85)
+    # Subtle pointer from inset bottom to Family B group on main axes
+    ax_a.annotate(
+        "", xy=(3.0, 0.055), xytext=(2.85, 0.245),
+        arrowprops=dict(arrowstyle="->", color=SAGE, lw=1.05, ls="--"),
     )
 
     ax_a.set_xticks(x)
@@ -307,7 +337,7 @@ def build_fig6(p_astra, p_sol1, p_sol2):
     ax_a.grid(axis="y", color=GRID, lw=0.8)
     ax_a.spines["top"].set_visible(False)
     ax_a.spines["right"].set_visible(False)
-    ax_a.legend(loc="upper right", ncol=2, frameon=True, facecolor="white", edgecolor=BORDER, fontsize=6.7)
+    ax_a.legend(loc="upper right", ncol=2, frameon=True, facecolor="white", edgecolor=BORDER, fontsize=6.5)
 
     by_arm_a = defaultdict(list)
     for s in p_astra["streams"]:
@@ -702,82 +732,6 @@ def build_fig9(z1, p_astra, p_sol1):
     save_fig(fig, "fig9_scalability_stress_test")
 
 
-# ============================================================================
-# FIGURE 10: Cognitive Architecture Synthesis (Post-Results Mapping)
-# ============================================================================
-def build_fig10(p_astra, p_sol1, ep_meta):
-    def mean_arm(summary, arm, field):
-        return float(np.mean([float(s[field]) for s in summary["streams"] if s["arm"] == arm]))
-    def mode_mean(summary, arm, mode):
-        vals = [
-            float(ep["episode_utility"])
-            for s in summary["streams"] if s["arm"] == arm
-            for ep in s["episode_timeline"]
-            if ep_meta[(s["lineage_id"], int(ep["episode_index"]))] == mode
-        ]
-        return float(np.mean(vals))
-
-    vb_astra = float(p_astra["non_llm_work_by_arm"]["11_U4_FullHegel"]["v_blanket_over_v_full_mean"])
-    vb_sol = float(p_sol1["non_llm_work_by_arm"]["11_U4_FullHegel"]["v_blanket_over_v_full_mean"])
-    zc_s = 100.0 * mean_arm(p_sol1, "11_U4_FullHegel", "successful_zero_call_closure_rate")
-    zc_a = 100.0 * mean_arm(p_astra, "11_U4_FullHegel", "successful_zero_call_closure_rate")
-    calls_h_a = sum(int(s["call_ledger"]["call_count"]) for s in p_astra["streams"] if s["arm"] == "11_U4_FullHegel")
-    calls_s_a = sum(int(s["call_ledger"]["call_count"]) for s in p_astra["streams"] if s["arm"] == "Strong_Online_MemoryArchive")
-    calls_h_s = sum(int(s["call_ledger"]["call_count"]) for s in p_sol1["streams"] if s["arm"] == "11_U4_FullHegel")
-    calls_s_s = sum(int(s["call_ledger"]["call_count"]) for s in p_sol1["streams"] if s["arm"] == "Strong_Online_MemoryArchive")
-    red_lo = 100.0 * (1.0 - calls_h_s / calls_s_s)
-    red_hi = 100.0 * (1.0 - calls_h_a / calls_s_a)
-    fb_h_s = float(np.mean([float(s["selective_propagation_metrics"]["family_b_degradation"]) for s in p_sol1["streams"] if s["arm"] == "11_U4_FullHegel"]))
-    fb_st_s = float(np.mean([float(s["selective_propagation_metrics"]["family_b_degradation"]) for s in p_sol1["streams"] if s["arm"] == "Strong_Online_MemoryArchive"]))
-    gp4_h_a = float(np.mean([float(s["nested_calibration_curve"]["good_prior_by_n_cal"]["4"]) for s in p_astra["streams"] if s["arm"] == "11_U4_FullHegel"]))
-    gp4_s_a = float(np.mean([float(s["nested_calibration_curve"]["good_prior_by_n_cal"]["4"]) for s in p_astra["streams"] if s["arm"] == "Strong_Online_MemoryArchive"]))
-    gp4_h_s = float(np.mean([float(s["nested_calibration_curve"]["good_prior_by_n_cal"]["4"]) for s in p_sol1["streams"] if s["arm"] == "11_U4_FullHegel"]))
-    gp4_s_s = float(np.mean([float(s["nested_calibration_curve"]["good_prior_by_n_cal"]["4"]) for s in p_sol1["streams"] if s["arm"] == "Strong_Online_MemoryArchive"]))
-    bp16_h_a = float(np.mean([float(s["nested_calibration_curve"]["bad_prior_by_n_cal"]["16"]) for s in p_astra["streams"] if s["arm"] == "11_U4_FullHegel"]))
-    und_h_a = mode_mean(p_astra, "11_U4_FullHegel", "underdetermined_prefix")
-    und_b_a = mode_mean(p_astra, "Online_PrefixFullHistory", "underdetermined_prefix")
-    sup_h_a = mode_mean(p_astra, "11_U4_FullHegel", "superseded_reemergence")
-
-    fig, ax = plt.subplots(figsize=(12.2, 4.8))
-    ax.set_xlim(0, 12.2)
-    ax.set_ylim(0, 6.2)
-    ax.axis("off")
-
-    def rbox(x, y, w, h, text, sub="", fc="white", ec=BORDER, tc=NAVY, sc=MUTED, fs=8.8, sfs=7.6):
-        patch = FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.02,rounding_size=0.12",
-                               facecolor=fc, edgecolor=ec, linewidth=1.2, zorder=3)
-        ax.add_patch(patch)
-        if sub:
-            ax.text(x + w / 2, y + h * 0.65, text, ha="center", va="center", fontsize=fs, fontweight="bold", color=tc, zorder=4)
-            ax.text(x + w / 2, y + h * 0.28, sub, ha="center", va="center", fontsize=sfs, color=sc, zorder=4)
-        else:
-            ax.text(x + w / 2, y + h / 2, text, ha="center", va="center", fontsize=fs, fontweight="bold", color=tc, zorder=4)
-
-    rbox(0.08, 5.45, 5.55, 0.54, "Bayesian Models of Cognition (Griffiths et al., 2024)", fc=PLUM_BG, ec=PLUM, tc=PLUM, fs=8.8)
-    rbox(6.55, 5.45, 5.55, 0.54, "Hegel Machine Mechanism & Empirical Signature", fc=SAGE_BG, ec=SAGE, tc=SAGE, fs=8.8)
-
-    rows = [
-        ("Ch. 3 & 13 · Occam's Razor & Resource-Rationality", "Balance description length, data fit, and bounded compute",
-         "Bit-Calibrated MDL + Zero-Call Closure Gate", f"{zc_s:.1f}–{zc_a:.1f}% zero-call closure; −{red_lo:.0f}–{red_hi:.0f}% calls vs. Archive", STEEL_BG, STEEL),
-        ("Ch. 4 · Graphical Models & Causal Screening", "Markov blankets and interventions isolate local causes",
-         "Fault-Audited Dynamic Revision Blanket", f"Reverifies {100*vb_astra:.1f}–{100*vb_sol:.1f}% prior obligations; {fb_st_s/fb_h_s:.1f}× lower Fam. B degrad.", SAGE_BG, SAGE),
-        ("Ch. 7 · Active Experimental Inquiry", "Query maximally discriminating points between rival laws",
-         "Disagreement-Based Active Probing", f"{und_h_a:.3f} vs. {und_b_a:.3f} Bare Prefix on underdetermined regimes", OCHRE_BG, OCHRE),
-        ("Ch. 8–9 · Hierarchical Overhypotheses & Growth", "Abstract priors transfer fast; open-ended representation growth",
-         "Concept Contracts + Wormholes + Collapse", f"{gp4_h_a/gp4_s_a:.1f}×–{gp4_h_s/gp4_s_s:.1f}× 4-shot transfer; {bp16_h_a:.3f} bad-prior recovery", PLUM_BG, PLUM),
-        ("Ch. 18–20 · Program LoT & Constructivism", "Executable mental laws; anomaly-driven conceptual change",
-         "Executable Symbolic Laws + Aufhebung Tree", f"Preserves limiting cases ({sup_h_a:.3f} re-emergence) & targeted relift", TERRA_BG, TERRA),
-    ]
-    for i, (lt, ls, rt, rs, bg, ec) in enumerate(rows):
-        ry = 4.34 - i * 1.04
-        rbox(0.08, ry, 5.55, 0.86, lt, ls, fc=bg, ec=ec, tc=ec, sc=INK, fs=8.4, sfs=7.3)
-        rbox(6.55, ry, 5.55, 0.86, rt, rs, fc="white", ec=ec, tc=NAVY, sc=MUTED, fs=8.4, sfs=7.3)
-        ax.annotate("", xy=(6.48, ry + 0.43), xytext=(5.70, ry + 0.43),
-                    arrowprops=dict(arrowstyle="<->", color=ec, lw=1.7), zorder=5)
-
-    save_fig(fig, "fig10_cognitive_synthesis")
-
-
 def main():
     p_astra, p_sol1, p_sol2, z1, ep_meta = load_data()
     build_fig5(p_astra, p_sol1, ep_meta)
@@ -785,8 +739,7 @@ def main():
     build_fig7(p_sol1, p_sol2)
     build_fig8()
     build_fig9(z1, p_astra, p_sol1)
-    build_fig10(p_astra, p_sol1, ep_meta)
-    print("ALL 6 PROGRAMMATIC EDITORIAL EMPIRICAL FIGURES BUILT.")
+    print("ALL 5 PROGRAMMATIC EDITORIAL EMPIRICAL FIGURES BUILT (Figs 5-9; Fig 10 real-trace anatomy built in build_theory_svgs.py).")
 
 
 if __name__ == "__main__":
