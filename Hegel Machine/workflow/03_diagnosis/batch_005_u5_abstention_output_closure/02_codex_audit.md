@@ -1,0 +1,21 @@
+- **Audited commit SHA**: `802ee8feff9aefae2219233ceefbd35f97c9d1a2`
+- **Overall Tier-1 audit verdict**: `PASS`
+- **Remaining P0 count**: `0`
+- **Remaining P1 count**: `0`
+
+**R4-P1-01 is closed on both engines.** The same in-memory replay reproduced the original defect at `d38287363`: both engines returned `abstain` but still served the retained trial. At the audited pin, both readers withhold predictions without deleting the trial or its provenance. This resolves the finding in `workflow/03_diagnosis/batch_004_u5_phase1_closure_pass/03_web_diagnosis.md:14,36,47`.
+
+| Check | Verified result | Evidence |
+|---|---|---|
+| Default-budget exhaustion | After installing a four-row `trial_grounded` branch, both engines returned `abstain` with `budget_exhausted=True` at 96 precharged candidate evaluations. Both readers returned `abstained`, `predictions=None`, and `certified_closure=False`. The retained trial and entire prior registry were unchanged. Both state digests and the affected Tree execution-closure digest changed. Unrelated predictions and Tree execution-closure digests were unchanged. | `tests/test_u5_engines_g0.py:1497,1512,1524`, `src/hegel_machine/u5/u5_adaptive_flat.py:1077,1107`, `src/hegel_machine/u5/u5_tree_engine.py:399,524,539` |
+| Zero budget and no winner | Both engines suppressed the retained trial on both readers. `budget_exhausted` was `True` at zero candidate budget and `False` for the non-exhausted no-winner case. | `tests/test_u5_engines_g0.py:1533,1546` |
+| Recovery | Both engines cleared abstention and restored valid predictions on both readers after `updated` and after authorized `archived_reemergence_reuse`. Tree also recovered through both validated retroactive and trial sibling propagation. | `tests/test_u5_engines_g0.py:1559`, `src/hegel_machine/u5/u5_adaptive_flat.py:1229,1954`, `src/hegel_machine/u5/u5_tree_engine.py:693,1630,1672` |
+| Authorized incumbent | With `has_incumbent_authority=True`, both engines returned `incumbent_keep` with `budget_exhausted=True` under the frozen budget. Both readers preserved identical valid predictions and certification. | `src/hegel_machine/u5/u5_prior_quarantine.py:674`, `tests/test_u5_engines_g0.py:2674,2677` |
+| Locked runner | Both trial-only abstentions scored `status="abstained"`, `rmse=None`, `utility=0.0`, and `certified_closure=False`. Both runs had **0** contract errors, **0** incorrect closures, and **0** protected-B1 violations. | `src/hegel_machine/u5/u5_runner.py:140,151,154,157,212,218,224`, `tests/test_u5_engines_g0.py:2714,2726` |
+| Telemetry | Post-event scoring and protected-B1 reads added **0** ledger charges on either engine. In-event instrumentation reconciled with the recorded charges. | `src/hegel_machine/u5/u5_tree_engine.py:391`, `tests/test_u5_engines_g0.py:2548,2596,2601` |
+| Pin and diff | `HEAD` and the local `origin/paper2/hegel-u5-tree-duality` ref matched the exact pin. `git status --short` was empty before and after. Only **2/9** U5 modules changed versus the accepted pin. The other seven were byte-identical. | `src/hegel_machine/u5/u5_adaptive_flat.py:1936`, `src/hegel_machine/u5/u5_tree_engine.py:1655` |
+| Four-suite pytest | **181/181 passed**. `tests/test_u5_foundation_g0.py` 34, `tests/test_u5_engines_g0.py` 84, `tests/test_u4_core_contracts.py` 48, `tests/test_u4_benchmark_worlds.py` 15. Used a path-only `tmp_path` stand-in without changing test bodies or assertions. | `tests/test_u4_core_contracts.py:1210,1222` |
+| In-memory G0 and receipt | **13/13 passed**. All **9/9** module hashes matched the `HEAD` blobs, and the committed receipt matched its `HEAD` blob byte-for-byte. The replay matched every non-timing field. | `scripts/run_u5_g0_receipts.py:610,634,672`, `workflow/03_diagnosis/batch_005_u5_abstention_output_closure/g0_receipts.json:5,6,138,150` |
+| Paper-1 isolation | **0 sealed U4 files changed** from the confirmed merge-base `48a8a5bf59c8d9ceeb5abc5b564d621de7e40fe2`. | `workflow/ROADMAP.md:4,6` |
+
+Manifest SHA-256 matched `53c99b4773fad7db5452e02c9c9ff544e81b5d9cd5a9e3c69d316ac7410446a3`. Both receipts reported `performance_sweeps_executed: false`. No repository files were modified, and neither `u5dev` nor `u5conf` was run.
