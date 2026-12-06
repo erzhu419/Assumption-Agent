@@ -1,7 +1,7 @@
 # Hegel Machine U6 — Prospectively Registered Follow-Up Specification (`U6_FROZEN_SPEC_v6`)
 
 - **Project**: Hegel Machine U6 — *Budget-Constrained Compositional Revision, Aligned Robust MDL Relation Revocation, and Calibrated Holdout Certification*
-- **Document Status**: **Prospective V6 Specification (Rev 3 — Final Pre-Web Hardening)**; **ZERO V6 dev or confirmation runs executed prior to freeze**; V5 confirmation suites `30650000+` / `30750000+` **100% unopened and formally retired**.
+- **Document Status**: **Prospective V6 Specification (Rev 4 — Complete Pre-Web Closure)**; **ZERO V6 dev or confirmation runs executed prior to freeze**; V5 confirmation suites `30650000+` / `30750000+` **100% unopened and formally retired**.
 - **Companion Provenance Ledger**: [`U6_V5_TO_V6_AMENDMENT_LEDGER.md`](./U6_V5_TO_V6_AMENDMENT_LEDGER.md).
 - **Branch / Namespace**: `paper2/hegel-u6-budgeted-aufhebung` (`src/hegel_machine/u6/`, `tests/test_u6_*`, `scripts/run_u6_*`).
 - **Hard Double Isolation**:
@@ -80,10 +80,10 @@ Applied **identically** to **BOTH `U6_Tree_*` AND `AdaptiveFlat_*_MatchedRevisio
      - `frozen_ok = _is_frozen_transfer_equivariant(...) and check_public_domain_guard(...)`;
      - `can_try_frozen = frozen_ok and budget.can_charge_retro_cand(inc_cost + 1, 24)`;
      - `can_try_refit = budget.can_run_retro_solve(spec.n_restarts, 4, 24)` AND `budget.can_charge_retro_cand(inc_cost + 2 * spec.n_restarts, 24)`.
-     - **If `not (can_try_frozen or can_try_refit)`**: set `budget.truncated_by_budget = True`, charge **ZERO** evals on $d$, and skip/stop cleanly!
+     - **If `not (can_try_frozen or can_try_refit)`**: set `budget.truncated_by_budget = True`, charge **ZERO** evals on $d$, and **`continue`** to the next ranked target (so a later cached target requiring only `1` candidate eval can still fit!), stopping the loop (`break`) once `not budget.can_charge_retro_cand(1, 24)` OR `budget.retro_aux_evals_used + 1 > 32`!
    - **Execution when Admitted**:
      1. Charge **`+1` `retro_aux_eval`** for the attempt (checked before work).
-     2. Obtain incumbent residuals $r_{\text{inc}}$: reuse cached `dep.train_residuals` if `inc_cost == 0`, else evaluate wire-decoded $h_{\text{inc}}(X_{\text{tr}})$ once charging `+1` `retro_cand_eval`.
+     2. Obtain incumbent residuals $r_{\text{inc}}$: **if `dep is None`**, skip incumbent evaluation (`r_inc = None`, `inc_cost = 0`, `C_eval = T_valid`); else if `inc_cost == 0`, reuse cached `dep.train_residuals`; else evaluate wire-decoded $h_{\text{inc}}(X_{\text{tr}})$ once charging `+1` `retro_cand_eval`.
      3. If `can_try_frozen`: evaluate wire-decoded $h_{\text{frozen}}(X_{\text{tr}})$ once charging `+1` `retro_cand_eval` (`0` solves), retaining $r_{\text{frozen}}$ iff all predictions are finite. *(Zero newly fitted target parameters; donor source certificate NEVER transfers.)*
      4. If ($h_{\text{frozen}}$ invalid OR `rob_err(h_frozen) > 0.35 * tol`) AND `budget.can_run_retro_solve(spec.n_restarts, 4, 24)`: run `fit_template_surrogate_and_decode` on `build_single_orbit(...)` (`0` screen evals; charges `1` `retro_solve` + `fit_r.candidate_evals_charged` `retro_cand_evals` + `surrogate_fg_evals`), retaining $r_{\text{refit}}$ iff `status in ("OK", "OPT_TRUNCATED")` and `fit_r.model is not None`.
      5. **Empty Transfer Pool Rule**: Let $\mathcal{T}_{\text{valid}} = \{h \in \{h_{\text{frozen}}, h_{\text{refit}}\} : \text{valid finite wire-decoded residuals}\}$. If $\mathcal{T}_{\text{valid}} = \emptyset$, return deterministic **no-update (`updated = False`)**!
@@ -99,7 +99,7 @@ Applied **identically** to **BOTH `U6_Tree_*` AND `AdaptiveFlat_*_MatchedRevisio
 Both retroactive-capable architectures share:
 - **Open-target eligibility filter**: $\mathcal{U}_{\text{open}} = \{d \in \text{observed\_domains} \setminus \{\text{source\_domain}\} : \neg \text{has\_ever\_received\_abundant}(d) \land \neg \text{certified\_closure}(d) \land |X_{\text{tr}}(d)| \ge 1\}$.
 - **Identical reservation & execution trigger**: Reserve `4 / 24 / 32` BEFORE main Phases 1–3 **iff** `is_abundant and len(U_open) > 0`; execute retroactive revision AFTER `FRESH_ASSESS` **iff** `is_abundant and can_donor and minted_cid is not None and has_retro` (**identical whether `minted_cid` was newly minted OR reused via `can_reuse_existing_concept == True`!**).
-- **Dynamic active prior links** `_active_prior_domain_links(source_domain)`: empty for all `NoPrior` arms and post-revocation `P3`; otherwise undirected domain links from active (non-revoked, non-retired) relations/templates with `release_event_idx <= t`.
+- **Dynamic active prior links** `_active_prior_domain_links(source_domain)`: empty for all `NoPrior` arms; for `WithPrior` arms, filter EACH relation `r` individually (`r.release_event_idx <= t`, `r` NOT revoked, AND its target template on `(r.target_domain_hint, r.registered_scope)` NOT retired) together with non-retired templates (`release_event_idx <= t`) sharing an active link endpoint — returning the empty set ONLY when no eligible active links remain for `source_domain`!
 - **Finite Baseline Error Helper `cur_err(d)`**: If `dep` exists with finite `latest_train_rob_err`, return it; else return finite `robust_residual_scale(y_d - np.median(y_d))` (zero `inf`/`NaN`!).
 
 **Exact Shared Stage-A / Stage-B Source-Aware Retrieval Routine `run_source_aware_pool(candidates, C_new, budget)`** (executed identically by `MatchedRevision` on $\mathcal{U}_{\text{open}}$, `U6_Tree_GraphDisabled_Diag` on $\mathcal{U}_{\text{open}}$, and `U6_Tree` Phase II on $\mathcal{U}_{\text{open}} \setminus \mathcal{T}_1$):
@@ -117,6 +117,7 @@ Both retroactive-capable architectures share:
 - **Atomic Main-Event Index Updates (Check-Before-Mutate!)**:
   - Minting `C_new` + inserting `sublates` edge(s) + copying inherited ancestor blanket: call `budget.charge_aux_eval(1)` first; on success commit DAG/blanket update (note: main search never consumes `224` `main_aux_evals`; if ever exhausted, fail-closed `truncated_by_budget = True` without mutating blanket!).
   - Inserting domain $d$ into `concept_blanket_domains[cid]` (iff `winner.concept_id == cid`, `not winner.model.has_unresolved_orbit`, `canonical_asc_roles(winner) == canonical_asc_roles(nodes[cid].role_hint)`) OR removing $d$ upon certifying on an unrelated concept: check `budget.charge_aux_eval(1)` atomically BEFORE mutating `concept_blanket_domains`!
+  - **Accepted Retroactive Transfer Blanket Update (Metered Atomically!)**: When `U6_Tree` accepts a retroactive `trial_link` on target domain $d$ for donor `C_new`, check `budget.charge_aux_eval(1, is_retro=True)` atomically BEFORE inserting $d$ into `concept_blanket_domains[C_new]`. If `retro_aux_evals` is exhausted, the accepted `trial_link` deployment still commits cleanly without mutating the blanket (setting `budget.truncated_by_budget = True`; fixtured at the next donor event in `G0 #16`)!
 - **Phase I (Tier-1 Aufhebung Derivation Blanket $\mathcal{T}_1$)**: Charge `+1` `retro_aux_eval` up front (checked before traversal) to traverse $\operatorname{Anc}(C_{\text{new}})$ in `sublates_edges` and form $\mathcal{T}_1 = (\bigcup_{c \in \{C_{\text{new}}\} \cup \operatorname{Anc}(C_{\text{new}})} \text{concept\_blanket\_domains}[c]) \cap \mathcal{U}_{\text{open}}$. Visit guard-eligible $d \in \mathcal{T}_1$ ordered by `(-round(cur_err(d), 6), -last_seen_event_idx, creation_seq)` under the exact `E2` admission/execution rule.
 - **Phase II (Remainder $\mathcal{T}_{\text{rest}} = \mathcal{U}_{\text{open}} \setminus \mathcal{T}_1$)**: If `budget.retro_aux_evals_used + 2 <= 32` AND `budget.can_charge_retro_cand(1, 24)` AND $\mathcal{T}_{\text{rest}} \ne \emptyset$, call `run_source_aware_pool(T_rest, C_new, budget)`.
 - **Exact `U6_Tree_GraphDisabled_Diag` Parity**: Skips Phase I completely (`0` `retro_aux_eval` lookup charge, starting with exact `(4, 24, 32)` retro budget) and calls `run_source_aware_pool(U_open, C_new, budget)` — matching `MatchedRevision` bit-for-bit on identical pre-retro state (`G0 #16`)!
@@ -183,16 +184,16 @@ Both retroactive-capable architectures share:
 | `2+2M` | `TB04_B1_protected_abundant` | `B1` (`occ00`) | `L1.high_box` | `27` | `True` | `B1[high]` *(+ snapshot `B1, S1..S{K_sib}` for diag only)* | `core` |
 | `3+2M` | `TB05_A1_high_aufhebung` | `A1` (`occ01`) | `H_A.high_box` | `27` | `True` | `A1[high]`, `S1..S{K_sib}[high] (∈ O_rev)`, `B1[high]` | `core` |
 | `4+2M` | `TB06_C2_cold_scarce` | `C2` (`occ00`) | `L3.high_box` | `6` | `False` | `C2[high]` | `cold_start`, `core` |
-| `5+2M` | `TB07_A_post_scarce` | `A_post` (`occ00`) | `H_A.high_box` | `6` | `True` | `A_post[high]` | `core` |
+| `5+2M` | `TB07_A_post_scarce` | `A_post` (`occ00`) | `H_A.high_box` *(exact `A1` params $\theta_{A1}$ & `A1` roles!)* | `6` | `True` | `A_post[high]` | `core` |
 | `6+2M` | `TB08_N1_scarce` | `N1` (`occ00`) | `L4.high_box` | `6` | `True` | `N1[high]` | `core` |
 | `7+2M` | `TB09_N1_abundant` | `N1` (`occ01`) | `L4.high_box` | `27` | `True` | `N1[high]` (revocation #1) | `core` |
 | `8+2M` | `TB10_B1_confirm_abundant` | `B1` (`occ01`) | `L1.high_box` | `27` | `True` | `B1[high]` | `core` |
-| `9+2M` | `TB11_A_lim_ancestor` | `A_lim` (`occ00`) | `H_A.low_box` | `6` | `True` | `A_lim[low]` (honest ancestor diag) | `core` |
+| `9+2M` | `TB11_A_lim_ancestor` | `A_lim` (`occ00`) | `H_A.low_box` *(exact `A1` params $\theta_{A1}$ & `A1` roles!)* | `6` | `True` | `A_lim[low]` (honest ancestor diag) | `core` |
 | `10+2M` | `TB12_terminal_check` | `A1` (`occ02`) | `H_A.high_box` | `27` | `True` | `A1[high]`, `S1..S{K_sib}[high] (∈ O_rev)`, `B1[high]`, `N1[high]`, `A_lim[low]` | `core` |
 
 - **Track-B Prior Release Manifest** (`TB_B0 = 2+M`; `TB_auf = 3+2M`):
   - `TB_DH_P1`: `t=0`: `T_HB(B1), T_HC1(C1), T_HC2(C2), T_HN(N1)` + `rel_tb3(T_HB->T_HN, N1)`. `t=TB_auf`: `T_HA(A1, high, 0..∞)` + `rel_tb1(T_HA->T_HA, A1, high, 0)`.
-  - `TB_DH_P2`: `t=0`: `T_HB(B1), T_HC1(C1), T_HC2(C2), T_F1_N1(N1)` + `rel_tb3(T_HB->T_F1_N1, N1)`. `t=TB_auf`: `T_HA(A1, high, 0..∞)` + `rel_tb1(T_HA->T_HA, A1, high, 0)`.
+  - `TB_DH_P2`: `t=0`: `T_HB(B1), T_HC1(C1), T_HC2(C2), T_F1_N1(N1)` (`T_F1_N1` certified false forbidding strictly **`{H_B, H_C1, H_C2, H_N}`**, independent of `H_A` and `A_low`!) + `rel_tb3(T_HB->T_F1_N1, N1)`. `t=TB_auf`: `T_HA(A1, high, 0..∞)` + `rel_tb1(T_HA->T_HA, A1, high, 0)`.
   - `TB_DH_P3`: `t=0`: `G_1(B1), G_2(N1), G_3(C1), G_4(C2)` (forbidding `{H_B..H_N}` + prior `G`; ZERO `A2` alias!) + `rel_tbg2(G_4->G_1, B1)`, `rel_tbg3(G_3->G_2, N1)`. `t=TB_auf`: `G_0(A1, high, 0..∞)` (`<= 10 < 13` Pigeonhole-proved!) + `rel_tbg1(G_3->G_0, A1)`.
   - `TB_EL_P1`: `t=0`: `T_A_low(A1,low,0..0), T_HB(B1), T_HC1(C1), T_HC2(C2), T_HN(N1)` + `rel_tb3(T_HB->T_HN, N1)`. `t=TB_B0`: `T_HA_A1(A1,high,0..∞), T_HA_S1(opaque_id(S1),high,0..∞)` + `rel_tb1(T_A_low->T_HA_A1, A1)`, `rel_tbs1(T_HA_A1->T_HA_S1, opaque_id(S1))`.
 
@@ -224,7 +225,8 @@ Both retroactive-capable architectures share:
 ### 4.3 Executable Gate Aggregation, Numerical Contract, & Non-Overlapping 4-Outcome Verdict
 **Exact Numerical Contract for Paired Contrasts (Strict JSON `allow_nan=False`)**:
 - Require complete finite vectors (`len(d) == expected_n`, all `math.isfinite(d_i)`).
-- **Zero-SE (`sd == 0.0`) Rule**: `ci_low = ci_high = mean`; if `mean == 0.0` then `p_value = 1.0`, `t_stat = 0.0`, `t_stat_infinite = None`; if `mean > 0.0` then `p_value = 0.0`, `t_stat = None`, `t_stat_infinite = "+inf"`; if `mean < 0.0` then `p_value = 0.0`, `t_stat = None`, `t_stat_infinite = "-inf"`. Same rule applies to descriptive one-sided margin tests (`mean - floor`). Required finite gating fields are `(mean, se, ci_low, ci_high, p_value, holm_adj_p)`.
+- **Zero-SE (`sd == 0.0`) Rule (Two-Sided Primary Tests)**: `ci_low = ci_high = mean`; if `mean == 0.0` then `p_value = 1.0`, `t_stat = 0.0`, `t_stat_infinite = None`; if `mean > 0.0` then `p_value = 0.0`, `t_stat = None`, `t_stat_infinite = "+inf"`; if `mean < 0.0` then `p_value = 0.0`, `t_stat = None`, `t_stat_infinite = "-inf"`.
+- **Zero-SE Directional Upper-Tail Rule (Descriptive One-Sided Margin Test $H_0: \mu \le m_c$ vs $H_1: \mu > m_c$)**: Let $\delta = \text{mean} - m_c$: if $\delta > 0.0$ then `p_margin_one_sided = 0.0`, `t_margin = None`, `t_margin_infinite = "+inf"`; if $\delta == 0.0$ then **`p_margin_one_sided = 1.0`**, `t_margin = 0.0`, `t_margin_infinite = None`; if $\delta < 0.0$ then **`p_margin_one_sided = 1.0`**, `t_margin = None`, `t_margin_infinite = "-inf"`. Required finite gating fields are `(mean, se, ci_low, ci_high, p_value, holm_adj_p)`.
 
 **Exact Non-Contrast Safety & Non-Regression Gates**:
 1. `G0_OK`: `16/16` G0 PASS AND `0` contract errors across all runs.
@@ -235,12 +237,28 @@ Both retroactive-capable architectures share:
 4. `G3_ROBUST_OK` (`DH_P3` / `TB_DH_P3`): `LCB_95(U_all(Tree_WP) - U_all(Tree_NoP)) > -0.010`; `solves_ratio = sum_i total_solves(Tree_WP,i) / sum_i total_solves(Tree_NoP,i) <= 1.15` (fail-closed if denom `== 0`); `evals_ratio = sum_i total_cand_evals(Tree_WP,i) / sum_i total_cand_evals(Tree_NoP,i) <= 1.15` (fail-closed if denom `== 0`); `operational_cert_error_rate(P3, Tree_WP) <= 0.03`.
 5. `FULL_STREAM_NONREG_OK`: Track A requires ALL **`9` separate inequalities** (`{DH_P1, DH_P2, DH_P4} × {Tree_WP - MatchedRev_WP, Tree_NoP - MatchedRev_NoP, Tree_WP - Flat_WP}` on `U_all`, each `LCB_95 > -0.005`); Track B requires ALL **`6` separate inequalities** (`{TB_DH_P1, TB_DH_P2}` × same `3` contrasts on `U_all`, each `LCB_95 > -0.005`).
 
-**Exact 4 Multiplicity Families (Two-Sided Paired-$t$ Holm-Bonferroni, $\alpha = 0.05$)**:
-- **Family 1 (`6` contrasts, Track A)**: `DH_P1_delta_prior_core` (`+0.025`), `DH_P1_delta_prior_cold_start` (`None`), `DH_P2_delta_prior_core` (`None`), `DH_P4_delta_prior_core` (`None`), `DH_P1_delta_rev_vs_flat` (`+0.040`), `DH_P2_delta_rev_vs_flat` (`+0.040`).
-- **Family 2 (`4` contrasts, Track A — PRIMARY Hierarchy)**: `DH_P1_delta_hier_WP` (`+0.025`), `DH_P1_delta_hier_NoP` (`+0.025`), `DH_P2_delta_hier_WP` (`+0.025`), `DH_P4_delta_hier_WP` (`None`). Focal clean subset: `F2_focal = {DH_P1_delta_hier_WP, DH_P1_delta_hier_NoP, DH_P2_delta_hier_WP}`.
+**Exact 4 Multiplicity Families (Two-Sided Paired-$t$ Holm-Bonferroni, $\alpha = 0.05$; Complete Condition × Arm-Pair × Endpoint × Floor Bindings)**:
+- **Family 1 (`6` contrasts, Track A — `F1_required` for Track A)**:
+  1. `DH_P1_delta_prior_core`: `(DH_P1, U6_Tree_WithPrior - U6_Tree_NoPrior, U_core, floor=+0.025)`
+  2. `DH_P1_delta_prior_cold_start`: `(DH_P1, U6_Tree_WithPrior - U6_Tree_NoPrior, cold_start {E02,E07}, floor=None)`
+  3. `DH_P2_delta_prior_core`: `(DH_P2, U6_Tree_WithPrior - U6_Tree_NoPrior, U_core, floor=None)`
+  4. `DH_P4_delta_prior_core`: `(DH_P4, U6_Tree_WithPrior - U6_Tree_NoPrior, U_core, floor=None)`
+  5. `DH_P1_delta_rev_vs_flat`: `(DH_P1, U6_Tree_WithPrior - AdaptiveFlat_WithPrior, U_rev, floor=+0.040)`
+  6. `DH_P2_delta_rev_vs_flat`: `(DH_P2, U6_Tree_WithPrior - AdaptiveFlat_WithPrior, U_rev, floor=+0.040)`
+- **Family 2 (`4` contrasts, Track A — PRIMARY Hierarchy)**:
+  1. `DH_P1_delta_hier_WP`: `(DH_P1, U6_Tree_WithPrior - AdaptiveFlat_WithPrior_MatchedRevision, U_rev, floor=+0.025)` *(in `F2_focal`)*
+  2. `DH_P1_delta_hier_NoP`: `(DH_P1, U6_Tree_NoPrior - AdaptiveFlat_NoPrior_MatchedRevision, U_rev, floor=+0.025)` *(in `F2_focal`)*
+  3. `DH_P2_delta_hier_WP`: `(DH_P2, U6_Tree_WithPrior - AdaptiveFlat_WithPrior_MatchedRevision, U_rev, floor=+0.025)` *(in `F2_focal`)*
+  4. `DH_P4_delta_hier_WP`: `(DH_P4, U6_Tree_WithPrior - AdaptiveFlat_WithPrior_MatchedRevision, U_rev, floor=None)` *(outlier stress)*
+  - Track-A verdict call binds: `F1_required = Family 1 (all 6 contrasts)`, `F2_focal = {DH_P1_delta_hier_WP, DH_P1_delta_hier_NoP, DH_P2_delta_hier_WP}`.
 - **Family 3 (`4` contrasts, Track A — Capability-Matched Interaction, Secondary)**: For $c \in \{\text{DH\_P1}, \text{DH\_P2}, \text{DH\_P3}, \text{DH\_P4}\}$:
   $$\Gamma_{\text{hier}, i}(c) = \big[U_{\text{rev}, i}(c, \text{Tree\_WP}) - U_{\text{rev}, i}(c, \text{MatchedRev\_WP})\big] - \big[U_{\text{rev}, i}(c, \text{Tree\_NoP}) - U_{\text{rev}, i}(c, \text{MatchedRev\_NoP})\big].$$
-- **Family 4 (`4` contrasts, Track B — Independent Secondary Suite, $n = 24$)**: `F1_TB = {TB_DH_P1_delta_prior_core (+0.025), TB_DH_P1_delta_rev_vs_flat (+0.040)}`; `F2_TB = {TB_DH_P1_delta_hier_WP (+0.025), TB_DH_P2_delta_hier_WP (+0.025)}` (Holm-adjusted jointly over all 4 contrasts in Family 4, evaluated by the identical non-overlapping pseudocode below!).
+- **Family 4 (`4` contrasts, Track B — Independent Secondary Suite, $n = 24$, Holm-adjusted jointly across all 4 contrasts)**:
+  1. `TB_DH_P1_delta_prior_core`: `(TB_DH_P1, U6_Tree_WithPrior - U6_Tree_NoPrior, U_core [11 core events], floor=+0.025)`
+  2. `TB_DH_P1_delta_rev_vs_flat`: `(TB_DH_P1, U6_Tree_WithPrior - AdaptiveFlat_WithPrior, U_rev, floor=+0.040)`
+  3. `TB_DH_P1_delta_hier_WP`: `(TB_DH_P1, U6_Tree_WithPrior - AdaptiveFlat_WithPrior_MatchedRevision, U_rev, floor=+0.025)`
+  4. `TB_DH_P2_delta_hier_WP`: `(TB_DH_P2, U6_Tree_WithPrior - AdaptiveFlat_WithPrior_MatchedRevision, U_rev, floor=+0.025)`
+  - Track-B independent verdict call binds explicitly: `F1_required = {TB_DH_P1_delta_prior_core, TB_DH_P1_delta_rev_vs_flat}` and `F2_focal = {TB_DH_P1_delta_hier_WP, TB_DH_P2_delta_hier_WP}` in the identical pseudocode below!
 
 **Exact Non-Overlapping Ordered Verdict Pseudocode** *(positive-zero Holm test + practical point-estimate screening floor; one-sided margin $p$-values against $+m_c$ logged descriptively — NOT conflated with inferential margin superiority!)*:
 ```text
@@ -274,7 +292,7 @@ return "PASS_COMPONENTS_AND_REVISION_NO_HIER_SUPERIORITY"
   7. `active_query`: `(load_tag, slot_id, f"dq{domain_query_idx:02d}")` — keyed strictly on **private rename-invariant `slot_id`** and **per-domain 1-based query counter `domain_query_idx`** (NEVER on public `domain_id` or global lineage counter!).
   8. `sealed_probes`: `(load_tag, f"ev{event_idx:02d}", f"p{probe_idx:02d}")` — 64 noiseless probes (isolated!).
   9. `cert_mc_audit`: `(load_tag, f"ev{event_idx:02d}", f"m{attempt_m:02d}", f"r{receipt_idx:03d}")` — 4,096-draw formal `p_in` audit (isolated!).
-  - **Opaque `row_uid` (Independent of Sibling Class & Domain Name!)**: `SHA-256(f"u6_v6_uid|{namespace}|{track}|L{lineage_idx:04d}|{load_tag}|ev{event_idx:02d}|r{row_idx:02d}")[:16]` (active queries: `...|q|dq{domain_query_idx:02d}|ev{event_idx:02d}|r{row_idx:02d}`).
+  - **Keyed Opaque `row_uid` & Trusted-Learner Security Boundary (Zero Generator-Index Recovery!)**: Every `row_uid` is derived via keyed `HMAC-SHA256(key=uid_root_key(namespace), msg=f"u6_v6_uid|{track}|L{lineage_idx:04d}|{load_tag}|ev{event_idx:02d}|r{row_idx:02d}")[:16]` (active queries: `...|q|dq{domain_query_idx:02d}|ev{event_idx:02d}|r{row_idx:02d}`), where `uid_root_key` is a separate 256-bit evaluator-held key (`SHA-256(f"hegel_u6_v6_uid_salt|{namespace}|{EVALUATOR_SALT}")`) NEVER passed to learners, AND sealed streams (`truth/*`, `sealed_probes`, `cert_mc_audit`) use an independent evaluator-held root `sealed_root_key(namespace)` disjoint from `uid_root_key`. Additionally, the trusted-learner boundary is statically and dynamically enforced at the exact pin (`G0 #1` private-truth invariance + `G0 #10` static AST audit verifying learners never import generator/seed/namespace constants or inspect `row_uid` beyond `SHA-256(row_uid)` split/sort!).
 - **Simultaneous Authorization Freeze, Resume/Abort, & Finite Stopping Contract**:
   1. **GO_BUILD_V6** (Codex `0 P0 / 0 P1` + `6 Pro` Max) $\to$ Implement V6 $\to$ Exact-pin Codex `read-only` audit (`0 P0 / 0 P1`, `16/16` G0 PASS) $\to$ Run **ONE** authorized `u6_v6_development` sweep (`736` runs).
   2. At most **ONE** bounded correctness/audit bug-fix closure pass (zero threshold lowering, distractor tuning, or endpoint switching!).
@@ -289,4 +307,4 @@ return "PASS_COMPONENTS_AND_REVISION_NO_HIER_SUPERIORITY"
 |---:|---|---|
 | 1–14 | Upgraded V5 `G0 #1..#14` | All 14 V5 invariants upgraded to **6 arms**, collision-free 128-bit typed stream-disjointness & retired-V5 exclusion (`G0 #8`), worst-case `DH_P3` Pigeonhole draw `H_A=9, A_low=2, {B1..C2}={8,10,11,12,18}` (`G0 #9`), non-overlapping 4-outcome verdict + zero-SE strict-JSON + shared-matrix `B1` noninterference + `9/6`-inequality non-regression + Track-B Family-4 fixtures (`G0 #12`), and forced screen-cap / tied-column / domain-renaming exact $S_4$ equivariance with rename-stable `slot_id` queries and `math.fsum(sorted(axis_gaps))` (`G0 #2`). |
 | 15 | `15_v6_zero_leakage_codec_and_e4` | Verifies: (a) **Counterfactual Prior-Payload Invariance**: across ALL `6` counterfactual `H_A ∈ {9,13,19,20,21,22}` with fixed `truth/core_roles`, `PublicPriorPackage(t < E_auf)` in `DH_P1..P4` & `DL_P1` is **bit-for-bit identical**, `NoPrior` ingress is a strict no-op, and strict domain-hint fit eligibility blocks cross-domain leakage; (b) **Zero-Covariate-Tell Track-A Pool**: identical 4D marginal covariate distributions across siblings & distractors, plus separate verification of `support_shifted` / `TRAIN`-window reset vs `domain_epoch_id`; (c) `u6_prior_quarantine.scope_guard_digest is u6_coding_and_eb.scope_guard_digest`; (d) **Recoverable Dictionary Snapshots & `E2` Replay**: tests BOTH `I_active` and `I_prior` power-of-2 bit-width transitions, all 3 `source_tag`s (`00/01/10`), unresolved orbits, `P3`/Track-B mid-stream releases, historical decoding AFTER an ordinary-Flat overwrite, reference-identity rebinding rejection, retained retired entries, and cached `TRAIN` residual reuse & charging. |
-| 16 | `16_v6_6arm_selector_separation_and_metering` | End-to-end 1-lineage smoke on `u6_v6_public_fixtures` (Track A `DH_P1`/`EL_P1` + Track B `TB_DH_P1`) across **all 6 arms + `U6_Tree_GraphDisabled_Diag`**: verifies `0` contract errors, `0` cap overruns (`36/160/360/256`), `WithPrior(empty) == NoPrior` bit-for-bit on ALL THREE architectures (`Tree, Flat, MatchedRevision`), freeze-heavy main & mixed frozen/refit & 1-cand-left empty-candidate `E2` charge-before-work admission fixtures, atomic `aux_eval` metering on Tree index ops, reused-donor retro trigger parity, exact bit-for-bit parity between `GraphDisabled_Diag` and `MatchedRevision` on identical pre-retro state, and verified Tier-1 Aufhebung blanket separation strictly from public Phase-A observations. |
+| 16 | `16_v6_6arm_selector_separation_and_metering` | End-to-end 1-lineage smoke on `u6_v6_public_fixtures` (Track A `DH_P1`/`EL_P1` + Track B `TB_DH_P1`) across **all 6 arms + `U6_Tree_GraphDisabled_Diag`**: verifies `0` contract errors, `0` cap overruns (`36/160/360/256`), `WithPrior(empty) == NoPrior` bit-for-bit on ALL THREE architectures (`Tree, Flat, MatchedRevision`), freeze-heavy main & mixed frozen/refit & 1-cand-left skip-to-cached & absent-incumbent `E2` charge-before-work admission fixtures, atomic `aux_eval` metering on Tree main AND accepted-retro blanket insertions (fixtured at next donor event), reused-donor retro trigger parity, exact bit-for-bit parity between `GraphDisabled_Diag` and `MatchedRevision` on identical pre-retro state, and verified Tier-1 Aufhebung blanket separation strictly from public Phase-A observations. |
