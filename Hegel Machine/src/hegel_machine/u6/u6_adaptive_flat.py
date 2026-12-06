@@ -308,11 +308,15 @@ class AdaptiveFlatEngine:
         self.event_telemetry: List[EventStepTelemetry] = []
         self.distinct_receipts_issued: int = 0
 
-    def ingest_prior_release(self, delta: PublicPriorPackage | PriorPackage) -> None:
+    def ingest_prior_release(
+        self,
+        delta: PublicPriorPackage | PriorPackage,
+        current_event_idx: Optional[int] = None,
+    ) -> None:
         """Append event-indexed public prior delta (V6 §3.1). Strict NO-OP on NoPrior arms!"""
         if not self.use_prior:
             return
-        self.prior_registry.ingest_release(delta)
+        self.prior_registry.ingest_release(delta, current_event_idx=current_event_idx)
 
     def _get_or_create_store(self, domain_id: str) -> DomainEvidenceStore:
         if domain_id not in self.domain_stores:
@@ -321,9 +325,9 @@ class AdaptiveFlatEngine:
             self.domain_stores[domain_id] = store
         return self.domain_stores[domain_id]
 
-    def _build_dictionary(self) -> CodingDictionary:
+    def _build_dictionary(self, current_event_idx: Optional[int] = None) -> CodingDictionary:
         priors = (
-            self.prior_registry.prior_snapshot_entries
+            self.prior_registry.prior_snapshot_entries_for_event(current_event_idx)
             if (self.use_prior and not self.prior_registry.package.is_empty)
             else ()
         )
@@ -344,10 +348,14 @@ class AdaptiveFlatEngine:
         arch = "flat_matched" if self.matched_revision else "flat"
         return hashlib.sha256(f"{arch}|{domain_id}|{concept_id}".encode("utf-8")).hexdigest()
 
-    def _active_prior_domain_links(self, source_domain_id: str) -> Set[str]:
+    def _active_prior_domain_links(
+        self,
+        source_domain_id: str,
+        current_event_idx: Optional[int] = None,
+    ) -> Set[str]:
         if not self.use_prior or self.prior_registry.package.is_empty:
             return set()
-        return self.prior_registry.active_domain_links(source_domain_id)
+        return self.prior_registry.active_domain_links(source_domain_id, current_event_idx=current_event_idx)
 
     def _preferred_concepts_for_domain(self, domain_id: str, X_tr: np.ndarray) -> Optional[List[str]]:
         """Symmetric TRAIN-envelope ordering for MatchedRevision (V6 §2.2 E3); None for ordinary Flat."""
@@ -409,12 +417,13 @@ class AdaptiveFlatEngine:
         new_concept_id: str,
         u_open: Set[str],
         budget: EventBudgetTracker,
+        current_event_idx: Optional[int] = None,
     ) -> Tuple[int, int]:
         """Strong source-aware flat retroactive retrieval inside reserved 4/24/32 sub-budget (V6 §2.4)."""
         concept = self.concepts[new_concept_id]
         role_hint = self.concept_role_hints[new_concept_id]
-        dictionary = self._build_dictionary()
-        meta_linked_all = self._active_prior_domain_links(source_domain_id)
+        dictionary = self._build_dictionary(current_event_idx=current_event_idx)
+        meta_linked_all = self._active_prior_domain_links(source_domain_id, current_event_idx=current_event_idx)
 
         def _commit(dom_id: str, store: DomainEvidenceStore, res: RetroEvalOutcome) -> None:
             assert res.model is not None
@@ -512,7 +521,7 @@ class AdaptiveFlatEngine:
         )
         X_tr, y_tr, _ = store.get_train_arrays()
         winner_uids_sha = store.current_train_uids_sha256()
-        dictionary = self._build_dictionary()
+        dictionary = self._build_dictionary(current_event_idx=event_idx)
         dict_snap_digest = dictionary.snapshot_digest()
         pref_cids = self._preferred_concepts_for_domain(domain_id, X_tr)
 
@@ -527,6 +536,8 @@ class AdaptiveFlatEngine:
             budget=budget,
             active_concept_role_hints=self.concept_role_hints,
             preferred_concept_ids=pref_cids,
+            current_event_idx=event_idx,
+            train_uids_sha256=winner_uids_sha,
         )
 
         # Optional symmetric active query on scarce events (strictly gated by allow_active_queries!)
@@ -550,6 +561,7 @@ class AdaptiveFlatEngine:
             queries_made = 1
             query_rows_added = len(q_rows)
             X_tr, y_tr, _ = store.get_train_arrays()
+            cont_uids_sha = store.current_train_uids_sha256()
             cont_pref_cids = self._preferred_concepts_for_domain(domain_id, X_tr)
             cont_outcome = propose_for_domain(
                 domain_id=domain_id,
@@ -561,12 +573,14 @@ class AdaptiveFlatEngine:
                 budget=budget,
                 active_concept_role_hints=self.concept_role_hints,
                 preferred_concept_ids=cont_pref_cids,
+                current_event_idx=event_idx,
+                train_uids_sha256=cont_uids_sha,
             )
             # If every continuation fit failed or exhausted budget without producing a valid new
             # candidate, retain the already-scored, already-paid pre-query winner honestly!
             if cont_outcome.winner.fit_result.status in ("OK", "OPT_TRUNCATED"):
                 outcome = cont_outcome
-                winner_uids_sha = store.current_train_uids_sha256()
+                winner_uids_sha = cont_uids_sha
 
         winner = outcome.winner
         win_model = winner.fit_result.model
@@ -612,9 +626,7 @@ class AdaptiveFlatEngine:
             and (r_digest != prev_dep.routing_digest or dep_digests != prev_dep.dependency_digests)
         )
         epoch_advanced_pre_assess = bool(support_shifted)
-        if prev_dep is not None and not support_shifted and (
-            predictor_changed or (prev_dep.certified_closure and route_or_dep_would_change)
-        ):
+        if prev_dep is not None and not support_shifted and predictor_changed:
             store.increment_epoch(reset_train_window=False)
             epoch_advanced_pre_assess = True
         inc_epoch_on_commit = bool(
@@ -650,6 +662,7 @@ class AdaptiveFlatEngine:
                         domain_id,
                         store.domain_epoch_id,
                         target_template_version=rel_prop.prior_template_version,
+                        current_event_idx=event_idx,
                     ):
                         rec = self.prior_registry.mark_unassessed(
                             rel_spec, event_idx, "relation_scope_expired_at_epoch", rel_prop.fit_result.status
@@ -677,40 +690,57 @@ class AdaptiveFlatEngine:
                     rec = self.prior_registry.mark_unassessed(rel_spec, event_idx, "budget_or_guard_untested")
                     rev_events.append(rec.__dict__.copy())
 
-            # Certification attempt on fixed winner W with its planned route.
-            budget.charge_aux_eval(1)
-            receipt, _ = store.attempt_certification(
-                model=win_model,
-                X_val=X_val,
-                y_val=y_val,
-                val_uids=val_uids,
-                routing_digest=r_digest,
-                dependency_digests=dep_digests,
-                authority_eligible=authority_eligible,
-                increment_epoch_on_cert_commit=inc_epoch_on_commit,
-            )
-            self.distinct_receipts_issued += 1
-            receipt_issued = True
-            receipt_certified = receipt.certified
-            cert_closure = receipt.certified
-            active_receipt = receipt if receipt.certified else None
-
-            if winner.source_kind == "prior_template":
-                perm_state = "assessed_prior_receipt" if cert_closure else "cold_trial_prediction"
-            else:
-                perm_state = "verified_non_prior" if cert_closure else "trial_link"
-
-            can_donor = bool(cert_closure and not win_model.has_unresolved_orbit)
-            can_incumbent = bool(cert_closure and not win_model.has_unresolved_orbit)
-            if can_donor:
-                minted_cid = prev_route_cid if can_reuse_existing_concept else self._mint_concept(domain_id, store, win_model)
-                assert minted_cid == planned_cid
-            else:
+            # Certification attempt on fixed winner W with its planned route (strictly charge-before-work!).
+            if not budget.can_charge_main_aux(1):
+                budget.truncated_by_budget = True
+                store.discard_pending_assess_without_cert()
                 store.active_receipt = None
+                receipt_issued = False
+                receipt_certified = False
+                cert_closure = False
+                active_receipt = None
+                perm_state = "cold_trial_prediction" if winner.source_kind == "prior_template" else "trial_link"
+                can_donor = False
+                can_incumbent = False
                 minted_cid = winner.concept_id
                 actual_cid = prev_route_cid if prev_route_cid in self.concepts else minted_cid
                 r_digest = self._routing_digest(domain_id, actual_cid)
                 dep_digests = (actual_cid,) if actual_cid is not None else ()
+            else:
+                charged_cert = budget.charge_aux_eval(1, is_retro=False)
+                assert charged_cert
+                receipt, _ = store.attempt_certification(
+                    model=win_model,
+                    X_val=X_val,
+                    y_val=y_val,
+                    val_uids=val_uids,
+                    routing_digest=r_digest,
+                    dependency_digests=dep_digests,
+                    authority_eligible=authority_eligible,
+                    increment_epoch_on_cert_commit=inc_epoch_on_commit,
+                )
+                self.distinct_receipts_issued += 1
+                receipt_issued = True
+                receipt_certified = receipt.certified
+                cert_closure = receipt.certified
+                active_receipt = receipt if receipt.certified else None
+
+                if winner.source_kind == "prior_template":
+                    perm_state = "assessed_prior_receipt" if cert_closure else "cold_trial_prediction"
+                else:
+                    perm_state = "verified_non_prior" if cert_closure else "trial_link"
+
+                can_donor = bool(cert_closure and not win_model.has_unresolved_orbit)
+                can_incumbent = bool(cert_closure and not win_model.has_unresolved_orbit)
+                if can_donor:
+                    minted_cid = prev_route_cid if can_reuse_existing_concept else self._mint_concept(domain_id, store, win_model)
+                    assert minted_cid == planned_cid
+                else:
+                    store.active_receipt = None
+                    minted_cid = winner.concept_id
+                    actual_cid = prev_route_cid if prev_route_cid in self.concepts else minted_cid
+                    r_digest = self._routing_digest(domain_id, actual_cid)
+                    dep_digests = (actual_cid,) if actual_cid is not None else ()
 
         self.deployed[domain_id] = DeployedDomainModel(
             domain_id=domain_id,
@@ -742,7 +772,7 @@ class AdaptiveFlatEngine:
             u_open_post = collect_open_retro_targets(self.domain_stores, self.deployed, domain_id)
             if u_open_post:
                 retro_checked, retro_updated = self._run_retroactive_flat_recheck(
-                    domain_id, minted_cid, u_open_post, budget
+                    domain_id, minted_cid, u_open_post, budget, current_event_idx=event_idx
                 )
 
         # Hard ceiling invariant verification

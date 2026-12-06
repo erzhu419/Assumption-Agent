@@ -42,10 +42,11 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from hegel_machine.u6 import u6_coding_and_eb, u6_prior_quarantine
-from hegel_machine.u6.u6_adaptive_flat import AdaptiveFlatEngine
+from hegel_machine.u6.u6_adaptive_flat import AdaptiveFlatEngine, DeployedDomainModel, run_source_aware_pool
 from hegel_machine.u6.u6_benchmark_worlds import (
     EventInstance,
     LineageWorld,
+    ProbeBundle,
     V6StreamKeyRing,
     build_tier1_calibration_fixture,
     build_track_a_lineage,
@@ -71,12 +72,14 @@ from hegel_machine.u6.u6_coding_and_eb import (
     wire_roundtrip,
 )
 from hegel_machine.u6.u6_gate_evaluator import (
+    PairedContrastResult,
     V6_TRACK_A_FAMILY1_CONTRASTS,
     V6_TRACK_A_FAMILY2_CONTRASTS,
     V6_TRACK_A_FAMILY3_GAMMA_NAMES,
     V6_TRACK_A_NONREG_9_NAMES,
     V6_TRACK_B_FAMILY4_CONTRASTS,
     V6_TRACK_B_NONREG_6_NAMES,
+    apply_holm_bonferroni,
     evaluate_v6_track_a_gates,
     evaluate_v6_track_b_gates,
     paired_t_summary,
@@ -214,7 +217,7 @@ def _check_1_hidden_truth_invariance() -> Dict[str, Any]:
     assert [ev.rows for ev in w1.events] == [ev.rows for ev in w2.events]
 
     def run_with_state(world, arm):
-        eng = make_u6_engine(arm, world, incremental_release=True)
+        eng = make_u6_engine(arm, world)
         # Both learners can query the same public oracle. Only evaluator-side truth differs.
         with patch("hegel_machine.u6.u6_runner.make_u6_engine", return_value=eng), patch.object(
             LineageWorld, "query_oracle", w1.query_oracle
@@ -261,7 +264,7 @@ def _check_2_domain_and_var_renaming_equivariance() -> Dict[str, Any]:
     col_perm = (2, 0, 3, 1)
     w_perm = rename_and_permute_world(w_orig, dom_map, col_perm)
 
-    for arm in ("U6_Tree_WithPrior", "AdaptiveFlat_WithPrior", "AdaptiveFlat_WithPrior_MatchedRevision"):
+    for arm in U6_ALL_ARMS:
         r1 = run_single_lineage_arm(w_orig, arm, audit_formal_p_in=False)
         r2 = run_single_lineage_arm(w_perm, arm, audit_formal_p_in=False)
         assert abs(r1["overall_utility"] - r2["overall_utility"]) == 0.0, f"{arm} u_all diff under renaming/perm"
@@ -408,9 +411,10 @@ def _check_2_domain_and_var_renaming_equivariance() -> Dict[str, Any]:
 
 
 def _check_3_future_probe_and_assess_row_isolation() -> Dict[str, Any]:
-    """Mutating future events AND FRESH_ASSESS covariates/labels (plus raising sentinel float)
-    leaves support-shift detection, screening, fitting, sigma_W, and winner bit-identical."""
-    w = build_track_a_lineage(U6_UNIT_G0_SEEDS[2], "P1")
+    """Mutating future events AND future probes AND FRESH_ASSESS covariates/labels (plus raising
+    sentinel float) on a V6 DH_P1 world leaves support-shift detection, screening, fitting,
+    sigma_W, and winner bit-identical."""
+    w = build_v6_track_a_lineage(U6_V6_NS_PUBLIC_FIXTURES, 0, "DH_P1")
     ev0 = w.events[0]
     probe_store = DomainEvidenceStore("A1", 0)
     tr_rows, val_rows, _ = probe_store.ingest_batch(ev0.rows, event_idx=0)
@@ -465,12 +469,22 @@ def _check_3_future_probe_and_assess_row_isolation() -> Dict[str, Any]:
     _, _, shifted_mut = s1.ingest_batch(raw_b2_mut, event_idx=1)
     assert not shifted_mut, "FRESH_ASSESS covariate shift leaked into TRAIN-only support-shift detector!"
 
-    # (d) Mutating FUTURE events (E02..E14) leaves E01 output, wire bytes, and receipt bit-identical!
+    # (d) Mutating BOTH future events' rows AND future events' probes (E02..terminal) leaves
+    #     E01 output, wire bytes, certified closure, and utility bit-identical!
     fut_events = [w.events[0]]
     for ev in w.events[1:]:
         mut_fut_rows = tuple((uid, tuple(v + 33.0 for v in x), y + 77.0) for uid, x, y in ev.rows)
-        fut_events.append(EventInstance(ev.event_idx, ev.spec, mut_fut_rows, ev.probes))
-    w_fut = LineageWorld(w.track, w.seed, w.regime, w.cov_perm, w.domains, tuple(fut_events), w.prior_package, "fut_mut")
+        mut_fut_probes = tuple(
+            ProbeBundle(
+                domain_id=pb.domain_id,
+                support_regime=pb.support_regime,
+                X_probe=pb.X_probe + 50.0,
+                y_clean=pb.y_clean + 100.0,
+            )
+            for pb in ev.probes
+        )
+        fut_events.append(EventInstance(ev.event_idx, ev.spec, mut_fut_rows, mut_fut_probes))
+    w_fut = replace(w, events=tuple(fut_events), world_digest="fut_mut")
     r_orig = run_single_lineage_arm(w, "U6_Tree_WithPrior", audit_formal_p_in=False)
     r_fut = run_single_lineage_arm(w_fut, "U6_Tree_WithPrior", audit_formal_p_in=False)
     assert r_orig["event_telemetry"][0]["winner_wire_bits"] == r_fut["event_telemetry"][0]["winner_wire_bits"]
@@ -479,9 +493,10 @@ def _check_3_future_probe_and_assess_row_isolation() -> Dict[str, Any]:
 
     return {
         "passed": True,
+        "v6_world_checked": True,
         "fresh_assess_sentinel_untouched": True,
         "fresh_assess_mutated_cov_and_label_isolated": True,
-        "future_event_mutation_isolated": True,
+        "future_event_and_probe_mutation_isolated": True,
     }
 
 
@@ -917,11 +932,14 @@ def _check_6_quarantine_epoch_and_anti_reuse() -> Dict[str, Any]:
     w_p3_smoke = build_v6_track_a_lineage(U6_V6_NS_PUBLIC_FIXTURES, 0, "DH_P3")
     p3_retirement_persisted: Dict[str, Dict[str, Any]] = {}
     for arm_p3 in ("U6_Tree_WithPrior", "AdaptiveFlat_WithPrior", "AdaptiveFlat_WithPrior_MatchedRevision"):
-        eng_p3 = make_u6_engine(arm_p3, w_p3_smoke, incremental_release=True)
+        eng_p3 = make_u6_engine(arm_p3, w_p3_smoke)
         a1_e05_ep = a1_e06_ep = b1_e04_ep = b1_e14_ep = -1
         dq_p3: Dict[str, int] = {}
         for ev in w_p3_smoke.events:
-            eng_p3.ingest_prior_release(w_p3_smoke.prior_package.public_delta_for_event(ev.event_idx))
+            eng_p3.ingest_prior_release(
+                w_p3_smoke.prior_package.public_delta_for_event(ev.event_idx),
+                current_event_idx=ev.event_idx,
+            )
 
             def _cb_p3(dom_id: str, X_q: np.ndarray, _qi: int, _ei: int = ev.event_idx):
                 dq_p3[dom_id] = dq_p3.get(dom_id, 0) + 1
@@ -1134,13 +1152,23 @@ def _check_8_seed_and_digest_disjointness_vs_u4_u5() -> Dict[str, Any]:
     u5_src_dig = hashlib.sha256(Path(u5m.__file__).read_bytes()).hexdigest()
     assert u6_dig != u5_src_dig
     md = manifest_dict()
-    assert len(md["track_a_events"]) == 14 and md["track_a_events"][0]["batch_size"] == 27
+    # Verify actual V6 registered schedules are serialized & hash-sensitive (Codex P2-1)
+    assert "v6_schedules" in md
+    v6s = md["v6_schedules"]
+    assert v6s["track_a_high"]["n_events"] == 35 and v6s["track_a_high"]["e_auf"] == 25
+    assert v6s["track_a_high"]["core_events"][0][3] == 27 and v6s["track_a_low"]["n_events"] == 17
+    assert v6s["track_b_high"]["n_events"] == 27 and v6s["track_b_high"]["tb_auf"] == 19
+    assert v6s["track_b_low"]["n_events"] == 15
+    assert len(md["legacy_v5_track_a_events"]) == 14
     assert len(md["track_a_gen_specs"]) == 15 and len(md["track_b_gen_specs"]) == 6
     assert len(md["seeds"]["unit_g0"]) == 100
-    md_mut = json.loads(json.dumps(md))
-    md_mut["track_a_events"][0]["batch_size"] = 6
-    mut_dig = hashlib.sha256(json.dumps(md_mut, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
-    assert mut_dig != u6_dig, "manifest_sha256 insensitive to event batch_size!"
+    # Patch an actual live V6 schedule definition (shared with u6_benchmark_worlds) and confirm manifest_sha256() changes!
+    mut_sched = dict(u6m.U6_V6_SCHEDULES["track_a_high"])
+    mut_sched["pool_phase_b_batch"] = 10
+    with patch.dict(u6m.U6_V6_SCHEDULES, {"track_a_high": mut_sched}):
+        assert manifest_sha256() != u6_dig, "manifest_sha256 insensitive to live V6 schedule!"
+    with patch.object(u6m, "U6_V6_TRACK_A_CONDITIONS", u6m.U6_V6_TRACK_A_CONDITIONS + ("FAKE_COND",)):
+        assert manifest_sha256() != u6_dig, "manifest_sha256 insensitive to V6 Track-A conditions!"
 
     # Change runtime inputs independently of their descriptive decimal strings.
     gen = u6m.TRACK_A_GEN_SPECS[8]
@@ -1159,12 +1187,22 @@ def _check_8_seed_and_digest_disjointness_vs_u4_u5() -> Dict[str, Any]:
     assert len(sec_ca) == 32 and len(sec_cb) == 32 and sec_ca != sec_cb
     assert len({r.root_commitment_sha256 for r in (ring_pub, ring_dev, ring_ca, ring_cb)}) == 4
     for conf_ns in (U6_V6_NS_CONF_TRACK_A, U6_V6_NS_CONF_TRACK_B):
-        blocked = False
-        try:
-            V6StreamKeyRing.for_public_namespace(conf_ns)
-        except ValueError:
-            blocked = True
-        assert blocked, f"Deterministic public master not blocked for {conf_ns}!"
+        for bad_call in (
+            lambda ns=conf_ns: V6StreamKeyRing.for_public_namespace(ns),
+            lambda ns=conf_ns: V6StreamKeyRing.from_master_root(ns, b"\x00" * 32),
+            lambda ns=conf_ns: V6StreamKeyRing.from_master_root(
+                ns, hashlib.sha256(f"hegel_u6_v6_public_master|{U6_V6_NS_PUBLIC_FIXTURES}".encode("ascii")).digest()
+            ),
+            lambda ns=conf_ns: V6StreamKeyRing.from_master_root(
+                ns, hashlib.sha256(f"hegel_u6_v6_public_master|{ns}".encode("ascii")).digest()
+            ),
+        ):
+            blocked = False
+            try:
+                bad_call()
+            except ValueError:
+                blocked = True
+            assert blocked, f"Forbidden deterministic/trivial master root not blocked for {conf_ns}!"
     delim_blocked = False
     try:
         ring_pub.derive_seed_128("obs", "track_a", 0, "passive_obs", ("high", "A1|bad", "occ00"))
@@ -1377,6 +1415,17 @@ def _check_10_zero_magic_constants_static_audit() -> Dict[str, Any]:
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     assert "u6_benchmark_worlds" not in alias.name, f"Learner {fname} imports {alias.name}!"
+            # Also catch module-qualified attribute accesses (e.g. u6_manifest.U6_DEV_SEEDS, m.U6_V6_NS_*) (Codex P2-5)
+            if isinstance(node, ast.Attribute):
+                assert node.attr not in forbidden_imports and not node.attr.endswith("_SEEDS"), (
+                    f"Learner {fname} accesses forbidden attribute .{node.attr}!"
+                )
+            # Verify learner algorithm files never inspect/parse raw row_uid strings (only quarantine store hashes them)
+            if fname in ("u6_shared_proposer.py", "u6_adaptive_flat.py", "u6_tree_engine.py"):
+                if isinstance(node, ast.Attribute) and node.attr == "row_uid":
+                    raise AssertionError(f"Learner algorithm {fname} directly accesses .row_uid!")
+                if isinstance(node, ast.Name) and node.id == "row_uid":
+                    raise AssertionError(f"Learner algorithm {fname} directly references row_uid!")
 
     # Zero C-libm transcendental calls in u6_interval_cert.py
     cert_src = (u6_dir / "u6_interval_cert.py").read_text(encoding="utf-8")
@@ -1386,9 +1435,18 @@ def _check_10_zero_magic_constants_static_audit() -> Dict[str, Any]:
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "math":
             assert node.attr not in forbidden_math, f"Forbidden C-libm call math.{node.attr} in u6_interval_cert.py!"
 
-    # Sanitized learner boundary verification: ZERO truth/cert/regime fields in learner!
+    # Sanitized learner boundary + strict release_event_idx enforcement (ZERO preload bypass, Codex P1-3)
     w_p2 = build_v6_track_a_lineage(U6_V6_NS_PUBLIC_FIXTURES, 0, "DH_P2")
-    eng_p2 = make_u6_engine("U6_Tree_WithPrior", w_p2, incremental_release=False)
+    eng_p2 = make_u6_engine("U6_Tree_WithPrior", w_p2)
+    assert eng_p2.prior_registry.package.is_empty
+    eng_p2.ingest_prior_release(w_p2.prior_package.public_delta_for_event(0), current_event_idx=0)
+    # Attempting to ingest event-25 delta at event 0 MUST raise ValueError!
+    fut_rel_blocked = False
+    try:
+        eng_p2.ingest_prior_release(w_p2.prior_package.public_delta_for_event(25), current_event_idx=0)
+    except ValueError:
+        fut_rel_blocked = True
+    assert fut_rel_blocked, "Future prior release at t=25 was NOT rejected at event 0!"
     assert isinstance(eng_p2.prior_registry.package, PublicPriorPackage)
     assert "P2" not in eng_p2.prior_registry.package.package_id
     for tmpl in eng_p2.prior_registry.templates_by_id.values():
@@ -1582,19 +1640,38 @@ def _check_12_synthetic_gate_evaluator_fixtures() -> Dict[str, Any]:
     """Verify V6 non-overlapping 4-outcome verdicts (Track A n=48/16 & Track B Family-4 n=24),
     strict-JSON zero-SE two-sided & directional one-sided margin rules (allow_nan=False),
     9/6-inequality FULL_STREAM_NONREG_OK, CERT_SAFE_ALL_CELLS, & shared-matrix B1 noninterference."""
-    # 1. Zero-SE strict-JSON & directional margin checks
+    # 1. Zero-SE strict-JSON & directional margin checks INCLUDING exact registered n=48 & n=24 (Codex P1-1!)
     z_pos = paired_t_summary([0.05] * 16, "z_pos", floor=0.025)
     z_eq = paired_t_summary([0.025] * 16, "z_eq", floor=0.025)
+    z_eq48 = paired_t_summary([0.025] * 48, "z_eq48", floor=0.025)
+    z_eq24 = paired_t_summary([0.025] * 24, "z_eq24", floor=0.025)
     z_below = paired_t_summary([0.015] * 16, "z_below", floor=0.025)
     z_zero = paired_t_summary([0.0] * 16, "z_zero", floor=0.025)
     z_neg = paired_t_summary([-0.03] * 16, "z_neg", floor=0.025)
     assert z_pos.t_stat is None and z_pos.t_stat_infinite == "+inf" and z_pos.p_value == 0.0
     assert z_pos.p_margin_one_sided == 0.0 and z_pos.t_margin is None and z_pos.t_margin_infinite == "+inf"
-    assert z_eq.p_margin_one_sided == 1.0 and z_eq.t_margin == 0.0 and z_eq.t_margin_infinite is None
+    for z_e in (z_eq, z_eq48, z_eq24):
+        assert z_e.mean == 0.025 and z_e.se == 0.0
+        assert z_e.p_margin_one_sided == 1.0 and z_e.t_margin == 0.0 and z_e.t_margin_infinite is None
+        assert z_e.status == "PASS_CONTRAST", f"Constant floor-equal contrast misclassified: {z_e}"
     assert z_below.p_margin_one_sided == 1.0 and z_below.t_margin is None and z_below.t_margin_infinite == "-inf"
     assert z_zero.p_value == 1.0 and z_zero.t_stat == 0.0 and z_zero.p_margin_one_sided == 1.0
     assert z_neg.t_stat is None and z_neg.t_stat_infinite == "-inf" and z_neg.p_value == 0.0
-    json.dumps([z.__dict__ for z in (z_pos, z_eq, z_below, z_zero, z_neg)], allow_nan=False)
+    json.dumps([z.__dict__ for z in (z_pos, z_eq, z_eq48, z_eq24, z_below, z_zero, z_neg)], allow_nan=False)
+
+    # 1b. Independent Holm-Bonferroni discrimination test (identity p-value pass-through FAILS this!) (Codex P2-5)
+    raw_ps = [0.010, 0.018, 0.020, 0.022]
+    fake_res = [
+        PairedContrastResult(f"c{i}", 48, 0.03, 0.01, 0.01, 0.05, 3.0, p, None, None, 0.025, 0.1, 0.5, None, "PASS_CONTRAST")
+        for i, p in enumerate(raw_ps)
+    ]
+    holm_out = apply_holm_bonferroni(fake_res)
+    exp_holm = [0.040, 0.054, 0.054, 0.054]
+    for r_h, exp_p in zip(holm_out, exp_holm):
+        assert abs(r_h.holm_adj_p - exp_p) < 1e-12, f"Holm mismatch: {r_h.holm_adj_p} vs {exp_p}"
+    assert [r_h.status for r_h in holm_out] == [
+        "PASS_CONTRAST", "UNCERTAIN_CONTRAST", "UNCERTAIN_CONTRAST", "UNCERTAIN_CONTRAST"
+    ]
 
     # 2. Track-A V6 4-outcome matrix (n = 48)
     n = 48
@@ -1643,6 +1720,21 @@ def _check_12_synthetic_gate_evaluator_fixtures() -> Dict[str, Any]:
     assert r_zse["verdict"] == "PASS_FULL_HIERARCHY"
     json.dumps(r_zse, allow_nan=False)
 
+    # PASS_COMPONENTS_AND_REVISION_NO_HIER_SUPERIORITY via Holm multiplicity rejection on Family 2:
+    # Construct Family-2 vectors with raw two-sided p ≈ 0.020 < 0.05 & CI_lo > 0 & mean = 0.030 >= 0.025:
+    # identity adjustment would falsely pass PASS_FULL_HIERARCHY, while true Holm (4 * 0.020 = 0.080 >= 0.05) rejects!
+    half_amp = 0.030 / (2.40 / math.sqrt(n - 1))
+    border_vec = [0.030 + (half_amp if i % 2 == 0 else -half_amp) for i in range(n)]
+    bs_chk = paired_t_summary(border_vec, "border", floor=0.025)
+    assert bs_chk.ci_low > 0.0 and bs_chk.mean >= 0.025 and 0.015 < bs_chk.p_value < 0.030
+    p_holm_disc = _make_v6_payload()
+    for k_f2, _ in V6_TRACK_A_FAMILY2_CONTRASTS:
+        p_holm_disc["contrasts"][k_f2] = list(border_vec)
+    r_holm_disc = evaluate_v6_track_a_gates(p_holm_disc)
+    assert r_holm_disc["verdict"] == "PASS_COMPONENTS_AND_REVISION_NO_HIER_SUPERIORITY", (
+        f"Holm discrimination failed: got {r_holm_disc['verdict']}"
+    )
+
     # PASS_COMPONENTS_AND_REVISION_NO_HIER_SUPERIORITY (F1 passes, F2 focal fails/uncertain)
     p_comp = _make_v6_payload()
     p_comp["contrasts"]["DH_P1_delta_hier_NoP"] = list(flat_pos)
@@ -1653,10 +1745,24 @@ def _check_12_synthetic_gate_evaluator_fixtures() -> Dict[str, Any]:
     p_inc["contrasts"]["DH_P4_delta_prior_core"] = [0.005 + 0.03 * (1 if i % 2 == 0 else -1) for i in range(n)]
     assert evaluate_v6_track_a_gates(p_inc)["verdict"] == "INCONCLUSIVE"
 
-    # FAIL on F1 floor miss, 9-inequality nonreg fail, affected_runs=4 > 3/48, relaxation attempt, B1 viol, missing cell
+    # Constant equality at exact floor [0.025]*48 on DH_P1_delta_prior_core clears floor cleanly (P1-1)!
+    p_eq_floor = _make_v6_payload()
+    p_eq_floor["contrasts"]["DH_P1_delta_prior_core"] = [0.025] * n
+    assert evaluate_v6_track_a_gates(p_eq_floor)["verdict"] == "PASS_FULL_HIERARCHY"
+
+    # FAIL on F1 floor miss (DH_P1_delta_rev_vs_flat has floor=0.035), 9-inequality nonreg fail,
+    # affected_runs=4 > 3/48, extra certification cell, wrong revocation totals, B1 viol, missing cell (P2-4)
     p_fl = _make_v6_payload()
     p_fl["contrasts"]["DH_P1_delta_rev_vs_flat"] = [0.025] * n
     assert evaluate_v6_track_a_gates(p_fl)["verdict"] == "FAIL"
+
+    p_extra_cell = _make_v6_payload()
+    p_extra_cell["cell_cert_metrics"]["EXTRA__CELL"] = {
+        "certificate_coverage": 0.0, "operational_cert_error_rate": 1.0, "affected_runs": 999
+    }
+    assert evaluate_v6_track_a_gates(p_extra_cell)["verdict"] == "FAIL"
+    assert evaluate_v6_track_a_gates(_make_v6_payload(dh_p2_false_rel_revoked=1, dh_p2_false_rel_total=1))["verdict"] == "FAIL"
+    assert evaluate_v6_track_a_gates(_make_v6_payload(dh_p2_valid_prior_destroyed=0, dh_p2_valid_prior_total=1))["verdict"] == "FAIL"
 
     for nr_key in (V6_TRACK_A_NONREG_9_NAMES[0], V6_TRACK_A_NONREG_9_NAMES[-1]):
         p_nr = _make_v6_payload()
@@ -1673,8 +1779,15 @@ def _check_12_synthetic_gate_evaluator_fixtures() -> Dict[str, Any]:
     del p_miss["cell_cert_metrics"]["EL_P1__U6_Tree_WithPrior"]
     assert evaluate_v6_track_a_gates(p_miss)["verdict"] == "FAIL"
 
-    # Dev n=16 mode enforces affected_runs <= 1/16
-    p_dev = _make_v6_payload(allow_dev_n=True, expected_n=16)
+    # Dev n=16 mode enforces affected_runs <= 1/16 and exact 2n=32 / 5n=80 revocation totals
+    p_dev = _make_v6_payload(
+        allow_dev_n=True,
+        expected_n=16,
+        dh_p2_false_rel_revoked=31, dh_p2_false_rel_total=32,
+        dh_p2_valid_prior_destroyed=0, dh_p2_valid_prior_total=80,
+        dh_p4_false_rel_revoked=29, dh_p4_false_rel_total=32,
+        dh_p4_valid_prior_destroyed=0, dh_p4_valid_prior_total=80,
+    )
     p_dev["contrasts"] = {k: v[:16] for k, v in p_dev["contrasts"].items()}
     assert evaluate_v6_track_a_gates(p_dev)["verdict"] == "PASS_FULL_HIERARCHY"
     p_dev["cell_cert_metrics"]["DH_P1__U6_Tree_NoPrior"]["affected_runs"] = 2
@@ -1715,7 +1828,19 @@ def _check_12_synthetic_gate_evaluator_fixtures() -> Dict[str, Any]:
     tb_nr_fail["contrasts"][V6_TRACK_B_NONREG_6_NAMES[-1]] = [-0.02] * nb
     assert evaluate_v6_track_b_gates(tb_nr_fail)["verdict"] == "FAIL"
 
-    # 4. Shared-matrix B1 noninterference rule: width-only wire re-encoding is NOT interference!
+    # Track-B exact 24-cell & n/5n denominator rejections (Codex P2-4)
+    tb_extra = json.loads(json.dumps(tb_p))
+    tb_extra["cell_cert_metrics"]["EXTRA__TB"] = {
+        "certificate_coverage": 0.0, "operational_cert_error_rate": 1.0, "affected_runs": 999
+    }
+    assert evaluate_v6_track_b_gates(tb_extra)["verdict"] == "FAIL"
+    tb_bad_denom = json.loads(json.dumps(tb_p))
+    tb_bad_denom["tb_dh_p2_false_rel_revoked"] = 1
+    tb_bad_denom["tb_dh_p2_false_rel_total"] = 1
+    assert evaluate_v6_track_b_gates(tb_bad_denom)["verdict"] == "FAIL"
+
+    # 4. Shared-matrix B1 noninterference rule: width-only wire re-encoding is NOT interference,
+    #    AND actual runner detects a real post-E05 B1 perturbation! (Codex P2-5)
     d_small = CodingDictionary.build(active_concepts=[ConceptSnapshotEntry("c1", 1, 1, (2.0, 0.5))])
     d_large = CodingDictionary.build(
         active_concepts=[
@@ -1733,7 +1858,27 @@ def _check_12_synthetic_gate_evaluator_fixtures() -> Dict[str, Any]:
     assert u6_coding_and_eb.decoded_params_digest(m_dec_s) == u6_coding_and_eb.decoded_params_digest(m_dec_l)
     assert float(np.max(np.abs(predict_decoded_model(m_dec_s, X_pr) - predict_decoded_model(m_dec_l, X_pr)))) == 0.0
 
-    return {"passed": True, "fixtures_verified": 21}
+    # Runner-level B1 noninterference positive + negative control on public DH_P2
+    w_b1_ctrl = build_v6_track_a_lineage(U6_V6_NS_PUBLIC_FIXTURES, 0, "DH_P2")
+    r_b1_clean = run_single_lineage_arm(w_b1_ctrl, "U6_Tree_WithPrior", audit_formal_p_in=False)
+    assert r_b1_clean["sibling_b_noninterference_violations"] == 0 and r_b1_clean["b1_shared_matrix_max_abs_pred_diff"] == 0.0
+    eng_sab = make_u6_engine("U6_Tree_WithPrior", w_b1_ctrl)
+    orig_obs = eng_sab.observe_event
+
+    def _sabotaged_observe(event_idx, event_id, domain_id, raw_rows, allow_active_queries, query_callback=None):
+        tel_out = orig_obs(event_idx, event_id, domain_id, raw_rows, allow_active_queries, query_callback)
+        if event_id == "E05_A1_high_aufhebung" and "B1" in eng_sab.deployed:
+            b1_d = eng_sab.deployed["B1"]
+            bad_m = ModelState((BranchState("00", 0, (OrbitMember((), 0),), (9.5,)),))
+            eng_sab.deployed["B1"] = replace(b1_d, model=bad_m)
+        return tel_out
+
+    eng_sab.observe_event = _sabotaged_observe  # type: ignore[method-assign]
+    with patch("hegel_machine.u6.u6_runner.make_u6_engine", return_value=eng_sab):
+        r_b1_sab = run_single_lineage_arm(w_b1_ctrl, "U6_Tree_WithPrior", audit_formal_p_in=False)
+    assert r_b1_sab["sibling_b_noninterference_violations"] == 1 and r_b1_sab["b1_shared_matrix_max_abs_pred_diff"] > 0.0
+
+    return {"passed": True, "fixtures_verified": 28, "holm_discrimination_verified": True, "runner_b1_control_verified": True}
 
 
 def _check_13_single_lineage_6arm_fair_budget_smoke() -> Dict[str, Any]:
@@ -2228,12 +2373,65 @@ def _check_15_v6_zero_leakage_codec_and_e4() -> Dict[str, Any]:
     assert r_cached.updated and r_uncached.updated
     assert b_cached.retro_cand_evals_used == 1 and b_uncached.retro_cand_evals_used == 2
 
+    # (e) Atomic ingest_release rollback & intra-batch duplicate rejection (Codex P1-4),
+    #     '@' identity aliasing rejection (P2-2), FitResult.train_uids_sha256 provenance (P2-3),
+    #     and event-indexed release filtering in wire/fit/relation/retrieval (P1-3)!
+    t_b0 = PublicPriorTemplateSpec("B_tmpl", "v1", 1, (0,), "D1", "high", 0, None, release_event_idx=0)
+    t_a0 = PublicPriorTemplateSpec("A_tmpl", "v1", 1, (0,), "D1", "high", 0, None, release_event_idx=0)
+    reg_atom = PriorQuarantineRegistry(PublicPriorPackage("p0", (t_b0,), ()))
+    snap_before = (reg_atom.package, dict(reg_atom.templates_by_id), reg_atom.prior_snapshot_entries)
+    prefix_rejected = False
+    try:
+        reg_atom.ingest_release(PublicPriorPackage("p1", (t_a0,), ()), current_event_idx=0)
+    except RuntimeError:
+        prefix_rejected = True
+    assert prefix_rejected
+    assert (reg_atom.package, dict(reg_atom.templates_by_id), reg_atom.prior_snapshot_entries) == snap_before
+    dup_rejected = False
+    try:
+        reg_atom.ingest_release(PublicPriorPackage("dup", (t_a0, t_a0), ()), current_event_idx=0)
+    except ValueError:
+        dup_rejected = True
+    assert dup_rejected and (reg_atom.package, dict(reg_atom.templates_by_id), reg_atom.prior_snapshot_entries) == snap_before
+
+    for bad_ctor in (
+        lambda: PriorSnapshotEntry("T@v", "1", 1, 0),
+        lambda: PriorSnapshotEntry("T", "v@1", 1, 0),
+        lambda: PublicPriorTemplateSpec("T@v", "1", 1, (0,)),
+        lambda: PriorTemplateSpec("T", "v@1", 1, (0,)),
+    ):
+        at_rej = False
+        try:
+            bad_ctor()
+        except ValueError:
+            at_rej = True
+        assert at_rej, "Reserved '@' character not rejected in prior template identity!"
+
+    fit_prov = fit_template_surrogate_and_decode(
+        1, (0,), (OrbitMember((0,), 0),), False, "00", None, dic_ok, X_c, y_c, train_uids_sha256="sha_prov_test"
+    )
+    assert fit_prov.train_uids_sha256 == "sha_prov_test" and fit_prov.train_residuals is not None
+    out_prov = propose_for_domain(
+        "D_prov", 0, X_c, y_c, dic_ok, None, EventBudgetTracker(36, 160), train_uids_sha256="sha_prov_prop"
+    )
+    assert out_prov.winner.fit_result.train_uids_sha256 == "sha_prov_prop"
+
+    # Preloaded multi-event registry queried at event 0 MUST hide release_event_idx=25 everywhere!
+    reg_pre = PriorQuarantineRegistry(w_p1.prior_package.to_public())
+    assert all(e.release_event_idx <= 0 for e in reg_pre.prior_snapshot_entries_for_event(0))
+    t_ah = reg_pre.templates_by_id["T_A_high"]
+    assert t_ah.release_event_idx == 25
+    assert not reg_pre.is_template_publicly_applicable(t_ah, "A1", 0, current_event_idx=0)
+    assert len(reg_pre.untested_relations_for_domain("A1", 0, current_event_idx=0)) == 0
+    assert len(reg_pre.active_domain_links("A1", current_event_idx=0)) == 0
+
     return {
         "passed": True,
         "counterfactual_6_ha_invariance_verified": True,
         "track_a_pool_matched_4d_verified": True,
         "e4_unshadowed_scope_guard_digest": True,
         "recoverable_snapshots_and_flat_overwrite_decode": True,
+        "atomic_ingest_and_at_ban_and_uid_prov_verified": True,
         "e2_cached_vs_uncached_cand_evals": [b_cached.retro_cand_evals_used, b_uncached.retro_cand_evals_used],
     }
 
@@ -2276,20 +2474,51 @@ def _check_16_v6_6arm_selector_separation_and_metering() -> Dict[str, Any]:
     out_fc = propose_for_domain("D_fc", 0, X_m, y_m, dic_fc, None, bud_fc)
     assert bud_fc.truncated_by_budget and bud_fc.cand_evals_used <= 3 and out_fc.winner.fit_result.model is not None
 
-    # 3. E2 charge-before-work: 1-cand-left skip-to-cached, absent incumbent, & empty transfer pool
+    # 3. E2 charge-before-work: 1-cand-left skip-to-cached THROUGH PRODUCTION run_source_aware_pool (Codex P2-5),
+    #    plus absent incumbent & empty transfer pool!
     c_don = ConceptSnapshotEntry("c_don", 1, 1, (2.0, 0.5))
     dic_don = CodingDictionary.build(active_concepts=[c_don])
     m_zero = ModelState((BranchState("00", 0, (OrbitMember((), 0),), (0.0,)),))
+    m_zero_dec, bits_z, lpf_z, sha_z = wire_roundtrip(m_zero, dic_don)
     X_t = rng.uniform(-1.5, 1.5, size=(8, 4))
     y_t = 2.0 * X_t[:, 0] + 0.5
-    # 1 retro cand left: uncached target #1 needs 1+1=2 -> skip (0 charge); cached target #2 needs 0+1=1 -> accept!
+
+    st_unc = DomainEvidenceStore("T_uncached", 0)
+    st_unc.ingest_batch([(f"tu_{i:02d}", tuple(float(v) for v in X_t[i]), float(y_t[i])) for i in range(8)], event_idx=1)
+    st_cac = DomainEvidenceStore("T_cached", 1)
+    st_cac.ingest_batch([(f"tc_{i:02d}", tuple(float(v) for v in X_t[i]), float(y_t[i])) for i in range(8)], event_idx=2)
+    X_cac_tr, y_cac_tr, _ = st_cac.get_train_arrays()
+    dep_map_skip: Dict[str, DeployedDomainModel] = {
+        "T_uncached": DeployedDomainModel(
+            "T_uncached", m_zero_dec, bits_z, lpf_z, sha_z, "trial_link", False, False, False,
+            5.0, 0, "rd_u", (), None, None, dic_don.snapshot_digest(), (None,), None, "stale_sha",
+        ),
+        "T_cached": DeployedDomainModel(
+            "T_cached", m_zero_dec, bits_z, lpf_z, sha_z, "trial_link", False, False, False,
+            3.0, 0, "rd_c", (), None, None, dic_don.snapshot_digest(), (None,),
+            tuple(float(v) for v in y_cac_tr), st_cac.current_train_uids_sha256(),
+        ),
+    }
+    accepted_skip: List[str] = []
     b_skip = EventBudgetTracker(32, 136, 224, 32)
     b_skip.retro_cand_evals_used = 23
     b_skip.cand_evals_used = 23
-    r_t1 = evaluate_and_select_retro_mdl(c_don, 0, (0,), dic_don, X_t, y_t, "s1", m_zero, (None,), None, "stale", b_skip)
-    assert not r_t1.admitted and b_skip.truncated_by_budget and b_skip.retro_cand_evals_used == 23 and b_skip.retro_aux_evals_used == 0
-    r_t2 = evaluate_and_select_retro_mdl(c_don, 0, (0,), dic_don, X_t, y_t, "s2", m_zero, (None,), tuple(float(v) for v in y_t), "s2", b_skip)
-    assert r_t2.admitted and r_t2.updated and b_skip.retro_cand_evals_used == 24 and b_skip.retro_aux_evals_used == 1
+    chk_sk, upd_sk = run_source_aware_pool(
+        candidates={"T_uncached", "T_cached"},
+        source_domain_id="A",
+        donor_concept=c_don,
+        donor_role_hint=(0,),
+        dictionary=dic_don,
+        domain_stores={"T_uncached": st_unc, "T_cached": st_cac},
+        deployed=dep_map_skip,
+        meta_linked_all=set(),
+        budget=b_skip,
+        on_accept_commit=lambda d_id, _st, _res: accepted_skip.append(d_id),
+    )
+    # T_uncached (higher cur_err=5.0 -> ranked #1) needs 1+1=2 cand -> skipped with 0 charge;
+    # T_cached (cur_err=3.0 -> ranked #2) needs 0+1=1 cand -> admitted & accepted through production pool!
+    assert chk_sk == 1 and upd_sk == 1 and accepted_skip == ["T_cached"]
+    assert b_skip.truncated_by_budget and b_skip.retro_cand_evals_used == 24
     # Absent incumbent (dep_model=None)
     b_abs = EventBudgetTracker(32, 136, 224, 32)
     r_abs = evaluate_and_select_retro_mdl(c_don, 0, (0,), dic_don, X_t, y_t, "s3", None, None, None, None, b_abs)
@@ -2301,63 +2530,108 @@ def _check_16_v6_6arm_selector_separation_and_metering() -> Dict[str, Any]:
     )
     assert r_emp.admitted and not r_emp.updated
 
-    # 4. Atomic aux_eval metering on Tree main AND accepted-retro blanket write (observed at next donor event!)
+    # 4. Atomic aux_eval metering on Tree main (cap=0 & cap=1, Codex P1-2) AND accepted-retro blanket write
+    #    verified at the NEXT donor event (Codex P2-5)!
     eng_aux = U6TreeEngine("U6_Tree_NoPrior", use_prior=False)
     rows_a = [(f"ma_{i:02d}", tuple(float(v) for v in X_m[i]), float(y_m[i])) for i in range(18)] + [
         (f"ma_v{i:02d}", tuple(float(v) for v in X_m[i % 18]), float(y_m[i % 18])) for i in range(9)
     ]
     eng_aux.observe_event(0, "mint_a", "A", rows_a, False)
     cid_a = eng_aux.routing_table["A"]
-    # Add scarce target T_p2 (NOT in A's blanket!) that will accept a Phase-II retro transfer from A!
     rows_p2 = [(f"p2_{i:02d}", tuple(float(v) for v in X_t[i]), float(2.0 * X_t[i, 0] + 0.5)) for i in range(8)]
     st_p2 = eng_aux._get_or_create_store("T_p2")
     st_p2.ingest_batch(rows_p2, event_idx=1)
     assert "T_p2" not in eng_aux.concept_blanket_domains.get(cid_a, set())
-    # Give exact retro_aux budget for: +1 Phase-I lookup, +1 Stage-A screen, +1 Stage-B E2 attempt = 3 (0 left for blanket write!)
+    # Exact retro_aux=3 (+1 Phase-I, +1 Stage-A, +1 Stage-B E2 -> 0 left for blanket write!)
     b_exh = EventBudgetTracker(32, 136, 224, retro_aux_eval_cap=3)
-    chk_ex, upd_ex = eng_aux._run_retroactive_two_phase("A", cid_a, {"T_p2"}, b_exh)
+    chk_ex, upd_ex = eng_aux._run_retroactive_two_phase("A", cid_a, {"T_p2"}, b_exh, current_event_idx=1)
     assert chk_ex == 1 and upd_ex == 1 and b_exh.truncated_by_budget
     assert "T_p2" in eng_aux.deployed and eng_aux.deployed["T_p2"].permission_state == "trial_link"
-    # Blanket was NOT mutated because retro_aux was exhausted -> T_p2 NOT in Phase-I blanket at next donor event!
     assert "T_p2" not in eng_aux.concept_blanket_domains.get(cid_a, set())
-    # Main-event atomic mint metering when main_aux exhausted
-    b_main0 = EventBudgetTracker(36, 160, main_aux_eval_cap=0, retro_aux_eval_cap=0)
-    res_m0 = eng_aux._mint_concept_non_destructive(
-        "A", eng_aux.domain_stores["A"], eng_aux.deployed["A"].model, eng_aux.nodes[cid_a].origin_receipt, cid_a, b_main0
-    )
-    assert res_m0 is None and b_main0.truncated_by_budget
+    # Verify at the NEXT donor event (support-shifted sublating Aufhebung on A -> child inherits A's blanket!)
+    # that T_p2 is NOT in the child's Phase-I Tier-1 blanket!
+    X_m_hi = X_m + 4.0
+    y_m_hi = 1.5 * X_m_hi[:, 0] + 0.2
+    rows_a_hi = [(f"mahi_{i:02d}", tuple(float(v) for v in X_m_hi[i]), float(y_m_hi[i])) for i in range(18)] + [
+        (f"mahi_v{i:02d}", tuple(float(v) for v in X_m_hi[i % 18]), float(y_m_hi[i % 18])) for i in range(9)
+    ]
+    eng_aux.observe_event(2, "mint_a_next", "A", rows_a_hi, False)
+    cid_a_next = eng_aux.routing_table["A"]
+    assert cid_a_next != cid_a and cid_a in eng_aux.sublates_edges[cid_a_next]
+    anc_next = {cid_a_next} | eng_aux._ancestors(cid_a_next)
+    t1_blanket_next = set().union(*(eng_aux.concept_blanket_domains.get(c, set()) for c in anc_next))
+    # T_p2 was NOT inherited from cid_a (retro blanket write was blocked), AND was not updated by identical donor on event 2
+    assert "T_p2" not in eng_aux.concept_blanket_domains.get(cid_a, set())
+    assert "T_p2" not in t1_blanket_next
 
-    # 5. Reused-donor retro trigger parity (Tree & MatchedRevision BOTH fire retro when donor concept is reused!)
+    # Atomic cert+mint main_aux_eval_cap=1 & cap=0 regression (Codex P1-2):
+    # Two stationary 27-row constant batches with main_aux_eval_cap=1 on event 1 MUST NOT publish
+    # a certified receipt for nonexistent tree_c_0002!
+    rows_c0 = [(f"c0_{i:02d}", (0.2, 0.3, 0.4, 0.5), 2.0) for i in range(27)]
+    rows_c1 = [(f"c1_{i:02d}", (0.2, 0.3, 0.4, 0.5), 2.0) for i in range(27)]
+    eng_cap1 = U6TreeEngine("U6_Tree_NoPrior", use_prior=False)
+    tel_c0 = eng_cap1.observe_event(0, "cap_c0", "A", rows_c0, False)
+    assert tel_c0.certified_closure and eng_cap1.routing_table["A"] == "tree_c_0001"
+    with patch("hegel_machine.u6.u6_tree_engine.U6_MAX_AUXILIARY_EVALS_PER_EVENT", 1):
+        tel_c1 = eng_cap1.observe_event(1, "cap_c1", "A", rows_c1, False)
+    assert not tel_c1.receipt_issued and not tel_c1.receipt_certified and not tel_c1.certified_closure
+    assert tel_c1.truncated_by_budget and eng_cap1.routing_table["A"] == "tree_c_0001"
+    assert set(eng_cap1.nodes.keys()) == {"tree_c_0001"}
+    assert len(eng_cap1.domain_stores["A"].receipt_history) == 1
+    assert eng_cap1.domain_stores["A"].receipt_history[0].dependency_digests == ("tree_c_0001",)
+    # Cap=0 on both Tree and Flat MUST skip attempt_certification cleanly with 0 aux used!
+    for eng_c0, mod_path in (
+        (U6TreeEngine("U6_Tree_NoPrior", use_prior=False), "hegel_machine.u6.u6_tree_engine.U6_MAX_AUXILIARY_EVALS_PER_EVENT"),
+        (AdaptiveFlatEngine("AdaptiveFlat_NoPrior", use_prior=False), "hegel_machine.u6.u6_adaptive_flat.U6_MAX_AUXILIARY_EVALS_PER_EVENT"),
+    ):
+        with patch(mod_path, 0):
+            tel_z = eng_c0.observe_event(0, "cap_z", "A", rows_c0, False)
+        assert not tel_z.receipt_issued and not tel_z.receipt_certified and tel_z.auxiliary_evals_used == 0
+        assert len(eng_c0.domain_stores["A"].receipt_history) == 0
+
+    # 5. GENUINE reused-donor retro trigger parity (unchanged concept_id AND unchanged _concept_mint_counter!) (Codex P2-5)
+    #    Event 0 mints #1 (src="00"); Event 1 switches to src="01" and mints #2; Event 2 adds open target S_rd;
+    #    Event 3 re-certifies identical src="01" on A -> REUSES #2 (mint_counter UNCHANGED!) AND fires retro!
+    rows_a1 = [(f"ma1_{i:02d}", x, y) for i, (_, x, y) in enumerate(rows_a)]
+    rows_a2 = [(f"ma2_{i:02d}", x, y) for i, (_, x, y) in enumerate(rows_a)]
+    rows_s_rd = [(f"srd_{i:02d}", tuple(float(v) for v in X_t[i]), float(1.5 * X_t[i, 0] + 0.2)) for i in range(6)]
     for eng_rd in (
         U6TreeEngine("U6_Tree_NoPrior", use_prior=False),
         AdaptiveFlatEngine("AdaptiveFlat_NoPrior_MatchedRevision", use_prior=False, matched_revision=True),
     ):
         eng_rd.observe_event(0, "rd_a0", "A", rows_a, False)
+        eng_rd.observe_event(1, "rd_a1_src01", "A", rows_a1, False)
         assert eng_rd.deployed["A"].certified_closure
-        # Now observe scarce sibling S_rd with zero/poor incumbent (different noise/scale), then repeat identical A!
-        rows_s_rd = [(f"srd_{i:02d}", tuple(float(v) for v in X_t[i]), float(1.5 * X_t[i, 0] + 0.2)) for i in range(6)]
+        cid_before = eng_rd.deployed["A"].concept_id
+        mint_before = eng_rd._concept_mint_counter
+        assert cid_before is not None
         st_s = eng_rd._get_or_create_store("S_rd")
-        st_s.ingest_batch(rows_s_rd, event_idx=1)
-        rows_a2 = [(f"ma2_{i:02d}", x, y) for i, (_, x, y) in enumerate(rows_a)]
-        tel_rd = eng_rd.observe_event(2, "rd_a1_reuse", "A", rows_a2, False)
+        st_s.ingest_batch(rows_s_rd, event_idx=2)
+        tel_rd = eng_rd.observe_event(3, "rd_a2_genuine_reuse", "A", rows_a2, False)
+        assert tel_rd.certified_closure
+        assert eng_rd._concept_mint_counter == mint_before, (
+            f"{eng_rd.arm_name} minted new concept instead of reusing ({mint_before} -> {eng_rd._concept_mint_counter})!"
+        )
+        assert eng_rd.deployed["A"].concept_id == cid_before, (
+            f"{eng_rd.arm_name} changed concept_id on reused donor ({cid_before} -> {eng_rd.deployed['A'].concept_id})!"
+        )
         assert tel_rd.retro_targets_checked >= 1 and tel_rd.retro_targets_updated >= 1, (
-            f"{eng_rd.arm_name} failed to fire retro on reused donor concept!"
+            f"{eng_rd.arm_name} failed to fire retro on genuine reused donor concept!"
         )
 
     # 6. Exact bit-for-bit parity between U6_Tree_GraphDisabled_Diag and MatchedRevision
-    #    on identical pre-retro state INCLUDING through accepted transfers (both frozen & refit)!
+    #    on identical pre-retro state WITH REAL DEPLOYED INCUMBENTS on T0..T3 INCLUDING through
+    #    accepted transfers (both frozen & refit) (Codex P2-5)!
     eng_gd = U6TreeEngine("U6_Tree_NoPrior_GraphDisabled_Diag", use_prior=False, graph_disabled=True)
     eng_mr = AdaptiveFlatEngine("AdaptiveFlat_NoPrior_MatchedRevision", use_prior=False, matched_revision=True)
-    # Use a 2-var donor law (type 8 bilinear: 1.8 * x0 * x1 + 0.3) and give T0 (frozen match),
-    # T1 (refit match with different specimen params), and T2..T3 (unrelated quadratic) weak
-    # scarce incumbents BEFORE minting donor A!
     X_bil_a = rng.uniform(-1.5, 1.5, size=(27, 4))
     y_bil_a = 1.8 * X_bil_a[:, 0] * X_bil_a[:, 1] + 0.3
     rows_bil_a = [(f"par_a_{i:02d}", tuple(float(v) for v in X_bil_a[i]), float(y_bil_a[i])) for i in range(27)]
     X_bil_t = rng.uniform(-1.5, 1.5, size=(8, 4))
+    # First observe scarce targets T0..T3 (BEFORE donor A exists, with budget cap so T0/T1 deploy
+    # imperfect Tier-1 linear incumbents rather than solving type-8 bilinear outright!)
+    # Then mint donor A (abundant) and verify exact bit-for-bit parity through retro transfers!
     for eng_pair in (eng_gd, eng_mr):
-        eng_pair.observe_event(0, "par_a0", "A", rows_bil_a, False)
-        assert eng_pair.deployed["A"].certified_closure
         for k_t, y_kt in enumerate((
             1.8 * X_bil_t[:, 0] * X_bil_t[:, 1] + 0.3,          # T0: frozen transfer match!
             -2.2 * X_bil_t[:, 0] * X_bil_t[:, 1] - 0.6,         # T1: refit transfer match!
@@ -2365,27 +2639,28 @@ def _check_16_v6_6arm_selector_separation_and_metering() -> Dict[str, Any]:
             -1.9 * np.sin(1.4 * X_bil_t[:, 3]) + 0.4,           # T3: distractor
         )):
             dk = f"T{k_t}"
-            st_k = eng_pair._get_or_create_store(dk)
-            st_k.ingest_batch(
-                [(f"par_t{k_t}_{i}", tuple(float(v) for v in X_bil_t[i]), float(y_kt[i])) for i in range(8)],
-                event_idx=1 + k_t,
-            )
-    u_open_gd = {f"T{k}" for k in range(4)}
-    b_gd = EventBudgetTracker(32, 136, 224, 32)
-    b_mr = EventBudgetTracker(32, 136, 224, 32)
-    cid_gd = eng_gd.routing_table["A"]
-    cid_mr = eng_mr.domain_latest_concept_id["A"]
-    c_gd, u_gd = eng_gd._run_retroactive_two_phase("A", cid_gd, u_open_gd, b_gd)
-    c_mr, u_mr = eng_mr._run_retroactive_flat_recheck("A", cid_mr, u_open_gd, b_mr)
-    assert u_gd >= 2 and (c_gd, u_gd) == (c_mr, u_mr)
-    assert b_gd.retro_solves_used == b_mr.retro_solves_used
-    assert b_gd.retro_cand_evals_used == b_mr.retro_cand_evals_used
-    assert b_gd.retro_aux_evals_used == b_mr.retro_aux_evals_used
+            rows_tk = [(f"par_t{k_t}_{i}", tuple(float(v) for v in X_bil_t[i]), float(y_kt[i])) for i in range(8)]
+            with patch("hegel_machine.u6.u6_tree_engine.U6_MAX_SOLVES_PER_EVENT", 2), patch(
+                "hegel_machine.u6.u6_adaptive_flat.U6_MAX_SOLVES_PER_EVENT", 2
+            ):
+                eng_pair.observe_event(k_t, f"par_scarce_{dk}", dk, rows_tk, False)
+            assert dk in eng_pair.deployed and eng_pair.deployed[dk].train_residuals is not None
+        # Now observe abundant donor A on event 4 -> triggers production retro on real incumbents T0..T3!
+        eng_pair.observe_event(4, "par_a_abundant", "A", rows_bil_a, False)
+        assert eng_pair.deployed["A"].certified_closure
+    tel_gd_a = eng_gd.event_telemetry[-1]
+    tel_mr_a = eng_mr.event_telemetry[-1]
+    assert tel_gd_a.retro_targets_updated >= 2
+    assert (tel_gd_a.retro_targets_checked, tel_gd_a.retro_targets_updated) == (
+        tel_mr_a.retro_targets_checked, tel_mr_a.retro_targets_updated
+    )
+    assert tel_gd_a.retro_solves_used == tel_mr_a.retro_solves_used
+    assert tel_gd_a.retro_cand_evals_used == tel_mr_a.retro_cand_evals_used
+    assert tel_gd_a.retro_aux_evals_used == tel_mr_a.retro_aux_evals_used
     for k_t in range(4):
         dk = f"T{k_t}"
-        if dk in eng_gd.deployed or dk in eng_mr.deployed:
-            assert eng_gd.deployed[dk].wire_bits == eng_mr.deployed[dk].wire_bits
-            assert eng_gd.deployed[dk].model == eng_mr.deployed[dk].model
+        assert eng_gd.deployed[dk].wire_bits == eng_mr.deployed[dk].wire_bits
+        assert eng_gd.deployed[dk].model == eng_mr.deployed[dk].model
         p_gd, _ = eng_gd.predict_domain(dk, X_bil_t)
         p_mr, _ = eng_mr.predict_domain(dk, X_bil_t)
         assert np.array_equal(p_gd, p_mr)
@@ -2462,31 +2737,52 @@ CHECKS = [
 ]
 
 
+def _u6_src_tree_sha256() -> str:
+    h = hashlib.sha256()
+    u6_dir = SRC_DIR / "hegel_machine" / "u6"
+    for path in sorted(u6_dir.glob("*.py")):
+        h.update(path.name.encode("utf-8"))
+        h.update(b"\x00")
+        h.update(path.read_bytes())
+        h.update(b"\x00")
+    return h.hexdigest()
+
+
 def main() -> int:
+    if not __debug__:
+        raise SystemExit("REFUSED: run_u6_g0_receipts.py MUST NOT run under python -O / -OO (asserts disabled)!")
     t_start = time.perf_counter()
     results: Dict[str, Any] = {}
-    all_passed = True
     for name, fn in CHECKS:
         tc = time.perf_counter()
         try:
             detail = fn()
             dt = time.perf_counter() - tc
-            results[name] = {"passed": bool(detail.get("passed", False)), "elapsed_sec": round(dt, 3), "detail": detail}
-            print(f"[PASS] {name} ({dt:.2f}s)", flush=True)
+            ok = isinstance(detail, dict) and detail.get("passed") is True
+            results[name] = {"passed": ok, "elapsed_sec": round(dt, 3), "detail": detail}
+            print(f"[{'PASS' if ok else 'FAIL'}] {name} ({dt:.2f}s)", flush=True)
         except Exception as exc:
             dt = time.perf_counter() - tc
-            all_passed = False
             results[name] = {"passed": False, "elapsed_sec": round(dt, 3), "error": repr(exc)}
             print(f"[FAIL] {name} ({dt:.2f}s): {exc!r}", flush=True)
 
+    expected_names = [name for name, _ in CHECKS]
+    passed_count = sum(1 for k in expected_names if isinstance(results.get(k), dict) and results[k].get("passed") is True)
+    all_passed = (
+        len(expected_names) == 16
+        and set(results.keys()) == set(expected_names)
+        and passed_count == 16
+    )
+
     total_dt = time.perf_counter() - t_start
-    git_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(PROJECT_ROOT), capture_output=True, text=True).stdout.strip()
+    git_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(PROJECT_ROOT), capture_output=True, text=True, check=True).stdout.strip()
     out_obj = {
         "spec_version": U6_SPEC_VERSION,
         "manifest_sha256": manifest_sha256(),
+        "u6_src_tree_sha256": _u6_src_tree_sha256(),
         "git_head_sha": git_sha,
         "all_16_passed": all_passed,
-        "passed_count": sum(1 for r in results.values() if r["passed"]),
+        "passed_count": passed_count,
         "total_checks": len(CHECKS),
         "total_elapsed_sec": round(total_dt, 3),
         "checks": results,
@@ -2494,7 +2790,12 @@ def main() -> int:
     out_dir = PROJECT_ROOT / "workflow" / "02_implementation"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / "u6_v6_g0_receipts.json"
-    out_path.write_text(json.dumps(out_obj, indent=2, sort_keys=True, allow_nan=False), encoding="utf-8")
+    tmp_path = out_path.with_name(f".{out_path.name}.tmp.{os.getpid()}")
+    with tmp_path.open("w", encoding="utf-8") as fh:
+        fh.write(json.dumps(out_obj, indent=2, sort_keys=True, allow_nan=False))
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp_path, out_path)
     receipt_sha = hashlib.sha256(out_path.read_bytes()).hexdigest()
     print(f"\nG0 SUMMARY: {out_obj['passed_count']}/{out_obj['total_checks']} PASS in {total_dt:.2f}s | receipts={out_path} | sha256={receipt_sha}")
     return 0 if all_passed else 1

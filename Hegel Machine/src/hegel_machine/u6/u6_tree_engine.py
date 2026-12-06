@@ -122,17 +122,25 @@ class U6TreeEngine:
         self.event_telemetry: List[EventStepTelemetry] = []
         self.distinct_receipts_issued: int = 0
 
-    def ingest_prior_release(self, delta: PublicPriorPackage | PriorPackage) -> None:
+    def ingest_prior_release(
+        self,
+        delta: PublicPriorPackage | PriorPackage,
+        current_event_idx: Optional[int] = None,
+    ) -> None:
         """Append event-indexed public prior delta (V6 §3.1). Strict NO-OP on NoPrior arms!"""
         if not self.use_prior:
             return
-        self.prior_registry.ingest_release(delta)
+        self.prior_registry.ingest_release(delta, current_event_idx=current_event_idx)
 
-    def _active_prior_domain_links(self, source_domain_id: str) -> Set[str]:
+    def _active_prior_domain_links(
+        self,
+        source_domain_id: str,
+        current_event_idx: Optional[int] = None,
+    ) -> Set[str]:
         """Dynamic per-relation active prior links (V6 §2.4): empty on NoPrior arms."""
         if not self.use_prior or self.prior_registry.package.is_empty:
             return set()
-        return self.prior_registry.active_domain_links(source_domain_id)
+        return self.prior_registry.active_domain_links(source_domain_id, current_event_idx=current_event_idx)
 
     def _get_or_create_store(self, domain_id: str) -> DomainEvidenceStore:
         if domain_id not in self.domain_stores:
@@ -141,7 +149,7 @@ class U6TreeEngine:
             self.domain_stores[domain_id] = store
         return self.domain_stores[domain_id]
 
-    def _build_dictionary(self) -> CodingDictionary:
+    def _build_dictionary(self, current_event_idx: Optional[int] = None) -> CodingDictionary:
         act = [
             ConceptSnapshotEntry(
                 concept_id=n.concept_id,
@@ -152,7 +160,7 @@ class U6TreeEngine:
             for n in self.nodes.values()
         ]
         priors = (
-            self.prior_registry.prior_snapshot_entries
+            self.prior_registry.prior_snapshot_entries_for_event(current_event_idx)
             if (self.use_prior and not self.prior_registry.package.is_empty)
             else ()
         )
@@ -273,6 +281,7 @@ class U6TreeEngine:
         new_concept_id: str,
         u_open: Set[str],
         budget: EventBudgetTracker,
+        current_event_idx: Optional[int] = None,
     ) -> Tuple[int, int]:
         """Atomically metered 2-phase Aufhebung blanket + shared Stage-A/B retroactive revision
         (V6 §2.4). When graph_disabled=True (dev-only GraphDisabled_Diag), skips Phase-I lookup
@@ -287,9 +296,9 @@ class U6TreeEngine:
             type_id=node.type_id,
             quantized_params=node.quantized_params,
         )
-        dictionary = self._build_dictionary()
+        dictionary = self._build_dictionary(current_event_idx=current_event_idx)
         c_idx = dictionary.active_index(new_concept_id)
-        meta_linked_all = self._active_prior_domain_links(source_domain_id)
+        meta_linked_all = self._active_prior_domain_links(source_domain_id, current_event_idx=current_event_idx)
 
         def _commit_retro(dom_id: str, store: DomainEvidenceStore, res: RetroEvalOutcome) -> None:
             assert res.model is not None
@@ -472,7 +481,7 @@ class U6TreeEngine:
         )
         X_tr, y_tr, _ = store.get_train_arrays()
         winner_uids_sha = store.current_train_uids_sha256()
-        dictionary = self._build_dictionary()
+        dictionary = self._build_dictionary(current_event_idx=event_idx)
         dict_snap_digest = dictionary.snapshot_digest()
         pref_cids = self._preferred_concepts_for_domain(domain_id, X_tr)
 
@@ -486,6 +495,8 @@ class U6TreeEngine:
             budget=budget,
             active_concept_role_hints=self._concept_role_hints(),
             preferred_concept_ids=pref_cids,
+            current_event_idx=event_idx,
+            train_uids_sha256=winner_uids_sha,
         )
 
         # Optional symmetric active query on scarce events (strictly gated by allow_active_queries)
@@ -509,6 +520,7 @@ class U6TreeEngine:
             queries_made = 1
             query_rows_added = len(q_rows)
             X_tr, y_tr, _ = store.get_train_arrays()
+            cont_uids_sha = store.current_train_uids_sha256()
             cont_pref_cids = self._preferred_concepts_for_domain(domain_id, X_tr)
             cont_outcome = propose_for_domain(
                 domain_id=domain_id,
@@ -520,12 +532,14 @@ class U6TreeEngine:
                 budget=budget,
                 active_concept_role_hints=self._concept_role_hints(),
                 preferred_concept_ids=cont_pref_cids,
+                current_event_idx=event_idx,
+                train_uids_sha256=cont_uids_sha,
             )
             # If every continuation fit failed or exhausted budget without producing a valid new
             # candidate, retain the already-scored, already-paid pre-query winner honestly!
             if cont_outcome.winner.fit_result.status in ("OK", "OPT_TRUNCATED"):
                 outcome = cont_outcome
-                winner_uids_sha = store.current_train_uids_sha256()
+                winner_uids_sha = cont_uids_sha
 
         winner = outcome.winner
         win_model = winner.fit_result.model
@@ -579,9 +593,7 @@ class U6TreeEngine:
             and (planned_r_digest != prev_dep.routing_digest or planned_dep_digests != prev_dep.dependency_digests)
         )
         epoch_advanced_pre_assess = bool(support_shifted)
-        if prev_dep is not None and not support_shifted and (
-            predictor_changed or (prev_dep.certified_closure and route_or_dep_would_change)
-        ):
+        if prev_dep is not None and not support_shifted and predictor_changed:
             store.increment_epoch(reset_train_window=False)
             epoch_advanced_pre_assess = True
         inc_epoch_on_commit = bool(
@@ -624,6 +636,7 @@ class U6TreeEngine:
                         domain_id,
                         store.domain_epoch_id,
                         target_template_version=rel_prop.prior_template_version,
+                        current_event_idx=event_idx,
                     ):
                         rec = self.prior_registry.mark_unassessed(
                             rel_spec, event_idx, "relation_scope_expired_at_epoch", rel_prop.fit_result.status
@@ -651,58 +664,69 @@ class U6TreeEngine:
                     rec = self.prior_registry.mark_unassessed(rel_spec, event_idx, "budget_or_guard_untested")
                     rev_events.append(rec.__dict__.copy())
 
-            budget.charge_aux_eval(1)
-            receipt, _ = store.attempt_certification(
-                model=win_model,
-                X_val=X_val,
-                y_val=y_val,
-                val_uids=val_uids,
-                routing_digest=planned_r_digest,
-                dependency_digests=planned_dep_digests,
-                authority_eligible=authority_eligible,
-                increment_epoch_on_cert_commit=inc_epoch_on_commit,
-            )
-            self.distinct_receipts_issued += 1
-            receipt_issued = True
-            receipt_certified = receipt.certified
-            cert_closure = receipt.certified
-            active_receipt = receipt if receipt.certified else None
-
-            if winner.source_kind == "prior_template":
-                perm_state = "assessed_prior_receipt" if cert_closure else "cold_trial_prediction"
-            else:
-                perm_state = "verified_non_prior" if cert_closure else "trial_link"
-
-            can_donor = bool(cert_closure and not win_model.has_unresolved_orbit)
-            can_incumbent = bool(cert_closure and not win_model.has_unresolved_orbit)
-
-            if not receipt.certified:
+            # Atomic charge-before-work check: certifying a new concept requires BOTH
+            # +1 main aux for certification AND +1 main aux for _mint_concept_non_destructive
+            # so a certified receipt or commit-epoch bump can NEVER be issued for an uncommitted route!
+            need_mint = bool(authority_eligible and not can_reuse_existing_concept)
+            needed_cert_aux = 2 if need_mint else 1
+            if not budget.can_charge_main_aux(needed_cert_aux):
+                budget.truncated_by_budget = True
+                store.discard_pending_assess_without_cert()
                 store.active_receipt = None
+                receipt_issued = False
+                receipt_certified = False
+                cert_closure = False
+                active_receipt = None
+                perm_state = "cold_trial_prediction" if winner.source_kind == "prior_template" else "trial_link"
+                can_donor = False
+                can_incumbent = False
                 minted_cid = winner.concept_id
-            elif can_reuse_existing_concept:
-                assert routed_node is not None
-                minted_cid = routed_node.concept_id
-                routed_node.origin_receipt = receipt
             else:
-                # Non-destructive Aufhebung: atomically metered DAG + blanket update!
-                minted_cid_opt = self._mint_concept_non_destructive(
-                    domain_id=domain_id,
-                    store=store,
+                charged_cert = budget.charge_aux_eval(1, is_retro=False)
+                assert charged_cert
+                receipt, _ = store.attempt_certification(
                     model=win_model,
-                    receipt=receipt,
-                    sublated_ancestor_cid=sublated_anc,
-                    budget=budget,
+                    X_val=X_val,
+                    y_val=y_val,
+                    val_uids=val_uids,
+                    routing_digest=planned_r_digest,
+                    dependency_digests=planned_dep_digests,
+                    authority_eligible=authority_eligible,
+                    increment_epoch_on_cert_commit=inc_epoch_on_commit,
                 )
-                if minted_cid_opt is None:
-                    # Main aux_eval exhausted -> fail closed without mutating DAG or blanket!
-                    store.active_receipt = None
-                    active_receipt = None
-                    cert_closure = False
-                    can_donor = False
-                    can_incumbent = False
-                    perm_state = "cold_trial_prediction" if winner.source_kind == "prior_template" else "trial_link"
-                    minted_cid = winner.concept_id
+                self.distinct_receipts_issued += 1
+                receipt_issued = True
+                receipt_certified = receipt.certified
+                cert_closure = receipt.certified
+                active_receipt = receipt if receipt.certified else None
+
+                if winner.source_kind == "prior_template":
+                    perm_state = "assessed_prior_receipt" if cert_closure else "cold_trial_prediction"
                 else:
+                    perm_state = "verified_non_prior" if cert_closure else "trial_link"
+
+                can_donor = bool(cert_closure and not win_model.has_unresolved_orbit)
+                can_incumbent = bool(cert_closure and not win_model.has_unresolved_orbit)
+
+                if not receipt.certified:
+                    store.active_receipt = None
+                    minted_cid = winner.concept_id
+                elif can_reuse_existing_concept:
+                    assert routed_node is not None
+                    minted_cid = routed_node.concept_id
+                    routed_node.origin_receipt = receipt
+                else:
+                    # Non-destructive Aufhebung: guaranteed aux availability checked atomically above!
+                    minted_cid_opt = self._mint_concept_non_destructive(
+                        domain_id=domain_id,
+                        store=store,
+                        model=win_model,
+                        receipt=receipt,
+                        sublated_ancestor_cid=sublated_anc,
+                        budget=budget,
+                    )
+                    if minted_cid_opt is None:
+                        raise RuntimeError("Unexpected aux exhaustion after atomic cert+mint pre-check")
                     minted_cid = minted_cid_opt
                     assert minted_cid == planned_cid
 
@@ -751,7 +775,7 @@ class U6TreeEngine:
             u_open_post = collect_open_retro_targets(self.domain_stores, self.deployed, domain_id)
             if u_open_post:
                 retro_checked, retro_updated = self._run_retroactive_two_phase(
-                    domain_id, minted_cid, u_open_post, budget
+                    domain_id, minted_cid, u_open_post, budget, current_event_idx=event_idx
                 )
 
         if budget.solves_used > U6_MAX_SOLVES_PER_EVENT:

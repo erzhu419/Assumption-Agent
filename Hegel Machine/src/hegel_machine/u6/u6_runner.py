@@ -37,33 +37,31 @@ from .u6_tree_engine import U6TreeEngine
 def make_u6_engine(
     arm_name: str,
     world: LineageWorld,
-    *,
-    incremental_release: bool = True,
 ) -> Union[U6TreeEngine, AdaptiveFlatEngine]:
     """Instantiate any of the 6 primary V6 arms or 2 dev-only GraphDisabled_Diag arms.
 
-    When `incremental_release=True` (default for V6 execution), WithPrior engines start empty
-    and receive strictly `world.prior_package.public_delta_for_event(ev.event_idx)` before
-    each event `ev` (V6 §3.1). NoPrior engines always start empty and treat `ingest_prior_release`
-    as a strict no-op.
+    All WithPrior engines strictly start empty and receive event-indexed deltas via
+    `engine.ingest_prior_release(world.prior_package.public_delta_for_event(ev.event_idx),
+    current_event_idx=ev.event_idx)` before each event `ev` (V6 §3.1). Preloading future
+    releases is prohibited. NoPrior engines treat `ingest_prior_release` as a strict no-op.
     """
-    init_pkg = None if incremental_release else world.prior_package.to_public()
+    _ = world  # validated caller context; never preloads future-released priors
     if arm_name == "U6_Tree_NoPrior":
         return U6TreeEngine(arm_name=arm_name, use_prior=False, prior_package=None, graph_disabled=False)
     if arm_name == "U6_Tree_WithPrior":
-        return U6TreeEngine(arm_name=arm_name, use_prior=True, prior_package=init_pkg, graph_disabled=False)
+        return U6TreeEngine(arm_name=arm_name, use_prior=True, prior_package=None, graph_disabled=False)
     if arm_name == "AdaptiveFlat_NoPrior":
         return AdaptiveFlatEngine(arm_name=arm_name, use_prior=False, prior_package=None, matched_revision=False)
     if arm_name == "AdaptiveFlat_WithPrior":
-        return AdaptiveFlatEngine(arm_name=arm_name, use_prior=True, prior_package=init_pkg, matched_revision=False)
+        return AdaptiveFlatEngine(arm_name=arm_name, use_prior=True, prior_package=None, matched_revision=False)
     if arm_name == "AdaptiveFlat_NoPrior_MatchedRevision":
         return AdaptiveFlatEngine(arm_name=arm_name, use_prior=False, prior_package=None, matched_revision=True)
     if arm_name == "AdaptiveFlat_WithPrior_MatchedRevision":
-        return AdaptiveFlatEngine(arm_name=arm_name, use_prior=True, prior_package=init_pkg, matched_revision=True)
+        return AdaptiveFlatEngine(arm_name=arm_name, use_prior=True, prior_package=None, matched_revision=True)
     if arm_name == "U6_Tree_NoPrior_GraphDisabled_Diag":
         return U6TreeEngine(arm_name=arm_name, use_prior=False, prior_package=None, graph_disabled=True)
     if arm_name == "U6_Tree_WithPrior_GraphDisabled_Diag":
-        return U6TreeEngine(arm_name=arm_name, use_prior=True, prior_package=init_pkg, graph_disabled=True)
+        return U6TreeEngine(arm_name=arm_name, use_prior=True, prior_package=None, graph_disabled=True)
     raise ValueError(f"Unknown U6 arm_name: {arm_name!r}")
 
 
@@ -122,7 +120,7 @@ def run_single_lineage_arm(
     t0 = time.perf_counter()
     eff_lineage_idx = world.lineage_idx if lineage_idx is None else int(lineage_idx)
     cond_label = world.condition or world.regime
-    engine = make_u6_engine(arm_name, world, incremental_release=True)
+    engine = make_u6_engine(arm_name, world)
 
     opportunities: List[Dict[str, object]] = []
     event_utilities: List[float] = []
@@ -156,7 +154,7 @@ def run_single_lineage_arm(
     for ev in world.events:
         # 1. Strict event-indexed public prior delta release BEFORE observe_event (NoPrior is strict no-op!)
         delta_pkg = world.prior_package.public_delta_for_event(ev.event_idx)
-        engine.ingest_prior_release(delta_pkg)
+        engine.ingest_prior_release(delta_pkg, current_event_idx=ev.event_idx)
 
         if ev.spec.batch_size >= 18:
             stream_has_abundant[ev.spec.target_domain] = True
@@ -175,13 +173,19 @@ def run_single_lineage_arm(
             query_callback=_query_cb if ev.spec.allow_active_queries else None,
         )
 
-        # Record EVERY certified receipt issued (including later-superseded ones)
+        # Record EVERY committed certified receipt issued (including later-superseded ones)
         if tel.receipt_certified:
             st = engine.domain_stores[ev.spec.target_domain]
             dep_now = engine.deployed[ev.spec.target_domain]
-            if st.receipt_history and st.receipt_history[-1].certified:
+            if (
+                dep_now.certified_closure
+                and dep_now.active_receipt is not None
+                and dep_now.active_receipt.certified
+                and st.receipt_history
+                and st.receipt_history[-1] is dep_now.active_receipt
+            ):
                 certified_receipt_log.append(
-                    (st.receipt_history[-1], dep_now.model, ev.spec.target_domain, ev.spec.support_regime, ev.event_idx)
+                    (dep_now.active_receipt, dep_now.model, ev.spec.target_domain, ev.spec.support_regime, ev.event_idx)
                 )
 
         if not ev.spec.allow_active_queries and tel.active_queries_made > 0:

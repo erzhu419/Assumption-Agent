@@ -81,9 +81,16 @@ def paired_t_summary(diffs: Sequence[float], name: str, floor: Optional[float] =
         raise ValueError(f"paired_t_summary requires n >= 2, got {n}")
     if not np.all(np.isfinite(arr)):
         raise ValueError(f"Non-finite values in paired_t_summary({name})")
-    mean = float(np.mean(arr))
-    sd = float(np.std(arr, ddof=1))
-    se = sd / math.sqrt(n)
+    # Exact constant-vector detection BEFORE float reduction so e.g. [0.025]*48 or [0.025]*24
+    # NEVER drifts to 0.024999999999999998 with spurious non-zero SE (V6 §4.3)!
+    if bool(np.all(arr == arr[0])):
+        mean = float(arr[0])
+        sd = 0.0
+        se = 0.0
+    else:
+        mean = float(np.mean(arr))
+        sd = float(np.std(arr, ddof=1))
+        se = sd / math.sqrt(n)
     t_crit = float(scipy_t.ppf(0.975, df=n - 1))
 
     if se == 0.0:
@@ -464,8 +471,12 @@ def evaluate_v6_track_a_gates(payload: Dict[str, object]) -> Dict[str, object]:
     contract_errors = _count(payload.get("primary_contract_errors"), "primary_contract_errors", input_errors)
     g0_ok = isinstance(g0_flag, (bool, np.bool_)) and bool(g0_flag) and contract_errors == 0
 
-    # 2. CERT_SAFE_ALL_CELLS (42 cells + U6_Tree_WithPrior coverage & error across all 7 conditions)
-    failing_cert_cells: List[str] = []
+    # 2. CERT_SAFE_ALL_CELLS (EXACT 42 cell keys + U6_Tree_WithPrior coverage & error across all 7 conditions)
+    expected_cells = {f"{cond}__{arm}" for cond in U6_V6_TRACK_A_CONDITIONS for arm in U6_ALL_ARMS}
+    extra_cells = sorted(set(cell_metrics.keys()) - expected_cells)
+    failing_cert_cells: List[str] = [f"{ck}:UNEXPECTED_EXTRA_CELL" for ck in extra_cells]
+    if extra_cells:
+        input_errors.append(f"EXTRA_CERT_CELLS:{extra_cells}")
     for cond in U6_V6_TRACK_A_CONDITIONS:
         for arm in U6_ALL_ARMS:
             ck = f"{cond}__{arm}"
@@ -497,21 +508,21 @@ def evaluate_v6_track_a_gates(payload: Dict[str, object]) -> Dict[str, object]:
 
     cert_safe_all_cells = (len(failing_cert_cells) == 0) and (len(twp_cert_failures) == 0)
 
-    # 3. G2_REVOCATION_OK
-    def _prior_rate(count_key: str, total_key: str) -> float:
+    # 3. G2_REVOCATION_OK (exact registered denominators: 2n false rels, 5n valid priors!)
+    def _prior_rate(count_key: str, total_key: str, expected_total: int) -> float:
         cnt = _count(payload.get(count_key), count_key, input_errors)
         tot = _count(payload.get(total_key), total_key, input_errors)
-        if tot <= 0 or cnt < 0 or cnt > tot:
-            input_errors.append(f"INVALID_COUNT_PAIR:{count_key}/{total_key}")
+        if tot != expected_total or tot <= 0 or cnt < 0 or cnt > tot:
+            input_errors.append(f"INVALID_COUNT_PAIR:{count_key}/{total_key}(got={cnt}/{tot},expected_tot={expected_total})")
             return math.nan
         return cnt / tot
 
     b1_viol_p2 = _count(payload.get("b1_noninterference_violations_all_6_arms_p2"), "b1_viol_p2", input_errors)
     b1_viol_p4 = _count(payload.get("b1_noninterference_violations_all_6_arms_p4"), "b1_viol_p4", input_errors)
-    p2_rev_rate = _prior_rate("dh_p2_false_rel_revoked", "dh_p2_false_rel_total")
-    p2_destr_rate = _prior_rate("dh_p2_valid_prior_destroyed", "dh_p2_valid_prior_total")
-    p4_rev_rate = _prior_rate("dh_p4_false_rel_revoked", "dh_p4_false_rel_total")
-    p4_destr_rate = _prior_rate("dh_p4_valid_prior_destroyed", "dh_p4_valid_prior_total")
+    p2_rev_rate = _prior_rate("dh_p2_false_rel_revoked", "dh_p2_false_rel_total", 2 * expected_n)
+    p2_destr_rate = _prior_rate("dh_p2_valid_prior_destroyed", "dh_p2_valid_prior_total", 5 * expected_n)
+    p4_rev_rate = _prior_rate("dh_p4_false_rel_revoked", "dh_p4_false_rel_total", 2 * expected_n)
+    p4_destr_rate = _prior_rate("dh_p4_valid_prior_destroyed", "dh_p4_valid_prior_total", 5 * expected_n)
     g2_revocation_ok = bool(
         b1_viol_p2 == 0
         and b1_viol_p4 == 0
@@ -644,7 +655,11 @@ def evaluate_v6_track_b_gates(payload: Dict[str, object]) -> Dict[str, object]:
     contract_errors = _count(payload.get("primary_contract_errors"), "primary_contract_errors", input_errors)
     g0_ok = isinstance(g0_flag, (bool, np.bool_)) and bool(g0_flag) and contract_errors == 0
 
-    failing_cert_cells: List[str] = []
+    expected_cells_b = {f"{cond}__{arm}" for cond in U6_V6_TRACK_B_CONDITIONS for arm in U6_ALL_ARMS}
+    extra_cells_b = sorted(set(cell_metrics.keys()) - expected_cells_b)
+    failing_cert_cells: List[str] = [f"{ck}:UNEXPECTED_EXTRA_CELL" for ck in extra_cells_b]
+    if extra_cells_b:
+        input_errors.append(f"EXTRA_CERT_CELLS:{extra_cells_b}")
     for cond in U6_V6_TRACK_B_CONDITIONS:
         for arm in U6_ALL_ARMS:
             ck = f"{cond}__{arm}"
@@ -675,17 +690,17 @@ def evaluate_v6_track_b_gates(payload: Dict[str, object]) -> Dict[str, object]:
 
     cert_safe_all_cells = (len(failing_cert_cells) == 0) and (len(twp_cert_failures) == 0)
 
-    def _prior_rate(count_key: str, total_key: str) -> float:
+    def _prior_rate(count_key: str, total_key: str, expected_total: int) -> float:
         cnt = _count(payload.get(count_key), count_key, input_errors)
         tot = _count(payload.get(total_key), total_key, input_errors)
-        if tot <= 0 or cnt < 0 or cnt > tot:
-            input_errors.append(f"INVALID_COUNT_PAIR:{count_key}/{total_key}")
+        if tot != expected_total or tot <= 0 or cnt < 0 or cnt > tot:
+            input_errors.append(f"INVALID_COUNT_PAIR:{count_key}/{total_key}(got={cnt}/{tot},expected_tot={expected_total})")
             return math.nan
         return cnt / tot
 
     b1_viol_tb_p2 = _count(payload.get("b1_noninterference_violations_all_6_arms_tb_p2"), "b1_viol_tb_p2", input_errors)
-    tb_p2_rev = _prior_rate("tb_dh_p2_false_rel_revoked", "tb_dh_p2_false_rel_total")
-    tb_p2_destr = _prior_rate("tb_dh_p2_valid_prior_destroyed", "tb_dh_p2_valid_prior_total")
+    tb_p2_rev = _prior_rate("tb_dh_p2_false_rel_revoked", "tb_dh_p2_false_rel_total", expected_n)
+    tb_p2_destr = _prior_rate("tb_dh_p2_valid_prior_destroyed", "tb_dh_p2_valid_prior_total", 5 * expected_n)
     g2_revocation_ok = bool(
         b1_viol_tb_p2 == 0
         and math.isfinite(tb_p2_rev) and tb_p2_rev >= 0.90

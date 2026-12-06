@@ -219,6 +219,12 @@ class PriorSnapshotEntry:
     type_id: int
     release_event_idx: int = 0
 
+    def __post_init__(self) -> None:
+        if "@" in self.template_id or "@" in self.template_version:
+            raise ValueError(
+                f"Character '@' reserved in prior reference identity: ({self.template_id!r}, {self.template_version!r})"
+            )
+
 
 @dataclass(frozen=True)
 class CodingDictionary:
@@ -784,6 +790,7 @@ class FitResult:
     candidate_evals_charged: int
     last_optimizer_message: str = ""
     train_residuals: Optional[Tuple[float, ...]] = None
+    train_uids_sha256: str = ""
 
 
 def _ridge_screening_init(type_id: int, semantic_roles: Sequence[int], X: np.ndarray, y: np.ndarray) -> np.ndarray:
@@ -836,6 +843,7 @@ def fit_template_surrogate_and_decode(
     max_fg_evals_override: Optional[int] = None,
     max_iter_override: Optional[int] = None,
     max_ls_override: Optional[int] = None,
+    train_uids_sha256: str = "",
 ) -> FitResult:
     """Execute deterministic continuous surrogate L-BFGS-B + wire-decoded finalization.
 
@@ -985,6 +993,7 @@ def fit_template_surrogate_and_decode(
             candidate_evals_charged=cand_evals_charged,
             last_optimizer_message=last_optimizer_message,
             train_residuals=chosen[6],
+            train_uids_sha256=train_uids_sha256,
         )
 
     if trunc_candidates:
@@ -1002,6 +1011,7 @@ def fit_template_surrogate_and_decode(
             candidate_evals_charged=cand_evals_charged,
             last_optimizer_message=last_optimizer_message,
             train_residuals=chosen[6],
+            train_uids_sha256=train_uids_sha256,
         )
 
     return FitResult(
@@ -1016,6 +1026,7 @@ def fit_template_surrogate_and_decode(
         candidate_evals_charged=cand_evals_charged,
         last_optimizer_message=last_optimizer_message,
         train_residuals=None,
+        train_uids_sha256=train_uids_sha256,
     )
 
 

@@ -37,6 +37,7 @@ from .u6_manifest import (
     U6_V6_NS_CONF_TRACK_B,
     U6_V6_NS_DEVELOPMENT,
     U6_V6_NS_PUBLIC_FIXTURES,
+    U6_V6_SCHEDULES,
     U6_V6_TRACK_A_CONDITIONS,
     U6_V6_TRACK_B_CONDITIONS,
     EventSpec,
@@ -83,6 +84,15 @@ class V6StreamKeyRing:
             raise ValueError("master_root must be exactly 32 bytes")
         self.namespace: str = ns
         root_bytes = bytes(master_root)
+        if ns in _CONFIRMATION_V6_NAMESPACES:
+            if len(set(root_bytes)) <= 1:
+                raise ValueError("Trivial constant master_root rejected for confirmation namespace!")
+            for known_ns in _ALL_V6_NAMESPACES:
+                det_root = hashlib.sha256(f"hegel_u6_v6_public_master|{known_ns}".encode("ascii")).digest()
+                if hmac.compare_digest(root_bytes, det_root):
+                    raise ValueError(
+                        f"Deterministic public master root (for {known_ns!r}) FORBIDDEN for confirmation namespace {ns!r}!"
+                    )
         self._subkeys: Dict[str, bytes] = {}
         for kd in ("uid", "obs", "sealed"):
             msg = f"hegel_u6_v6_subkey|{ns}|{kd}".encode("ascii")
@@ -109,7 +119,21 @@ class V6StreamKeyRing:
 
     @classmethod
     def from_master_root(cls, namespace: str, master_root: bytes) -> "V6StreamKeyRing":
-        return cls(namespace, master_root)
+        ns = _validate_ascii_field(namespace)
+        if not isinstance(master_root, (bytes, bytearray)) or len(master_root) != 32:
+            raise ValueError("master_root must be exactly 32 bytes")
+        root_bytes = bytes(master_root)
+        if ns in _CONFIRMATION_V6_NAMESPACES:
+            # Reject all known deterministic public derivations and trivial low-entropy constants!
+            if len(set(root_bytes)) <= 1:
+                raise ValueError("Trivial constant master_root rejected for confirmation namespace!")
+            for known_ns in _ALL_V6_NAMESPACES:
+                det_root = hashlib.sha256(f"hegel_u6_v6_public_master|{known_ns}".encode("ascii")).digest()
+                if hmac.compare_digest(root_bytes, det_root):
+                    raise ValueError(
+                        f"Deterministic public master root (for {known_ns!r}) FORBIDDEN for confirmation namespace {ns!r}!"
+                    )
+        return cls(ns, root_bytes)
 
     @classmethod
     def generate_confirmation_ring(cls, namespace: str) -> Tuple["V6StreamKeyRing", bytes]:
@@ -708,7 +732,9 @@ def build_v6_track_a_lineage(
         public_to_slot[dom_id] = dom_id
 
     # 4. truth/pool (sealed): K_sib siblings + K_dist distractors with matched 4D S_{A,low}/S_{A,high}!
-    k_sib, k_dist = (3, 8) if load_tag == "high" else (1, 1)
+    sched = U6_V6_SCHEDULES[f"track_a_{load_tag}"]
+    k_sib = int(sched["k_sib"])  # type: ignore[arg-type]
+    k_dist = int(sched["k_dist"])  # type: ignore[arg-type]
     m_pool = k_sib + k_dist
     pool_seed = ring.derive_seed_128("sealed", track, lineage_idx, "truth/pool", ("pool", load_tag))
     rng_pool = np.random.default_rng(pool_seed)
@@ -755,9 +781,11 @@ def build_v6_track_a_lineage(
     sibling_public_ids = tuple(slot_to_pub[s] for s in sib_slots)
     distractor_public_ids = tuple(slot_to_pub[u] for u in dist_slots)
 
-    # 5. Construct exact 13 + 2M event schedule (V6 §3.2)
+    # 5. Construct exact 13 + 2M event schedule (V6 §3.2) from U6_V6_SCHEDULES
     e_b0 = 2 + m_pool
     e_auf = 3 + 2 * m_pool
+    phase_a_bs = int(sched["pool_phase_a_batch"])  # type: ignore[arg-type]
+    phase_b_bs = int(sched["pool_phase_b_batch"])  # type: ignore[arg-type]
     ev_rows_spec: List[Tuple[EventSpec, str, int]] = [
         (EventSpec("E01_A1_low_abundant", "A1", "low", 27, True, (("A1", "low"),), "abundant"), "A1", 0),
         (EventSpec("E02_C1_cold_scarce", "C1", "high", 6, False, (("C1", "high"),), "cold_start"), "C1", 0),
@@ -765,12 +793,12 @@ def build_v6_track_a_lineage(
     for k_i, slot in enumerate(phase_a_slots):
         pub = slot_to_pub[slot]
         ev_rows_spec.append(
-            (EventSpec(f"E03A_pool_{k_i:02d}", pub, "low", 6, False, ((pub, "low"),), "pool_phase_a"), slot, 0)
+            (EventSpec(f"E03A_pool_{k_i:02d}", pub, "low", phase_a_bs, False, ((pub, "low"),), "pool_phase_a"), slot, 0)
         )
     for k_i, slot in enumerate(phase_b_slots):
         pub = slot_to_pub[slot]
         ev_rows_spec.append(
-            (EventSpec(f"E03B_pool_{k_i:02d}", pub, "high", 8, False, ((pub, "high"),), "pool_phase_b"), slot, 1)
+            (EventSpec(f"E03B_pool_{k_i:02d}", pub, "high", phase_b_bs, False, ((pub, "high"),), "pool_phase_b"), slot, 1)
         )
     e05_probes = (("A1", "high"),) + tuple((sib, "high") for sib in sibling_public_ids) + (("B1", "high"),)
     e14_probes = (
@@ -1014,9 +1042,12 @@ def build_v6_track_b_lineage(
     sibling_public_ids = tuple(slot_to_pub[s] for s in sib_slots)
     distractor_public_ids = tuple(slot_to_pub[u] for u in dist_slots)
 
-    # 5. Construct exact Table 3.3a event schedule (11 core + 2M pool = 27 High / 15 Low)
+    # 5. Construct exact Table 3.3a event schedule (11 core + 2M pool = 27 High / 15 Low) from U6_V6_SCHEDULES
+    sched_b = U6_V6_SCHEDULES[f"track_b_{load_tag}"]
     tb_b0 = 2 + m_pool
     tb_auf = 3 + 2 * m_pool
+    phase_a_bs_b = int(sched_b["pool_phase_a_batch"])  # type: ignore[arg-type]
+    phase_b_bs_b = int(sched_b["pool_phase_b_batch"])  # type: ignore[arg-type]
     ev_rows_spec: List[Tuple[EventSpec, str, int]] = [
         (EventSpec("TB01_A1_low_abundant", "A1", "low", 27, True, (("A1", "low"),), "abundant"), "A1", 0),
         (EventSpec("TB02_C1_cold_scarce", "C1", "high", 6, False, (("C1", "high"),), "cold_start"), "C1", 0),
@@ -1024,12 +1055,12 @@ def build_v6_track_b_lineage(
     for k_i, slot in enumerate(phase_a_slots):
         pub = slot_to_pub[slot]
         ev_rows_spec.append(
-            (EventSpec(f"TB03A_pool_{k_i:02d}", pub, "low", 6, False, ((pub, "low"),), "pool_phase_a"), slot, 0)
+            (EventSpec(f"TB03A_pool_{k_i:02d}", pub, "low", phase_a_bs_b, False, ((pub, "low"),), "pool_phase_a"), slot, 0)
         )
     for k_i, slot in enumerate(phase_b_slots):
         pub = slot_to_pub[slot]
         ev_rows_spec.append(
-            (EventSpec(f"TB03B_pool_{k_i:02d}", pub, "high", 8, False, ((pub, "high"),), "pool_phase_b"), slot, 1)
+            (EventSpec(f"TB03B_pool_{k_i:02d}", pub, "high", phase_b_bs_b, False, ((pub, "high"),), "pool_phase_b"), slot, 1)
         )
     tb05_probes = (("A1", "high"),) + tuple((sib, "high") for sib in sibling_public_ids) + (("B1", "high"),)
     tb12_probes = (

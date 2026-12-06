@@ -6,10 +6,13 @@ and u6_gate_evaluator (`U6_FROZEN_SPEC_v6`).
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import json
 import math
 from decimal import Decimal
 from fractions import Fraction
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -510,3 +513,202 @@ def test_scheduler_v6_quotas_screen_360_and_e2_admission() -> None:
         c_entry, 0, (0,), dic_e2, X, y_lin, "sha_now", None, None, None, None, bud_e2
     )
     assert res_ok.admitted and res_ok.updated and bud_e2.retro_cand_evals_used == 24 and bud_e2.retro_aux_evals_used == 1
+
+
+def test_codex_p1_p2_core_regressions() -> None:
+    # P1-1: Exact constant floor-equal contrast at registered n=48 and n=24
+    for n_reg in (48, 24):
+        s_eq = paired_t_summary([0.025] * n_reg, f"edge_{n_reg}", floor=0.025)
+        assert s_eq.mean == 0.025 and s_eq.se == 0.0
+        assert s_eq.p_margin_one_sided == 1.0 and s_eq.t_margin == 0.0 and s_eq.t_margin_infinite is None
+        assert s_eq.status == "PASS_CONTRAST"
+
+    # P1-2: Tree main_aux_eval_cap=1 & cap=0 (and Flat cap=0) atomicity
+    rows_c0 = [(f"c0_{i:02d}", (0.2, 0.3, 0.4, 0.5), 2.0) for i in range(27)]
+    rows_c1 = [(f"c1_{i:02d}", (0.2, 0.3, 0.4, 0.5), 2.0) for i in range(27)]
+    eng_t = U6TreeEngine("U6_Tree_NoPrior", use_prior=False)
+    t0 = eng_t.observe_event(0, "e0", "A", rows_c0, False)
+    assert t0.certified_closure and eng_t.routing_table["A"] == "tree_c_0001"
+    with patch("hegel_machine.u6.u6_tree_engine.U6_MAX_AUXILIARY_EVALS_PER_EVENT", 1):
+        t1 = eng_t.observe_event(1, "e1", "A", rows_c1, False)
+    assert not t1.receipt_issued and not t1.receipt_certified and not t1.certified_closure and t1.truncated_by_budget
+    assert set(eng_t.nodes.keys()) == {"tree_c_0001"} and len(eng_t.domain_stores["A"].receipt_history) == 1
+
+    for eng_z, target_const in (
+        (U6TreeEngine("U6_Tree_NoPrior", use_prior=False), "hegel_machine.u6.u6_tree_engine.U6_MAX_AUXILIARY_EVALS_PER_EVENT"),
+        (AdaptiveFlatEngine("AdaptiveFlat_NoPrior", use_prior=False), "hegel_machine.u6.u6_adaptive_flat.U6_MAX_AUXILIARY_EVALS_PER_EVENT"),
+    ):
+        with patch(target_const, 0):
+            tz = eng_z.observe_event(0, "ez", "A", rows_c0, False)
+        assert not tz.receipt_issued and not tz.receipt_certified and tz.auxiliary_evals_used == 0
+        assert len(eng_z.domain_stores["A"].receipt_history) == 0
+
+    # P1-3 & P1-4: Event-indexed release isolation & atomic ingest_release rollback + intra-batch dup rejection
+    t_b = PublicPriorTemplateSpec("B_k", "v1", 1, (0,), "D", "high", 0, None, release_event_idx=0)
+    t_a = PublicPriorTemplateSpec("A_k", "v1", 1, (0,), "D", "high", 0, None, release_event_idx=0)
+    t_late = PublicPriorTemplateSpec("Z_late", "v1", 1, (0,), "D", "high", 0, None, release_event_idx=25)
+    reg = PriorQuarantineRegistry(PublicPriorPackage("p0", (t_b,), ()))
+    snap = (reg.package, dict(reg.templates_by_id), reg.prior_snapshot_entries)
+    with pytest.raises(RuntimeError):
+        reg.ingest_release(PublicPriorPackage("bad_ord", (t_a,), ()), current_event_idx=0)
+    assert (reg.package, dict(reg.templates_by_id), reg.prior_snapshot_entries) == snap
+    with pytest.raises(ValueError):
+        reg.ingest_release(PublicPriorPackage("bad_dup", (t_late, t_late), ()), current_event_idx=25)
+    assert (reg.package, dict(reg.templates_by_id), reg.prior_snapshot_entries) == snap
+    with pytest.raises(ValueError):
+        reg.ingest_release(PublicPriorPackage("bad_fut", (t_late,), ()), current_event_idx=0)
+    assert (reg.package, dict(reg.templates_by_id), reg.prior_snapshot_entries) == snap
+
+    # P1-7: Reject deterministic & trivial master roots in V6StreamKeyRing.from_master_root & __init__
+    det_pub = hashlib.sha256(f"hegel_u6_v6_public_master|{U6_V6_NS_PUBLIC_FIXTURES}".encode("ascii")).digest()
+    det_conf = hashlib.sha256(f"hegel_u6_v6_public_master|{U6_V6_NS_CONF_TRACK_A}".encode("ascii")).digest()
+    for bad_secret in (det_pub, det_conf, b"\x00" * 32, b"\xff" * 32):
+        with pytest.raises(ValueError):
+            V6StreamKeyRing.from_master_root(U6_V6_NS_CONF_TRACK_A, bad_secret)
+        with pytest.raises(ValueError):
+            V6StreamKeyRing(U6_V6_NS_CONF_TRACK_A, bad_secret)
+
+    # P2-2: '@' prohibited in template_id and template_version
+    for bad_fn in (
+        lambda: PriorSnapshotEntry("T@v", "1", 1, 0),
+        lambda: PriorSnapshotEntry("T", "v@1", 1, 0),
+        lambda: PublicPriorTemplateSpec("T@v", "1", 1, (0,)),
+        lambda: PriorTemplateSpec("T", "v@1", 1, (0,)),
+    ):
+        with pytest.raises(ValueError):
+            bad_fn()
+
+    # P2-3: FitResult.train_uids_sha256 threaded through fit & proposer
+    X = np.random.default_rng(30450103).uniform(-1.0, 1.0, size=(18, 4))
+    y = 2.0 * X[:, 0] + 0.5
+    dic = CodingDictionary.build()
+    fr = fit_template_surrogate_and_decode(
+        1, (0,), (OrbitMember((0,), 0),), False, "00", None, dic, X, y, train_uids_sha256="uids_sha_123"
+    )
+    assert fr.train_uids_sha256 == "uids_sha_123" and fr.train_residuals is not None
+
+
+def test_codex_p1_sweep_freeze_lock_and_g0_verification(tmp_path: Path) -> None:
+    proj_root = Path(__file__).resolve().parents[1]
+    sweep_path = proj_root / "scripts" / "run_u6_sweep.py"
+    spec = importlib.util.spec_from_file_location("run_u6_sweep_mod", sweep_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # P1-8: Strict boolean G0 consumer rejects truthy string "false", missing checks, or wrong manifest
+    cur_m = mod.manifest_sha256()
+    cur_src = mod._u6_src_tree_sha256()
+    fake_g0 = tmp_path / "fake_g0.json"
+    fake_g0.write_text(json.dumps({"all_16_passed": "false", "manifest_sha256": cur_m}), encoding="utf-8")
+    v_bad = mod.verify_g0_receipts(fake_g0, proj_root, cur_m, cur_src)
+    assert v_bad["passed"] is False and v_bad["reason"] == "all_16_passed_not_strict_true"
+
+    fake_g0_partial = tmp_path / "partial_g0.json"
+    fake_g0_partial.write_text(
+        json.dumps({
+            "all_16_passed": True,
+            "passed_count": 16,
+            "total_checks": 16,
+            "manifest_sha256": cur_m,
+            "u6_src_tree_sha256": cur_src,
+            "git_head_sha": "0" * 40,
+            "checks": {k: {"passed": (k != mod.EXPECTED_16_G0_CHECK_KEYS[0])} for k in mod.EXPECTED_16_G0_CHECK_KEYS},
+        }),
+        encoding="utf-8",
+    )
+    v_partial = mod.verify_g0_receipts(fake_g0_partial, proj_root, cur_m, cur_src)
+    assert v_partial["passed"] is False and "check_not_strict_true" in v_partial["reason"]
+
+    # P1-7: Git worktree boundary check rejects paths inside git toplevel (even outside Hegel Machine/)
+    forbidden = mod._git_forbidden_secret_roots(proj_root)
+    git_top = forbidden[1] if len(forbidden) > 1 else proj_root
+    assert mod._path_is_inside_any(git_top / "sibling_secret.hex", forbidden) is not None
+    assert mod._path_is_inside_any(tmp_path / "external_secret.hex", forbidden) is None
+
+    # P1-6: Namespace-scoped durable attempt slot blocks restart after completed/aborted or identity mismatch
+    att_path = tmp_path / "u6_v6_confirmation_track_a.attempt.json"
+    ident = {"freeze_token": "tok1", "canonical_out_dir": str(tmp_path / "canon_a")}
+    rec_run = mod.acquire_confirmation_attempt_slot(att_path, ident)
+    assert rec_run["status"] == "running"
+    # Same identity while running -> crash-resume allowed
+    assert mod.acquire_confirmation_attempt_slot(att_path, ident)["status"] == "running"
+    # Different canonical_out_dir / identity -> refused!
+    with pytest.raises(SystemExit):
+        mod.acquire_confirmation_attempt_slot(att_path, {"freeze_token": "tok1", "canonical_out_dir": str(tmp_path / "other")})
+    # Completed -> permanently refused even for same identity!
+    mod._atomic_write_text(att_path, json.dumps({"status": "completed", "identity": ident, "summary_sha256": "abc"}))
+    with pytest.raises(SystemExit):
+        mod.acquire_confirmation_attempt_slot(att_path, ident)
+    # Aborted -> permanently refused!
+    mod._atomic_write_text(att_path, json.dumps({"status": "aborted", "identity": ident, "error": "boom"}))
+    with pytest.raises(SystemExit):
+        mod.acquire_confirmation_attempt_slot(att_path, ident)
+
+    # P1-5: Simultaneous freeze token binds BOTH Track A and Track B root commitments
+    ring_a, _ = V6StreamKeyRing.generate_confirmation_ring(U6_V6_NS_CONF_TRACK_A)
+    ring_b, _ = V6StreamKeyRing.generate_confirmation_ring(mod.U6_V6_NS_CONF_TRACK_B)
+    tok_ab = mod.compute_freeze_token("a" * 40, cur_src, cur_m, "b" * 64, ring_a.root_commitment_sha256, ring_b.root_commitment_sha256)
+    tok_ab2 = mod.compute_freeze_token("a" * 40, cur_src, cur_m, "b" * 64, ring_a.root_commitment_sha256, "c" * 64)
+    assert len(tok_ab) == 64 and tok_ab != tok_ab2
+    # Default hard-locked state refuses validation
+    with pytest.raises(SystemExit):
+        mod.validate_confirmation_freeze(
+            mode="conf_track_a",
+            namespace=U6_V6_NS_CONF_TRACK_A,
+            requested_out_dir=tmp_path,
+            cli_token=tok_ab,
+            root_commitment=ring_a.root_commitment_sha256,
+            git_head="a" * 40,
+            src_tree_sha=cur_src,
+            sweep_sha=mod._sweep_script_sha256(),
+            cur_manifest_sha=cur_m,
+            runtime_pin=mod._current_runtime_pin(),
+            g0_verif={"passed": True, "g0_code_sha": "a" * 40, "g0_sha256": "b" * 64},
+            project_root=proj_root,
+        )
+
+    # P1-8: Diagnostic-run contract errors MUST flip G0_OK=False and FAIL verdict in Track-A aggregation
+    n_dev = 16
+    pos = [0.05 + 0.002 * ((i % 5) - 2) for i in range(n_dev)]
+    base_primary = []
+    for cond in U6_V6_TRACK_A_CONDITIONS:
+        for arm in U6_ALL_ARMS:
+            for i in range(n_dev):
+                u_val = 0.90 if arm == "U6_Tree_WithPrior" else (0.84 if "NoPrior" in arm else 0.85)
+                if arm == "U6_Tree_NoPrior":
+                    u_val = 0.84
+                if arm == "AdaptiveFlat_NoPrior_MatchedRevision":
+                    u_val = 0.78
+                if arm == "AdaptiveFlat_WithPrior_MatchedRevision":
+                    u_val = 0.84
+                if arm == "AdaptiveFlat_WithPrior":
+                    u_val = 0.82
+                if arm == "AdaptiveFlat_NoPrior":
+                    u_val = 0.78
+                base_primary.append({
+                    "condition": cond, "arm": arm, "lineage_idx": i,
+                    "u_all": u_val, "u_core": u_val, "u_rev": u_val, "delta_e05_jump": 0.05,
+                    "subset_utilities": {"cold_start_subset": u_val, "ancestor_return_subset": u_val},
+                    "ancestor_diag": {"utility": u_val, "rmse": 0.01, "rmse_le_tol": True, "l_pf_bits": 100, "solves": 2, "surrogate_fg": 10},
+                    "opportunities": [{"condition": cond, "arm": arm, "lineage_idx": i, "is_eligible": True, "authorized_cert": True, "erroneous_cert": False, "abstained": False}],
+                    "distinct_receipts_issued": 1, "formally_false_p_in_receipts": 0,
+                    "formal_p_in_audit": {"certified_receipts_audited": 1, "n_mc_per_receipt": 4096},
+                    "sibling_b_noninterference_violations": 0, "contract_errors": [],
+                    "compute": {"total_solves": 100, "total_candidate_evals": 300, "total_screen_evals": 1000, "total_auxiliary_evals": 50, "total_main_auxiliary_evals": 30, "total_retro_auxiliary_evals": 20, "total_retro_solves": 4, "total_retro_cand_evals": 20, "total_surrogate_fg_evals": 500, "active_queries_used": 0, "wall_ms": 10.0},
+                    "phase_compute_totals": {"phase1_solves": 20, "active_refit_solves": 2, "tier1_solves": 18, "prior_solves": 4, "phase3_solves": 72, "retro_solves": 4, "retro_cand_evals": 20, "retro_aux_evals": 20, "main_aux_evals": 30, "retro_targets_checked": 2, "retro_targets_updated": 1},
+                    "prior_ledger": {"false_relation_total": 2, "false_relation_revoked": 2, "false_relation_unassessed": 0, "valid_prior_total": 5, "valid_prior_destroyed": 0, "valid_exact_total": 4, "valid_exact_destroyed": 0, "valid_limiting_total": 1, "valid_limiting_destroyed": 0, "valid_relations_total": 3, "valid_relations_revoked": 0},
+                })
+    diag_with_err = []
+    for cond in mod.U6_V6_DEV_DIAG_CONDITIONS:
+        for arm in mod.U6_V6_DEV_DIAG_ARMS:
+            for i in range(n_dev):
+                rec_d = json.loads(json.dumps(base_primary[0]))
+                rec_d["condition"] = cond
+                rec_d["arm"] = arm
+                rec_d["lineage_idx"] = i
+                rec_d["contract_errors"] = ["synthetic_diag_violation"] if (cond == "DH_P1" and i == 0) else []
+                diag_with_err.append(rec_d)
+    agg_bad = mod._aggregate_v6_track_a(base_primary, diag_with_err, n_lineages=n_dev, allow_dev_n=True, g0_all_16_passed=True)
+    assert agg_bad["gate_evaluation"]["gates"]["G0_OK"] is False
+    assert agg_bad["gate_evaluation"]["verdict"] == "FAIL"

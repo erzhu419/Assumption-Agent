@@ -12,10 +12,14 @@ Supports:
                         (24 lineages x 4 conditions x 6 arms = 576 runs, 24 cells)
 
 Confirmation modes (--mode conf_track_a / conf_track_b) are HARD-BLOCKED unless:
-  1. APPROVED_GO_U6CONF_V6_FREEZE_TOKEN is pinned to the dual-approved freeze commit;
+  1. APPROVED_GO_U6CONF_V6_FREEZE_TOKEN AND the simultaneous dual-namespace freeze manifest
+     (`workflow/02_implementation/u6_v6_conf_freeze_manifest.json`) are pinned after dual
+     Codex + 6 Pro Max GO_U6CONF_V6 sign-off;
   2. --confirm-locked-authorized, --go-u6conf-token, and --master-root-hex-file (external 32-byte
-     OS CSPRNG secret outside Git whose root_commitment_sha256 matches the freeze token) are supplied;
-  3. Pinned 16/16 V6 G0 receipts match current src/hegel_machine/u6/ and manifest_sha256.
+     OS CSPRNG secret outside the Git worktree/repo whose root_commitment_sha256 matches the
+     freeze manifest) are supplied, and --out-dir equals the manifest's canonical_out_dir;
+  3. Pinned 16/16 V6 G0 receipts strictly verify all 16 named checks, manifest_sha256,
+     u6_src_tree_sha256, and zero diff vs g0_code_sha.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ os.environ["NUMEXPR_NUM_THREADS"] = "1"
 
 import argparse
 import concurrent.futures
+import datetime
 import fcntl
 import hashlib
 import json
@@ -39,10 +44,31 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-# Hard-locked V6 confirmation freeze token. Remains None until dual Codex + 6 Pro Max GO_U6CONF_V6
-# explicitly approves the simultaneous freeze commit; while None, conf_track_a & conf_track_b are REFUSED.
+# Hard-locked V6 confirmation freeze bindings. BOTH remain None (and the freeze manifest JSON
+# does not exist) until dual Codex + 6 Pro Max GO_U6CONF_V6 approves the simultaneous freeze;
+# while locked, conf_track_a & conf_track_b are unconditionally REFUSED.
 APPROVED_GO_U6CONF_V6_FREEZE_TOKEN: Optional[str] = None
+APPROVED_GO_U6CONF_V6_FREEZE_MANIFEST: Optional[Dict[str, Any]] = None
 REQUIRED_FORMAL_P_IN_MC_DRAWS: int = 4096
+
+EXPECTED_16_G0_CHECK_KEYS: Tuple[str, ...] = (
+    "1_hidden_truth_invariance",
+    "2_domain_and_var_renaming_equivariance",
+    "3_future_probe_and_assess_row_isolation",
+    "4_tree_equals_flat_semantic_and_coding",
+    "5_empty_prior_recovers_noprior",
+    "6_quarantine_epoch_and_anti_reuse",
+    "7_bit_level_kraft_codec_and_rejections",
+    "8_seed_and_digest_disjointness_vs_u4_u5",
+    "9_correspondence_and_certified_false_prior_enclosures",
+    "10_zero_magic_constants_static_audit",
+    "11_revocation_truncation_and_cert_controls",
+    "12_synthetic_gate_evaluator_fixtures",
+    "13_single_lineage_6arm_fair_budget_smoke",
+    "14_closed_179_catalog_and_noprior_strength",
+    "15_v6_zero_leakage_codec_and_e4",
+    "16_v6_6arm_selector_separation_and_metering",
+)
 
 import numpy as np
 import scipy
@@ -51,6 +77,10 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = PROJECT_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
+APPROVED_GO_U6CONF_V6_FREEZE_MANIFEST_PATH: Path = (
+    PROJECT_ROOT / "workflow" / "02_implementation" / "u6_v6_conf_freeze_manifest.json"
+)
+CONFIRMATION_LOCK_DIR: Path = PROJECT_ROOT / "workflow" / "04_confirmation_locks"
 
 from hegel_machine.u6.u6_benchmark_worlds import (
     V6StreamKeyRing,
@@ -91,6 +121,313 @@ def _u6_src_tree_sha256() -> str:
         h.update(path.read_bytes())
         h.update(b"\x00")
     return h.hexdigest()
+
+
+def _sweep_script_sha256() -> str:
+    return hashlib.sha256(Path(__file__).resolve().read_bytes()).hexdigest()
+
+
+def _current_runtime_pin() -> Dict[str, str]:
+    return {
+        "python_version": sys.version.split()[0],
+        "numpy_version": str(np.__version__),
+        "scipy_version": str(scipy.__version__),
+        "openblas_num_threads": str(os.environ.get("OPENBLAS_NUM_THREADS", "")),
+    }
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Crash-safe atomic write via PID-scoped temp file + fsync + os.replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    try:
+        with tmp.open("w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
+def _is_hex_sha(val: Any, length: int) -> bool:
+    return isinstance(val, str) and len(val) == length and all(c in "0123456789abcdef" for c in val)
+
+
+def _git_forbidden_secret_roots(project_root: Path) -> Tuple[Path, ...]:
+    """Return actual Git worktree toplevel, common-dir checkout root, and project root."""
+    roots: List[Path] = [project_root.resolve()]
+    for cmd in (["git", "rev-parse", "--show-toplevel"], ["git", "rev-parse", "--git-common-dir"]):
+        res = subprocess.run(cmd, cwd=str(project_root), capture_output=True, text=True, check=True, timeout=15)
+        raw = res.stdout.strip()
+        if raw:
+            p = Path(raw)
+            if not p.is_absolute():
+                p = (project_root / p).resolve()
+            else:
+                p = p.resolve()
+            roots.append(p)
+            if cmd[-1] == "--git-common-dir":
+                roots.append(p.parent.resolve())
+    # Deduplicate preserving order
+    out: List[Path] = []
+    for r in roots:
+        if r not in out:
+            out.append(r)
+    return tuple(out)
+
+
+def _path_is_inside_any(target: Path, roots: Sequence[Path]) -> Optional[Path]:
+    resolved = target.resolve()
+    for root in roots:
+        r_res = root.resolve()
+        if resolved == r_res or r_res in resolved.parents:
+            return r_res
+    return None
+
+
+def compute_freeze_token(
+    g0_code_sha: str,
+    src_tree_sha: str,
+    cur_manifest_sha: str,
+    g0_receipts_sha: str,
+    track_a_root_commitment: str,
+    track_b_root_commitment: str,
+) -> str:
+    """Canonical simultaneous freeze token binding code pin, receipts, and BOTH confirmation roots."""
+    payload = "|".join([
+        "u6_v6_conf_freeze_v1",
+        g0_code_sha,
+        src_tree_sha,
+        cur_manifest_sha,
+        g0_receipts_sha,
+        track_a_root_commitment,
+        track_b_root_commitment,
+    ])
+    return hashlib.sha256(payload.encode("ascii")).hexdigest()
+
+
+def verify_g0_receipts(
+    g0_path: Path,
+    project_root: Path,
+    cur_manifest_sha: str,
+    cur_src_tree_sha: str,
+) -> Dict[str, Any]:
+    """Strictly verify pinned 16/16 V6 G0 receipts (boolean `is True` on aggregate & all 16 checks,
+    matching manifest_sha256, optional u6_src_tree_sha256, and zero diff vs g0_code_sha)."""
+    if not g0_path.exists():
+        return {"passed": False, "reason": "g0_receipts_missing", "g0_code_sha": "", "g0_sha256": None}
+    raw_bytes = g0_path.read_bytes()
+    g0_sha = hashlib.sha256(raw_bytes).hexdigest()
+    try:
+        data = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return {"passed": False, "reason": f"g0_json_invalid:{exc}", "g0_code_sha": "", "g0_sha256": g0_sha}
+    if not isinstance(data, dict):
+        return {"passed": False, "reason": "g0_not_object", "g0_code_sha": "", "g0_sha256": g0_sha}
+    if data.get("all_16_passed") is not True:
+        return {"passed": False, "reason": "all_16_passed_not_strict_true", "g0_code_sha": str(data.get("git_head_sha") or ""), "g0_sha256": g0_sha}
+    checks = data.get("checks")
+    if not isinstance(checks, dict):
+        return {"passed": False, "reason": "checks_not_dict", "g0_code_sha": str(data.get("git_head_sha") or ""), "g0_sha256": g0_sha}
+    if set(checks.keys()) != set(EXPECTED_16_G0_CHECK_KEYS):
+        return {"passed": False, "reason": "checks_key_set_mismatch", "g0_code_sha": str(data.get("git_head_sha") or ""), "g0_sha256": g0_sha}
+    for key in EXPECTED_16_G0_CHECK_KEYS:
+        entry = checks.get(key)
+        if not isinstance(entry, dict) or entry.get("passed") is not True:
+            return {"passed": False, "reason": f"check_not_strict_true:{key}", "g0_code_sha": str(data.get("git_head_sha") or ""), "g0_sha256": g0_sha}
+    if data.get("passed_count") != len(EXPECTED_16_G0_CHECK_KEYS) or data.get("total_checks") != len(EXPECTED_16_G0_CHECK_KEYS):
+        return {"passed": False, "reason": "check_counts_mismatch", "g0_code_sha": str(data.get("git_head_sha") or ""), "g0_sha256": g0_sha}
+    if data.get("manifest_sha256") != cur_manifest_sha:
+        return {"passed": False, "reason": "manifest_sha256_mismatch", "g0_code_sha": str(data.get("git_head_sha") or ""), "g0_sha256": g0_sha}
+    if "u6_src_tree_sha256" in data and data.get("u6_src_tree_sha256") != cur_src_tree_sha:
+        return {"passed": False, "reason": "u6_src_tree_sha256_mismatch", "g0_code_sha": str(data.get("git_head_sha") or ""), "g0_sha256": g0_sha}
+    g0_code_sha = data.get("git_head_sha")
+    if not _is_hex_sha(g0_code_sha, 40):
+        return {"passed": False, "reason": "invalid_g0_git_head_sha", "g0_code_sha": str(g0_code_sha or ""), "g0_sha256": g0_sha}
+    diff_res = subprocess.run(
+        ["git", "diff", "--name-only", g0_code_sha, "--", "src/hegel_machine/u6/"],
+        cwd=str(project_root), capture_output=True, text=True, timeout=15,
+    )
+    if diff_res.returncode != 0:
+        return {"passed": False, "reason": f"git_diff_failed:{diff_res.stderr.strip()}", "g0_code_sha": g0_code_sha, "g0_sha256": g0_sha}
+    if diff_res.stdout.strip():
+        return {"passed": False, "reason": f"u6_src_differs_from_g0_code_sha:{diff_res.stdout.strip()}", "g0_code_sha": g0_code_sha, "g0_sha256": g0_sha}
+    return {"passed": True, "reason": "ok", "g0_code_sha": g0_code_sha, "g0_sha256": g0_sha}
+
+
+def validate_confirmation_freeze(
+    *,
+    mode: str,
+    namespace: str,
+    requested_out_dir: Path,
+    cli_token: str,
+    root_commitment: str,
+    git_head: str,
+    src_tree_sha: str,
+    sweep_sha: str,
+    cur_manifest_sha: str,
+    runtime_pin: Dict[str, str],
+    g0_verif: Dict[str, Any],
+    project_root: Path,
+    approved_token: Optional[str] = None,
+    approved_manifest: Optional[Dict[str, Any]] = None,
+    manifest_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Validate simultaneous dual-namespace GO_U6CONF_V6 freeze manifest & live execution identity."""
+    eff_token = APPROVED_GO_U6CONF_V6_FREEZE_TOKEN if approved_token is None else approved_token
+    if eff_token is None:
+        raise SystemExit(
+            f"REFUSED: --mode {mode} is HARD-LOCKED "
+            "(APPROVED_GO_U6CONF_V6_FREEZE_TOKEN is None pending dual GO_U6CONF_V6)."
+        )
+    if not g0_verif.get("passed"):
+        raise SystemExit(f"REFUSED: pinned 16/16 V6 G0 receipts invalid ({g0_verif.get('reason')})!")
+
+    manifest_obj: Optional[Dict[str, Any]] = approved_manifest if approved_manifest is not None else APPROVED_GO_U6CONF_V6_FREEZE_MANIFEST
+    m_path = APPROVED_GO_U6CONF_V6_FREEZE_MANIFEST_PATH if manifest_path is None else manifest_path
+    if manifest_obj is None:
+        if not m_path.exists():
+            raise SystemExit(
+                f"REFUSED: simultaneous confirmation freeze manifest missing at {m_path}!"
+            )
+        manifest_obj = json.loads(m_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest_obj, dict):
+        raise SystemExit("REFUSED: confirmation freeze manifest must be a JSON object!")
+
+    namespaces_map = manifest_obj.get("namespaces")
+    if not isinstance(namespaces_map, dict) or set(namespaces_map.keys()) != {U6_V6_NS_CONF_TRACK_A, U6_V6_NS_CONF_TRACK_B}:
+        raise SystemExit(
+            "REFUSED: freeze manifest must simultaneously bind BOTH u6_v6_confirmation_track_a and u6_v6_confirmation_track_b!"
+        )
+    ns_a = namespaces_map[U6_V6_NS_CONF_TRACK_A]
+    ns_b = namespaces_map[U6_V6_NS_CONF_TRACK_B]
+    for ns_k, ns_entry in ((U6_V6_NS_CONF_TRACK_A, ns_a), (U6_V6_NS_CONF_TRACK_B, ns_b)):
+        if not isinstance(ns_entry, dict) or not _is_hex_sha(ns_entry.get("root_commitment_sha256"), 64):
+            raise SystemExit(f"REFUSED: invalid root_commitment_sha256 in freeze manifest for {ns_k}!")
+        if not isinstance(ns_entry.get("canonical_out_dir"), str) or not ns_entry["canonical_out_dir"].strip():
+            raise SystemExit(f"REFUSED: missing canonical_out_dir in freeze manifest for {ns_k}!")
+    if ns_a["root_commitment_sha256"] == ns_b["root_commitment_sha256"]:
+        raise SystemExit("REFUSED: Track A and Track B confirmation roots MUST be distinct!")
+
+    canon_a = (project_root / ns_a["canonical_out_dir"]).resolve()
+    canon_b = (project_root / ns_b["canonical_out_dir"]).resolve()
+    if canon_a == canon_b:
+        raise SystemExit("REFUSED: Track A and Track B canonical_out_dir MUST be distinct!")
+
+    g0_code_sha = str(g0_verif["g0_code_sha"])
+    g0_sha = str(g0_verif["g0_sha256"])
+    expected_token = compute_freeze_token(
+        g0_code_sha=g0_code_sha,
+        src_tree_sha=src_tree_sha,
+        cur_manifest_sha=cur_manifest_sha,
+        g0_receipts_sha=g0_sha,
+        track_a_root_commitment=ns_a["root_commitment_sha256"],
+        track_b_root_commitment=ns_b["root_commitment_sha256"],
+    )
+    if cli_token.strip() != eff_token or manifest_obj.get("freeze_token") != eff_token or expected_token != eff_token:
+        raise SystemExit("REFUSED: freeze_token / --go-u6conf-token / live code+receipts+roots mismatch!")
+
+    for field_name, live_val in (
+        ("g0_code_sha", g0_code_sha),
+        ("u6_src_tree_sha256", src_tree_sha),
+        ("sweep_script_sha256", sweep_sha),
+        ("g0_receipts_sha256", g0_sha),
+        ("manifest_sha256", cur_manifest_sha),
+    ):
+        if manifest_obj.get(field_name) != live_val:
+            raise SystemExit(f"REFUSED: freeze manifest {field_name} mismatch!")
+    if manifest_obj.get("runtime_pin") != runtime_pin:
+        raise SystemExit(f"REFUSED: live runtime_pin {runtime_pin} != freeze manifest {manifest_obj.get('runtime_pin')}!")
+
+    approved_code_sha = manifest_obj.get("approved_code_git_sha")
+    if not _is_hex_sha(approved_code_sha, 40):
+        raise SystemExit("REFUSED: freeze manifest missing valid 40-hex approved_code_git_sha!")
+    if "approved_freeze_head_sha" in manifest_obj and manifest_obj["approved_freeze_head_sha"] != git_head:
+        raise SystemExit("REFUSED: live git HEAD != approved_freeze_head_sha!")
+
+    # Verify clean tracked execution paths and that HEAD only adds the freeze manifest (if anything) over approved_code_git_sha
+    status_res = subprocess.run(
+        ["git", "status", "--porcelain", "--", "src/", "scripts/", "workflow/02_implementation/"],
+        cwd=str(project_root), capture_output=True, text=True, check=True, timeout=15,
+    )
+    if status_res.stdout.strip():
+        raise SystemExit(f"REFUSED: uncommitted modifications in tracked execution paths:\n{status_res.stdout.strip()}")
+    if git_head != approved_code_sha:
+        anc_res = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", approved_code_sha, "HEAD"],
+            cwd=str(project_root), capture_output=True, text=True, timeout=15,
+        )
+        if anc_res.returncode != 0:
+            raise SystemExit(f"REFUSED: live HEAD {git_head} is not a descendant of approved_code_git_sha {approved_code_sha}!")
+        head_diff = subprocess.run(
+            ["git", "diff", "--name-only", f"{approved_code_sha}..HEAD"],
+            cwd=str(project_root), capture_output=True, text=True, check=True, timeout=15,
+        ).stdout.splitlines()
+        allowed_suffix = "workflow/02_implementation/u6_v6_conf_freeze_manifest.json"
+        bad_paths = [p.strip() for p in head_diff if p.strip() and not p.strip().endswith(allowed_suffix)]
+        if bad_paths:
+            raise SystemExit(f"REFUSED: commits since approved_code_git_sha modified disallowed paths: {bad_paths}")
+
+    active_ns = namespaces_map[namespace]
+    if active_ns["root_commitment_sha256"] != root_commitment:
+        raise SystemExit(f"REFUSED: external master secret root_commitment does not match freeze manifest for {namespace}!")
+    canonical_out_dir = (project_root / active_ns["canonical_out_dir"]).resolve()
+    if requested_out_dir.resolve() != canonical_out_dir:
+        raise SystemExit(
+            f"REFUSED: --out-dir {requested_out_dir.resolve()} != freeze-bound canonical_out_dir {canonical_out_dir}!"
+        )
+
+    freeze_manifest_sha = hashlib.sha256(
+        json.dumps(manifest_obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return {
+        "freeze_token": eff_token,
+        "freeze_manifest_sha256": freeze_manifest_sha,
+        "approved_code_git_sha": approved_code_sha,
+        "canonical_out_dir": canonical_out_dir,
+    }
+
+
+def acquire_confirmation_attempt_slot(
+    attempt_path: Path,
+    attempt_identity: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Bind one confirmation namespace + freeze identity to ONE durable one-shot attempt record.
+    Permanently blocks restarts once 'completed' or 'aborted'; allows crash-resume ONLY if exact
+    execution identity and canonical_out_dir match an in-progress 'running' attempt."""
+    if attempt_path.exists():
+        rec = json.loads(attempt_path.read_text(encoding="utf-8"))
+        status = rec.get("status")
+        if status == "completed":
+            raise SystemExit(
+                f"REFUSED: one-shot confirmation already COMPLETED at {attempt_path} "
+                f"(summary_sha256={rec.get('summary_sha256')})!"
+            )
+        if status == "aborted":
+            raise SystemExit(
+                f"REFUSED: one-shot confirmation attempt was ABORTED at {attempt_path} "
+                f"(error={rec.get('error')}); fresh restart is forbidden!"
+            )
+        if status != "running":
+            raise SystemExit(f"REFUSED: unknown confirmation attempt status={status!r} in {attempt_path}!")
+        if rec.get("identity") != attempt_identity:
+            raise SystemExit(
+                f"REFUSED: existing running attempt in {attempt_path} has different execution identity!"
+            )
+        return rec
+
+    new_rec = {
+        "status": "running",
+        "started_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "identity": attempt_identity,
+    }
+    _atomic_write_text(attempt_path, json.dumps(new_rec, indent=2, sort_keys=True, allow_nan=False))
+    return new_rec
 
 
 def _run_world_arms(
@@ -349,7 +686,9 @@ def _aggregate_v6_track_a(
         if ck in cell_metrics:
             cell_metrics[ck]["certified_receipts_audited_formal_p_in"] = cnt
 
-    primary_contract_errors = sum(len(r["contract_errors"]) for r in primary_runs)
+    primary_only_contract_errors = sum(len(r["contract_errors"]) for r in primary_runs)
+    diag_contract_errors = sum(len(r["contract_errors"]) for r in dev_diag_runs)
+    primary_contract_errors = primary_only_contract_errors + diag_contract_errors
     b1_viol_p2 = sum(int(by_key[("DH_P2", arm, i)]["sibling_b_noninterference_violations"]) for arm in U6_ALL_ARMS for i in range(n_lineages))
     b1_viol_p4 = sum(int(by_key[("DH_P4", arm, i)]["sibling_b_noninterference_violations"]) for arm in U6_ALL_ARMS for i in range(n_lineages))
 
@@ -366,8 +705,10 @@ def _aggregate_v6_track_a(
     p3_evals_ratio: Optional[float] = float(p3_evals_twp / p3_evals_tnp) if p3_evals_tnp > 0 else None
 
     payload = {
-        "g0_all_16_passed": bool(g0_all_16_passed),
+        "g0_all_16_passed": g0_all_16_passed is True,
         "primary_contract_errors": primary_contract_errors,
+        "primary_only_contract_errors": primary_only_contract_errors,
+        "diag_contract_errors": diag_contract_errors,
         "allow_dev_n": bool(allow_dev_n),
         "expected_n": n_lineages,
         "contrasts": contrasts,
@@ -506,7 +847,7 @@ def _aggregate_v6_track_b(
     e_tnp = sum(int(r["compute"]["total_candidate_evals"]) for r in tb_p3_tnp)
 
     payload = {
-        "g0_all_16_passed": bool(g0_all_16_passed),
+        "g0_all_16_passed": g0_all_16_passed is True,
         "primary_contract_errors": sum(len(r["contract_errors"]) for r in runs),
         "expected_n": n_lineages,
         "contrasts": contrasts,
@@ -561,12 +902,14 @@ def main() -> int:
         ["git", "rev-parse", "HEAD"], cwd=str(PROJECT_ROOT), capture_output=True, text=True, check=True, timeout=15
     ).stdout.strip()
     src_tree_sha = _u6_src_tree_sha256()
+    sweep_sha = _sweep_script_sha256()
     cur_manifest_sha = manifest_sha256()
+    runtime_pin = _current_runtime_pin()
     g0_path = PROJECT_ROOT / "workflow" / "02_implementation" / "u6_v6_g0_receipts.json"
-    g0_sha = hashlib.sha256(g0_path.read_bytes()).hexdigest() if g0_path.exists() else None
-    g0_data = json.loads(g0_path.read_text(encoding="utf-8")) if g0_path.exists() else {}
-    g0_passed = bool(g0_data.get("all_16_passed", False))
-    g0_code_sha = str(g0_data.get("git_head_sha") or "")
+    g0_verif = verify_g0_receipts(g0_path, PROJECT_ROOT, cur_manifest_sha, src_tree_sha)
+    g0_passed = g0_verif["passed"] is True
+    g0_sha = g0_verif["g0_sha256"]
+    g0_code_sha = str(g0_verif["g0_code_sha"] or "")
 
     master_root_bytes: Optional[bytes] = None
     if args.mode == "dev":
@@ -591,7 +934,10 @@ def main() -> int:
         allow_dev_n = False
         ring = None
 
-    if args.mode in ("conf_track_a", "conf_track_b"):
+    requested_out_dir = Path(args.out_dir).resolve()
+    freeze_binding: Optional[Dict[str, Any]] = None
+    is_conf = args.mode in ("conf_track_a", "conf_track_b")
+    if is_conf:
         if APPROVED_GO_U6CONF_V6_FREEZE_TOKEN is None:
             raise SystemExit(
                 f"REFUSED: --mode {args.mode} is HARD-LOCKED "
@@ -605,28 +951,42 @@ def main() -> int:
         if args.no_formal_p_in:
             raise SystemExit("REFUSED: --no-formal-p-in is FORBIDDEN on locked confirmation sweeps!")
         secret_path = Path(args.master_root_hex_file).resolve()
-        if PROJECT_ROOT.resolve() in secret_path.parents or secret_path == PROJECT_ROOT.resolve():
-            raise SystemExit(f"REFUSED: master root secret file {secret_path} MUST live outside repository workspace!")
+        forbidden_roots = _git_forbidden_secret_roots(PROJECT_ROOT)
+        matched_root = _path_is_inside_any(secret_path, forbidden_roots)
+        if matched_root is not None:
+            raise SystemExit(
+                f"REFUSED: master root secret file {secret_path} MUST live outside Git worktree/repository ({matched_root})!"
+            )
         master_root_bytes = bytes.fromhex(secret_path.read_text(encoding="ascii").strip())
         ring = V6StreamKeyRing.from_master_root(namespace, master_root_bytes)
-        if not g0_passed or not g0_code_sha or g0_data.get("manifest_sha256") != cur_manifest_sha:
-            raise SystemExit("REFUSED: pinned 16/16 V6 G0 receipts do not match current manifest_sha256!")
-        src_diff = subprocess.run(
-            ["git", "diff", "--name-only", g0_code_sha, "--", "src/hegel_machine/u6/"],
-            cwd=str(PROJECT_ROOT), capture_output=True, text=True, check=True, timeout=15,
-        ).stdout.strip()
-        if src_diff:
-            raise SystemExit(f"REFUSED: src/hegel_machine/u6/ differs from G0 receipt code pin {g0_code_sha}: {src_diff}")
-        expected_token = f"{g0_code_sha}:{src_tree_sha}:{cur_manifest_sha}:{ring.root_commitment_sha256}"
-        if args.go_u6conf_token.strip() != APPROVED_GO_U6CONF_V6_FREEZE_TOKEN or expected_token != APPROVED_GO_U6CONF_V6_FREEZE_TOKEN:
-            raise SystemExit("REFUSED: --go-u6conf-token / live tree / root_commitment does not match APPROVED_GO_U6CONF_V6_FREEZE_TOKEN!")
+        freeze_binding = validate_confirmation_freeze(
+            mode=args.mode,
+            namespace=namespace,
+            requested_out_dir=requested_out_dir,
+            cli_token=args.go_u6conf_token,
+            root_commitment=ring.root_commitment_sha256,
+            git_head=git_head,
+            src_tree_sha=src_tree_sha,
+            sweep_sha=sweep_sha,
+            cur_manifest_sha=cur_manifest_sha,
+            runtime_pin=runtime_pin,
+            g0_verif=g0_verif,
+            project_root=PROJECT_ROOT,
+        )
 
     assert ring is not None
     root_commitment = ring.root_commitment_sha256
 
-    out_dir = Path(args.out_dir).resolve()
+    out_dir = freeze_binding["canonical_out_dir"] if freeze_binding is not None else requested_out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
-    lock_path = out_dir / f".{args.mode}.lock"
+    if is_conf:
+        CONFIRMATION_LOCK_DIR.mkdir(parents=True, exist_ok=True)
+        lock_path = CONFIRMATION_LOCK_DIR / f"{namespace}.lock"
+        attempt_path: Optional[Path] = CONFIRMATION_LOCK_DIR / f"{namespace}.attempt.json"
+    else:
+        lock_path = out_dir / f".{args.mode}.lock"
+        attempt_path = None
+
     lock_fh = lock_path.open("w", encoding="utf-8")
     try:
         fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -634,20 +994,37 @@ def main() -> int:
         lock_fh.close()
         raise SystemExit(f"REFUSED: another run_u6_sweep.py instance already holds exclusive lock {lock_path}") from exc
 
+    attempt_record: Optional[Dict[str, Any]] = None
+    completed: Dict[Tuple[str, int, str], Dict[str, Any]] = {}
     try:
         ckpt_path = out_dir / f"{args.mode}_runs_checkpoint.jsonl"
         summary_path = out_dir / f"{args.mode}_summary.json"
         require_formal = not args.no_formal_p_in
-        expected_ckpt_meta = {
+        expected_ckpt_meta: Dict[str, Any] = {
             "mode": args.mode,
             "track": track,
             "namespace": namespace,
-            "root_commitment_sha256": root_commitment,
+            "git_head_sha": git_head,
+            "g0_code_sha": g0_code_sha,
             "u6_src_tree_sha256": src_tree_sha,
+            "sweep_script_sha256": sweep_sha,
+            "g0_receipts_sha256": g0_sha,
             "manifest_sha256": cur_manifest_sha,
+            "root_commitment_sha256": root_commitment,
+            "freeze_token": freeze_binding["freeze_token"] if freeze_binding is not None else None,
+            "freeze_manifest_sha256": freeze_binding["freeze_manifest_sha256"] if freeze_binding is not None else None,
+            "runtime_pin": runtime_pin,
             "audit_formal_p_in": require_formal,
             "formal_p_in_mc_draws": REQUIRED_FORMAL_P_IN_MC_DRAWS if require_formal else 0,
         }
+        if is_conf and attempt_path is not None:
+            assert freeze_binding is not None
+            attempt_identity = {
+                **expected_ckpt_meta,
+                "approved_code_git_sha": freeze_binding["approved_code_git_sha"],
+                "canonical_out_dir": str(out_dir),
+            }
+            attempt_record = acquire_confirmation_attempt_slot(attempt_path, attempt_identity)
 
         # Define exact expected (condition, arm) matrix (including separate dev GraphDisabled_Diag)
         expected_arms_by_cond: Dict[str, Tuple[str, ...]] = {
@@ -661,7 +1038,6 @@ def main() -> int:
         total_expected = sum(len(arms) * n_lineages for arms in expected_arms_by_cond.values())
 
         # Load & strictly validate existing checkpoint if resuming
-        completed: Dict[Tuple[str, int, str], Dict[str, Any]] = {}
         if ckpt_path.exists():
             raw_text = ckpt_path.read_text(encoding="utf-8")
             raw_lines = raw_text.splitlines()
@@ -692,9 +1068,7 @@ def main() -> int:
                 completed[key] = rec
                 valid_lines.append(line)
             if needs_rewrite:
-                tmp_ckpt = ckpt_path.with_suffix(".jsonl.tmp")
-                tmp_ckpt.write_text("\n".join(valid_lines) + ("\n" if valid_lines else ""), encoding="utf-8")
-                os.replace(tmp_ckpt, ckpt_path)
+                _atomic_write_text(ckpt_path, "\n".join(valid_lines) + ("\n" if valid_lines else ""))
 
         pending_tasks: List[Tuple[str, str, Optional[bytes], int, str, Tuple[str, ...], bool]] = []
         for cond in conditions:
@@ -780,24 +1154,35 @@ def main() -> int:
             "provenance": {
                 "git_head_sha": git_head,
                 "u6_src_tree_sha256": src_tree_sha,
+                "sweep_script_sha256": sweep_sha,
                 "manifest_sha256": cur_manifest_sha,
                 "root_commitment_sha256": root_commitment,
                 "g0_receipts_file": g0_path.name,
                 "g0_receipts_sha256": g0_sha,
                 "g0_receipts_git_head_sha": g0_code_sha,
+                "g0_receipts_verification_reason": g0_verif["reason"],
                 "g0_all_16_passed": g0_passed,
-                "go_u6conf_token": args.go_u6conf_token if args.mode != "dev" else None,
+                "go_u6conf_token": freeze_binding["freeze_token"] if freeze_binding is not None else None,
+                "freeze_manifest_sha256": freeze_binding["freeze_manifest_sha256"] if freeze_binding is not None else None,
                 "checkpoint_file": str(ckpt_path.name),
                 "checkpoint_sha256": ckpt_sha,
-                "python_version": sys.version.split()[0],
-                "numpy_version": np.__version__,
-                "scipy_version": scipy.__version__,
-                "openblas_num_threads": os.environ.get("OPENBLAS_NUM_THREADS"),
+                **runtime_pin,
             },
             **agg,
         }
-        summary_path.write_text(json.dumps(summary_obj, indent=2, sort_keys=True, allow_nan=False), encoding="utf-8")
+        _atomic_write_text(summary_path, json.dumps(summary_obj, indent=2, sort_keys=True, allow_nan=False))
         summary_sha = hashlib.sha256(summary_path.read_bytes()).hexdigest()
+        if is_conf and attempt_path is not None and attempt_record is not None:
+            completed_rec = {
+                **attempt_record,
+                "status": "completed",
+                "completed_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "summary_path": str(summary_path),
+                "summary_sha256": summary_sha,
+                "checkpoint_sha256": ckpt_sha,
+                "total_runs": summary_obj["total_runs"],
+            }
+            _atomic_write_text(attempt_path, json.dumps(completed_rec, indent=2, sort_keys=True, allow_nan=False))
         verdict = summary_obj["gate_evaluation"]["verdict"]
         print(
             f"[u6_v6_sweep] DONE mode={args.mode} runs={summary_obj['total_runs']} elapsed={elapsed_sec:.2f}s "
@@ -805,6 +1190,17 @@ def main() -> int:
             flush=True,
         )
         return 0
+    except BaseException as exc:
+        if is_conf and attempt_path is not None and attempt_record is not None:
+            aborted_rec = {
+                **attempt_record,
+                "status": "aborted",
+                "aborted_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "error": repr(exc),
+                "completed_runs_at_abort": len(completed),
+            }
+            _atomic_write_text(attempt_path, json.dumps(aborted_rec, indent=2, sort_keys=True, allow_nan=False))
+        raise
     finally:
         try:
             fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)

@@ -112,6 +112,12 @@ class EventBudgetTracker:
             and self.cand_evals_used + n <= self.total_cand_eval_cap
         )
 
+    def can_charge_main_aux(self, n: int = 1) -> bool:
+        return (
+            self.main_aux_evals_used + n <= self.main_aux_eval_cap
+            and self.aux_evals_used + n <= self.aux_eval_cap
+        )
+
     def can_charge_retro_aux(self, n: int = 1) -> bool:
         return (
             self.retro_aux_evals_used + n <= self.retro_aux_eval_cap
@@ -492,6 +498,7 @@ def _evaluate_frozen_concept_transfer(
     budget: EventBudgetTracker,
     origin_asc_roles: Optional[Tuple[int, ...]] = None,
     is_retro: bool = False,
+    train_uids_sha256: str = "",
 ) -> Optional[CandidateProposal]:
     """Zero-solve evaluation of an active verified concept with frozen parameters (refit_flag=0)."""
     if len(orb.orbit_members) != 1:
@@ -539,6 +546,7 @@ def _evaluate_frozen_concept_transfer(
         surrogate_fg_evals=0,
         candidate_evals_charged=1,
         train_residuals=tuple(float(v) for v in res_vec),
+        train_uids_sha256=train_uids_sha256,
     )
     return CandidateProposal(
         fit_result=fit,
@@ -594,6 +602,8 @@ def propose_for_domain(
     budget: EventBudgetTracker,
     active_concept_role_hints: Optional[Dict[str, Tuple[int, ...]]] = None,
     preferred_concept_ids: Optional[Sequence[str]] = None,
+    current_event_idx: Optional[int] = None,
+    train_uids_sha256: str = "",
 ) -> ProposalOutcome:
     """Execute the exact 3-phase deterministic scheduler (Appendix B.4) strictly inside
     the closed 179-primitive catalog."""
@@ -605,7 +615,9 @@ def propose_for_domain(
     # keyed strictly by (tgt_template_id, registered_scope) so multi-version scopes stay isolated!
     target_relations: List[PublicPriorRelationSpec] = []
     if prior_registry is not None and not prior_registry.package.is_empty:
-        target_relations = prior_registry.untested_relations_for_domain(domain_id, domain_epoch_id)
+        target_relations = prior_registry.untested_relations_for_domain(
+            domain_id, domain_epoch_id, current_event_idx=current_event_idx
+        )
     rel_by_tgt_scope: Dict[Tuple[str, str], List[PublicPriorRelationSpec]] = {}
     for rel in target_relations:
         rel_by_tgt_scope.setdefault((rel.tgt_template_id, rel.registered_scope), []).append(rel)
@@ -654,7 +666,8 @@ def propose_for_domain(
             hinted_orb = prim_to_orbit.get((concept.type_id, origin_asc))
             if hinted_orb is not None:
                 frozen = _evaluate_frozen_concept_transfer(
-                    concept, c_idx, hinted_orb, dictionary, X_tr, y_tr, budget, origin_asc_roles=origin_asc
+                    concept, c_idx, hinted_orb, dictionary, X_tr, y_tr, budget,
+                    origin_asc_roles=origin_asc, train_uids_sha256=train_uids_sha256,
                 )
                 if frozen is not None:
                     candidates.append(frozen)
@@ -663,7 +676,8 @@ def propose_for_domain(
         # Also try frozen transfer on best-screened matching orbit if distinct and S_4-equivariant
         if (chosen_orb.type_id, chosen_orb.orbit_members) not in tried_frozen_orbs:
             frozen_best = _evaluate_frozen_concept_transfer(
-                concept, c_idx, chosen_orb, dictionary, X_tr, y_tr, budget, origin_asc_roles=origin_asc
+                concept, c_idx, chosen_orb, dictionary, X_tr, y_tr, budget,
+                origin_asc_roles=origin_asc, train_uids_sha256=train_uids_sha256,
             )
             if frozen_best is not None:
                 candidates.append(frozen_best)
@@ -691,6 +705,7 @@ def propose_for_domain(
                     dictionary=dictionary,
                     X_tr=X_tr,
                     y_tr=y_tr,
+                    train_uids_sha256=train_uids_sha256,
                 )
                 budget.charge_solve(fit.surrogate_fg_evals, fit.candidate_evals_charged, phase_kind="active_refit")
                 fitted_orbit_keys.add(okey)
@@ -735,6 +750,7 @@ def propose_for_domain(
             dictionary=dictionary,
             X_tr=X_tr,
             y_tr=y_tr,
+            train_uids_sha256=train_uids_sha256,
         )
         budget.charge_solve(fit.surrogate_fg_evals, fit.candidate_evals_charged, phase_kind="tier1")
         fitted_orbit_keys.add(okey)
@@ -753,7 +769,9 @@ def propose_for_domain(
         # First resolve the guard-eligible orbit for each applicable template (order-independent).
         resolved_templates: List[Tuple[PublicPriorTemplateSpec, OrbitSpec]] = []
         for tmpl in prior_registry.package.templates:
-            if not prior_registry.is_template_publicly_applicable(tmpl, domain_id, domain_epoch_id):
+            if not prior_registry.is_template_publicly_applicable(
+                tmpl, domain_id, domain_epoch_id, current_event_idx=current_event_idx
+            ):
                 continue
             scope_rels = rel_by_tgt_scope.get((tmpl.template_id, tmpl.registered_scope), [])
             asc_r = canonical_asc_roles(tmpl.type_id, tmpl.role_hint)
@@ -843,6 +861,7 @@ def propose_for_domain(
                 dictionary=dictionary,
                 X_tr=X_tr,
                 y_tr=y_tr,
+                train_uids_sha256=train_uids_sha256,
             )
             budget.charge_solve(fit.surrogate_fg_evals, fit.candidate_evals_charged, phase_kind="prior")
             okey = (orb.type_id, orb.orbit_members)
@@ -888,6 +907,7 @@ def propose_for_domain(
             dictionary=dictionary,
             X_tr=X_tr,
             y_tr=y_tr,
+            train_uids_sha256=train_uids_sha256,
         )
         budget.charge_solve(fit.surrogate_fg_evals, fit.candidate_evals_charged, phase_kind="phase3")
         fitted_orbit_keys.add(okey)
@@ -914,6 +934,7 @@ def propose_for_domain(
                 type_id=0, semantic_roles=(), orbit_members=(OrbitMember((), 0),),
                 is_semantic_reversed_singleton=False, source_tag="00", ref_index=None,
                 dictionary=dictionary, X_tr=X_tr, y_tr=y_tr,
+                train_uids_sha256=train_uids_sha256,
             )
             budget.charge_solve(fit.surrogate_fg_evals, fit.candidate_evals_charged, phase_kind="tier1")
             candidates.append(CandidateProposal(fit, "fresh", 0, ()))
@@ -937,6 +958,7 @@ def propose_for_domain(
             train_rob_err=math.inf,
             surrogate_fg_evals=0,
             candidate_evals_charged=0,
+            train_uids_sha256=train_uids_sha256,
         )
         winner = CandidateProposal(fit_null, "fresh", 0, ())
         winner_mdl = math.inf
@@ -1164,6 +1186,7 @@ def evaluate_and_select_retro_mdl(
                     dictionary=dictionary,
                     X_tr=X_t,
                     y_tr=y_t,
+                    train_uids_sha256=cur_uids_sha,
                 )
                 budget.charge_solve(fit_r.surrogate_fg_evals, fit_r.candidate_evals_charged, is_retro=True)
                 if (

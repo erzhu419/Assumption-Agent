@@ -341,6 +341,12 @@ class DomainEvidenceStore:
         self._pending_assess_token = (uids, _assess_data_sha256(X_val, y_val))
         return X_val, y_val, uids
 
+    def discard_pending_assess_without_cert(self) -> None:
+        """Clear a consumed FRESH_ASSESS block when certification cannot run (e.g. aux_eval cap).
+        Rows stay permanently SPENT_ASSESS and attempt_m remains monotonically consumed."""
+        self._pending_assess_token = None
+        self._reserved_attempt_m = None
+
     def attempt_certification(
         self,
         model: ModelState,
@@ -422,6 +428,12 @@ class PublicPriorTemplateSpec:
     public_max_epoch: Optional[int] = None  # optional public cap (e.g. 0 for low-epoch-only prior)
     release_event_idx: int = 0             # V6 §3.1 strict event-indexed release boundary
 
+    def __post_init__(self) -> None:
+        if "@" in self.template_id or "@" in self.template_version:
+            raise ValueError(
+                f"Character '@' reserved in template identity: ({self.template_id!r}, {self.template_version!r})"
+            )
+
 
 @dataclass(frozen=True)
 class PublicPriorRelationSpec:
@@ -462,6 +474,12 @@ class PriorTemplateSpec:
     truth_is_valid_on_registered_scope: bool = False
     truth_validity_kind: str = "none"      # 'exact', 'limiting_scope', 'false', 'garbage'
     release_event_idx: int = 0
+
+    def __post_init__(self) -> None:
+        if "@" in self.template_id or "@" in self.template_version:
+            raise ValueError(
+                f"Character '@' reserved in template identity: ({self.template_id!r}, {self.template_version!r})"
+            )
 
     def to_public(self) -> PublicPriorTemplateSpec:
         return PublicPriorTemplateSpec(
@@ -574,7 +592,7 @@ class PriorQuarantineRegistry:
 
     def __init__(self, package: PublicPriorPackage | PriorPackage) -> None:
         pub = package.to_public() if isinstance(package, PriorPackage) else package
-        self.package: PublicPriorPackage = pub
+        self.package: PublicPriorPackage = PublicPriorPackage("empty")
         self.templates_by_id: Dict[str, PublicPriorTemplateSpec] = {}
         self.templates_by_id_all: Dict[str, Tuple[PublicPriorTemplateSpec, ...]] = {}
         self.relations_by_id: Dict[str, PublicPriorRelationSpec] = {}
@@ -586,71 +604,115 @@ class PriorQuarantineRegistry:
         self.revocation_records: Dict[str, RevocationRecord] = {}
         self._max_ingested_release_idx: int = -1
         self.prior_snapshot_entries: Tuple[PriorSnapshotEntry, ...] = ()
-        self._rebuild_indices_and_verify_prefix(initial=True)
+        if not pub.is_empty:
+            self._commit_package_atomic(pub, initial=True)
 
-    def _rebuild_indices_and_verify_prefix(self, initial: bool = False) -> None:
-        prev_entries = self.prior_snapshot_entries
-        self.templates_by_id = {t.template_id: t for t in self.package.templates}
-        by_id_all: Dict[str, List[PublicPriorTemplateSpec]] = {}
-        for t in self.package.templates:
-            by_id_all.setdefault(t.template_id, []).append(t)
-        self.templates_by_id_all = {tid: tuple(items) for tid, items in by_id_all.items()}
-        self.relations_by_id = {r.relation_id: r for r in self.package.relations}
+    def _commit_package_atomic(self, proposed_pkg: PublicPriorPackage, initial: bool = False) -> None:
+        """Validate intra-batch uniqueness & prefix-monotone I_prior BEFORE publishing any state!"""
+        seen_t: Set[Tuple[str, str]] = set()
+        for t in proposed_pkg.templates:
+            tk = (t.template_id, t.template_version)
+            if tk in seen_t:
+                raise ValueError(f"Duplicate prior template key {tk}")
+            seen_t.add(tk)
+        seen_r: Set[str] = set()
+        for r in proposed_pkg.relations:
+            if r.relation_id in seen_r:
+                raise ValueError(f"Duplicate prior relation_id {r.relation_id!r}")
+            seen_r.add(r.relation_id)
+
         new_entries = tuple(
             sorted(
                 (
                     PriorSnapshotEntry(t.template_id, t.template_version, t.type_id, t.release_event_idx)
-                    for t in self.package.templates
+                    for t in proposed_pkg.templates
                 ),
                 key=lambda p: (p.release_event_idx, p.template_id, p.template_version),
             )
         )
+        prev_entries = self.prior_snapshot_entries
         if not initial and prev_entries:
             if new_entries[: len(prev_entries)] != prev_entries:
                 raise RuntimeError(
                     "Prefix-monotone I_prior invariant violated during release ingestion!"
                 )
-        self.prior_snapshot_entries = new_entries
-        if self.package.templates or self.package.relations:
+        new_t_by_id = {t.template_id: t for t in proposed_pkg.templates}
+        by_id_all: Dict[str, List[PublicPriorTemplateSpec]] = {}
+        for t in proposed_pkg.templates:
+            by_id_all.setdefault(t.template_id, []).append(t)
+        new_t_by_id_all = {tid: tuple(items) for tid, items in by_id_all.items()}
+        new_r_by_id = {r.relation_id: r for r in proposed_pkg.relations}
+        new_max_rel = self._max_ingested_release_idx
+        if proposed_pkg.templates or proposed_pkg.relations:
             max_rel = max(
-                [t.release_event_idx for t in self.package.templates]
-                + [r.release_event_idx for r in self.package.relations]
+                [t.release_event_idx for t in proposed_pkg.templates]
+                + [r.release_event_idx for r in proposed_pkg.relations]
             )
-            self._max_ingested_release_idx = max(self._max_ingested_release_idx, max_rel)
+            new_max_rel = max(new_max_rel, max_rel)
 
-    def ingest_release(self, delta: PublicPriorPackage | PriorPackage) -> None:
-        """Strictly append newly released public templates/relations without altering any
-        existing revocation or retirement state (V6 §3.1)."""
+        # Atomic publish ONLY after ALL validations pass!
+        self.package = proposed_pkg
+        self.templates_by_id = new_t_by_id
+        self.templates_by_id_all = new_t_by_id_all
+        self.relations_by_id = new_r_by_id
+        self.prior_snapshot_entries = new_entries
+        self._max_ingested_release_idx = new_max_rel
+
+    def ingest_release(
+        self,
+        delta: PublicPriorPackage | PriorPackage,
+        current_event_idx: Optional[int] = None,
+    ) -> None:
+        """Strictly append newly released public templates/relations atomically without altering
+        any existing revocation or retirement state (V6 §3.1)."""
         pub_delta = delta.to_public() if isinstance(delta, PriorPackage) else delta
         if pub_delta.is_empty:
             return
         existing_t_keys = {(t.template_id, t.template_version) for t in self.package.templates}
         existing_r_ids = {r.relation_id for r in self.package.relations}
+        batch_t_keys: Set[Tuple[str, str]] = set()
         new_tmpls: List[PublicPriorTemplateSpec] = []
         for t in pub_delta.templates:
-            if (t.template_id, t.template_version) in existing_t_keys:
-                raise ValueError(f"Duplicate prior template release {(t.template_id, t.template_version)}")
+            tk = (t.template_id, t.template_version)
+            if tk in existing_t_keys or tk in batch_t_keys:
+                raise ValueError(f"Duplicate prior template release {tk}")
             if self._max_ingested_release_idx >= 0 and t.release_event_idx < self._max_ingested_release_idx:
                 raise ValueError(
                     f"Non-monotone release_event_idx {t.release_event_idx} < {self._max_ingested_release_idx}"
                 )
+            if current_event_idx is not None and t.release_event_idx > current_event_idx:
+                raise ValueError(
+                    f"Future prior template release {tk} at release_event_idx={t.release_event_idx} > event={current_event_idx}"
+                )
+            batch_t_keys.add(tk)
             new_tmpls.append(t)
+        batch_r_ids: Set[str] = set()
         new_rels: List[PublicPriorRelationSpec] = []
         for r in pub_delta.relations:
-            if r.relation_id in existing_r_ids:
+            if r.relation_id in existing_r_ids or r.relation_id in batch_r_ids:
                 raise ValueError(f"Duplicate prior relation release {r.relation_id}")
             if self._max_ingested_release_idx >= 0 and r.release_event_idx < self._max_ingested_release_idx:
                 raise ValueError(
                     f"Non-monotone relation release_event_idx {r.release_event_idx} < {self._max_ingested_release_idx}"
                 )
+            if current_event_idx is not None and r.release_event_idx > current_event_idx:
+                raise ValueError(
+                    f"Future prior relation release {r.relation_id} at release_event_idx={r.release_event_idx} > event={current_event_idx}"
+                )
+            batch_r_ids.add(r.relation_id)
             new_rels.append(r)
         pkg_id = "public_prior_pkg" if (self.package.templates or self.package.relations or new_tmpls or new_rels) else "empty"
-        self.package = PublicPriorPackage(
+        proposed = PublicPriorPackage(
             package_id=pkg_id,
             templates=self.package.templates + tuple(new_tmpls),
             relations=self.package.relations + tuple(new_rels),
         )
-        self._rebuild_indices_and_verify_prefix(initial=False)
+        self._commit_package_atomic(proposed, initial=False)
+
+    def prior_snapshot_entries_for_event(self, current_event_idx: Optional[int] = None) -> Tuple[PriorSnapshotEntry, ...]:
+        if current_event_idx is None:
+            return self.prior_snapshot_entries
+        return tuple(e for e in self.prior_snapshot_entries if e.release_event_idx <= current_event_idx)
 
     def is_template_retired(self, template_id: str, domain_id: str, registered_scope: str) -> bool:
         return (template_id, domain_id, registered_scope_digest(registered_scope)) in self.retired_template_scopes
@@ -659,9 +721,17 @@ class PriorQuarantineRegistry:
         """Retire template strictly for (template_id, domain_id, registered_scope_digest) — NEVER globally!"""
         self.retired_template_scopes.add((template_id, domain_id, registered_scope_digest(registered_scope)))
 
-    def is_template_publicly_applicable(self, tmpl: PublicPriorTemplateSpec, domain_id: str, epoch_id: int) -> bool:
-        """Strict Phase-2 fit eligibility (V6 §3.1): respects scoped retirement, epoch window,
-        AND strict target_domain_hint matching (when set)."""
+    def is_template_publicly_applicable(
+        self,
+        tmpl: PublicPriorTemplateSpec,
+        domain_id: str,
+        epoch_id: int,
+        current_event_idx: Optional[int] = None,
+    ) -> bool:
+        """Strict Phase-2 fit eligibility (V6 §3.1): enforces release_event_idx <= t,
+        scoped retirement, epoch window, AND strict target_domain_hint matching (when set)."""
+        if current_event_idx is not None and tmpl.release_event_idx > current_event_idx:
+            return False
         if self.is_template_retired(tmpl.template_id, domain_id, tmpl.registered_scope):
             return False
         if tmpl.target_domain_hint is not None and tmpl.target_domain_hint != domain_id:
@@ -672,15 +742,20 @@ class PriorQuarantineRegistry:
             return False
         return True
 
-    def active_domain_links(self, source_domain_id: str) -> Set[str]:
+    def active_domain_links(
+        self,
+        source_domain_id: str,
+        current_event_idx: Optional[int] = None,
+    ) -> Set[str]:
         """Per-relation retrieval-link eligibility (V6 §2.4 & §3.1): filters EACH relation
-        individually by revocation & target-template scoped retirement, returning empty set
-        only when no eligible active links remain for source_domain_id."""
+        individually by release_event_idx <= t, revocation, & target-template scoped retirement."""
         if self.package.is_empty:
             return set()
         by_tmpl: Dict[str, Set[str]] = {}
         active_rel_tmpls: Set[str] = set()
         for r in self.package.relations:
+            if current_event_idx is not None and r.release_event_idx > current_event_idx:
+                continue
             if r.relation_id in self.revoked_relations:
                 continue
             if self.is_template_retired(r.tgt_template_id, r.target_domain_hint, r.registered_scope):
@@ -690,6 +765,8 @@ class PriorQuarantineRegistry:
             active_rel_tmpls.add(r.tgt_template_id)
             active_rel_tmpls.add(r.src_template_id)
         for t in self.package.templates:
+            if current_event_idx is not None and t.release_event_idx > current_event_idx:
+                continue
             if t.target_domain_hint is None:
                 continue
             if self.is_template_retired(t.template_id, t.target_domain_hint, t.registered_scope):
@@ -716,7 +793,10 @@ class PriorQuarantineRegistry:
         domain_id: str,
         domain_epoch_id: int,
         target_template_version: Optional[str] = None,
+        current_event_idx: Optional[int] = None,
     ) -> bool:
+        if current_event_idx is not None and relation.release_event_idx > current_event_idx:
+            return False
         targets = self.matching_templates_for_relation(relation)
         if target_template_version is not None:
             targets = tuple(t for t in targets if t.template_version == target_template_version)
@@ -725,18 +805,31 @@ class PriorQuarantineRegistry:
             and domain_epoch_id >= relation.public_min_epoch
             and relation.relation_id not in self.revoked_relations
             and not self.is_template_retired(relation.tgt_template_id, domain_id, relation.registered_scope)
-            and any(self.is_template_publicly_applicable(t, domain_id, domain_epoch_id) for t in targets)
+            and any(
+                self.is_template_publicly_applicable(t, domain_id, domain_epoch_id, current_event_idx=current_event_idx)
+                for t in targets
+            )
         )
 
-    def active_relations_for_domain(self, domain_id: str, domain_epoch_id: int) -> List[PublicPriorRelationSpec]:
+    def active_relations_for_domain(
+        self,
+        domain_id: str,
+        domain_epoch_id: int,
+        current_event_idx: Optional[int] = None,
+    ) -> List[PublicPriorRelationSpec]:
         return [
             r for r in self.package.relations
-            if self.is_relation_publicly_applicable(r, domain_id, domain_epoch_id)
+            if self.is_relation_publicly_applicable(r, domain_id, domain_epoch_id, current_event_idx=current_event_idx)
         ]
 
-    def untested_relations_for_domain(self, domain_id: str, domain_epoch_id: int) -> List[PublicPriorRelationSpec]:
+    def untested_relations_for_domain(
+        self,
+        domain_id: str,
+        domain_epoch_id: int,
+        current_event_idx: Optional[int] = None,
+    ) -> List[PublicPriorRelationSpec]:
         return [
-            r for r in self.active_relations_for_domain(domain_id, domain_epoch_id)
+            r for r in self.active_relations_for_domain(domain_id, domain_epoch_id, current_event_idx=current_event_idx)
             if r.relation_id not in self.revocation_records
             or self.revocation_records[r.relation_id].status == "UNASSESSED"
         ]
@@ -759,7 +852,8 @@ class PriorQuarantineRegistry:
     ) -> RevocationRecord:
         """Execute prospectively fixed 4-conjunct aligned robust MDL revocation (Appendix B.2)."""
         if not self.is_relation_publicly_applicable(
-            relation, relation.target_domain_hint, domain_epoch_id, target_template_version=target_template_version
+            relation, relation.target_domain_hint, domain_epoch_id,
+            target_template_version=target_template_version, current_event_idx=event_idx,
         ):
             return self.mark_unassessed(relation, event_idx, "relation_scope_expired_at_epoch", fit_status)
         # Conjunct 1: MUST have terminated with status == 'OK' (zero truncation, zero abnormal exit!)
