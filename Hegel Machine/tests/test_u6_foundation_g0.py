@@ -559,12 +559,17 @@ def test_codex_p1_p2_core_regressions() -> None:
     with pytest.raises(ValueError):
         reg.ingest_release(PublicPriorPackage("bad_fut", (t_late,), ()), current_event_idx=0)
     assert (reg.package, dict(reg.templates_by_id), reg.prior_snapshot_entries) == snap
-    # Learner ingress with omitted current_event_idx BEFORE event 0 MUST reject event-25 delta!
+    # Learner ingress before event 0 MUST reject event-25 delta whether omitted, 0, spoofed as 25, or after out-of-order obs!
     for eng_wp in (
         U6TreeEngine("U6_Tree_WithPrior", use_prior=True),
         AdaptiveFlatEngine("AdaptiveFlat_WithPrior", use_prior=True, matched_revision=False),
         AdaptiveFlatEngine("AdaptiveFlat_WithPrior_MatchedRevision", use_prior=True, matched_revision=True),
     ):
+        with pytest.raises(ValueError):
+            eng_wp.ingest_prior_release(PublicPriorPackage("late_only", (t_late,), ()))
+        with pytest.raises(ValueError):
+            eng_wp.ingest_prior_release(PublicPriorPackage("late_only", (t_late,), ()), current_event_idx=25)
+        eng_wp.observe_event(25, "ooo_ev", "A", rows_c0, False)
         with pytest.raises(ValueError):
             eng_wp.ingest_prior_release(PublicPriorPackage("late_only", (t_late,), ()))
     # Unreleased target template MUST NOT form event-0 retrieval link!
@@ -635,15 +640,33 @@ def test_codex_p1_sweep_freeze_lock_and_g0_verification(tmp_path: Path) -> None:
     cur_m = mod.manifest_sha256()
     cur_src = mod._u6_src_tree_sha256()
     fake_g0 = tmp_path / "fake_g0.json"
-    fake_g0.write_text(json.dumps({"all_16_passed": "false", "manifest_sha256": cur_m}), encoding="utf-8")
+    fake_g0.write_text(json.dumps({"spec_version": mod.U6_SPEC_VERSION, "all_16_passed": "false", "manifest_sha256": cur_m}), encoding="utf-8")
     v_bad = mod.verify_g0_receipts(fake_g0, proj_root, cur_m, cur_src)
     assert v_bad["passed"] is False and v_bad["reason"] == "all_16_passed_not_strict_true"
 
-    full_ok_checks = {k: {"passed": True, "detail": {"passed": True}} for k in mod.EXPECTED_16_G0_CHECK_KEYS}
+    full_ok_checks = {
+        k: {"passed": True, "elapsed_sec": 0.1, "detail": {"passed": True, "evidence": 1}}
+        for k in mod.EXPECTED_16_G0_CHECK_KEYS
+    }
+    # Incorrect spec_version MUST fail
+    fake_spec = tmp_path / "spec_g0.json"
+    fake_spec.write_text(
+        json.dumps({"spec_version": "WRONG_SPEC", "all_16_passed": True, "passed_count": 16, "total_checks": 16, "manifest_sha256": cur_m, "u6_src_tree_sha256": cur_src, "git_head_sha": "0" * 40, "checks": full_ok_checks}),
+        encoding="utf-8",
+    )
+    assert mod.verify_g0_receipts(fake_spec, proj_root, cur_m, cur_src)["passed"] is False
+    # Boolean-only check details (len(detail) < 2) MUST fail
+    bare_checks = {k: {"passed": True, "elapsed_sec": 0.1, "detail": {"passed": True}} for k in mod.EXPECTED_16_G0_CHECK_KEYS}
+    fake_bare = tmp_path / "bare_g0.json"
+    fake_bare.write_text(
+        json.dumps({"spec_version": mod.U6_SPEC_VERSION, "all_16_passed": True, "passed_count": 16, "total_checks": 16, "manifest_sha256": cur_m, "u6_src_tree_sha256": cur_src, "git_head_sha": "0" * 40, "checks": bare_checks}),
+        encoding="utf-8",
+    )
+    assert mod.verify_g0_receipts(fake_bare, proj_root, cur_m, cur_src)["passed"] is False
     # Missing u6_src_tree_sha256 MUST fail
     fake_no_src = tmp_path / "no_src_g0.json"
     fake_no_src.write_text(
-        json.dumps({"all_16_passed": True, "passed_count": 16, "total_checks": 16, "manifest_sha256": cur_m, "git_head_sha": "0" * 40, "checks": full_ok_checks}),
+        json.dumps({"spec_version": mod.U6_SPEC_VERSION, "all_16_passed": True, "passed_count": 16, "total_checks": 16, "manifest_sha256": cur_m, "git_head_sha": "0" * 40, "checks": full_ok_checks}),
         encoding="utf-8",
     )
     assert mod.verify_g0_receipts(fake_no_src, proj_root, cur_m, cur_src)["passed"] is False
@@ -652,7 +675,7 @@ def test_codex_p1_sweep_freeze_lock_and_g0_verification(tmp_path: Path) -> None:
     bad_det_checks[mod.EXPECTED_16_G0_CHECK_KEYS[0]]["detail"]["passed"] = False
     fake_bad_det = tmp_path / "bad_det_g0.json"
     fake_bad_det.write_text(
-        json.dumps({"all_16_passed": True, "passed_count": 16, "total_checks": 16, "manifest_sha256": cur_m, "u6_src_tree_sha256": cur_src, "git_head_sha": "0" * 40, "checks": bad_det_checks}),
+        json.dumps({"spec_version": mod.U6_SPEC_VERSION, "all_16_passed": True, "passed_count": 16, "total_checks": 16, "manifest_sha256": cur_m, "u6_src_tree_sha256": cur_src, "git_head_sha": "0" * 40, "checks": bad_det_checks}),
         encoding="utf-8",
     )
     v_det = mod.verify_g0_receipts(fake_bad_det, proj_root, cur_m, cur_src)
@@ -662,7 +685,7 @@ def test_codex_p1_sweep_freeze_lock_and_g0_verification(tmp_path: Path) -> None:
     tree_sha = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], cwd=str(proj_root), capture_output=True, text=True, check=True).stdout.strip()
     fake_tree = tmp_path / "tree_g0.json"
     fake_tree.write_text(
-        json.dumps({"all_16_passed": True, "passed_count": 16, "total_checks": 16, "manifest_sha256": cur_m, "u6_src_tree_sha256": cur_src, "git_head_sha": tree_sha, "checks": full_ok_checks}),
+        json.dumps({"spec_version": mod.U6_SPEC_VERSION, "all_16_passed": True, "passed_count": 16, "total_checks": 16, "manifest_sha256": cur_m, "u6_src_tree_sha256": cur_src, "git_head_sha": tree_sha, "checks": full_ok_checks}),
         encoding="utf-8",
     )
     v_tree = mod.verify_g0_receipts(fake_tree, proj_root, cur_m, cur_src)
@@ -694,8 +717,10 @@ def test_codex_p1_sweep_freeze_lock_and_g0_verification(tmp_path: Path) -> None:
     ring_a, _ = V6StreamKeyRing.generate_confirmation_ring(U6_V6_NS_CONF_TRACK_A)
     ring_b, _ = V6StreamKeyRing.generate_confirmation_ring(mod.U6_V6_NS_CONF_TRACK_B)
     head_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(proj_root), capture_output=True, text=True, check=True).stdout.strip()
+    parent_sha = subprocess.run(["git", "rev-parse", "HEAD^"], cwd=str(proj_root), capture_output=True, text=True, check=True).stdout.strip()
     sweep_sha = mod._sweep_script_sha256()
     good_manifest = {
+        "approved_parent_commit_sha": parent_sha,
         "g0_code_sha": head_sha,
         "u6_src_tree_sha256": cur_src,
         "g0_receipts_sha256": "b" * 64,
@@ -717,12 +742,20 @@ def test_codex_p1_sweep_freeze_lock_and_g0_verification(tmp_path: Path) -> None:
     }
     ftok = mod.compute_freeze_manifest_sha256(good_manifest)
     cli_tok = mod.compute_cli_execution_token(ftok, head_sha, sweep_sha)
+    # Reject /proc/self/cwd pseudo-path alias AND symlinks (Codex P1-6)!
+    with pytest.raises(SystemExit):
+        mod._validate_canonical_abs_path("/proc/self/cwd/ext_locks", "canonical_lock_dir")
+    sym_dir = tmp_path / "sym_locks"
+    sym_dir.symlink_to(tmp_path / "ext_locks")
+    with pytest.raises(SystemExit):
+        mod._validate_canonical_abs_path(str(sym_dir), "canonical_lock_dir")
     # Tampering sweep_sha or git_head invalidates cli_tok!
     assert mod.compute_cli_execution_token(ftok, head_sha, "0" * 64) != cli_tok
     assert mod.compute_cli_execution_token(ftok, "1" * 40, sweep_sha) != cli_tok
-    # Positive simultaneous dual-namespace validation (mocking clean git status while test runs on worktree)
+    # Positive simultaneous dual-namespace validation (mocking clean git status + single-file freeze commit diff)
     clean_proc = subprocess.CompletedProcess(["git"], 0, stdout="", stderr="")
     commit_proc = subprocess.CompletedProcess(["git"], 0, stdout="commit\n", stderr="")
+    diff_sweep_proc = subprocess.CompletedProcess(["git"], 0, stdout="Hegel Machine/scripts/run_u6_sweep.py\n", stderr="")
     orig_sub_run = mod.subprocess.run
 
     def _mock_git(cmd, *a, **kw):
@@ -730,6 +763,8 @@ def test_codex_p1_sweep_freeze_lock_and_g0_verification(tmp_path: Path) -> None:
             return clean_proc
         if cmd[:3] == ["git", "cat-file", "-t"]:
             return commit_proc
+        if cmd[:3] == ["git", "diff", "--name-only"] and f"{parent_sha}..{head_sha}" in cmd:
+            return diff_sweep_proc
         return orig_sub_run(cmd, *a, **kw)
 
     with patch.object(mod.subprocess, "run", side_effect=_mock_git):
@@ -751,6 +786,18 @@ def test_codex_p1_sweep_freeze_lock_and_g0_verification(tmp_path: Path) -> None:
             g0_verif={"passed": True, "g0_code_sha": head_sha, "g0_sha256": "b" * 64},
             project_root=proj_root, approved_token=ftok, approved_manifest=good_manifest,
         )
+        # A different real commit (parent_sha) MUST be rejected even with a newly computed CLI digest (Codex P1-5)!
+        alt_cli = mod.compute_cli_execution_token(ftok, parent_sha, sweep_sha)
+        with pytest.raises(SystemExit):
+            mod.validate_confirmation_freeze(
+                mode="conf_track_a", namespace=U6_V6_NS_CONF_TRACK_A,
+                requested_out_dir=(tmp_path / "out_a").resolve(), cli_token=alt_cli,
+                root_commitment=ring_a.root_commitment_sha256, master_key_id=ring_a.master_key_id_sha256,
+                git_head=parent_sha, src_tree_sha=cur_src, sweep_sha=sweep_sha,
+                cur_manifest_sha=cur_m, runtime_pin=mod._current_runtime_pin(),
+                g0_verif={"passed": True, "g0_code_sha": head_sha, "g0_sha256": "b" * 64},
+                project_root=proj_root, approved_token=ftok, approved_manifest=good_manifest,
+            )
     assert fb_a["freeze_token"] == fb_b["freeze_token"] == ftok
     assert fb_a["canonical_lock_dir"] == fb_b["canonical_lock_dir"] == (tmp_path / "ext_locks").resolve()
     # Tampering canonical_out_dir invalidates ftok!

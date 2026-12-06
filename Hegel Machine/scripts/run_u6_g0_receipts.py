@@ -1155,14 +1155,17 @@ def _check_8_seed_and_digest_disjointness_vs_u4_u5() -> Dict[str, Any]:
     # Verify actual V6 registered schedules are serialized & hash-sensitive (Codex P2-1)
     assert "v6_schedules" in md
     v6s = md["v6_schedules"]
-    assert v6s["track_a_high"]["n_events"] == 35 and v6s["track_a_high"]["e_auf"] == 25
-    assert v6s["track_a_high"]["core_events"][0][3] == 27 and v6s["track_a_low"]["n_events"] == 17
-    assert v6s["track_b_high"]["n_events"] == 27 and v6s["track_b_high"]["tb_auf"] == 19
-    assert v6s["track_b_low"]["n_events"] == 15
+    assert len(v6s["track_a_high"]["core_events"]) + 2 * (v6s["track_a_high"]["k_sib"] + v6s["track_a_high"]["k_dist"]) == 35
+    assert v6s["track_a_high"]["prior_release_events"]["aufhebung_delayed"] == 25
+    assert v6s["track_a_high"]["core_events"][0][3] == 27
+    assert len(v6s["track_a_low"]["core_events"]) + 2 * (v6s["track_a_low"]["k_sib"] + v6s["track_a_low"]["k_dist"]) == 17
+    assert len(v6s["track_b_high"]["core_events"]) + 2 * (v6s["track_b_high"]["k_sib"] + v6s["track_b_high"]["k_dist"]) == 27
+    assert v6s["track_b_high"]["prior_release_events"]["aufhebung_delayed"] == 19
+    assert len(v6s["track_b_low"]["core_events"]) + 2 * (v6s["track_b_low"]["k_sib"] + v6s["track_b_low"]["k_dist"]) == 15
     assert len(md["legacy_v5_track_a_events"]) == 14
     assert len(md["track_a_gen_specs"]) == 15 and len(md["track_b_gen_specs"]) == 6
     assert len(md["seeds"]["unit_g0"]) == 100
-    # Patch actual live V6 schedule definitions (core event batch, pool batch, AND prior release index)
+    # Patch actual live V6 schedule definitions (core batch, release index, AND scored Aufhebung probe list!)
     # and confirm BOTH manifest_sha256() AND the generated V6 world change together (Codex P2-1)!
     w_orig_a = build_v6_track_a_lineage(U6_V6_NS_PUBLIC_FIXTURES, 0, "DH_P1")
     mut_sched = dict(u6m.U6_V6_SCHEDULES["track_a_high"])
@@ -1172,11 +1175,18 @@ def _check_8_seed_and_digest_disjointness_vs_u4_u5() -> Dict[str, Any]:
     mut_core[0] = tuple(ev0_c)
     mut_sched["core_events"] = mut_core
     mut_sched["prior_release_events"] = {**mut_sched["prior_release_events"], "aufhebung_delayed": 26}
+    mut_sched["special_event_probes"] = {
+        **mut_sched["special_event_probes"],
+        "E05_A1_high_aufhebung": [("A1", "high"), ("__SIBLINGS__", "high")],  # drop B1 probe: 5 -> 4
+    }
     with patch.dict(u6m.U6_V6_SCHEDULES, {"track_a_high": mut_sched}):
-        assert manifest_sha256() != u6_dig, "manifest_sha256 insensitive to live V6 core/release schedule!"
+        assert manifest_sha256() != u6_dig, "manifest_sha256 insensitive to live V6 core/release/probe schedule!"
         w_mut_a = build_v6_track_a_lineage(U6_V6_NS_PUBLIC_FIXTURES, 0, "DH_P1")
         assert len(w_mut_a.events[0].rows) == 28 and len(w_orig_a.events[0].rows) == 27
         assert max(t.release_event_idx for t in w_mut_a.prior_package.templates) == 26
+        e05_orig = [e for e in w_orig_a.events if e.spec.event_id == "E05_A1_high_aufhebung"][0]
+        e05_mut = [e for e in w_mut_a.events if e.spec.event_id == "E05_A1_high_aufhebung"][0]
+        assert len(e05_orig.probes) == 5 and len(e05_mut.probes) == 4
     with patch.object(u6m, "U6_V6_TRACK_A_CONDITIONS", u6m.U6_V6_TRACK_A_CONDITIONS + ("FAKE_COND",)):
         assert manifest_sha256() != u6_dig, "manifest_sha256 insensitive to V6 Track-A conditions!"
 
@@ -1430,22 +1440,51 @@ def _check_10_zero_magic_constants_static_audit() -> Dict[str, Any]:
                 assert node.attr not in forbidden_imports and not node.attr.endswith("_SEEDS"), (
                     f"Learner {fname} accesses forbidden attribute .{node.attr}!"
                 )
-            # Verify learner algorithm files never inspect/parse raw row_uid strings OR subscript raw_rows/q_rows/val_uids
+            # Verify learner algorithm files never inspect/parse raw row_uid strings OR alias/subscript/iterate raw_rows/q_rows/val_uids
             if fname in ("u6_shared_proposer.py", "u6_adaptive_flat.py", "u6_tree_engine.py"):
                 if isinstance(node, ast.Attribute) and node.attr == "row_uid":
                     raise AssertionError(f"Learner algorithm {fname} directly accesses .row_uid!")
                 if isinstance(node, ast.Name) and node.id == "row_uid":
                     raise AssertionError(f"Learner algorithm {fname} directly references row_uid!")
+        if fname in ("u6_shared_proposer.py", "u6_adaptive_flat.py", "u6_tree_engine.py"):
+            # Track aliases of raw_rows/q_rows/val_uids and verify they ONLY flow into store.ingest_batch,
+            # store.attempt_certification, or len(...) — NEVER subscripted, unpacked, iterated, or wrapped!
+            uid_vars = {"raw_rows", "q_rows", "val_uids"}
+            changed = True
+            while changed:
+                changed = False
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Assign):
+                        # Ignore whitelisted calls that consume raw_rows/val_uids without returning aliases
+                        if isinstance(node.value, ast.Call):
+                            cfn = (
+                                node.value.func.attr if isinstance(node.value.func, ast.Attribute)
+                                else (node.value.func.id if isinstance(node.value.func, ast.Name) else "")
+                            )
+                            if cfn in ("ingest_batch", "attempt_certification", "len"):
+                                continue
+                        if any(isinstance(n, ast.Name) and n.id in uid_vars for n in ast.walk(node.value)):
+                            for tgt in node.targets:
+                                for tn in ast.walk(tgt):
+                                    if isinstance(tn, ast.Name) and tn.id != "_" and tn.id not in uid_vars:
+                                        uid_vars.add(tn.id)
+                                        changed = True
+            for node in ast.walk(tree):
                 if isinstance(node, ast.Subscript):
-                    base = node.value
-                    while isinstance(base, ast.Subscript):
-                        base = base.value
-                    if isinstance(base, ast.Name) and base.id in ("raw_rows", "q_rows", "val_uids"):
-                        raise AssertionError(f"Learner algorithm {fname} directly subscripts {base.id} (potential UID inspection)!")
+                    if any(isinstance(n, ast.Name) and n.id in uid_vars for n in ast.walk(node.value)):
+                        raise AssertionError(f"Learner algorithm {fname} subscripts raw row/UID container!")
                 if isinstance(node, (ast.For, ast.comprehension)):
-                    it = node.iter
-                    if isinstance(it, ast.Name) and it.id in ("raw_rows", "q_rows", "val_uids"):
-                        raise AssertionError(f"Learner algorithm {fname} iterates directly over {it.id}!")
+                    if any(isinstance(n, ast.Name) and n.id in uid_vars for n in ast.walk(node.iter)):
+                        raise AssertionError(f"Learner algorithm {fname} iterates over raw row/UID container!")
+                if isinstance(node, ast.Call):
+                    fn_name = (
+                        node.func.attr if isinstance(node.func, ast.Attribute)
+                        else (node.func.id if isinstance(node.func, ast.Name) else "")
+                    )
+                    if fn_name not in ("ingest_batch", "attempt_certification", "len"):
+                        for arg_node in list(node.args) + [kw.value for kw in node.keywords]:
+                            if any(isinstance(n, ast.Name) and n.id in uid_vars for n in ast.walk(arg_node)):
+                                raise AssertionError(f"Learner algorithm {fname} passes raw row/UID container to {fn_name!r}!")
 
     # Zero C-libm transcendental calls in u6_interval_cert.py
     cert_src = (u6_dir / "u6_interval_cert.py").read_text(encoding="utf-8")
@@ -1460,10 +1499,11 @@ def _check_10_zero_magic_constants_static_audit() -> Dict[str, Any]:
     eng_p2 = make_u6_engine("U6_Tree_WithPrior", w_p2)
     assert eng_p2.prior_registry.package.is_empty
     eng_p2.ingest_prior_release(w_p2.prior_package.public_delta_for_event(0), current_event_idx=0)
-    # Attempting to ingest event-25 delta before event 0 MUST raise ValueError EVEN IF current_event_idx is omitted!
+    # Attempting to ingest event-25 delta before event 0 MUST raise ValueError (whether index is 0, omitted, or spoofed as 25!)
     for call_fut in (
         lambda: eng_p2.ingest_prior_release(w_p2.prior_package.public_delta_for_event(25), current_event_idx=0),
         lambda: eng_p2.ingest_prior_release(w_p2.prior_package.public_delta_for_event(25)),
+        lambda: eng_p2.ingest_prior_release(w_p2.prior_package.public_delta_for_event(25), current_event_idx=25),
     ):
         fut_rel_blocked = False
         try:

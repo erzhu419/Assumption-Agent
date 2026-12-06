@@ -1024,62 +1024,69 @@ _TRACK_B_V6_CORE_EVENTS: Tuple[Tuple[str, str, str, int, bool, str, int], ...] =
     ("TB12_terminal_check", "A1", "high", 27, True, "terminal", 2),
 )
 
+_TRACK_A_SPECIAL_PROBES: Dict[str, List[Tuple[str, str]]] = {
+    "E05_A1_high_aufhebung": [("A1", "high"), ("__SIBLINGS__", "high"), ("B1", "high")],
+    "E14_terminal_check": [
+        ("A1", "high"),
+        ("__SIBLINGS__", "high"),
+        ("B1", "high"),
+        ("N1", "high"),
+        ("D1", "high"),
+        ("A_lim", "low"),
+    ],
+}
+
+_TRACK_B_SPECIAL_PROBES: Dict[str, List[Tuple[str, str]]] = {
+    "TB05_A1_high_aufhebung": [("A1", "high"), ("__SIBLINGS__", "high"), ("B1", "high")],
+    "TB12_terminal_check": [
+        ("A1", "high"),
+        ("__SIBLINGS__", "high"),
+        ("B1", "high"),
+        ("N1", "high"),
+        ("A_lim", "low"),
+    ],
+}
+
 U6_V6_SCHEDULES: Dict[str, Dict[str, object]] = {
     "track_a_high": {
         "load_tag": "high",
         "k_sib": 3,
         "k_dist": 8,
-        "m_pool": 11,
-        "e_b0": 13,
-        "e_auf": 25,
-        "n_events": 35,
-        "n_core_events": 13,
         "pool_phase_a_batch": 6,
         "pool_phase_b_batch": 8,
         "prior_release_events": {"initial": 0, "phase_b_early_oracle": 13, "aufhebung_delayed": 25},
         "core_events": list(_TRACK_A_V6_CORE_EVENTS),
+        "special_event_probes": {k: list(v) for k, v in _TRACK_A_SPECIAL_PROBES.items()},
     },
     "track_a_low": {
         "load_tag": "low",
         "k_sib": 1,
         "k_dist": 1,
-        "m_pool": 2,
-        "e_b0": 4,
-        "e_auf": 7,
-        "n_events": 17,
-        "n_core_events": 13,
         "pool_phase_a_batch": 6,
         "pool_phase_b_batch": 8,
         "prior_release_events": {"initial": 0, "phase_b_early_oracle": 4, "aufhebung_delayed": 7},
         "core_events": list(_TRACK_A_V6_CORE_EVENTS),
+        "special_event_probes": {k: list(v) for k, v in _TRACK_A_SPECIAL_PROBES.items()},
     },
     "track_b_high": {
         "load_tag": "high",
         "k_sib": 3,
         "k_dist": 5,
-        "m_pool": 8,
-        "tb_b0": 10,
-        "tb_auf": 19,
-        "n_events": 27,
-        "n_core_events": 11,
         "pool_phase_a_batch": 6,
         "pool_phase_b_batch": 8,
         "prior_release_events": {"initial": 0, "phase_b_early_oracle": 10, "aufhebung_delayed": 19},
         "core_events": list(_TRACK_B_V6_CORE_EVENTS),
+        "special_event_probes": {k: list(v) for k, v in _TRACK_B_SPECIAL_PROBES.items()},
     },
     "track_b_low": {
         "load_tag": "low",
         "k_sib": 1,
         "k_dist": 1,
-        "m_pool": 2,
-        "tb_b0": 4,
-        "tb_auf": 7,
-        "n_events": 15,
-        "n_core_events": 11,
         "pool_phase_a_batch": 6,
         "pool_phase_b_batch": 8,
         "prior_release_events": {"initial": 0, "phase_b_early_oracle": 4, "aufhebung_delayed": 7},
         "core_events": list(_TRACK_B_V6_CORE_EVENTS),
+        "special_event_probes": {k: list(v) for k, v in _TRACK_B_SPECIAL_PROBES.items()},
     },
 }
 

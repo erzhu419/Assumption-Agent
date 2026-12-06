@@ -121,7 +121,6 @@ class U6TreeEngine:
         self.contract_errors: List[str] = []
         self.event_telemetry: List[EventStepTelemetry] = []
         self.distinct_receipts_issued: int = 0
-        self._next_expected_event_idx: int = 0
 
     def ingest_prior_release(
         self,
@@ -129,16 +128,21 @@ class U6TreeEngine:
         current_event_idx: Optional[int] = None,
     ) -> None:
         """Append event-indexed public prior delta (V6 §3.1). Strict NO-OP on NoPrior arms!
-        Always enforces `release_event_idx <= eff_event_idx` (defaulting to the current
-        stream position `_next_expected_event_idx` when omitted) so future releases can NEVER
-        enter early even when called without an explicit index!"""
+        Uses the unforgeable engine observation count `clock = len(self.event_telemetry)` as
+        upper bound so neither omitted indices, spoofed future `current_event_idx=25`, nor
+        out-of-order first observations can unlock future prior releases early!"""
         if not self.use_prior:
             return
+        clock = len(self.event_telemetry)
         if current_event_idx is None:
-            eff_idx = self._next_expected_event_idx
+            eff_idx = clock
         else:
             if not isinstance(current_event_idx, int) or isinstance(current_event_idx, bool) or current_event_idx < 0:
                 raise ValueError(f"Invalid current_event_idx={current_event_idx!r}")
+            if current_event_idx > clock:
+                raise ValueError(
+                    f"Future prior release clock {current_event_idx} exceeds observed event count {clock}!"
+                )
             eff_idx = current_event_idx
         self.prior_registry.ingest_release(delta, current_event_idx=eff_idx)
 
@@ -879,7 +883,6 @@ class U6TreeEngine:
             winner_encoding_snapshot_digest=dict_snap_digest,
         )
         self.event_telemetry.append(tel)
-        self._next_expected_event_idx = max(self._next_expected_event_idx, int(event_idx) + 1)
         return tel
 
     def predict_domain(self, domain_id: str, X: np.ndarray) -> Tuple[np.ndarray, bool]:

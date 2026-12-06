@@ -198,15 +198,36 @@ def compute_cli_execution_token(freeze_token: str, git_head: str, sweep_sha: str
     return hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
+def _validate_canonical_abs_path(raw: Any, label: str) -> Path:
+    """Reject relative paths, '..'/'.', pseudo-filesystems (/proc, /dev, /sys), and ANY symlink
+    component so two checkouts or working directories can NEVER alias one string to two paths!"""
+    if not isinstance(raw, str) or not raw.strip():
+        raise SystemExit(f"REFUSED: {label} must be a non-empty canonical absolute path string!")
+    norm = os.path.normpath(raw)
+    if norm != raw or not os.path.isabs(raw):
+        raise SystemExit(f"REFUSED: {label}={raw!r} MUST be a normalized canonical absolute path!")
+    if raw in ("/proc", "/dev", "/sys") or raw.startswith(("/proc/", "/dev/", "/sys/")):
+        raise SystemExit(f"REFUSED: {label}={raw!r} uses forbidden pseudo-filesystem path!")
+    p = Path(raw)
+    for anc in (p, *p.parents):
+        if anc.is_symlink():
+            raise SystemExit(f"REFUSED: {label}={raw!r} contains symlink component {anc}!")
+    resolved = p.resolve()
+    if str(resolved) != raw:
+        raise SystemExit(f"REFUSED: {label}={raw!r} resolves to {resolved}, not itself!")
+    return resolved
+
+
 def verify_g0_receipts(
     g0_path: Path,
     project_root: Path,
     cur_manifest_sha: str,
     cur_src_tree_sha: str,
 ) -> Dict[str, Any]:
-    """Strictly verify pinned 16/16 V6 G0 receipts (boolean `is True` on aggregate, outer AND
-    inner detail of all 16 checks, matching manifest_sha256, mandatory u6_src_tree_sha256,
-    commit-typed g0_code_sha, and zero diff vs g0_code_sha)."""
+    """Strictly verify pinned 16/16 V6 G0 receipts (exact spec_version, boolean `is True` on
+    aggregate + outer & inner detail with structured evidence on all 16 checks, matching
+    manifest_sha256, mandatory u6_src_tree_sha256, commit-typed g0_code_sha strictly prior to
+    the committed HEAD receipt blob, exact HEAD Git blob match, and zero diff vs g0_code_sha)."""
     if not g0_path.exists():
         return {"passed": False, "reason": "g0_receipts_missing", "g0_code_sha": "", "g0_sha256": None}
     raw_bytes = g0_path.read_bytes()
@@ -217,6 +238,8 @@ def verify_g0_receipts(
         return {"passed": False, "reason": f"g0_json_invalid:{exc}", "g0_code_sha": "", "g0_sha256": g0_sha}
     if not isinstance(data, dict):
         return {"passed": False, "reason": "g0_not_object", "g0_code_sha": "", "g0_sha256": g0_sha}
+    if data.get("spec_version") != U6_SPEC_VERSION:
+        return {"passed": False, "reason": f"spec_version_mismatch:{data.get('spec_version')!r}", "g0_code_sha": str(data.get("git_head_sha") or ""), "g0_sha256": g0_sha}
     if data.get("all_16_passed") is not True:
         return {"passed": False, "reason": "all_16_passed_not_strict_true", "g0_code_sha": str(data.get("git_head_sha") or ""), "g0_sha256": g0_sha}
     checks = data.get("checks")
@@ -228,8 +251,10 @@ def verify_g0_receipts(
         entry = checks.get(key)
         if not isinstance(entry, dict) or entry.get("passed") is not True:
             return {"passed": False, "reason": f"check_not_strict_true:{key}", "g0_code_sha": str(data.get("git_head_sha") or ""), "g0_sha256": g0_sha}
+        if not isinstance(entry.get("elapsed_sec"), (int, float)) or isinstance(entry.get("elapsed_sec"), bool):
+            return {"passed": False, "reason": f"check_missing_elapsed_sec:{key}", "g0_code_sha": str(data.get("git_head_sha") or ""), "g0_sha256": g0_sha}
         detail = entry.get("detail")
-        if not isinstance(detail, dict) or detail.get("passed") is not True:
+        if not isinstance(detail, dict) or detail.get("passed") is not True or len(detail) < 2:
             return {"passed": False, "reason": f"check_detail_not_strict_true:{key}", "g0_code_sha": str(data.get("git_head_sha") or ""), "g0_sha256": g0_sha}
     if data.get("passed_count") != len(EXPECTED_16_G0_CHECK_KEYS) or data.get("total_checks") != len(EXPECTED_16_G0_CHECK_KEYS):
         return {"passed": False, "reason": "check_counts_mismatch", "g0_code_sha": str(data.get("git_head_sha") or ""), "g0_sha256": g0_sha}
@@ -246,6 +271,35 @@ def verify_g0_receipts(
     )
     if obj_type_res.returncode != 0 or obj_type_res.stdout.strip() != "commit":
         return {"passed": False, "reason": f"g0_git_head_sha_not_commit:{obj_type_res.stdout.strip()}", "g0_code_sha": g0_code_sha, "g0_sha256": g0_sha}
+    # Verify on-disk receipt bytes match the committed Git HEAD blob exactly AND g0_code_sha is strictly prior!
+    try:
+        top_res = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=str(project_root), capture_output=True, text=True, check=True, timeout=15,
+        )
+        repo_top = Path(top_res.stdout.strip()).resolve()
+        rel_g0 = g0_path.resolve().relative_to(repo_top).as_posix()
+    except (ValueError, subprocess.SubprocessError):
+        return {"passed": False, "reason": "g0_receipts_outside_repo", "g0_code_sha": g0_code_sha, "g0_sha256": g0_sha}
+    head_blob_res = subprocess.run(
+        ["git", "cat-file", "-p", f"HEAD:{rel_g0}"],
+        cwd=str(project_root), capture_output=True, timeout=15,
+    )
+    if head_blob_res.returncode != 0 or head_blob_res.stdout != raw_bytes:
+        return {"passed": False, "reason": "g0_receipts_not_committed_head_blob", "g0_code_sha": g0_code_sha, "g0_sha256": g0_sha}
+    anc_res = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", g0_code_sha, "HEAD"],
+        cwd=str(project_root), capture_output=True, text=True, timeout=15,
+    )
+    if anc_res.returncode != 0:
+        return {"passed": False, "reason": "g0_code_sha_not_ancestor_of_head", "g0_code_sha": g0_code_sha, "g0_sha256": g0_sha}
+    # Code pin MUST strictly precede the receipt commit (g0_code_sha cannot contain the exact same receipt blob!)
+    code_blob_res = subprocess.run(
+        ["git", "cat-file", "-p", f"{g0_code_sha}:{rel_g0}"],
+        cwd=str(project_root), capture_output=True, timeout=15,
+    )
+    if code_blob_res.returncode == 0 and code_blob_res.stdout == raw_bytes:
+        return {"passed": False, "reason": "g0_code_sha_equals_receipt_commit", "g0_code_sha": g0_code_sha, "g0_sha256": g0_sha}
     diff_res = subprocess.run(
         ["git", "diff", "--name-only", g0_code_sha, "--", "src/hegel_machine/u6/"],
         cwd=str(project_root), capture_output=True, text=True, timeout=15,
@@ -317,27 +371,45 @@ def validate_confirmation_freeze(
             raise SystemExit(f"REFUSED: invalid root_commitment_sha256 in freeze manifest for {ns_k}!")
         if not _is_hex_sha(ns_entry.get("master_key_id_sha256"), 64):
             raise SystemExit(f"REFUSED: invalid master_key_id_sha256 in freeze manifest for {ns_k}!")
-        out_str = ns_entry.get("canonical_out_dir")
-        if not isinstance(out_str, str) or not out_str.strip() or not Path(out_str).is_absolute():
-            raise SystemExit(f"REFUSED: canonical_out_dir for {ns_k} MUST be an absolute path!")
+        _validate_canonical_abs_path(ns_entry.get("canonical_out_dir"), f"canonical_out_dir[{ns_k}]")
     # Cryptographically prove Track A and Track B use DISTINCT 32-byte master secrets (namespace-independent key id!)
     if ns_a["master_key_id_sha256"] == ns_b["master_key_id_sha256"]:
         raise SystemExit("REFUSED: Track A and Track B share the same master secret (identical master_key_id_sha256)!")
     if ns_a["root_commitment_sha256"] == ns_b["root_commitment_sha256"]:
         raise SystemExit("REFUSED: Track A and Track B confirmation root commitments MUST be distinct!")
 
-    canon_a = Path(ns_a["canonical_out_dir"]).resolve()
-    canon_b = Path(ns_b["canonical_out_dir"]).resolve()
+    canon_a = _validate_canonical_abs_path(ns_a["canonical_out_dir"], "canonical_out_dir[track_a]")
+    canon_b = _validate_canonical_abs_path(ns_b["canonical_out_dir"], "canonical_out_dir[track_b]")
     if canon_a == canon_b:
         raise SystemExit("REFUSED: Track A and Track B canonical_out_dir MUST be distinct!")
 
-    lock_dir_raw = manifest_obj.get("canonical_lock_dir")
-    if not isinstance(lock_dir_raw, str) or not lock_dir_raw.strip() or not Path(lock_dir_raw).is_absolute():
-        raise SystemExit("REFUSED: canonical_lock_dir in freeze manifest MUST be an absolute path outside Git!")
-    canonical_lock_dir = Path(lock_dir_raw).resolve()
+    canonical_lock_dir = _validate_canonical_abs_path(manifest_obj.get("canonical_lock_dir"), "canonical_lock_dir")
     forbidden_roots = _git_forbidden_secret_roots(project_root)
     if _path_is_inside_any(canonical_lock_dir, forbidden_roots) is not None:
         raise SystemExit(f"REFUSED: canonical_lock_dir {canonical_lock_dir} MUST live outside any Git checkout/worktree!")
+
+    # Bind exact parent commit of the freeze commit (`approved_parent_commit_sha == git rev-parse HEAD^`)
+    # and require `git diff --name-only HEAD^..HEAD` to touch ONLY `scripts/run_u6_sweep.py`!
+    approved_parent = manifest_obj.get("approved_parent_commit_sha")
+    if not _is_hex_sha(approved_parent, 40):
+        raise SystemExit("REFUSED: freeze manifest missing valid 40-hex approved_parent_commit_sha!")
+    parent_res = subprocess.run(
+        ["git", "rev-parse", f"{git_head}^"],
+        cwd=str(project_root), capture_output=True, text=True, timeout=15,
+    )
+    if parent_res.returncode != 0 or parent_res.stdout.strip() != approved_parent:
+        raise SystemExit(
+            f"REFUSED: live HEAD parent ({parent_res.stdout.strip()!r}) != approved_parent_commit_sha ({approved_parent!r})!"
+        )
+    diff_parent = subprocess.run(
+        ["git", "diff", "--name-only", f"{approved_parent}..{git_head}"],
+        cwd=str(project_root), capture_output=True, text=True, check=True, timeout=15,
+    ).stdout.splitlines()
+    changed_in_freeze = [p.strip() for p in diff_parent if p.strip()]
+    if not changed_in_freeze or any(not p.endswith("scripts/run_u6_sweep.py") for p in changed_in_freeze):
+        raise SystemExit(
+            f"REFUSED: freeze commit {git_head} must modify ONLY scripts/run_u6_sweep.py relative to {approved_parent}; got {changed_in_freeze}"
+        )
 
     g0_code_sha = str(g0_verif["g0_code_sha"])
     g0_sha = str(g0_verif["g0_sha256"])
@@ -1089,6 +1161,7 @@ def main() -> int:
         t0 = time.perf_counter()
         if pending_tasks:
             n_workers = max(1, min(int(args.workers), len(pending_tasks)))
+            ckpt_dir_synced = ckpt_path.exists()
             with ckpt_path.open("a", encoding="utf-8") as ckpt_fh:
                 if n_workers == 1:
                     for idx, task in enumerate(pending_tasks, 1):
@@ -1099,6 +1172,9 @@ def main() -> int:
                             completed[(str(rec["condition"]), int(rec["lineage_idx"]), str(rec["arm"]))] = rec
                         ckpt_fh.flush()
                         os.fsync(ckpt_fh.fileno())
+                        if not ckpt_dir_synced:
+                            _fsync_parent_dir(ckpt_path)
+                            ckpt_dir_synced = True
                         if idx % 8 == 0 or idx == len(pending_tasks):
                             print(f"  progress: {len(completed)}/{total_expected} runs ({time.perf_counter() - t0:.1f}s)", flush=True)
                 else:
@@ -1112,6 +1188,9 @@ def main() -> int:
                                 completed[(str(rec["condition"]), int(rec["lineage_idx"]), str(rec["arm"]))] = rec
                             ckpt_fh.flush()
                             os.fsync(ckpt_fh.fileno())
+                            if not ckpt_dir_synced:
+                                _fsync_parent_dir(ckpt_path)
+                                ckpt_dir_synced = True
                             if done_worlds % 8 == 0 or done_worlds == len(pending_tasks):
                                 print(f"  progress: {len(completed)}/{total_expected} runs ({time.perf_counter() - t0:.1f}s)", flush=True)
 

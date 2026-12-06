@@ -795,22 +795,26 @@ def build_v6_track_a_lineage(
     phase_a_bs = int(sched["pool_phase_a_batch"])  # type: ignore[arg-type]
     phase_b_bs = int(sched["pool_phase_b_batch"])  # type: ignore[arg-type]
     core_defs = list(sched["core_events"])  # type: ignore[arg-type]
-    e05_probes = (("A1", "high"),) + tuple((sib, "high") for sib in sibling_public_ids) + (("B1", "high"),)
-    e14_probes = (
-        (("A1", "high"),)
-        + tuple((sib, "high") for sib in sibling_public_ids)
-        + (("B1", "high"), ("N1", "high"), ("D1", "high"), ("A_lim", "low"))
-    )
+    special_probes_a: Dict[str, Sequence[Tuple[str, str]]] = sched["special_event_probes"]  # type: ignore[assignment]
+
+    def _expand_probes(spec_list: Sequence[Tuple[str, str]]) -> Tuple[Tuple[str, str], ...]:
+        out_p: List[Tuple[str, str]] = []
+        for dom_tok, supp_tok in spec_list:
+            if dom_tok == "__SIBLINGS__":
+                for sib in sibling_public_ids:
+                    out_p.append((sib, str(supp_tok)))
+            else:
+                out_p.append((str(dom_tok), str(supp_tok)))
+        return tuple(out_p)
 
     def _mk_core_a(row_def: Tuple[object, ...]) -> Tuple[EventSpec, str, int]:
         ev_id, dom, supp, bsize, allow_q, tag, occ = row_def
-        if ev_id == "E05_A1_high_aufhebung":
-            probes = e05_probes
-        elif ev_id == "E14_terminal_check":
-            probes = e14_probes
+        ev_id_s = str(ev_id)
+        if ev_id_s in special_probes_a:
+            probes = _expand_probes(special_probes_a[ev_id_s])
         else:
             probes = ((str(dom), str(supp)),)
-        return (EventSpec(str(ev_id), str(dom), str(supp), int(bsize), bool(allow_q), probes, str(tag)), str(dom), int(occ))
+        return (EventSpec(ev_id_s, str(dom), str(supp), int(bsize), bool(allow_q), probes, str(tag)), str(dom), int(occ))
 
     ev_rows_spec: List[Tuple[EventSpec, str, int]] = [_mk_core_a(core_defs[0]), _mk_core_a(core_defs[1])]
     for k_i, slot in enumerate(phase_a_slots):
@@ -1059,22 +1063,26 @@ def build_v6_track_b_lineage(
     phase_a_bs_b = int(sched_b["pool_phase_a_batch"])  # type: ignore[arg-type]
     phase_b_bs_b = int(sched_b["pool_phase_b_batch"])  # type: ignore[arg-type]
     core_defs_b = list(sched_b["core_events"])  # type: ignore[arg-type]
-    tb05_probes = (("A1", "high"),) + tuple((sib, "high") for sib in sibling_public_ids) + (("B1", "high"),)
-    tb12_probes = (
-        (("A1", "high"),)
-        + tuple((sib, "high") for sib in sibling_public_ids)
-        + (("B1", "high"), ("N1", "high"), ("A_lim", "low"))
-    )
+    special_probes_b: Dict[str, Sequence[Tuple[str, str]]] = sched_b["special_event_probes"]  # type: ignore[assignment]
+
+    def _expand_probes_b(spec_list: Sequence[Tuple[str, str]]) -> Tuple[Tuple[str, str], ...]:
+        out_p: List[Tuple[str, str]] = []
+        for dom_tok, supp_tok in spec_list:
+            if dom_tok == "__SIBLINGS__":
+                for sib in sibling_public_ids:
+                    out_p.append((sib, str(supp_tok)))
+            else:
+                out_p.append((str(dom_tok), str(supp_tok)))
+        return tuple(out_p)
 
     def _mk_core_b(row_def: Tuple[object, ...]) -> Tuple[EventSpec, str, int]:
         ev_id, dom, supp, bsize, allow_q, tag, occ = row_def
-        if ev_id == "TB05_A1_high_aufhebung":
-            probes = tb05_probes
-        elif ev_id == "TB12_terminal_check":
-            probes = tb12_probes
+        ev_id_s = str(ev_id)
+        if ev_id_s in special_probes_b:
+            probes = _expand_probes_b(special_probes_b[ev_id_s])
         else:
             probes = ((str(dom), str(supp)),)
-        return (EventSpec(str(ev_id), str(dom), str(supp), int(bsize), bool(allow_q), probes, str(tag)), str(dom), int(occ))
+        return (EventSpec(ev_id_s, str(dom), str(supp), int(bsize), bool(allow_q), probes, str(tag)), str(dom), int(occ))
 
     ev_rows_spec: List[Tuple[EventSpec, str, int]] = [_mk_core_b(core_defs_b[0]), _mk_core_b(core_defs_b[1])]
     for k_i, slot in enumerate(phase_a_slots):
